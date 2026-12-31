@@ -1,6 +1,6 @@
 //! Smooth O(N) Gaussian recency-weighted LSQ1 velocity estimation with
-//! refresh-rate-invariant degree-(2,3) macro curvature and continuous window
-//! eviction tapering.
+//! refresh-rate-invariant degree-(2,3) macro curvature, C^inf harmonic tail
+//! calibration, and continuous window + capacity eviction tapering.
 
 use nativeview_physics::VelocityTrackerConfig;
 
@@ -14,8 +14,16 @@ pub(super) const WIN_LO_US: f64 = WINDOW_US as f64;
 pub(super) const EVICT_US: u64 = WINDOW_US + 16_000;
 /// Held-frame span (one 60 Hz frame) when a lift arrives shortly after the final move.
 pub(super) const RECENT_US: u64 = 16_667;
-/// Lossless ring-buffer capacity (128 raw samples covers up to 1,280 Hz across 100 ms).
-pub(super) const RAW_CAP: usize = 128;
+/// Power-of-two lossless ring-buffer capacity (`256` samples covers `2,200 Hz` across `116 ms`).
+pub(super) const RAW_CAP: usize = 256;
+pub(super) const RAW_MASK: usize = RAW_CAP - 1;
+/// Stack fast-path buffer size covering `<= 240 Hz` streams without zeroing `RAW_CAP`.
+const FAST_CAP: usize = 32;
+/// Medium stack buffer covering `eval_causal_work` (`2 * MAX_BUCKETS = 136`) without zeroing `RAW_CAP`.
+const MID_CAP: usize = 136;
+/// Capacity fullness ramp start (`224..256`) so `> 2,200 Hz` streams fade `s[0]` to `0` before eviction.
+const CAP_FADE_START: f64 = (RAW_CAP - 32) as f64;
+const CAP_TAIL_LEN: f64 = 24.0;
 
 /// Gaussian recency scale (us) during speed transitions, ramps, pauses, and post-pause flicks.
 const TAU_SHORT_US: f64 = 12_000.0;
@@ -29,9 +37,45 @@ const CURV_SCALE: f64 = 0.015;
 const LIFT_HOLD_BETA: f64 = 0.45;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(super) struct Mark {
-    pub(super) pos: f32,
-    pub(super) us: u64,
+pub(super) struct Mark { pub(super) pos: f32, pub(super) us: u64 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(super) struct RawSample { pub(super) pos: f32, pub(super) rel_us: u32 }
+impl RawSample { pub(super) const ZERO: Self = Self { pos: 0.0, rel_us: 0 }; }
+
+/// Zero-copy view into the circular raw-sample buffer (eliminates per-sample stack flattening).
+#[derive(Clone, Copy)]
+pub(super) struct RingSlice<'a> {
+    samples: &'a [RawSample; RAW_CAP], head: usize, len: usize, base_us: u64,
+}
+
+impl<'a> RingSlice<'a> {
+    #[inline(always)]
+    pub(super) const fn new(samples: &'a [RawSample; RAW_CAP], head: usize, len: usize, base_us: u64) -> Self {
+        Self { samples, head, len, base_us }
+    }
+    #[inline(always)] pub(super) const fn len(&self) -> usize { self.len }
+    #[inline(always)]
+    pub(super) const fn raw_parts(&self) -> (&'a [RawSample; RAW_CAP], usize, usize, u64) {
+        (self.samples, self.head, self.len, self.base_us)
+    }
+    #[inline(always)] fn get(&self, i: usize) -> RawSample { self.samples[(self.head + i) & RAW_MASK] }
+    #[inline(always)] pub(super) fn pos(&self, i: usize) -> f32 { self.get(i).pos }
+    #[inline(always)] pub(super) fn us(&self, i: usize) -> u64 { self.base_us.saturating_add(u64::from(self.get(i).rel_us)) }
+    #[inline(always)]
+    pub(super) fn mark(&self, i: usize) -> Mark {
+        let s = self.get(i);
+        Mark { pos: s.pos, us: self.base_us.saturating_add(u64::from(s.rel_us)) }
+    }
+    #[inline(always)]
+    pub(super) const fn slice_from(&self, offset: usize) -> Self {
+        Self {
+            samples: self.samples,
+            head: (self.head + offset) & RAW_MASK,
+            len: self.len.saturating_sub(offset),
+            base_us: self.base_us,
+        }
+    }
 }
 
 pub(super) fn clamp_velocity(speed: f64) -> f32 {
@@ -47,6 +91,7 @@ pub(super) fn speed_between(from_pos: f32, from_us: u64, to_pos: f32, to_us: u64
 }
 
 /// C1 cubic Hermite drop: `1.0` for `x <= lo`, `0.0` for `x >= hi`.
+#[inline(always)]
 pub(super) fn smooth_drop(x: f64, lo: f64, hi: f64) -> f64 {
     if x <= lo { return 1.0; }
     if x >= hi { return 0.0; }
@@ -55,178 +100,187 @@ pub(super) fn smooth_drop(x: f64, lo: f64, hi: f64) -> f64 {
 }
 
 /// C1 window-age taper: `1.0` for `age <= 100 ms`, strictly `0.0` at `age >= 116 ms`.
-pub(super) fn win_w(age_us: f64) -> f64 {
-    smooth_drop(age_us, WIN_LO_US, EVICT_US as f64)
+#[inline(always)] pub(super) fn win_w(age_us: f64) -> f64 { smooth_drop(age_us, WIN_LO_US, EVICT_US as f64) }
+/// Capacity saturation factor (`0.0` for `n <= 224`, `1.0` at `n == RAW_CAP`).
+#[inline(always)] pub(super) fn cap_full(n: usize) -> f64 { 1.0 - smooth_drop(n as f64, CAP_FADE_START, RAW_CAP as f64) }
+/// Leading-sample capacity taper (`0.0` at `i == 0` when `full == 1.0`).
+#[inline(always)]
+pub(super) fn cap_w(i: usize, full: f64) -> f64 {
+    if full <= 0.0 { 1.0 } else { 1.0 - full * smooth_drop(i as f64, 0.0, CAP_TAIL_LEN) }
 }
-
-/// C1 interval activity weight (`0.0` for microsecond burst steps `<= 400 us`, `1.0` for `>= 900 us`).
-fn step_w(dt_us: f64) -> f64 {
-    1.0 - smooth_drop(dt_us, 400.0, 900.0)
-}
-
-/// C1 point prominence weight (`0.0` for tight burst starts `<= 500 us`, `1.0` for `>= 4_000 us`).
-fn pt_gap_w(dt_us: f64) -> f64 {
-    1.0 - smooth_drop(dt_us, 500.0, 4_000.0)
+#[inline(always)] fn step_w(dt_us: f64) -> f64 { 1.0 - smooth_drop(dt_us, 400.0, 900.0) }
+#[inline(always)] fn pt_gap_w(dt_us: f64) -> f64 { 1.0 - smooth_drop(dt_us, 500.0, 4_000.0) }
+#[inline(always)]
+fn ww_at(i: usize, age: f64, apply_win_w: bool, cf: f64) -> f64 {
+    (if apply_win_w { win_w(age) } else { 1.0 }) * cap_w(i, cf)
 }
 
 /// Smoothly accounts for up to one unobserved held-back frame (`hold_cap`) while
 /// preserving exact velocity invariance on a steady held lift sample.
-pub(super) fn held_lift(dx: f64, dt_us: u64, prior_speed: f64, hold_cap: u64) -> f64 {
+pub(super) fn held_lift(dx: f64, dt_us: u64, prior_speed: f64, hold_cap: f64) -> f64 {
     if dx == 0.0 { return 0.0; }
     let dt_eff = dt_us.max(MIN_US) as f64;
-    let hold = ((hold_cap as f64) - dt_eff).max(0.0);
+    let hold = (hold_cap - dt_eff).max(0.0);
     let prior = if dx * prior_speed > 0.0 { prior_speed.abs() } else { 0.0 };
     let mag = (dx.abs() - (1.0 - LIFT_HOLD_BETA) * prior * hold * 1e-6).max(0.0)
         * 1_000_000.0 / (dt_eff + LIFT_HOLD_BETA * hold);
     mag.copysign(dx)
 }
 
-/// Degree-0 scale-invariant weighted orthogonal degree-(2,3) curvature signal `kappa * R^2^2`.
-fn poly23_signal(xs: &[f64], ps: &[f64], cw: &[f64], dof_pts: f64) -> f64 {
-    let n = xs.len();
+/// Degree-0 scale-invariant weighted orthogonal degree-(2,3) curvature signal
+/// `kappa * R^2^2`, computed in scalar loops with zero stack scratch arrays and
+/// an exact 2-pass linear fast path.
+fn poly23_signal(xs: Option<&[f64]>, ps: &[f64], cw: &[f64], dof_pts: f64) -> f64 {
+    let n = ps.len();
     if n < 3 { return 0.0; }
-    let sw: f64 = cw.iter().sum();
-    if sw <= 0.0 { return 0.0; }
-    let x_bar = cw.iter().zip(xs).map(|(&w, &x)| w * x).sum::<f64>() / sw;
-    let var_x = cw.iter().zip(xs).map(|(&w, &x)| w * (x - x_bar).powi(2)).sum::<f64>() / sw;
-    if var_x <= 1e-12 { return 0.0; }
-    let x_rms = var_x.sqrt();
-
-    let mut us = [0.0f64; RAW_CAP];
-    for (u, &x) in us[..n].iter_mut().zip(xs) { *u = (x - x_bar) / x_rms; }
-    let m3 = cw.iter().zip(&us[..n]).map(|(&w, &u)| w * u * u * u).sum::<f64>() / sw;
-
-    let mut e2 = [0.0f64; RAW_CAP];
-    let mut d2 = 0.0;
+    let (mut sw, mut sx, mut sp, mut max_w) = (0.0, 0.0, 0.0, 0.0f64);
     for i in 0..n {
-        let u = us[i];
-        let q = u * u - 1.0 - m3 * u;
-        e2[i] = q;
-        d2 += cw[i] * q * q;
+        let w = cw[i];
+        let x = match xs { Some(s) => s[i], None => i as f64 };
+        sw += w;
+        sx += w * x;
+        sp += w * ps[i];
+        if w > max_w { max_w = w; }
+    }
+    if sw <= 0.0 { return 0.0; }
+    let (x_bar, p_bar) = (sx / sw, sp / sw);
+
+    let (mut m2, mut m3_raw, mut m4_raw, mut cov_xp, mut var_p, mut p_scale) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0f64);
+    for i in 0..n {
+        let (w, x) = (cw[i], match xs { Some(s) => s[i], None => i as f64 });
+        let (dx, dp) = (x - x_bar, ps[i] - p_bar);
+        let dx2 = dx * dx;
+        let w_dx2 = w * dx2;
+        m2 += w_dx2;
+        m3_raw += w_dx2 * dx;
+        if n >= 4 { m4_raw += w_dx2 * dx2; }
+        cov_xp += w * dx * dp;
+        var_p += w * dp * dp;
+        if w > 0.0 { let ap = dp.abs(); if ap > p_scale { p_scale = ap; } }
+    }
+    let var_x = m2 / sw;
+    if var_x <= 1e-12 || p_scale <= 0.0 || var_p <= 0.0 { return 0.0; }
+    if var_p - (cov_xp * cov_xp) / m2 <= 1e-12 * var_p { return 0.0; }
+
+    let (inv_x, inv_p) = (1.0 / var_x.sqrt(), 1.0 / p_scale);
+    let inv_x2 = inv_x * inv_x;
+    let (m3, a1, c1) = ((m3_raw / sw) * (inv_x2 * inv_x), (m4_raw / sw) * (inv_x2 * inv_x2), (cov_xp / sw) * inv_x * inv_p);
+
+    let (mut d2, mut c2_num, mut a2_num, mut rss1) = (0.0, 0.0, 0.0, 0.0);
+    for i in 0..n {
+        let (w, x) = (cw[i], match xs { Some(s) => s[i], None => i as f64 });
+        let (u, dp) = ((x - x_bar) * inv_x, (ps[i] - p_bar) * inv_p);
+        let (q, r) = (u * u - 1.0 - m3 * u, dp - c1 * u);
+        rss1 += w * r * r;
+        d2 += w * q * q;
+        c2_num += w * q * dp;
+        if n >= 4 { a2_num += w * (u * u * u) * q; }
     }
     if d2 <= 1e-12 * sw { return 0.0; }
-
-    let p_bar = cw.iter().zip(ps).map(|(&w, &p)| w * p).sum::<f64>() / sw;
-    let p_scale = cw.iter().zip(ps)
-        .filter(|&(&w, _)| w > 0.0)
-        .map(|(_, &p)| (p - p_bar).abs())
-        .fold(0.0f64, f64::max);
-    if p_scale <= 0.0 { return 0.0; }
-
-    let mut dps = [0.0f64; RAW_CAP];
-    let (mut c1, mut c2_num) = (0.0, 0.0);
-    for i in 0..n {
-        let dp = (ps[i] - p_bar) / p_scale;
-        dps[i] = dp;
-        c1 += cw[i] * us[i] * dp;
-        c2_num += cw[i] * e2[i] * dp;
-    }
-    c1 /= sw;
     let c2 = c2_num / d2;
-    let rss1: f64 = (0..n).map(|i| { let r = dps[i] - c1 * us[i]; cw[i] * r * r }).sum();
     let mut e_curv = c2 * c2 * d2;
 
-    if n >= 4 {
-        let a1 = (0..n).map(|i| cw[i] * us[i].powi(4)).sum::<f64>() / sw;
-        let a2 = (0..n).map(|i| cw[i] * us[i].powi(3) * e2[i]).sum::<f64>() / d2;
-        let (mut d3, mut c3_num, mut max_w) = (0.0, 0.0, 0.0f64);
+    if n >= 4 && dof_pts > 4.0 && max_w > 0.0 && sw > 2.0 * max_w {
+        let (a2, mut d3, mut c3_num) = (a2_num / d2, 0.0, 0.0);
         for i in 0..n {
-            let u = us[i];
-            let q3 = u * u * u - m3 - a1 * u - a2 * e2[i];
-            d3 += cw[i] * q3 * q3;
-            c3_num += cw[i] * q3 * dps[i];
-            max_w = max_w.max(cw[i]);
+            let (w, x) = (cw[i], match xs { Some(s) => s[i], None => i as f64 });
+            let (u, dp) = ((x - x_bar) * inv_x, (ps[i] - p_bar) * inv_p);
+            let q = u * u - 1.0 - m3 * u;
+            let q3 = u * u * u - m3 - a1 * u - a2 * q;
+            d3 += w * q3 * q3;
+            c3_num += w * q3 * dp;
         }
-        if d3 > 1e-12 * sw && max_w > 0.0 {
-            let c3 = c3_num / d3;
-            let neff = sw / max_w;
-            let dof_w = 1.0 - smooth_drop(dof_pts, 4.0, 5.0);
-            let w3 = dof_w * (0.65 * (1.0 - smooth_drop(neff, 2.0, 2.65))
-                + 0.35 * (1.0 - smooth_drop(neff, 3.0, 4.2)));
+        if d3 > 1e-12 * sw {
+            let (c3, neff) = (c3_num / d3, sw / max_w);
+            let w3 = (1.0 - smooth_drop(dof_pts, 4.0, 5.0))
+                * (0.65 * (1.0 - smooth_drop(neff, 2.0, 2.65)) + 0.35 * (1.0 - smooth_drop(neff, 3.0, 4.2)));
             e_curv += w3 * c3 * c3 * d3;
         }
     }
-
     let r2 = if rss1 > 0.0 { (e_curv / rss1).min(1.0) } else { 0.0 };
     let amp23 = (e_curv / sw).sqrt();
     let denom = c1.abs() + amp23;
-    let kappa = if denom > 0.0 { amp23 / denom } else { 0.0 };
-    kappa * r2 * r2
+    (if denom > 0.0 { amp23 / denom } else { 0.0 }) * r2 * r2
 }
 
 /// Evaluates the C1-continuous pause, elongated-deceleration, and initial-dwell
-/// stay factor (`0..=1`) directly over raw intervals without discrete point sets.
-fn compute_pause_stay(ps: &[f64], ts: &[f64], ww: &[f64], origin_in_window: bool) -> f64 {
+/// stay factor (`0..=1`) in O(N) scalar passes with zero stack scratch arrays.
+fn compute_pause_stay(
+    ps: &[f64], ts: &[f64], need_ww: bool, apply_win_w: bool, cf: f64, origin_in_window: bool,
+) -> f64 {
     let n = ts.len();
     if n < 3 { return 1.0; }
-    let m = n - 1;
-    let t_ref = ts[n - 1];
-    let (mut dts, mut dps, mut sws) = ([0.0f64; RAW_CAP], [0.0f64; RAW_CAP], [0.0f64; RAW_CAP]);
+    let (m, t_ref, mut pause_stay) = (n - 1, ts[n - 1], 1.0f64);
+
+    // 1. Final-step elongation & deceleration guard via O(N) running prefix sums.
+    let (mut w_sum, mut dt_sum, mut dp_sum, mut total_sw, mut sum_r) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut prev_sw, mut prev_ww, mut prev_dp) = (0.0, 0.0, 0.0);
     for k in 0..m {
-        dts[k] = ts[k + 1] - ts[k];
-        dps[k] = (ps[k + 1] - ps[k]).abs();
-        sws[k] = step_w(dts[k]);
-    }
-    let mut pause_stay = 1.0f64;
-
-    // 1. Final-step elongation & deceleration guard (exact complement of Loop 2 across 3..5 ms).
-    for k in 1..m {
-        let is_last = smooth_drop(t_ref - ts[k + 1], 3_000.0, 5_000.0) * sws[k] * ww[k];
-        if is_last <= 0.0 { continue; }
-        let (mut w_sum, mut dt_sum, mut dp_sum) = (0.0, 0.0, 0.0);
-        for j in 0..k {
-            let wj = sws[j] * ww[j] * (1.0 - smooth_drop(t_ref - ts[j + 1], 500.0, 2_000.0));
-            w_sum += wj;
-            dt_sum += wj * dts[j];
-            dp_sum += wj * dps[j];
+        let (dt_k, dp_k) = (ts[k + 1] - ts[k], (ps[k + 1] - ps[k]).abs());
+        let sw_k = if dt_k <= 400.0 { 0.0 } else if dt_k >= 900.0 { 1.0 } else { step_w(dt_k) };
+        let ww_k = if need_ww { ww_at(k, t_ref - ts[k], apply_win_w, cf) } else { 1.0 };
+        total_sw += sw_k;
+        let age_next = t_ref - ts[k + 1];
+        if k >= 1 {
+            sum_r += sw_k * dt_k;
+            if age_next < 5_000.0 && sw_k > 0.0 && ww_k > 0.0 && w_sum > 0.0 {
+                let is_last = smooth_drop(age_next, 3_000.0, 5_000.0) * sw_k * ww_k;
+                let prev_ok = 1.0 - smooth_drop(w_sum, 0.5, 1.0);
+                let (avg_prev, avg_dp) = ((dt_sum / w_sum).max(MIN_US as f64), dp_sum / w_sum);
+                let ratio = dt_k / avg_prev;
+                if ratio > 1.55 {
+                    let dp_min = dp_k + prev_sw * prev_ww * (prev_dp - dp_k).min(0.0);
+                    let mut decel_w = if avg_dp > 0.0 { smooth_drop(dp_min / avg_dp, 0.55, 0.85) } else { 1.0 };
+                    if dt_k > 0.0 && dt_sum > 0.0 {
+                        let two_step = (ts[k + 1] - ts[k - 1]) / (2.0 * avg_prev);
+                        let stretch_w = (1.0 - smooth_drop(two_step, 1.35, 1.55)) * (1.0 - smooth_drop(w_sum, 1.2, 1.8));
+                        let (avg_v, v_last) = (dp_sum / dt_sum, dp_k / dt_k);
+                        let v_drop = if avg_v > 0.0 { smooth_drop(v_last / avg_v, 0.38, 0.50) } else { 1.0 };
+                        decel_w = decel_w.max(stretch_w * v_drop);
+                    }
+                    let eff = (1.0 - decel_w * (1.0 - smooth_drop(ratio, 1.55, 1.95))).min(smooth_drop(ratio, 2.30, 2.80));
+                    pause_stay = pause_stay.min(1.0 - is_last * prev_ok * (1.0 - eff));
+                }
+            }
         }
-        if w_sum <= 0.0 { continue; }
-        let prev_ok = 1.0 - smooth_drop(w_sum, 0.5, 1.0);
-        let avg_prev = (dt_sum / w_sum).max(MIN_US as f64);
-        let avg_dp = dp_sum / w_sum;
-        let ratio = dts[k] / avg_prev;
-        let dp_min = dps[k] + sws[k - 1] * ww[k - 1] * (dps[k - 1] - dps[k]).min(0.0);
-        let mut decel_w = if avg_dp > 0.0 { smooth_drop(dp_min / avg_dp, 0.55, 0.85) } else { 1.0 };
-        if dts[k] > 0.0 && dt_sum > 0.0 {
-            let two_step = (ts[k + 1] - ts[k - 1]) / (2.0 * avg_prev);
-            let stretch_w = (1.0 - smooth_drop(two_step, 1.35, 1.55)) * (1.0 - smooth_drop(w_sum, 1.2, 1.8));
-            let avg_v = dp_sum / dt_sum;
-            let v_last = dps[k] / dts[k];
-            let v_drop = if avg_v > 0.0 { smooth_drop(v_last / avg_v, 0.38, 0.50) } else { 1.0 };
-            decel_w = decel_w.max(stretch_w * v_drop);
+        if sw_k > 0.0 && ww_k > 0.0 && age_next > 500.0 {
+            let wj = if age_next >= 2_000.0 { sw_k * ww_k } else { sw_k * ww_k * (1.0 - smooth_drop(age_next, 500.0, 2_000.0)) };
+            w_sum += wj; dt_sum += wj * dt_k; dp_sum += wj * dp_k;
         }
-        let soft = 1.0 - decel_w * (1.0 - smooth_drop(ratio, 1.55, 1.95));
-        let eff = soft.min(smooth_drop(ratio, 2.30, 2.80));
-        pause_stay = pause_stay.min(1.0 - is_last * prev_ok * (1.0 - eff));
+        (prev_sw, prev_ww, prev_dp) = (sw_k, ww_k, dp_k);
     }
 
-    // 2. Interior pause & initial touch-down dwell guard (O(N) via suffix sums).
-    let mut suf_sw = [0.0f64; RAW_CAP];
-    for k in (0..m).rev() {
-        suf_sw[k] = suf_sw[k + 1] + sws[k];
-    }
+    // 2. Interior pause & initial touch-down dwell guard via running suffix weight.
+    let mut prefix_sw = 0.0;
     for i in 0..(m - 1) {
-        let gi_w = sws[i] * ww[i];
-        if gi_w <= 0.0 { continue; }
+        let dt_i = ts[i + 1] - ts[i];
+        let sw_i = if dt_i <= 400.0 { 0.0 } else if dt_i >= 900.0 { 1.0 } else { step_w(dt_i) };
+        prefix_sw += sw_i;
         let after_dt = t_ref - ts[i + 1];
-        if after_dt <= 0.0 { continue; }
-        let n_after = suf_sw[i + 1];
-        if n_after <= 0.0 { continue; }
-        let valid = (1.0 - smooth_drop(after_dt, 3_000.0, 5_000.0))
-            * gi_w
-            * (1.0 - smooth_drop(n_after, 0.3, 0.8));
+        if after_dt <= 3_000.0 { break; }
+        if sw_i <= 0.0 { continue; }
+        let n_after = total_sw - prefix_sw;
+        if n_after <= 0.3 { break; }
+        let denom_n = if n_after > 1.0 { n_after } else { 1.0 };
+        if (i > 0 || !origin_in_window) && dt_i * denom_n <= 4.8 * after_dt { continue; }
+        let gi_w = if need_ww { sw_i * ww_at(i, t_ref - ts[i], apply_win_w, cf) } else { sw_i };
+        if gi_w <= 0.0 { continue; }
+        let valid = (1.0 - smooth_drop(after_dt, 3_000.0, 5_000.0)) * gi_w * (1.0 - smooth_drop(n_after, 0.3, 0.8));
         if valid <= 0.0 { continue; }
-        let after_rate = after_dt / n_after.max(1.0);
-        let jump = dts[i] / after_rate;
-        pause_stay = pause_stay.min(1.0 - valid * (1.0 - smooth_drop(jump, 4.8, 6.2)));
-        if i == 0 && origin_in_window {
-            let mean_r: f64 = (1..m).map(|j| sws[j] * dts[j]).sum::<f64>() / n_after;
+        let jump = dt_i / (after_dt / denom_n);
+        if jump > 4.8 { pause_stay = pause_stay.min(1.0 - valid * (1.0 - smooth_drop(jump, 4.8, 6.2))); }
+        if i == 0 && origin_in_window && jump > 1.50 && after_dt < 48_000.0 {
+            let mean_r = sum_r / n_after;
             let unif_w = if mean_r > 0.0 {
-                let var_r: f64 = (1..m).map(|j| sws[j] * (dts[j] - mean_r).powi(2)).sum::<f64>() / n_after;
-                smooth_drop(var_r.max(0.0).sqrt() / mean_r, 0.12, 0.25)
-            } else {
-                1.0
-            };
+                let mut var_r = 0.0;
+                for j in 1..m {
+                    let dt_j = ts[j + 1] - ts[j];
+                    let sw_j = if dt_j <= 400.0 { 0.0 } else if dt_j >= 900.0 { 1.0 } else { step_w(dt_j) };
+                    let d = dt_j - mean_r;
+                    var_r += sw_j * d * d;
+                }
+                smooth_drop((var_r / n_after).max(0.0).sqrt() / mean_r, 0.12, 0.25)
+            } else { 1.0 };
             let t_long = 1.0 - smooth_drop(after_dt, 22_000.0, 32_000.0);
             let short_w = smooth_drop(after_dt, 36_000.0, 48_000.0);
             let jump_drop = smooth_drop(jump, 1.50 + 0.85 * t_long, 1.95 + 0.85 * t_long);
@@ -236,124 +290,181 @@ fn compute_pause_stay(ps: &[f64], ts: &[f64], ww: &[f64], origin_in_window: bool
     pause_stay
 }
 
+#[inline(always)]
+fn harmonic_base_frac(i: usize, n: usize, origin_in_window: bool, fade: f64) -> f64 {
+    if i + 1 == n || (i == 0 && origin_in_window) || fade <= 0.0 { 1.0 }
+    else if fade >= 1.0 { 0.0 }
+    else { (-4.0 * fade / (1.0 - fade)).exp() }
+}
+
 /// Evaluates release velocity in O(N) using centered Gaussian recency-weighted LSQ1
 /// (algebraically identical to non-negatively weighted pairwise secants).
 pub(super) fn solve_lsq1(
-    ps: &[f64],
-    ts: &[f64],
-    idxs: &[f64],
-    p_raw: &[f64],
-    apply_win_w: bool,
-    origin_in_window: bool,
+    ps: &[f64], ts: &[f64], p_raw: Option<&[f64]>,
+    check_idx_curv: bool, apply_win_w: bool, origin_in_window: bool,
 ) -> f64 {
     let n = ps.len();
     if n < 2 { return 0.0; }
     let t_ref = ts[n - 1];
     let span = t_ref - ts[0];
     if span <= 0.0 { return 0.0; }
-    if n == 2 {
-        return (ps[1] - ps[0]) * 1_000_000.0 / span.max(MIN_US as f64);
-    }
+    if n == 2 { return (ps[1] - ps[0]) * 1_000_000.0 / span.max(MIN_US as f64); }
 
-    let (mut ww, mut cw) = ([1.0f64; RAW_CAP], [0.0f64; RAW_CAP]);
-    let (mut eff_span, mut dof_pts) = (0.0f64, 0.0f64);
+    // Exact convexity fast path: if every consecutive active secant slope agrees with
+    // the global line slope within 0.01% (1e-4), any positive LSQ1 weight vector yields
+    // the same slope within 0.01% (exact scale/odd/translation invariance, 0 exp() calls).
+    let cf = if apply_win_w { cap_full(n) } else { 0.0 };
+    let need_ww = apply_win_w && (span > WIN_LO_US || cf > 0.0);
+    let (mut first_a, mut last_a, mut eff_span) = (n, 0usize, 0.0f64);
     for i in 0..n {
         let age = t_ref - ts[i];
-        let w = if apply_win_w { win_w(age) } else { 1.0 };
-        ww[i] = w;
-        eff_span = eff_span.max(w * age);
-        let a = age / TAU_CURV_US;
-        cw[i] = p_raw[i] * w * (-(a * a)).exp();
-        dof_pts += p_raw[i] * w;
+        let ww_i = if need_ww { ww_at(i, age, apply_win_w, cf) } else { 1.0 };
+        let sp = ww_i * age;
+        if sp > eff_span { eff_span = sp; }
+        let p = match p_raw { Some(s) => s[i], None => 1.0 };
+        if ww_i > 0.0 && p > 0.0 {
+            if first_a == n { first_a = i; }
+            last_a = i;
+        }
     }
     if eff_span <= 0.0 { return 0.0; }
+    if first_a < last_a && ts[last_a] > ts[first_a] {
+        let v_line = (ps[last_a] - ps[first_a]) / (ts[last_a] - ts[first_a]);
+        let abs_v = v_line.abs();
+        let (mut prev_a, mut collinear) = (first_a, true);
+        for i in (first_a + 1)..=last_a {
+            let ww_i = if need_ww { ww_at(i, t_ref - ts[i], apply_win_w, cf) } else { 1.0 };
+            let p = match p_raw { Some(s) => s[i], None => 1.0 };
+            if ww_i <= 0.0 || p <= 0.0 { continue; }
+            let dt = ts[i] - ts[prev_a];
+            let dp = ps[i] - ps[prev_a];
+            if (dt <= 0.0 && dp != 0.0) || (dt > 0.0 && (dp - v_line * dt).abs() > 1e-4 * abs_v * dt) {
+                collinear = false;
+                break;
+            }
+            prev_a = i;
+        }
+        if collinear {
+            return v_line * 1_000_000.0 * (eff_span / (MIN_US as f64)).min(1.0);
+        }
+    }
 
-    let sig = poly23_signal(ts, ps, &cw[..n], dof_pts)
-        .min(poly23_signal(idxs, ps, &cw[..n], dof_pts));
-    let pause_stay = compute_pause_stay(ps, ts, &ww[..n], origin_in_window);
-    let steady = (-((sig / CURV_SCALE).powi(2))).exp() * pause_stay;
-    let high_curv = 1.0 - smooth_drop(sig, 0.08, 0.14);
-    let short_span = smooth_drop(eff_span, 18_000.0, 26_000.0);
-    let tau_lo = TAU_SHORT_US - 5_000.0 * high_curv * short_span;
-    let tau = tau_lo + (TAU_STEADY_US - tau_lo) * steady;
+    if n <= FAST_CAP {
+        let mut w_buf = [0.0f64; FAST_CAP];
+        solve_lsq1_with_buf(ps, ts, p_raw, check_idx_curv, apply_win_w, origin_in_window, eff_span, cf, need_ww, &mut w_buf[..n])
+    } else if n <= MID_CAP {
+        let mut w_buf = [0.0f64; MID_CAP];
+        solve_lsq1_with_buf(ps, ts, p_raw, check_idx_curv, apply_win_w, origin_in_window, eff_span, cf, need_ww, &mut w_buf[..n])
+    } else {
+        let mut w_buf = [0.0f64; RAW_CAP];
+        solve_lsq1_with_buf(ps, ts, p_raw, check_idx_curv, apply_win_w, origin_in_window, eff_span, cf, need_ww, &mut w_buf[..n])
+    }
+}
 
-    let (mut wt, mut is_base) = ([0.0f64; RAW_CAP], [false; RAW_CAP]);
-    let mut has_sub = false;
+#[allow(clippy::too_many_arguments)]
+fn solve_lsq1_with_buf(
+    ps: &[f64], ts: &[f64], p_raw: Option<&[f64]>,
+    check_idx_curv: bool, apply_win_w: bool, origin_in_window: bool,
+    eff_span: f64, cf: f64, need_ww: bool, w_buf: &mut [f64],
+) -> f64 {
+    let (n, t_ref, inv_tau_curv) = (ps.len(), ts[ps.len() - 1], 1.0 / TAU_CURV_US);
+    let mut dof_pts = 0.0f64;
     for i in 0..n {
         let age = t_ref - ts[i];
-        let a = age / tau;
-        wt[i] = (-(a * a)).exp();
-        let base = (p_raw[i] >= 1.0 || age >= 6_000.0) && ww[i] > 0.0;
-        is_base[i] = base;
-        if !base && p_raw[i] > 0.0 && ww[i] > 0.0 { has_sub = true; }
+        let ww_i = if need_ww { ww_at(i, age, apply_win_w, cf) } else { 1.0 };
+        let p = match p_raw { Some(s) => s[i], None => 1.0 };
+        let a = age * inv_tau_curv;
+        w_buf[i] = p * ww_i * (-(a * a)).exp();
+        dof_pts += p * ww_i;
     }
 
-    // O(N) harmonic tail calibration so sub-points fading in during the final 4 ms
-    // after a pause ramp smoothly instead of spiking in 1 us.
-    let (mut den_full, mut swb, mut tb, mut vb) = (0.0, 0.0, 0.0, 0.0);
-    if has_sub {
-        let mut wb = [0.0f64; RAW_CAP];
-        for i in 0..n {
-            if is_base[i] {
-                let w = p_raw[i] * ww[i] * wt[i];
-                wb[i] = w;
-                swb += w;
-                tb += w * ts[i];
-            }
-        }
-        if swb > 0.0 {
-            tb /= swb;
+    let sig_t = poly23_signal(Some(ts), ps, w_buf, dof_pts);
+    let sig = if check_idx_curv && sig_t > 1e-7 { sig_t.min(poly23_signal(None, ps, w_buf, dof_pts)) } else { sig_t };
+    let pause_stay = compute_pause_stay(ps, ts, need_ww, apply_win_w, cf, origin_in_window);
+    let s_ratio = sig / CURV_SCALE;
+    let steady = (-(s_ratio * s_ratio)).exp() * pause_stay;
+    let tau_lo = TAU_SHORT_US - 5_000.0 * (1.0 - smooth_drop(sig, 0.08, 0.14)) * smooth_drop(eff_span, 18_000.0, 26_000.0);
+    let inv_tau = 1.0 / (tau_lo + (TAU_STEADY_US - tau_lo) * steady);
+
+    let (mut sw, mut t_bar, mut p_bar) = (0.0, 0.0, 0.0);
+    match p_raw {
+        None => {
             for i in 0..n {
-                if wb[i] > 0.0 { vb += wb[i] * (ts[i] - tb).powi(2); }
+                let age = t_ref - ts[i];
+                let a = age * inv_tau;
+                let ww_i = if need_ww { ww_at(i, age, apply_win_w, cf) } else { 1.0 };
+                let wi = if ww_i <= 0.0 { 0.0 } else { ww_i * (-(a * a)).exp() };
+                w_buf[i] = wi;
+                sw += wi;
+                t_bar += wi * ts[i];
+                p_bar += wi * ps[i];
             }
-            den_full = swb * vb;
         }
-    }
-
-    let mut ws = [0.0f64; RAW_CAP];
-    let mut sw = 0.0;
-    for i in 0..n {
-        let w_t = ww[i] * wt[i];
-        let p = p_raw[i];
-        let wi = if !is_base[i] && p > 0.0 && p < 1.0 && den_full > 0.0 {
-            let s_i = vb + swb * (tb - ts[i]).powi(2);
-            if s_i > 0.0 {
-                let c_i = (den_full / s_i).min(w_t);
-                let denom = (1.0 - p) * w_t + p * c_i;
-                let w_harm = if denom > 0.0 { w_t * p * c_i / denom } else { 0.0 };
-                let fade = smooth_drop(t_ref - ts[i], 4_000.0, 6_000.0);
-                p * w_t + fade * (w_harm - p * w_t)
-            } else {
-                p * w_t
+        Some(pr) => {
+            let mut has_sub = false;
+            for i in 0..n {
+                let age = t_ref - ts[i];
+                let a = age * inv_tau;
+                let ww_i = if need_ww { ww_at(i, age, apply_win_w, cf) } else { 1.0 };
+                let w_t = if ww_i <= 0.0 { 0.0 } else { ww_i * (-(a * a)).exp() };
+                w_buf[i] = w_t;
+                if w_t > 0.0 && age < 6_000.0 && pr[i] > 0.0 && pr[i] < 1.0 { has_sub = true; }
             }
-        } else {
-            p * w_t
-        };
-        ws[i] = wi;
-        sw += wi;
+            if !has_sub {
+                for i in 0..n {
+                    let wi = pr[i] * w_buf[i];
+                    w_buf[i] = wi;
+                    sw += wi;
+                    t_bar += wi * ts[i];
+                    p_bar += wi * ps[i];
+                }
+            } else {
+                // O(N) C^inf harmonic tail calibration so sub-points fading in over 4..6 ms stay smooth.
+                let (mut swb, mut tb) = (0.0, 0.0);
+                for i in 0..n {
+                    let w = pr[i] * w_buf[i] * harmonic_base_frac(i, n, origin_in_window, smooth_drop(t_ref - ts[i], 4_000.0, 6_000.0));
+                    swb += w;
+                    tb += w * ts[i];
+                }
+                let (mut vb, mut den_full) = (0.0, 0.0);
+                if swb > 0.0 {
+                    tb /= swb;
+                    for i in 0..n {
+                        let w = pr[i] * w_buf[i] * harmonic_base_frac(i, n, origin_in_window, smooth_drop(t_ref - ts[i], 4_000.0, 6_000.0));
+                        if w > 0.0 { let dt = ts[i] - tb; vb += w * dt * dt; }
+                    }
+                    den_full = swb * vb;
+                }
+                for i in 0..n {
+                    let (p, w_t) = (pr[i], w_buf[i]);
+                    let fade_rem = smooth_drop(t_ref - ts[i], 4_000.0, 6_000.0) * (1.0 - p);
+                    let wi = if fade_rem > 0.0 && p > 0.0 && w_t > 0.0 && den_full > 0.0 {
+                        let d_tb = tb - ts[i];
+                        let s_i = vb + swb * d_tb * d_tb;
+                        if s_i > 0.0 {
+                            let c_i = (den_full / s_i).min(w_t);
+                            let denom = fade_rem * w_t + (1.0 - fade_rem) * c_i;
+                            if denom > 0.0 { p * w_t * c_i / denom } else { 0.0 }
+                        } else { p * w_t }
+                    } else { p * w_t };
+                    w_buf[i] = wi;
+                    sw += wi;
+                    t_bar += wi * ts[i];
+                    p_bar += wi * ps[i];
+                }
+            }
+        }
     }
     if sw <= f64::MIN_POSITIVE { return 0.0; }
-
-    let (mut t_bar, mut p_bar) = (0.0, 0.0);
-    for i in 0..n {
-        t_bar += ws[i] * ts[i];
-        p_bar += ws[i] * ps[i];
-    }
     t_bar /= sw;
     p_bar /= sw;
 
-    let (mut num, mut den) = (0.0, 0.0);
+    let (mut num, mut den, mut non_dec, mut non_inc, mut prev_p) = (0.0, 0.0, true, true, None::<f64>);
     for i in 0..n {
-        let dt = ts[i] - t_bar;
-        num += ws[i] * dt * (ps[i] - p_bar);
-        den += ws[i] * dt * dt;
-    }
-    if den <= f64::MIN_POSITIVE { return 0.0; }
-
-    let mut v = (num / den) * 1_000_000.0 * (eff_span / (MIN_US as f64)).min(1.0);
-    let (mut non_dec, mut non_inc, mut prev_p) = (true, true, None::<f64>);
-    for i in 0..n {
-        if ws[i] > 0.0 {
+        let (wi, dt) = (w_buf[i], ts[i] - t_bar);
+        num += wi * dt * (ps[i] - p_bar);
+        den += wi * dt * dt;
+        if wi > 0.0 {
             if let Some(pp) = prev_p {
                 if ps[i] < pp { non_dec = false; }
                 if ps[i] > pp { non_inc = false; }
@@ -361,38 +472,65 @@ pub(super) fn solve_lsq1(
             prev_p = Some(ps[i]);
         }
     }
+    if den <= f64::MIN_POSITIVE { return 0.0; }
+    let mut v = (num / den) * 1_000_000.0 * (eff_span / (MIN_US as f64)).min(1.0);
     if non_dec { v = v.max(0.0); } else if non_inc { v = v.min(0.0); }
     v
 }
 
-/// Evaluates raw lossless samples directly with C1 window tapering and micro-gap weighting.
-pub(super) fn eval_raw_samples(samples: &[Mark], origin_in_window: bool) -> f64 {
+/// Evaluates raw lossless samples directly with C1 window/capacity tapering and
+/// tight-run micro-gap prominence (preserves continuous `>= 2,000 Hz` streams across hiccups).
+pub(super) fn eval_raw_samples(samples: RingSlice<'_>, origin_in_window: bool) -> f64 {
     let n = samples.len();
     if n < 2 { return 0.0; }
-    let t0 = samples[0].us;
-    let t_ref = samples[n - 1].us;
-    let (mut ps, mut ts, mut idxs, mut p_raw) = (
-        [0.0f64; RAW_CAP], [0.0f64; RAW_CAP], [0.0f64; RAW_CAP], [1.0f64; RAW_CAP],
-    );
-    for (i, s) in samples.iter().enumerate() {
+    if n <= FAST_CAP {
+        let (mut ps, mut ts, mut p_raw) = ([0.0f64; FAST_CAP], [0.0f64; FAST_CAP], [1.0f64; FAST_CAP]);
+        eval_raw_with_bufs(samples, origin_in_window, &mut ps[..n], &mut ts[..n], &mut p_raw[..n])
+    } else if n <= MID_CAP {
+        let (mut ps, mut ts, mut p_raw) = ([0.0f64; MID_CAP], [0.0f64; MID_CAP], [1.0f64; MID_CAP]);
+        eval_raw_with_bufs(samples, origin_in_window, &mut ps[..n], &mut ts[..n], &mut p_raw[..n])
+    } else {
+        let (mut ps, mut ts, mut p_raw) = ([0.0f64; RAW_CAP], [0.0f64; RAW_CAP], [1.0f64; RAW_CAP]);
+        eval_raw_with_bufs(samples, origin_in_window, &mut ps[..n], &mut ts[..n], &mut p_raw[..n])
+    }
+}
+
+fn eval_raw_with_bufs(
+    samples: RingSlice<'_>,
+    origin_in_window: bool,
+    ps: &mut [f64],
+    ts: &mut [f64],
+    p_raw: &mut [f64],
+) -> f64 {
+    let (buf, head, n, _base_us) = samples.raw_parts();
+    let rel0 = u64::from(buf[head & RAW_MASK].rel_us);
+    let rel_last = u64::from(buf[(head + n - 1) & RAW_MASK].rel_us);
+    for i in 0..n {
+        let s = buf[(head + i) & RAW_MASK];
         ps[i] = f64::from(s.pos);
-        ts[i] = s.us.saturating_sub(t0) as f64;
-        idxs[i] = i as f64;
+        ts[i] = u64::from(s.rel_us).saturating_sub(rel0) as f64;
     }
-    let mut max_w_dt = 0.0f64;
-    for i in 0..(n - 1) {
-        let w = win_w(t_ref.saturating_sub(samples[i].us) as f64);
-        max_w_dt = max_w_dt.max(w * (ts[i + 1] - ts[i]));
-    }
-    let burst_env = 1.0 - smooth_drop(max_w_dt, 500.0, 900.0);
-    let orig_w = if origin_in_window { win_w(t_ref.saturating_sub(t0) as f64) } else { 0.0 };
-    for i in 0..(n - 1) {
-        let g_next = 1.0 - burst_env * (1.0 - pt_gap_w(ts[i + 1] - ts[i]));
-        p_raw[i] = if i == 0 {
+    let cf = cap_full(n);
+    let orig_w = if origin_in_window {
+        win_w(rel_last.saturating_sub(rel0) as f64) * cap_w(0, cf)
+    } else { 0.0 };
+    p_raw[n - 1] = 1.0;
+    let (mut tight_next, mut all_one) = (0.0f64, true);
+    for i in (0..(n - 1)).rev() {
+        let dt = (ts[i + 1] - ts[i]).max(0.0);
+        let cw = if dt <= 1_800.0 { 1.0 } else if dt >= 4_000.0 { 0.0 } else { smooth_drop(dt, 1_800.0, 4_000.0) };
+        let eff_dt = dt + cw * tight_next;
+        tight_next = cw * eff_dt;
+        let g_next = if eff_dt >= 4_000.0 { 1.0 } else if eff_dt <= 500.0 { 0.0 } else { pt_gap_w(eff_dt) };
+        let pi = if i == 0 {
             g_next + orig_w * (1.0 - g_next)
+        } else if orig_w > 0.0 && ts[i] < 4_000.0 {
+            g_next * (1.0 - orig_w * (1.0 - pt_gap_w(ts[i])))
         } else {
-            g_next * (1.0 - orig_w * burst_env * (1.0 - pt_gap_w(ts[i] - ts[0])))
+            g_next
         };
+        if pi < 1.0 { all_one = false; }
+        p_raw[i] = pi;
     }
-    solve_lsq1(&ps[..n], &ts[..n], &idxs[..n], &p_raw[..n], true, origin_in_window)
+    solve_lsq1(ps, ts, if all_one { None } else { Some(p_raw) }, true, true, origin_in_window)
 }
