@@ -65,19 +65,13 @@ final class MountedAccessory {
         slotContainer.animate().cancel();
         final boolean stillInSlot = view.getParent() == slotContainer;
         window.dismiss();
-        if (!stillInSlot) {
-            return;
-        }
-        if (view.getParent() == slotContainer) {
-            slotContainer.removeView(view);
-        }
+        if (!stillInSlot) return;
+        if (view.getParent() == slotContainer) slotContainer.removeView(view);
         view.setAlpha(originalAlpha);
         view.setVisibility(originalVisibility);
         view.setTranslationX(originalTranslationX);
         view.setTranslationY(originalTranslationY);
-        if (originalLayoutParams != null) {
-            view.setLayoutParams(originalLayoutParams);
-        }
+        if (originalLayoutParams != null) view.setLayoutParams(originalLayoutParams);
         if (originalParent != null && view.getParent() == null) {
             final int idx = Math.max(0, Math.min(originalIndex, originalParent.getChildCount()));
             originalParent.addView(view, idx, originalLayoutParams);

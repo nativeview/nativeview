@@ -9,6 +9,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.PopupWindow;
 
@@ -192,7 +194,11 @@ public final class PopupMoveDeviceTest extends PopupDeviceHarness {
         instrumentation.runOnMainSync(() -> {
             anchor.getRootView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
             anchor.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-            windows = new PopupLists(anchor.getContext());
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            assertEquals(View.LAYOUT_DIRECTION_RTL, anchor.getLayoutDirection());
+            windows = new PopupLists(anchor.getContext(), anchor);
             popup = new PopupMenu(windows, anchor);
             android.view.SubMenu branch = popup.getMenu().addSubMenu(0, 1, 0, "Level one");
             branch.addSubMenu(0, 2, 0, "Level two").add("a".repeat(90));
@@ -310,5 +316,188 @@ public final class PopupMoveDeviceTest extends PopupDeviceHarness {
         assertEquals("switching from left-clamped child to right child must restore L0 left " + msg2,
                 fresh0.left, restored0.left);
         assertEquals("right sibling must sit flush beside restored L0 " + msg2, restored0.right, restored1.left);
+    }
+
+    @Test public void rtlAnchorShiftAndVerticalRelayoutKeepWidenedCascadeAligned() throws Exception {
+        mount(1280, 800, false);
+        instrumentation.runOnMainSync(() -> {
+            anchor.getRootView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            anchor.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.leftMargin = 800;
+            lp.topMargin = 180;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> assertEquals(View.LAYOUT_DIRECTION_RTL, anchor.getLayoutDirection()));
+
+        // Part 1: Widened RTL L0 shifted +20 px horizontally must track anchor without double-subtracting width delta.
+        show("Loading…", LONG_LABEL);
+        answer("a".repeat(60));
+        Rect beforeShift = bounds(0);
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.leftMargin = 820;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        Rect afterShift = bounds(0);
+        instrumentation.runOnMainSync(() -> popup.dismiss());
+        settle();
+        show("a".repeat(60), LONG_LABEL);
+        Rect fresh = bounds(0);
+        String msg1 = "before=" + beforeShift + " after=" + afterShift + " fresh=" + fresh + " frame=" + frame;
+        assertTrue(msg1, frame.contains(afterShift));
+        assertEquals("widened RTL anchor shift must match fresh popup " + msg1, fresh, afterShift);
+
+        // Part 1b: Explicitly right-aligned RTL PopupMenu (Gravity.END) widened + shifted +20 px.
+        instrumentation.runOnMainSync(() -> popup.dismiss());
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.leftMargin = 800;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor, Gravity.END);
+            popup.getMenu().addSubMenu(0, 1, 0, "More").add(LONG_LABEL);
+            row = popup.getMenu().add("Loading…");
+            popup.show();
+        });
+        settle();
+        answer("a".repeat(60));
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.leftMargin = 820;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        Rect afterEndShift = bounds(0);
+        instrumentation.runOnMainSync(() -> popup.dismiss());
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor, Gravity.END);
+            popup.getMenu().addSubMenu(0, 1, 0, "More").add(LONG_LABEL);
+            row = popup.getMenu().add("a".repeat(60));
+            popup.show();
+        });
+        settle();
+        Rect freshEnd = bounds(0);
+        assertEquals("Gravity.END widened RTL shift must match fresh popup", freshEnd, afterEndShift);
+
+        // Part 2: Clamped RTL 2-level cascade under a 2 px vertical anchor tweak must not jump horizontally.
+        instrumentation.runOnMainSync(() -> popup.dismiss());
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.leftMargin = 160;
+            lp.topMargin = 180;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        show("Loading…", "b".repeat(60));
+        openChild();
+        answer("a".repeat(60));
+        Rect pBefore = bounds(0), cBefore = bounds(1);
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.topMargin = 182;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        Rect pAfter = bounds(0), cAfter = bounds(1);
+        String msg2 = "pBefore=" + pBefore + " cBefore=" + cBefore + " pAfter=" + pAfter + " cAfter=" + cAfter;
+        assertTrue(msg2, frame.contains(pAfter) && frame.contains(cAfter));
+        assertFalse(msg2, Rect.intersects(pAfter, cAfter));
+        assertEquals("2px vertical relayout must not shift RTL cascade horizontally " + msg2, pBefore.left, pAfter.left);
+        assertEquals("child must remain flush with parent " + msg2, cBefore.left, cAfter.left);
+    }
+
+    @Test public void scrollableRootScrollAwayAndBackPreservesSubmenuRowAnchor() throws Exception {
+        mount(1280, 800, false);
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.leftMargin = 24;
+            lp.topMargin = 16;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            android.view.SubMenu more = popup.getMenu().addSubMenu(0, 1, 0, "More");
+            more.add("Archive");
+            more.add("Duplicate");
+            for (int i = 0; i < 24; i++) popup.getMenu().add("Action row " + i);
+            popup.show();
+        });
+        settle();
+        openChild();
+        Rect initial1 = bounds(1);
+        instrumentation.runOnMainSync(() -> {
+            ListView rootList = windows.lists.get(0);
+            rootList.setSelection(22);
+        });
+        settle();
+        int[] firstAfterScroll = {0};
+        instrumentation.runOnMainSync(() -> firstAfterScroll[0] = windows.lists.get(0).getFirstVisiblePosition());
+        assertTrue("root menu should have scrolled Row 0 off-screen, first=" + firstAfterScroll[0],
+                firstAfterScroll[0] > 0);
+        Rect rootBounds = bounds(0), scrolled1 = bounds(1);
+        assertTrue("scrolled child stays inside frame " + scrolled1 + " in " + frame, frame.contains(scrolled1));
+        assertTrue("child must dock to root top while parent row is scrolled above: root=" + rootBounds
+                + " scrolled=" + scrolled1, scrolled1.top >= rootBounds.top && scrolled1.top <= rootBounds.top + 32);
+
+        instrumentation.runOnMainSync(() -> windows.lists.get(0).setSelection(0));
+        settle();
+        Rect restored1 = bounds(1);
+        assertEquals("scrolling Row 0 back into view must restore L1 to Row 0", initial1, restored1);
+    }
+
+    @Test public void flippedTallSubmenuRealignsTopWhenHostMovesUp() throws Exception {
+        mount(1280, 800, false);
+        instrumentation.runOnMainSync(() -> presentation.getWindow().setLayout(360, 260));
+        movePresentation(40, 520);
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            android.view.SubMenu more = popup.getMenu().addSubMenu(0, 1, 0, "More");
+            for (int i = 0; i < 7; i++) more.add(LONG_LABEL + " " + i);
+            popup.getMenu().add("Short");
+            popup.show();
+        });
+        settle();
+        openChild();
+        Rect bottom0 = bounds(0), bottom1 = bounds(1);
+        assertTrue("at bottom " + bottom0 + " " + bottom1, frame.contains(bottom0) && frame.contains(bottom1));
+        assertTrue("child should be flipped above row 0 at bottom: p=" + bottom0 + " c=" + bottom1,
+                bottom1.top < bottom0.top);
+
+        movePresentation(40, 40);
+        Rect live0 = bounds(0), live1 = bounds(1);
+        instrumentation.runOnMainSync(() -> {
+            popup.getMenu().getItem(0).getSubMenu().close();
+            popup.dismiss();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            android.view.SubMenu more = popup.getMenu().addSubMenu(0, 1, 0, "More");
+            for (int i = 0; i < 7; i++) more.add(LONG_LABEL + " " + i);
+            popup.getMenu().add("Short");
+            popup.show();
+        });
+        settle();
+        openChild();
+        Rect fresh0 = bounds(0), fresh1 = bounds(1);
+        String msg = "live0=" + live0 + " live1=" + live1 + " fresh0=" + fresh0 + " fresh1=" + fresh1 + " frame=" + frame;
+        assertTrue(msg, frame.contains(live0) && frame.contains(live1));
+        assertEquals("moving host up must un-flip tall submenu to align top with Row 0 " + msg, fresh1.top, live1.top);
     }
 }

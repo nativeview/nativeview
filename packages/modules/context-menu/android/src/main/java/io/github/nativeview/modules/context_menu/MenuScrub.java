@@ -58,9 +58,7 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
         scrub.begin(sink, pointerId, pointerType, now(), dp(lastX), dp(lastY));
     }
 
-    void cancel() {
-        scrub.cancel();
-    }
+    void cancel() { scrub.cancel(); }
 
     /** Observes the trigger's touch stream without consuming it. */
     @Override
@@ -95,13 +93,8 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
 
     private float dp(float px) { return px / density; }
 
-    private static long now() {
-        return android.os.SystemClock.uptimeMillis() * 1000L;
-    }
-
-    private static long now(MotionEvent ev) {
-        return ev.getEventTime() * 1000L;
-    }
+    private static long now() { return android.os.SystemClock.uptimeMillis() * 1000L; }
+    private static long now(MotionEvent ev) { return ev.getEventTime() * 1000L; }
 
     @Override
     public void hitTest(float x, float y, PointerScrub.Target out) {
@@ -190,13 +183,6 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
         list.performItemClick(rowView(list, position), position, list.getAdapter().getItemId(position));
     }
 
-    @Override
-    public void selectionHaptic() {
-        NvScrubHaptics.selection(trigger);
-    }
-
-    @Override
-    public void impactHaptic() {
-        NvScrubHaptics.impact(trigger);
-    }
+    @Override public void selectionHaptic() { NvScrubHaptics.selection(trigger); }
+    @Override public void impactHaptic() { NvScrubHaptics.impact(trigger); }
 }

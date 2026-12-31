@@ -90,7 +90,14 @@ public final class PopupGeometryDeviceTest extends PopupDeviceHarness {
 
     private void phoneSubmenu(boolean right, boolean rtl, String label) throws Exception {
         mount(false, right);
-        instrumentation.runOnMainSync(() -> anchor.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR));
+        instrumentation.runOnMainSync(() -> {
+            int dir = rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR;
+            anchor.getRootView().setLayoutDirection(dir);
+            anchor.setLayoutDirection(dir);
+        });
+        settle();
+        instrumentation.runOnMainSync(() ->
+                assertEquals(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR, anchor.getLayoutDirection()));
         show("Loading…", label);
         answer(LONG_LABEL);
         replaceWindow(0, () -> assertTrue(popup.getMenu().performIdentifierAction(1, 0)));
