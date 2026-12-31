@@ -183,4 +183,56 @@ public final class PopupScrollDeviceTest extends PopupDeviceHarness {
             settle();
         }
     }
+
+    @Test public void movingFixedWindowAnchorUpUnflipsTallSubmenuToMatchFresh() throws Exception {
+        // P2-2: Moving an anchor inside a fixed-origin window (originY stays 0) from topMargin=580 -> 200
+        // must clear flipAbove and match a fresh menu at topMargin=200.
+        mount(1280, 800, false);
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.leftMargin = 24;
+            lp.topMargin = 580;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            android.view.SubMenu more = popup.getMenu().addSubMenu(0, 1, 0, "More");
+            for (int i = 0; i < 7; i++) more.add(LONG_LABEL + " " + i);
+            popup.getMenu().add("Short");
+            popup.show();
+        });
+        settle();
+        openChild();
+        Rect bottom0 = bounds(0), bottom1 = bounds(1);
+        assertTrue("flipped above at topMargin=580: p=" + bottom0 + " c=" + bottom1, bottom1.top < bottom0.top);
+
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.topMargin = 200;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        Rect live1 = bounds(1);
+        instrumentation.runOnMainSync(() -> {
+            popup.getMenu().getItem(0).getSubMenu().close();
+            popup.dismiss();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            android.view.SubMenu more = popup.getMenu().addSubMenu(0, 1, 0, "More");
+            for (int i = 0; i < 7; i++) more.add(LONG_LABEL + " " + i);
+            popup.getMenu().add("Short");
+            popup.show();
+        });
+        settle();
+        openChild();
+        Rect fresh1 = bounds(1);
+        assertEquals("moving fixed-window anchor up must un-flip tall submenu to match fresh: live="
+                + live1 + " fresh=" + fresh1, fresh1, live1);
+    }
 }

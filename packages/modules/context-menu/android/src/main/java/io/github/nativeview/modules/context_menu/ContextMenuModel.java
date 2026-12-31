@@ -183,40 +183,32 @@ public final class ContextMenuModel {
     public int dismissRevision() { return dismissRevision; }
 
     public static int destructiveRgba(boolean dark) {
-        return (int) (dark
-                ? NvContextMenuPolicy.CONTEXT_MENU_DARK_DESTRUCTIVE_RGBA
+        return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_DESTRUCTIVE_RGBA
                 : NvContextMenuPolicy.CONTEXT_MENU_DESTRUCTIVE_RGBA);
     }
 
     public static ContextMenuModel decode(SceneReader scene, TableReader table, int nodeIndex) {
-        final int row = scene.rowOf(table, nodeIndex);
+        int row = scene.rowOf(table, nodeIndex);
         if (row < 0) return null;
-        final int specRes = table.u32(row, NvContextMenuTables.ContextMenu.SPEC);
-        final int defRes = table.u32(row, NvContextMenuTables.ContextMenu.DEFERRED_RESOLUTION);
-        final boolean disabled = table.bool(row, NvContextMenuTables.ContextMenu.DISABLED);
-        final String label = scene.text(table, row, NvContextMenuTables.ContextMenu.LABEL);
-        final int dismissRev = table.u32(row, NvContextMenuTables.ContextMenu.DISMISS_REVISION);
-        return new ContextMenuModel(specRes, defRes, disabled, label != null ? label : "", dismissRev);
+        String label = scene.text(table, row, NvContextMenuTables.ContextMenu.LABEL);
+        return new ContextMenuModel(table.u32(row, NvContextMenuTables.ContextMenu.SPEC),
+                table.u32(row, NvContextMenuTables.ContextMenu.DEFERRED_RESOLUTION),
+                table.bool(row, NvContextMenuTables.ContextMenu.DISABLED),
+                label != null ? label : "", table.u32(row, NvContextMenuTables.ContextMenu.DISMISS_REVISION));
     }
 
     public static Spec decodeSpec(ByteBuffer raw) {
         if (raw == null || raw.remaining() < (SPEC_HEADER_WORDS + 2) * 4 || (raw.remaining() % 4) != 0) return null;
-        final ByteBuffer buf = raw.slice().order(ByteOrder.LITTLE_ENDIAN);
-        final int totalWords = buf.remaining() / 4;
-        if (buf.getInt(0) != WIRE_VERSION) return null;
-        final int flags = buf.getInt(4);
-        final int allFlags = SPEC_FLAG_HAS_PREVIEW | SPEC_FLAG_HAS_ACCESSORIES | SPEC_FLAG_HAS_PREVIEW_BG_COLOR;
-        if ((flags & ~allFlags) != 0) return null;
-        final boolean hasPreview = (flags & SPEC_FLAG_HAS_PREVIEW) != 0;
-        final boolean hasAcc = (flags & SPEC_FLAG_HAS_ACCESSORIES) != 0;
-        final boolean hasPvBg = (flags & SPEC_FLAG_HAS_PREVIEW_BG_COLOR) != 0;
+        ByteBuffer buf = raw.slice().order(ByteOrder.LITTLE_ENDIAN);
+        int totalWords = buf.remaining() / 4, flags = buf.getInt(4);
+        int allFlags = SPEC_FLAG_HAS_PREVIEW | SPEC_FLAG_HAS_ACCESSORIES | SPEC_FLAG_HAS_PREVIEW_BG_COLOR;
+        if (buf.getInt(0) != WIRE_VERSION || (flags & ~allFlags) != 0) return null;
+        boolean hasPreview = (flags & SPEC_FLAG_HAS_PREVIEW) != 0, hasAcc = (flags & SPEC_FLAG_HAS_ACCESSORIES) != 0;
+        boolean hasPvBg = (flags & SPEC_FLAG_HAS_PREVIEW_BG_COLOR) != 0;
         if (hasPvBg && !hasPreview) return null;
-        final int accCount = buf.getInt(8);
-        if (accCount < 0 || accCount > MAX_ACCESSORIES || (!hasAcc && accCount != 0) || (hasAcc && accCount == 0)) {
-            return null;
-        }
-        final int elemSize = buf.getInt(12);
-        if (elemSize < 0 || elemSize > ELEMENT_SIZE_LARGE) return null;
+        int accCount = buf.getInt(8), elemSize = buf.getInt(12);
+        if (accCount < 0 || accCount > MAX_ACCESSORIES || hasAcc == (accCount == 0)
+                || elemSize < 0 || elemSize > ELEMENT_SIZE_LARGE) return null;
         final int pvNode = buf.getInt(16), pvTarget = buf.getInt(20), pvBg = buf.getInt(36), pvMeta = buf.getInt(40);
         final float pvW = Float.intBitsToFloat(buf.getInt(24));
         final float pvH = Float.intBitsToFloat(buf.getInt(28));
@@ -259,26 +251,20 @@ public final class ContextMenuModel {
 
     public static Deferred decodeDeferred(ByteBuffer raw) {
         if (raw == null || raw.remaining() < 12 || (raw.remaining() % 4) != 0) return null;
-        final ByteBuffer buf = raw.slice().order(ByteOrder.LITTLE_ENDIAN);
-        final int totalWords = buf.remaining() / 4;
-        if (buf.getInt(0) != WIRE_VERSION) return null;
-        final int revision = buf.getInt(4);
-        final int entryCount = buf.getInt(8);
-        if (entryCount < 0 || entryCount > MAX_DEFERRED_ENTRIES) return null;
-        final int[] pos = new int[] {3};
-        final int[] total = new int[] {0};
-        final Map<Integer, List<MenuItem>> map = new HashMap<>(entryCount);
+        ByteBuffer buf = raw.slice().order(ByteOrder.LITTLE_ENDIAN);
+        int totalWords = buf.remaining() / 4, revision = buf.getInt(4), entryCount = buf.getInt(8);
+        if (buf.getInt(0) != WIRE_VERSION || entryCount < 0 || entryCount > MAX_DEFERRED_ENTRIES) return null;
+        int[] pos = new int[] {3}, total = new int[] {0};
+        Map<Integer, List<MenuItem>> map = new HashMap<>(entryCount);
         for (int i = 0; i < entryCount; i++) {
             if (pos[0] + 2 > totalWords) return null;
-            final int defId = buf.getInt(pos[0] * 4);
-            final int count = buf.getInt((pos[0] + 1) * 4);
+            int defId = buf.getInt(pos[0] * 4), count = buf.getInt((pos[0] + 1) * 4);
             pos[0] += 2;
-            final List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total, false);
+            List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total, false);
             if (items == null) return null;
             map.putIfAbsent(defId, Collections.unmodifiableList(items));
         }
-        if (pos[0] != totalWords) return null;
-        return new Deferred(revision, Collections.unmodifiableMap(map));
+        return pos[0] == totalWords ? new Deferred(revision, Collections.unmodifiableMap(map)) : null;
     }
 
     private static List<MenuItem> decodeItems(
@@ -336,11 +322,8 @@ public final class ContextMenuModel {
         if (byteLen < 0 || byteLen > MAX_STR_BYTES) return null;
         final int strWords = (byteLen + 3) / 4;
         if (strWords > totalWords - pos[0]) return null;
-        final int start = pos[0] * 4;
-        final int paddedEnd = start + strWords * 4;
-        for (int i = start + byteLen; i < paddedEnd; i++) {
-            if (buf.get(i) != 0) return null;
-        }
+        int start = pos[0] * 4, paddedEnd = start + strWords * 4;
+        for (int i = start + byteLen; i < paddedEnd; i++) if (buf.get(i) != 0) return null;
         try {
             // Decode the bounded view directly. A fresh decoder reports malformed UTF-8.
             ByteBuffer bytes = buf.duplicate();
@@ -349,9 +332,7 @@ public final class ContextMenuModel {
             String decoded = StandardCharsets.UTF_8.newDecoder().decode(bytes).toString();
             pos[0] += strWords;
             return decoded;
-        } catch (CharacterCodingException e) {
-            return null;
-        }
+        } catch (CharacterCodingException e) { return null; }
     }
 
     public static float minWidthDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_MIN_WIDTH_PX; }
