@@ -11,6 +11,8 @@ mod regress;
 mod pass16;
 #[path = "pass17.rs"]
 mod pass17;
+#[path = "pass18.rs"]
+mod pass18;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Report {
