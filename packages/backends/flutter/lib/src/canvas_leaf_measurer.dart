@@ -118,19 +118,6 @@ extension NvCanvasControllerLeafMeasurer on NvCanvasController {
     }
   }
 
-  /// Synchronizes press focus when a non-focus-owning mounted overlay widget absorbs a primary
-  /// press before [RenderNvCanvas] receives it (no-op on test fakes and modal backdrops).
-  bool focusOverlayOnPress(Offset point, {int? knownHit}) {
-    if (isDisposed || _leafMeasurerState[this] == null) return false;
-    if (isBlockedByModalBackdrop(point)) return false;
-    final hit = knownHit ?? pressHit(point);
-    if (hit != null && hit != 0) {
-      focusOnPress(hit);
-      return true;
-    }
-    return false;
-  }
-
   /// Dispatches a speculative `ScrollEvent::Prepare` content rectangle for [nodeId] when it
   /// subscribes (`NvScrollEventSet.prepare`) and is subtree-enabled, without mutating scroll
   /// offset.

@@ -15,9 +15,12 @@ use crate::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 
 crate::nv_policy! {
     /// Gesture recognition defaults every host and the core pointer resolver share. The Flutter
-    /// canvas reports `MediaQuery.gestureSettings` over these defaults; the core gesture arena
-    /// alone applies them.
+    /// canvas reports `MediaQuery.gestureSettings` over these defaults. The core gesture arena applies
+    /// them, and each host to the press that moves the focus (`nativeview_engine::press_focus`).
     pub policy GESTURE_POLICY = "gesture" in PolicyHome::Core, consumers [
+        PolicyConsumer { lang: PolicyLang::C, path: "packages/core/host-cxx/include/nv/host/focus_press.hpp" },
+        PolicyConsumer { lang: PolicyLang::Swift, path: "packages/core/host-swift/Sources/NativeViewHost/scene/FocusPress.swift" },
+        PolicyConsumer { lang: PolicyLang::Java, path: "packages/core/host-java/src/main/java/io/github/nativeview/host/FocusPress.java" },
         PolicyConsumer { lang: PolicyLang::Dart, path: "packages/backends/flutter/lib/" },
     ];
     /// Touch / pen travel (logical px) before a contact stops being a tap (Android 8 dp).

@@ -7,10 +7,12 @@ import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.RuntimeSurface
+import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import java.nio.ByteBuffer
+import java.util.function.Function
 
 internal class FakeSurfaceBackend : SurfaceBackend {
     var activeFrameListener: SurfaceBackend.FrameListener? = null
@@ -193,7 +195,8 @@ internal class FakeSurfaceBackend : SurfaceBackend {
     override fun runtimeSurface(): RuntimeSurface? = null
     override fun dispatchesSynchronously(): Boolean = !paired
     override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = NvRuntimeAbi.STATUS_OK
-    override fun pressHit(x: Float, y: Float): Long = 0L
+    override fun pressHit(x: Float, y: Float): Long = Integer.toUnsignedLong(nextScene?.hitTest(x, y) ?: 0)
+    override fun <T : Any?> readScene(read: Function<SceneReader, T>): T? = if (inFrame) null else nextScene?.let { read.apply(it.reader()) }
     override fun focusTraverse(
         currentNodeId: Int,
         direction: Int,

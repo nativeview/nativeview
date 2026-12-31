@@ -125,6 +125,10 @@ pub use abi::pack_direct::{
 pub use abi::policy::{
     PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols,
 };
+pub use abi::press_focus_vectors::{
+    FocusPressStep, FocusPressVector, FocusTargetNode, FocusTargetPress, FocusTargetVector,
+    generate_press_focus_vector_files,
+};
 pub use abi::scroll_snap_vectors::{
     SnapVector, SnapVectorFling, SnapVectorNode, generate_scroll_snap_vector_files,
 };

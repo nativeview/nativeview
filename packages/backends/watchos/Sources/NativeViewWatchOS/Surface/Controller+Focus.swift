@@ -26,10 +26,16 @@ extension NvSurfaceController {
         }
     }
 
-    /// Moves focus for a primary press at canvas-local `point` via `hit_test_painted` and
-    /// `SceneReader.pressFocusTarget` (matching Flutter / Skia / Web press-focus semantics).
+    /// The deepest painted node at canvas-local `point` (`.null`: nothing is there, `nil`: nobody knows).
+    func pressHit(at point: CGPoint) -> NodeId? { try? session.hitTestPainted(point) }
+
+    /// Moves the focus for a press at canvas-local `point` that counts (`FocusPress`).
     public func focusOnPress(at point: CGPoint) {
-        guard let hit = try? session.hitTestPainted(point) else { return }
+        if let hit = pressHit(at: point) { focusOnPress(hit) }
+    }
+
+    /// Moves the focus for a press on `hit` by the rule of the engine (`SceneReader.pressFocusTarget`).
+    func focusOnPress(_ hit: NodeId) {
         let current = NodeId(raw: focusedNodeId)
         let next: NodeId = hit.isNull
             ? .null

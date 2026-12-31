@@ -60,6 +60,8 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
     var rawPointerEnabled = false
     var rawOutcomeHandler: ((EventRingReader) -> Int)? = null
     var keyDispositionHandler: ((EventRingReader) -> Int)? = null
+    /** What the app does with an event it hears of. */
+    var onSend: ((EventRingReader) -> Unit)? = null
     var emittedListenerInstalled = false
         private set
     private var listener: ((SceneReader, NvResourceLookup) -> Unit)? = null
@@ -135,6 +137,7 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
         val ring = EventRingWriter(ByteBuffer.allocate(4096), 1)
         write.write(ring)
         rings.add(EventRingReader().attach(ring.buffer().array().copyOf(ring.length())))
+        onSend?.invoke(rings.last())
         flushEmitted()
         return 0
     }
@@ -161,7 +164,7 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
 
     override fun <T : Any> readScene(read: (SceneReader) -> T?): T? = read(scene.reader())
 
-    override fun pressHit(xDp: Float, yDp: Float): Long = 0L
+    override fun pressHit(xDp: Float, yDp: Float): Long = Integer.toUnsignedLong(scene.hitTest(xDp, yDp))
 
     override fun notifyMemoryPressure(level: Int): Int {
         memoryPressureLevels.add(level)

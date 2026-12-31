@@ -10,6 +10,7 @@ import android.widget.FrameLayout;
 import io.github.nativeview.android.internal.NvBoxViews;
 import io.github.nativeview.host.CloseBatch;
 import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.OverlayFocusRestore;
 import io.github.nativeview.host.OverlaySlab;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
@@ -20,7 +21,8 @@ import java.util.ArrayList;
 /**
  * The overlay root: resolves every gesture's first DOWN once against the open overlays
  * ({@link OverlaySlab#pressOutcome} on the runtime's press hit, the shared "hide popovers until"
- * rule) before any child sees it, and forwards raw surface pointer streams into core.
+ * rule) before any child sees it, and forwards raw surface pointer streams into core. The press that moves the focus is up to
+ * {@link NvPressFocus}.
  */
 final class NvOverlayPressLayer extends NvBoxViews.BoxFrameLayout {
     private static final int MAX_PENDING_RELEASES = 16;
@@ -50,8 +52,14 @@ final class NvOverlayPressLayer extends NvBoxViews.BoxFrameLayout {
     private boolean rawForwardedToChildren;
     private boolean rawYielded;
     private int prevButtons;
+    private final NvPressFocus pressFocus;
+    /** What the core answered to the samples of the touch event in progress. */
+    private int rawOutcome;
 
-    NvOverlayPressLayer(Context context) { super(context); }
+    NvOverlayPressLayer(Context context, OverlayFocusRestore.FocusHost focus) {
+        super(context);
+        this.pressFocus = new NvPressFocus(context, focus);
+    }
 
     void bind(OverlaySlab overlays, FrameHost surface, float density) {
         this.overlays = overlays;
@@ -136,7 +144,7 @@ final class NvOverlayPressLayer extends NvBoxViews.BoxFrameLayout {
         super.onDetachedFromWindow();
     }
 
-    private static int pointerTypeOf(MotionEvent ev, int idx) {
+    static int pointerTypeOf(MotionEvent ev, int idx) {
         final int tool = ev.getToolType(idx);
         if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
             return NvAbi.POINTER_TYPE_PEN;
@@ -193,6 +201,7 @@ final class NvOverlayPressLayer extends NvBoxViews.BoxFrameLayout {
         dispOut[1] = 0;
         s.sendEx(r -> r.pointerRaw(kind, tsUs, x, y, pid, buttons, ptype, flags, ext), dispOut);
         NvScrubHaptics.perform(this, dispOut[1]);
+        rawOutcome |= dispOut[1];
         return dispOut[1];
     }
 
@@ -218,6 +227,7 @@ final class NvOverlayPressLayer extends NvBoxViews.BoxFrameLayout {
 
     void yieldRawTouchToNativeScroll(MotionEvent ev) {
         if (rawYielded) return;
+        pressFocus.taken();
         rawYielded = true;
         rawClaimed = false;
         rawHandledRelease = inRawTouchUp = false;
@@ -229,6 +239,14 @@ final class NvOverlayPressLayer extends NvBoxViews.BoxFrameLayout {
     }
 
     int dispatchRawTouch(MotionEvent ev, FrameLayout surfaceRoot, ViewGroup contentRoot, NvSceneRenderer renderer) {
+        pressFocus.before(ev, surface, density);
+        rawOutcome = 0;
+        final int answer = resolveRawTouch(ev, surfaceRoot, contentRoot, renderer);
+        pressFocus.after(ev, rawOutcome, surface);
+        return answer;
+    }
+
+    private int resolveRawTouch(MotionEvent ev, FrameLayout surfaceRoot, ViewGroup contentRoot, NvSceneRenderer renderer) {
         final FrameHost s = surface;
         if (s == null || !s.handlesRawPointer()) return NvOverlayLayer.RAW_PASS;
         final int action = ev.getActionMasked();

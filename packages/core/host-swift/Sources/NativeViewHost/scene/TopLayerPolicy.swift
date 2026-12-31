@@ -369,35 +369,3 @@ public struct OverlayFocusRestore: Sendable {
         return step
     }
 }
-
-public extension SceneReader {
-    /// Whether `node` is live (current generation) and focusable per the runtime's `focusable` fact.
-    func isFocusable(_ node: NodeId) -> Bool {
-        guard !node.isNull, let idx = index(of: node), idx > 0 else { return false }
-        return facts.focusableAt(UInt32(idx)) != 0
-    }
-
-    /// Focus target (`.null` blurs) of a primary press on `hit` (the deepest painted node),
-    /// matching `nativeview_engine::press_focus_target`: nearest focusable ancestor-or-self, or
-    /// `current` unchanged when the walk meets `Interaction.keep_focus_on_press` first (the keeper
-    /// itself never takes focus).
-    func pressFocusTarget(hit: NodeId, current: NodeId) -> NodeId {
-        let interaction = table(key: NvTables.Interaction.key)
-        var cur = index(of: hit)
-        var depth = 0
-        while let idx = cur, idx > 0, depth < nodeCapacity {
-            if let interaction, let row = tableRow(interaction, forNode: idx),
-               interaction.bool(row, NvTables.Interaction.keepFocusOnPress) == true
-            {
-                return current
-            }
-            if facts.focusableAt(UInt32(idx)) != 0, let id = nodeId(at: idx) { return id }
-            guard let nodeRow = row(idx), let next = index(of: NodeId(raw: nodeRow.parent)), next != idx else {
-                return .null
-            }
-            cur = next
-            depth += 1
-        }
-        return .null
-    }
-}

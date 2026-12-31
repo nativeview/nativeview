@@ -8,6 +8,7 @@ import 'direct_batch_suite.dart';
 import 'dynamic_value_suite.dart';
 import 'event_batch_suite.dart';
 import 'flat_record_suite.dart';
+import 'focus_press_suite.dart';
 import 'generated_suite.dart';
 import 'environment_suite.dart';
 import 'leaf_measure_suite.dart';
@@ -49,5 +50,6 @@ Check runAll() {
   runShownWidth(c);
   runSticky(c);
   runScrollSnap(c);
+  runFocusPress(c);
   return c;
 }

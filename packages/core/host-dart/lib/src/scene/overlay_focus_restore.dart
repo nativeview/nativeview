@@ -4,7 +4,7 @@
 /// follows the focus moves of the engine.
 library;
 
-import 'press_focus.dart';
+import 'focus_press.dart';
 import 'reader.dart';
 
 /// What a host does with focus after a scene sync ([OverlayFocusRestore.settle]).

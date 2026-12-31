@@ -62,7 +62,7 @@ final class NvOverlayLayer {
         this.context = context;
         this.root = root;
         this.contentRoot = NvBoxViews.newBoxView(context);
-        this.overlayRoot = new NvOverlayPressLayer(context);
+        this.overlayRoot = new NvOverlayPressLayer(context, focusHost);
         this.focusHolder = new NvFocusHolderView(context);
         ensureMounted();
     }

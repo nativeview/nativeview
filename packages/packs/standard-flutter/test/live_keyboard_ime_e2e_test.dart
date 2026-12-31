@@ -7,6 +7,7 @@
 import 'dart:ffi' as ffi;
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -211,9 +212,9 @@ void main() {
       reason: 'submit dispatches live committed value',
     );
 
-    // 8. Re-focus via tap on modal opener, press Enter to open modal, press Escape to close it.
+    // 8. A mouse focuses the modal opener on the way down, Enter opens the modal, Escape closes it.
     final openerCenter = c.withTree((t) => t.visualRect(t.s.indexOf(modalOpener)).center);
-    final down = await tester.startGesture(openerCenter);
+    final down = await tester.startGesture(openerCenter, kind: PointerDeviceKind.mouse);
     await down.cancel();
     await _settle(tester, c);
     expect(c.focusedNodeId, modalOpener);

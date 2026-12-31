@@ -107,6 +107,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) transient_overlay_mouse: crate::pointer::overlay_scrub::TransientOverlayMouseState,
     /// Optional touch contact latched by an open transient overlay.
     pub(crate) transient_overlay_touch: Option<u32>,
+    pub(crate) focus_press: nativeview_engine::FocusPress,
     #[cfg(feature = "devtools")]
     pub(crate) devtools: nativeview_layout::DevToolsAgent,
     pub(crate) picker_suppress_up: bool,
@@ -265,6 +266,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             transient_overlay: None,
             transient_overlay_mouse: Default::default(),
             transient_overlay_touch: None,
+            focus_press: Default::default(),
             #[cfg(feature = "devtools")]
             devtools: nativeview_layout::DevToolsAgent::new(),
             picker_suppress_up: false,

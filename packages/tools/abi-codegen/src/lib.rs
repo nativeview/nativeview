@@ -11,6 +11,7 @@ mod linking_contract;
 mod module_build;
 pub mod module;
 pub mod policy_registry;
+mod press_focus;
 mod scroll_snap;
 mod top_layer;
 
@@ -279,6 +280,13 @@ pub fn abi_generated_files(
     files.extend(
         nativeview_codegen::generate_scroll_snap_vector_files(&scroll_snap::scroll_snap_vectors())
             .map_err(|e| format!("scroll-snap vector codegen failed: {e}"))?,
+    );
+    files.extend(
+        nativeview_codegen::generate_press_focus_vector_files(
+            &press_focus::focus_target_vectors(),
+            &press_focus::focus_press_vectors(),
+        )
+        .map_err(|e| format!("press-focus vector codegen failed: {e}"))?,
     );
     files.extend(
         nativeview_codegen::generate_flat_record_vector_files(&flat_record::flat_record_samples())

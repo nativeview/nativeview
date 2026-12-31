@@ -2,7 +2,8 @@
 //! never steals `:active` or the `Press`, cancel releases only its own contact, and window blur
 //! cancels every pointer.
 
-use nativeview_abi::{ColorRgba, InteractionEvent, NodeId, SurfaceId};
+use nativeview_abi::runtime::NvGestureSettings;
+use nativeview_abi::{ColorRgba, InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_skia::InteractionState;
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_engine::Viewport;
@@ -35,8 +36,7 @@ fn touches_capture_implicitly_and_only_the_primary_presses() {
     assert_eq!(tracker.pointers().capture_of(PointerKey::new(PointerType::Touch, 7)), Some(n10));
     assert!(s.backend().interaction_state(n10).contains(InteractionState::ACTIVE));
     assert!(!s.backend().interaction_state(n10).contains(InteractionState::HOVER), "no sticky touch hover");
-    assert_eq!(s.backend().focused_node(), Some(n10), "the primary contact's press moves focus");
-    assert!(has(&s, n10, InteractionEvent::Focus));
+    assert_eq!(s.backend().focused_node(), None, "the finger may still begin to scroll");
 
     // A second finger on the slider: its own (declarative) capture, no :active steal.
     s.handle_touch_logical(Started, 8, x11, y11, None).unwrap();
@@ -63,6 +63,58 @@ fn touches_capture_implicitly_and_only_the_primary_presses() {
     assert!(buttons.contains(&(InteractionEvent::PointerMove, 1)), "{buttons:?}");
     assert!(buttons.contains(&(InteractionEvent::PointerUp, 0)), "{buttons:?}");
     assert!(buttons.iter().all(|&(k, b)| b == u16::from(k != InteractionEvent::PointerUp)), "{buttons:?}");
+}
+
+/// [INV:press-focus-conformance]: what is no tap leaves the focus alone, and a tap moves it before the app hears of the press.
+#[test]
+fn a_finger_moves_the_focus_when_it_lifts_as_a_tap() {
+    let mut s = session();
+    let (first, second) = (NodeId::new(10, 0), NodeId::new(12, 0));
+    let place = |s: &DesktopSession<PointerAndFocusApp>, node| {
+        let r = s.layout_of(node).unwrap();
+        (r.x + 20.0, r.y + 15.0)
+    };
+    let hold = u64::from(NvGestureSettings::DEFAULT.long_press_ms.0) * 1_000;
+    let mut at = 1_000_000;
+    let mut touch = |s: &mut DesktopSession<PointerAndFocusApp>, phase, id, (x, y): (f32, f32), after: u64| {
+        at += after;
+        s.handle_touch_logical_at(phase, id, x, y, None, TimestampUs(at)).unwrap();
+    };
+    let (a, b) = (place(&s, first), place(&s, second));
+    touch(&mut s, Started, 1, a, 0);
+    touch(&mut s, Ended, 1, a, 50_000);
+    assert_eq!(s.backend().focused_node(), Some(first), "a tap");
+    let heard: Vec<_> = s.app().log.iter().filter(|e| e.0 == first).map(|e| e.1).collect();
+    let when = |event| heard.iter().position(|&e| e == event).unwrap();
+    assert!(when(InteractionEvent::Focus) < when(InteractionEvent::Press), "{heard:?}");
+
+    touch(&mut s, Started, 2, b, 0);
+    touch(&mut s, Moved, 2, (b.0 + 60.0, b.1), 20_000);
+    touch(&mut s, Moved, 2, b, 20_000);
+    touch(&mut s, Ended, 2, b, 20_000);
+    assert_eq!(s.backend().focused_node(), Some(first), "a drag that came back");
+
+    touch(&mut s, Started, 3, b, 0);
+    touch(&mut s, Ended, 3, b, hold);
+    assert_eq!(s.backend().focused_node(), Some(first), "a finger that rested");
+
+    touch(&mut s, Started, 4, b, 0);
+    touch(&mut s, Started, 5, a, 10_000);
+    touch(&mut s, Ended, 4, b, 10_000);
+    touch(&mut s, Ended, 5, a, 10_000);
+    assert_eq!(s.backend().focused_node(), Some(first), "two fingers");
+
+    touch(&mut s, Started, 6, b, 0);
+    s.handle_window_unfocus().unwrap();
+    touch(&mut s, Ended, 6, b, 10_000);
+    assert_eq!(s.backend().focused_node(), Some(first), "a finger that the window lost");
+
+    touch(&mut s, Started, 7, b, 0);
+    touch(&mut s, Ended, 7, b, 10_000);
+    assert_eq!(s.backend().focused_node(), Some(second), "a tap on the next one");
+    touch(&mut s, Started, 8, (280.0, 230.0), 0);
+    touch(&mut s, Ended, 8, (280.0, 230.0), 10_000);
+    assert_eq!(s.backend().focused_node(), None, "a tap on an empty place");
 }
 
 #[test]

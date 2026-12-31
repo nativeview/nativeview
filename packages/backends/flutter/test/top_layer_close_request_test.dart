@@ -240,11 +240,11 @@ void _runtimeTests() {
     expect(c.focusedNodeId, isNot(0), reason: 'opening a modal traps focus inside it');
     final at = c.withTree((t) => t.visualRect(t.s.indexOf(button))).center;
 
-    // Clear focus, then verify a primary DOWN focuses the button (cancelled: no press, modal stays open).
+    // Clear focus, then verify that a mouse focuses the button on the way down (cancelled: no press, modal stays open).
     c.reportFocus(c.focusedNodeId, focused: false);
     await settle(tester, c);
     seen.clear();
-    final press = await tester.startGesture(at);
+    final press = await tester.startGesture(at, kind: PointerDeviceKind.mouse);
     await press.cancel();
     await settle(tester, c);
     expect(c.focusedNodeId, button, reason: 'the nearest focusable ancestor-or-self of the hit');

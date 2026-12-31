@@ -337,13 +337,15 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     }
   }
 
+  /// A field gives up a focus that it has reported. While another field reports that it lost the focus to this one, the
+  /// controller has none.
   void _onControllerFocusChanged() {
     if (!mounted) return;
     final snap = widget.snapshot;
     final wantFocus = widget.controller.focusedNodeId == snap.nodeId && snap.visible && !snap.disabled;
     if (wantFocus && !_focusNode.hasFocus) {
       _focusNode.requestFocus();
-    } else if (!wantFocus && _focusNode.hasFocus) {
+    } else if (!wantFocus && _focusNode.hasFocus && _wasFocused) {
       final val = _textController.value;
       if (val.composing.isValid && !val.composing.isCollapsed) {
         _reconcileEditingValue(val, forceEndComposition: true);

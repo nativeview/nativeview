@@ -15,6 +15,7 @@ pub mod layout;
 pub mod model;
 pub mod pack_direct;
 pub mod policy;
+pub mod press_focus_vectors;
 pub mod scene_facts;
 pub mod scroll_snap_vectors;
 pub mod shared_values;

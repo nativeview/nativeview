@@ -17,7 +17,8 @@ final class NvScenePointerForwarder {
     /// Contacts the core has seen go down: platform contact key -> W3C pointer id and device.
     private var active: [AnyHashable: (id: UInt32, kind: Kind)] = [:]
     /// Contacts yielded to a native overlay control (`ownsNativePointer == true`).
-    private var yielded: [AnyHashable: Kind] = [:]
+    private var yielded: [AnyHashable: (id: UInt32, kind: Kind)] = [:]
+    private var press = FocusPress()
     private var nextId: UInt32 = 2
     /// Trackpad gestures begun and not ended, and the focal point of their last sample.
     private var activeTrackpad: Set<InteractionEventId> = []
@@ -26,16 +27,22 @@ final class NvScenePointerForwarder {
     private(set) var isClaimingStream = false
 
     init(_ controller: NvSurfaceController) { self.controller = controller }
-    enum Kind { case mouse, pen, touch }
+    enum Kind {
+        case mouse, pen, touch
+        /// `nvPointerType*`.
+        var code: UInt32 { self == .mouse ? nvPointerTypeMouse : (self == .pen ? nvPointerTypePen : nvPointerTypeTouch) }
+    }
     static func w3cButtons(for button: Int) -> UInt16 { button == 2 ? 2 : (button == 1 ? 4 : 1) }
 
     /// Forwards one sample of contact `key`; first sample is down, `ended`/`cancelled` end it.
     @discardableResult
     func sample(_ key: AnyHashable, kind: Kind, at p: CGPoint, ended: Bool = false, cancelled: Bool = false,
                 button: Int = 0, buttons: UInt16? = nil, pressure: CGFloat? = nil, timestampUs: UInt64? = nil) -> UInt32 {
-        if yielded[key] != nil {
+        let time = timestampUs ?? EventRecord.nowUs()
+        if let contact = yielded[key] {
             if ended || cancelled { yielded[key] = nil }
-            return 0
+            let event: InteractionEventId = cancelled ? .pointerCancel : (ended ? .pointerUp : .pointerMove)
+            return focusing(event, at: p, id: contact.id, kind: contact.kind, button: button, timestampUs: time) { 0 }
         }
         let (id, isNew): (UInt32, Bool) = {
             if let contact = active[key] { return (contact.id, false) }
@@ -48,32 +55,47 @@ final class NvScenePointerForwarder {
             guard !ended && !cancelled else { return 0 }
             let isPrimary = button == 0 && (kind == .mouse || (active.isEmpty && yielded.isEmpty))
             if button == 0,
-               controller?.shouldYieldRawPointer(at: p, isPrimary: isPrimary, timestampUs: timestampUs) == true
+               controller?.shouldYieldRawPointer(at: p, isPrimary: isPrimary, timestampUs: time) == true
             {
-                yielded[key] = kind
-                if isPrimary { controller?.focusOnPress(at: p) }
-                return 0
+                yielded[key] = (id, kind)
+                return focusing(.pointerDown, at: p, id: id, kind: kind, button: button, timestampUs: time) { 0 }
             }
             active[key] = (id, kind); event = .pointerDown
         } else { event = cancelled ? .pointerCancel : (ended ? .pointerUp : .pointerMove) }
         if ended || cancelled { active[key] = nil }
         let mask: UInt16 = event == .pointerUp || event == .pointerCancel ? 0 : (buttons ?? Self.w3cButtons(for: button))
-        let isPrimaryDown = event == .pointerDown && button == 0 && (kind == .mouse || (active.count == 1 && yielded.isEmpty))
-        let outcome = send(event, at: p, id: id, kind: kind, button: button, buttons: mask, pressure: pressure, timestampUs: timestampUs)
+        let outcome = focusing(event, at: p, id: id, kind: kind, button: button, timestampUs: time) {
+            send(event, at: p, id: id, kind: kind, button: button, buttons: mask, pressure: pressure, timestampUs: time)
+        }
         if active.isEmpty { isClaimingStream = false } else if (outcome & Self.keepStreamMask) != 0 { isClaimingStream = true }
-        if isPrimaryDown && (outcome & UInt32(NV_POINTER_OUTCOME_MODAL_BARRIER)) == 0 { controller?.focusOnPress(at: p) }
+        return outcome
+    }
+
+    /// Lets the app have a sample (`deliver`, which returns the answer of the core), and moves the focus if it is a press
+    /// (`FocusPress`).
+    private func focusing(
+        _ event: InteractionEventId, at p: CGPoint, id: UInt32, kind: Kind, button: Int, timestampUs: UInt64, deliver: () -> UInt32
+    ) -> UInt32 {
+        let sample = FocusPress.Sample(event, id: id, pointerType: kind.code, button: button, x: Float(p.x), y: Float(p.y),
+                                       timestampUs: timestampUs)
+        if press.before(sample) { controller?.focusOnPress(at: p) }
+        // The app may take away what the mouse went down on, in answer to it.
+        let underMouse = kind == .mouse && event == .pointerDown ? controller?.pressHit(at: p) : nil
+        let outcome = deliver()
+        if press.after(sample, outcome: outcome), let underMouse { controller?.focusOnPress(underMouse) }
         return outcome
     }
 
     func hover(_ p: CGPoint?) {
         guard !active.values.contains(where: { $0.kind == .mouse }),
-              !yielded.values.contains(.mouse)
+              !yielded.values.contains(where: { $0.kind == .mouse })
         else { return }
         _ = send(p == nil ? .pointerLeave : .pointerMove, at: p ?? .zero, id: 1, kind: .mouse, button: 0, buttons: 0, pressure: nil, timestampUs: nil)
     }
 
     func cancelAll() {
         isClaimingStream = false
+        press.clear()
         yielded.removeAll()
         for (_, c) in active { _ = send(.pointerCancel, at: .zero, id: c.id, kind: c.kind, button: 0, buttons: 0, pressure: nil, timestampUs: nil) }
         active.removeAll()
@@ -113,9 +135,8 @@ final class NvScenePointerForwarder {
     }
 
     private func send(_ event: InteractionEventId, at p: CGPoint, id: UInt32, kind: Kind, button: Int, buttons: UInt16, pressure: CGFloat?, timestampUs: UInt64?) -> UInt32 {
-        let code: UInt32 = kind == .mouse ? nvPointerTypeMouse : (kind == .pen ? nvPointerTypePen : nvPointerTypeTouch)
         let ext = pressure.map { PointerExt(pressure: Float(min(max($0, 0), 1))) }
-        return controller?.dispatchPointerRaw(event, x: Float(p.x), y: Float(p.y), pointerId: id, button: button, buttons: buttons, pointerType: UInt8(code), ext: ext, timestampUs: timestampUs) ?? 0
+        return controller?.dispatchPointerRaw(event, x: Float(p.x), y: Float(p.y), pointerId: id, button: button, buttons: buttons, pointerType: UInt8(kind.code), ext: ext, timestampUs: timestampUs) ?? 0
     }
 }
 

@@ -143,10 +143,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
         backend.setTextMeasurer(textMeasurer);
         this.hostBinding = NvComponentSync.bindHost(renderer.components(), backend, hostEvents, getContext(), renderer, textMeasurer, leafMeasureScratch);
         final ViewConfiguration vc = ViewConfiguration.get(context);
-        // Android ScrollView/HorizontalScrollView uses integer-truncated `abs(delta) > mTouchSlop`,
-        // while core's ScrollDrag uses float `dist >= touchSlop`. Add 2px so native ScrollViews
-        // always intercept scroll drags on their axis before core's ScrollDrag cancels them.
-        backend.setGestureSettings((vc.getScaledTouchSlop() + 2f) / density, 0f,
+        backend.setGestureSettings(NvPressFocus.tapSlop(context) / density, 0f,
                 ViewConfiguration.getLongPressTimeout(), ViewConfiguration.getDoubleTapTimeout(),
                 vc.getScaledMinimumFlingVelocity() / density);
         reducedMotionObserver.sync();

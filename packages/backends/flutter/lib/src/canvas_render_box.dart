@@ -1,7 +1,7 @@
 part of 'canvas_view.dart';
 
 class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
-  RenderNvCanvas({required NvCanvasController controller, double devicePixelRatio = 1, double? touchSlop, Color? backgroundColor, NvScenePainter? painter, List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, Set<int>? chromeOwnedOverlayNodes, Set<int>? nativePointerOverlayNodes, this.focusNode})
+  RenderNvCanvas({required NvCanvasController controller, double devicePixelRatio = 1, double? touchSlop, Color? backgroundColor, NvScenePainter? painter, List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, Set<int>? chromeOwnedOverlayNodes, Set<int>? nativePointerOverlayNodes, this.onFocusPress})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.'),
         _controller = controller, _dpr = devicePixelRatio, _background = backgroundColor,
         _touchSlop = touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble(),
@@ -18,6 +18,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   set touchSlop(double value) {
     if (value != _touchSlop) {
       _touchSlop = value;
+      _pressFocus.slop = value;
       _reportGestureSettings();
     }
   }
@@ -33,8 +34,9 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   int? _lastOverlayDismissPointer;
   Duration? _lastOverlayDismissTime;
 
-  /// Takes keyboard focus on every pointer down so `Escape` reaches the canvas.
-  FocusNode? focusNode;
+  /// A press moves the focus to where the rule of the engine says for the raw node that it hit.
+  void Function(int hit)? onFocusPress;
+  late final _CanvasPressFocus _pressFocus = _CanvasPressFocus(this, _touchSlop);
 
   /// Reused background fill (no per-paint `Paint`).
   final Paint _backgroundPaint = Paint();
@@ -160,6 +162,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   /// Cancels every contact, trackpad stream and pending snap of the current controller.
   void _cancelInput() {
     _arena.cancelAll();
+    _pressFocus.clear();
     _panZoom.cancelAll(_controller.isDisposed ? null : _controller.dispatchPointer);
     NvScrollPagingCoordinator.of(_controller)?.cancelPending();
   }
@@ -212,16 +215,6 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   @override
   bool hitTestSelf(Offset position) => size.contains(position);
 
-  /// Whether a press at [p] keeps focus on the node a focused overlay (`EditableText`) holds, by the
-  /// engine's press-focus rule (`keep_focus_on_press`, e.g. a toolbar button): Flutter focus stays.
-  bool _keepsOverlayFocus(NvCanvasController c, Offset p) {
-    final node = focusNode;
-    final current = c.focusedNodeId;
-    if (node == null || !node.hasFocus || node.hasPrimaryFocus || current == 0) return false;
-    final hit = c.pressHit(p) ?? 0;
-    return hit != 0 && c.withTree((t) => t.s.pressFocusTarget(hit, current)) == current;
-  }
-
   @override
   void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
     final c = _controller;
@@ -245,8 +238,10 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
       case PointerPanZoomStartEvent() || PointerPanZoomUpdateEvent() || PointerPanZoomEndEvent():
         _panZoom.handle(event, c);  // trackpad two-finger scroll, pinch and rotation (desktop)
       case PointerDownEvent():
-        if (!_keepsOverlayFocus(c, p)) focusNode?.requestFocus();
         _arena.addPointer(event);
+        if (!_arena.isTracking(event.pointer)) _pressFocus.onWidget(event, p);
+      case PointerMoveEvent() || PointerUpEvent() || PointerCancelEvent():
+        if (!_arena.isTracking(event.pointer)) _pressFocus.onWidget(event, p);
       case PointerHoverEvent():
         // Hover-capable pointers move `:hover` in the core without a press.
         _forward(event, NvInteractionEvent.pointerMove, 0);
@@ -265,6 +260,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
     }
     final mouse = e.kind == PointerDeviceKind.mouse;
     final p = e.localPosition;
+    _pressFocus.before(e, kind, p);
     final outcome = c.dispatchPointer(RuntimeEvent.pointerRaw(kind, p.dx, p.dy,
         pointerId: mouse ? 1 : e.pointer,
         button: button,
@@ -272,6 +268,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
         pointerType: nvPointerTypeOf(e.kind),
         pointerExt: mouse ? null : _ext(e),
         timestampUs: e.timeStamp.inMicroseconds));
+    _pressFocus.after(e, kind, button, outcome);
     if (kind == NvInteractionEvent.pointerDown && button == 0 && (outcome & nvPointerOutcomeConsumed) == 0) {
       c.handleSelectionPointer(kind, p,
           timestampUs: e.timeStamp.inMicroseconds,
@@ -289,18 +286,11 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   /// Cancels contact [pointer] in the core: an enclosing Flutter recognizer took it.
   void _cancel(int pointer, PointerDeviceKind kind) {
+    _pressFocus.cancel(pointer, kind);
     if (!_controller.isDisposed) {
       _controller.canvasSelection.endDrag();
       _controller.dispatchPointer(RuntimeEvent.pointerRaw(NvInteractionEvent.pointerCancel, 0, 0,
           pointerId: kind == PointerDeviceKind.mouse ? 1 : pointer, pointerType: nvPointerTypeOf(kind)));
-    }
-  }
-
-  /// Press focus for a primary press the core did not stop at a modal: the engine's press-focus
-  /// rule over the deepest painted node ([NvCanvasController.pressHit]).
-  void _focusOnPress(Offset p) {
-    if (_controller.pressHit(p) case final hit?) {
-      _controller.focusOnPress(hit);
     }
   }
 

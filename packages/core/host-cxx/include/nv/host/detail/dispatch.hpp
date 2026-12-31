@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "../drag_events.hpp"
+#include "../focus_press.hpp"
 #include "../keyboard_reveal.hpp"
 #include "../scrollbar.hpp"
 #include "../session.hpp"
@@ -166,6 +167,22 @@ struct HostDispatchAccess {
         [&] { return focused_id; },
         [&](uint32_t node) { (void)host.set_focused_node(node); },
         [&] { (void)host.step_tab_focus(false); });
+  }
+
+  /// Lets the app have `sample` (`send`) and moves the focus if it is the press that does (`nv::host::dispatch_focus_press`).
+  template <typename Host, typename Send>
+  static uint32_t dispatch_focus_press(Host& host, const uint32_t& focused_id, const FocusPress::Sample& sample, Send&& send) {
+    return nv::host::dispatch_focus_press(
+        host.focus_press_, sample, host.session_->runtime(), host.alive_,
+        [&] { return focused_id; },
+        [&](uint32_t node) {
+          const auto alive = host.alive_;
+          const uint32_t before = focused_id;
+          (void)host.set_focused_node(node);
+          // Not every host has something that takes the focus for each node, such as a link in a text. The edit ends anyway.
+          if (alive->load(std::memory_order_acquire) && node != 0u && focused_id == before) (void)host.set_focused_node(0u);
+        },
+        std::forward<Send>(send));
   }
 
   template <typename Host, typename RevealFn, typename RestoreFn>

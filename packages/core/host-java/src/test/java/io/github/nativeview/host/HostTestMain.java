@@ -30,6 +30,7 @@ public final class HostTestMain {
         Transform2DTest.run(c);
         StickyPositionTest.run(c);
         ScrollSnapTest.run(c);
+        FocusPressTest.run(c);
         SceneStackingTest.run(c);
         WindowEventsTest.run(c);
         ServiceRegistryTest.run(c);

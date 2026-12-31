@@ -163,6 +163,30 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         val (h, s) = build()
         return SceneReader().attach(h, s)
     }
+
+    /** The raw id of the deepest node at a point of the surface, as the runtime finds it (without transforms and scrolling). */
+    fun hitTest(x: Float, y: Float): Int {
+        val s = reader()
+        val overlays = s.overlays()
+        fun under(node: Int, x: Float, y: Float): Int {
+            val index = s.resolve(node)
+            for (k in s.childCount(index) - 1 downTo 0) {
+                val child = s.childId(index, k)
+                val i = s.resolve(child)
+                if (overlays.find(child) >= 0 || x < s.x(i) || y < s.y(i) || x >= s.x(i) + s.width(i) || y >= s.y(i) + s.height(i)) continue
+                return under(child, x - s.x(i), y - s.y(i))
+            }
+            return node
+        }
+        for (i in overlays.count() - 1 downTo 0) {
+            val left = overlays.x(i)
+            val top = overlays.y(i)
+            if (x >= left && y >= top && x < left + overlays.width(i) && y < top + overlays.height(i)) {
+                return under(overlays.nodeId(i), x - left, y - top)
+            }
+        }
+        return under(id(1), x, y)
+    }
 }
 
 /** True when this `NV0V` v2 batch holds `(table, event)` at [index]. */

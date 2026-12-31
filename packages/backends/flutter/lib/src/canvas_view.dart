@@ -29,6 +29,7 @@ import 'table_overlay.dart';
 
 part 'canvas_arena.dart';
 part 'canvas_overlay_mount.dart';
+part 'canvas_press_focus.dart';
 part 'canvas_render_box.dart';
 
 class NvCanvasView extends StatefulWidget {
@@ -58,7 +59,7 @@ class NvCanvasView extends StatefulWidget {
   final List<NvTableLayerPainter>? layerPainters;
   /// Pluggable interactive Flutter widget overlays mounted over the canvas for matching tables.
   final List<NvTableOverlay<NvOverlayNodeSnapshot>>? overlays;
-  /// Takes keyboard focus on first build (a press on the canvas always takes it).
+  /// Takes keyboard focus on first build (a press on the canvas takes it, too).
   final bool autofocus;
   /// Optional override for the host window's physical display corner radii (masked to the edges
   /// this surface actually touches). When omitted, queries [nvDisplayCornersChannel] if registered
@@ -571,7 +572,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
       suppressedOverlayNodes: _captured.suppressedNodeIds.isEmpty ? null : _captured.suppressedNodeIds,
       chromeOwnedOverlayNodes: _captured.chromeOwnedNodeIds.isEmpty ? null : _captured.chromeOwnedNodeIds,
       nativePointerOverlayNodes: _captured.nativePointerNodeIds.isEmpty ? null : _captured.nativePointerNodeIds,
-      focusNode: _focus,
+      onFocusPress: _focusOnPress,
     );
     if (!_hasOverlays) return surface;
     final epoch = _captured.sceneEpoch;

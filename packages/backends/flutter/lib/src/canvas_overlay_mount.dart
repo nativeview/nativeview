@@ -12,22 +12,13 @@ extension on _NvCanvasViewState {
     final snap = entry.snapshot;
     final key = ValueKey<(Key64, int, int)>((entry.overlay.tableKey, epoch, snap.nodeId));
     var built = entry.overlay.buildErased(context, c, snap);
-    final syncFocusOnPress = !entry.overlay.ownsKeyboardFocus;
+    void follow(PointerEvent e) => _onWidgetPointer(entry, e);
     built = Listener(
       behavior: HitTestBehavior.translucent,
-      onPointerDown: (e) {
-        final primary = (e.buttons & kSecondaryButton) == 0 && (e.buttons & kMiddleMouseButton) == 0;
-        if (!primary) return;
-        final surfacePt = _surfacePoint(e.position, snap.rect.topLeft + e.localPosition);
-        final hit = c.pressHit(surfacePt) ?? 0;
-        if (!c.isHitWithinOverlay(hit, snap.nodeId)) return;
-        final ro = _surfaceKey.currentContext?.findRenderObject();
-        if (ro is RenderNvCanvas) ro.noteOverlayLightDismiss(e.pointer, e.timeStamp);
-        c.lightDismissOnOverlayPress(surfacePt, timestampUs: e.timeStamp.inMicroseconds, knownHit: hit);
-        if (syncFocusOnPress && c.focusOverlayOnPress(surfacePt, knownHit: hit) && !_isFocusOwningOverlay(c.focusedNodeId)) {
-          _focus.requestFocus();
-        }
-      },
+      onPointerDown: follow,
+      onPointerMove: follow,
+      onPointerUp: follow,
+      onPointerCancel: follow,
       child: built,
     );
     if (entry.occluders.isNotEmpty) {

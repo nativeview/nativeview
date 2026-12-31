@@ -27,6 +27,7 @@ final class _FakeOverlayController extends ChangeNotifier implements NvCanvasCon
   @override T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
   @override void dispatch(List<RuntimeEvent> events) {}
   @override int dispatchPointer(RuntimeEvent sample) => 0;
+  @override bool tick([double dtSeconds = 0]) => false;
   @override bool dispatchWheel(int nodeId, Offset delta, {int timestampUs = 0}) => false;
   @override void reportFocus(int nodeId, {required bool focused}) {}
   @override void setViewport(Size size, double devicePixelRatio) {}

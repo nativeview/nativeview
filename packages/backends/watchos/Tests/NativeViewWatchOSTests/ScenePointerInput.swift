@@ -7,6 +7,21 @@ import XCTest
 
 private func noApp(_ id: UInt32) -> UnsafeRawPointer? { nil }
 
+/// A native control that takes the pointer itself.
+private final class TestNativePtrComponent: NvSwiftUIOverlayComponent, @unchecked Sendable {
+    let tableKey: Key64
+    init(_ key: Key64) { self.tableKey = key }
+    var ownsNativePointer: Bool { true }
+    func makeDescriptor(
+        tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int,
+        nodeId: NodeId, borderBox: CGRect, visibleClip: CGRect?, opacity: Double
+    ) -> NvAnyOverlayDescriptor? { nil }
+    @MainActor
+    func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView {
+        AnyView(EmptyView())
+    }
+}
+
 /// The SwiftUI canvas's raw pointer path (Rank 5 P5b): every contact reaches the runtime as an
 /// untargeted raw sample (`node = 0`), contacts get stable W3C ids (mouse 1, touches from 2), the
 /// first sample of a contact is its down, a hover never interleaves a pressed mouse, and the
@@ -89,20 +104,6 @@ final class NvScenePointerInputTests: XCTestCase {
     @MainActor
     func testOwnsNativePointerYieldsAndPreservesLightDismissAndModalBarrier() throws {
         let key = Key64.of("nv.test.native_ptr")
-        final class TestNativePtrComponent: NvSwiftUIOverlayComponent, @unchecked Sendable {
-            let tableKey: Key64
-            init(_ key: Key64) { self.tableKey = key }
-            var ownsNativePointer: Bool { true }
-            func makeDescriptor(
-                tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int,
-                nodeId: NodeId, borderBox: CGRect, visibleClip: CGRect?, opacity: Double
-            ) -> NvAnyOverlayDescriptor? { nil }
-            @MainActor
-            func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView {
-                AnyView(EmptyView())
-            }
-        }
-
         // 1. Standalone ownsNativePointer control: raw pointerDown/Move/Up yields cleanly (zero raw events).
         var b = SceneBuilder()
         let root = b.node(rect: CGRect(x: 0, y: 0, width: 400, height: 300))
@@ -190,6 +191,74 @@ final class NvScenePointerInputTests: XCTestCase {
         XCTAssertFalse(dispatched().contains { $0.0 == .pointerMove || $0.0 == .pointerDown },
                        "hover must not interleave a yielded mouse drag")
         XCTAssertEqual(controller.focusedNodeId, 0, "yielded primary press must run focusOnPress to blur prior focus")
+    }
+
+    /// A finger moves the focus when it lifts as a tap, a mouse on the way down ([INV:press-focus-conformance]): on the canvas,
+    /// and on a native control that keeps its pointers from the core.
+    @MainActor
+    func testTheFocusFollowsThePressThatCounts() throws {
+        let key = Key64.of("nv.test.native_ptr")
+        for isNative in [false, true] {
+            MockRuntime.shared.reset()
+            var b = SceneBuilder()
+            let root = b.node(rect: CGRect(x: 0, y: 0, width: 400, height: 300))
+            let field = b.node(parent: root, rect: CGRect(x: 20, y: 100, width: 120, height: 40))
+            let place = b.node(parent: root, rect: CGRect(x: 20, y: 20, width: 120, height: 40))
+            if isNative { b.sparse(key, words: 1, defaults: [0], place, primary: true) }
+            b.setChildren(root, [field, place])
+            b.focusable = [field.raw]
+            MockRuntime.shared.scene = b
+            MockRuntime.shared.hitResult = place.raw
+            let registry = NvSwiftUIComponentRegistry(overlays: [TestNativePtrComponent(key)])
+            let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api, components: registry)
+            controller.store.sync()
+            controller.setFocusedNode(field.raw)
+            let p = controller.scenePointers, at = CGPoint(x: 60, y: 40), hold = UInt64(NvGesturePolicy.longPressMs) * 1_000
+            var now: UInt64 = 1_000_000
+            func touch(_ key: String, _ at: CGPoint, ended: Bool = false, cancelled: Bool = false, after: UInt64 = 10_000) {
+                now += after
+                p.sample(key, kind: .touch, at: at, ended: ended, cancelled: cancelled, timestampUs: now)
+            }
+            func stays(_ what: String, line: UInt = #line) {
+                XCTAssertEqual(controller.focusedNodeId, field.raw, "\(what), on a native control: \(isNative)", line: line)
+            }
+            touch("a", at)
+            stays("a finger that went down")
+            touch("a", CGPoint(x: 60, y: 90))
+            touch("a", at)
+            touch("a", at, ended: true)
+            stays("a drag that came back")
+            touch("a", at)
+            touch("a", at, ended: true, after: hold)
+            stays("a finger that rested")
+            touch("a", at)
+            touch("b", at)
+            touch("a", at, ended: true)
+            touch("b", at, ended: true)
+            stays("two fingers")
+            touch("a", at)
+            touch("a", at, cancelled: true)
+            stays("a finger that the system took")
+            touch("a", at)
+            p.cancelAll()
+            touch("a", at)
+            touch("a", at, ended: true)
+            XCTAssertEqual(controller.focusedNodeId, 0, "a tap, on a native control: \(isNative)")
+
+            controller.setFocusedNode(field.raw)
+            p.sample(0, kind: .mouse, at: at, button: 2)
+            p.sample(0, kind: .mouse, at: at, ended: true, button: 2)
+            stays("the secondary button of a mouse")
+            if !isNative {
+                MockRuntime.shared.dispatchExDisposition = UInt32(NV_POINTER_OUTCOME_CONSUMED)
+                p.sample(0, kind: .mouse, at: at)
+                p.sample(0, kind: .mouse, at: at, ended: true)
+                stays("a press that the app took")
+                MockRuntime.shared.dispatchExDisposition = 0
+            }
+            p.sample(0, kind: .mouse, at: at)
+            XCTAssertEqual(controller.focusedNodeId, 0, "a mouse on the way down, on a native control: \(isNative)")
+        }
     }
 
     /// Raw trackpad pinch / rotation samples reach the runtime as untargeted `magnify` / `rotate`

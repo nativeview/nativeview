@@ -3,10 +3,12 @@
 //! and OS window blur cancellation for [`DesktopSession`].
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, EventValidationError, InteractionEvent, NvPointerExt, RawPointerInput, TimestampUs,
+    EventBatchBuf, EventFlags, EventValidationError, InteractionEvent, NodeId, NvPointerExt, RawPointerInput, TimestampUs,
     NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH,
 };
 use nativeview_backend_skia::{FocusModality, InteractionState, RetainedEditHost};
+use nativeview_engine::tracker::PointerType;
+use nativeview_engine::FocusPressSample;
 use nativeview_layout::PointerResolution;
 use winit::keyboard::ModifiersState;
 
@@ -142,21 +144,21 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.resolve_mouse_at(events, kind, x, y, button, modifiers, TimestampUs(now_us()))
     }
 
-    /// Moves pointer-modality focus to the primary press hit `r.painted` (cancelling the old
+    /// Moves pointer-modality focus for a press on the deepest painted node `hit` (cancelling the old
     /// focus's composition, emitting `Blur` / `Focus`) and updates editable-control caret /
     /// selection; returns whether anything visual changed.
     fn apply_press_focus(
         &mut self,
         events: &mut EventBatchBuf,
-        r: &PointerResolution,
+        hit: Option<NodeId>,
+        click_count: u32,
         x: f32,
         y: f32,
         ts: TimestampUs,
     ) -> bool {
         let mut visual_changed = false;
         let prev_focus = self.replica.backend().focused_node();
-        // The press hit of the top-layer walk (deepest painted node) also decides press focus.
-        let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), r.painted);
+        let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), hit);
         if let Some(old_id) = prev_focus
             && prev_focus != next_focus
         {
@@ -195,7 +197,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 next_focus,
                 x,
                 y,
-                r.click_count,
+                click_count,
                 events,
             )
         };
@@ -304,7 +306,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             let _ = self.scrub_overlay(&mut events, InteractionEvent::PointerDown, MOUSE, x, y);
             visual_changed = true;
         } else if button == 0 && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
-            visual_changed |= self.apply_press_focus(&mut events, &r, x, y, ts);
+            // The press hit of the top-layer walk (deepest painted node) also decides press focus.
+            visual_changed |= self.apply_press_focus(&mut events, r.painted, r.click_count, x, y, ts);
             if r.capture.is_none() && !self.replica.backend().is_dragging_selection() {
                 if self.scene_selection_pointer_down(x, y, false, modifiers.shift_key()) {
                     visual_changed = true;
@@ -422,6 +425,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let drag_cancelled = self.cancel_active_drag()?;
         let (x, y) = self.cursor_logical;
         self.replica.backend().clear_focused_pointer_drag();
+        self.focus_press.clear();
         self.scene_selection_pointer_up();
         self.pointer_buttons = 0;
         let mut events = EventBatchBuf::with_capacity(4, 0);
@@ -512,7 +516,7 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Routes one winit touch contact (`WindowEvent::Touch`) at logical `(x, y)` through the core
     /// pointer stage: implicit capture, multi-touch `PointerTable` slots, primary-only `:active`
-    /// and `Press`, and press focus on the primary contact's down. A contact reports W3C
+    /// and `Press`, and press focus when a finger lifts as a tap (`FocusPress`). A contact reports W3C
     /// `buttons = 1` while down. `pressure` (`0..=1`, when the device reports force) travels as
     /// `NvPointerExt`. Zero allocations per sample (reused batches).
     pub fn handle_touch_logical(
@@ -548,6 +552,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         // winit ids are per-contact and small; fold them into the 32-bit ABI id space, keeping
         // `NV_POINTER_ID_ALL` reserved.
         let pid = (id as u32 ^ (id >> 32) as u32).min(NV_POINTER_ID_ALL - 1);
+        let sample = FocusPressSample { event: kind, id: pid, kind: PointerType::Touch, button: 0, at: [x, y], timestamp: ts };
+        let is_press = self.focus_press.before(&sample, &self.replica.backend().gesture_settings());
         if let Some(res) = self.touch_overlay(kind, pid, x, y) {
             return res;
         }
@@ -568,18 +574,26 @@ impl<A: DesktopApp> DesktopSession<A> {
             pointer_type: NV_POINTER_TYPE_TOUCH,
             flags: pointer_flags(self.modifiers, 0, EventFlags::EMPTY),
         };
+        let mut visual_changed = false;
+        if is_press {
+            // The app hears where the focus goes before it hears of the release.
+            let backend = self.replica.backend();
+            let hit = backend.hit_test_any(self.replica.store(), x, y);
+            let clicks = backend.interaction_tracker().click_count();
+            visual_changed = self.apply_press_focus(&mut events, hit, clicks, x, y, ts);
+            self.replica.backend().clear_focused_pointer_drag();
+        }
         let r = self.resolve_raw_pointer(&mut events, input, ext);
+        self.focus_press.after(&sample, r.outcome);
         // A core scroll drag (the gesture arena took the contact over) moved containers: their
         // `Scroll` events are already in `events`; repaint.
-        let mut visual_changed = r.changed || r.scrolled;
+        visual_changed |= r.changed || r.scrolled;
         if kind == InteractionEvent::PointerDown
             && r.painted.is_some()
+            && r.capture.is_none()
             && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED)
         {
-            visual_changed |= self.apply_press_focus(&mut events, &r, x, y, ts);
-            if r.capture.is_none() && !self.replica.backend().is_dragging_selection() {
-                visual_changed |= self.scene_selection_pointer_down(x, y, true, false);
-            }
+            visual_changed |= self.scene_selection_pointer_down(x, y, true, false);
         } else if kind == InteractionEvent::PointerMove
             && self.canvas_selection.is_dragging()
             && !r.scrolled

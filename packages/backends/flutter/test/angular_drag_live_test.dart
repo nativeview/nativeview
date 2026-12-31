@@ -7,6 +7,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -31,12 +32,13 @@ Future<TestGesture> _dragArc(
   double endDeg, {
   required int steps,
   Duration stepDt = const Duration(milliseconds: 16),
+  PointerDeviceKind kind = PointerDeviceKind.touch,
 }) async {
   final r = dialRect.shortestSide * 0.38;
   Offset point(double deg) => dialRect.center + Offset.fromDirection(deg * math.pi / 180, r);
 
   // The runtime estimates velocity from OS timestamps. Test gestures default to zero.
-  final gesture = await tester.createGesture();
+  final gesture = await tester.createGesture(kind: kind);
   await gesture.down(point(startDeg), timeStamp: tester.binding.currentSystemFrameTimeStamp);
   for (var i = 1; i <= steps; i++) {
     await tester.pump(stepDt);
@@ -55,7 +57,8 @@ void main() {
     expect(boundedRect.width, greaterThan(120));
     Offset scroll() => c.withTree((t) => t.scrollShift(liveSlot(t, 'ks-main-scroll')));
     final before = scroll();
-    final g = await _dragArc(tester, boundedRect, 145, 455, steps: 20);
+    // A mouse gives the dial the focus as it takes hold of it. The keys below need it.
+    final g = await _dragArc(tester, boundedRect, 145, 455, steps: 20, kind: PointerDeviceKind.mouse);
     expect(scroll(), before, reason: 'angular drag keeps the parent scroller still');
     final overReadout = liveText(c, 'ks-angular-bounded-readout');
     expect(liveText(c, 'ks-angular-bounded-value'), '£100');

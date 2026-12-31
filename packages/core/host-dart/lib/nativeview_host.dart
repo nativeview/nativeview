@@ -37,7 +37,7 @@ export 'src/scene/leaf_measure.dart';
 export 'src/scene/overlay_focus_restore.dart';
 export 'src/scene/overlay_slab.dart' show OverlayPressKind;
 export 'src/scene/paragraph_measure.dart';
-export 'src/scene/press_focus.dart';
+export 'src/scene/focus_press.dart';
 export 'src/scene/reader.dart';
 export 'src/scene/sticky.dart';
 export 'src/scene/table_reader.dart';

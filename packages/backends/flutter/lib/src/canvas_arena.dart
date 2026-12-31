@@ -11,7 +11,7 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
     this.suppressedOverlayNodes,
     this.chromeOwnedOverlayNodes,
     this.nativePointerOverlayNodes,
-    required this.focusNode,
+    this.onFocusPress,
   });
 
   final NvCanvasController controller;
@@ -20,7 +20,7 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
   final List<NvTablePainter>? tablePainters;
   final List<NvTableLayerPainter>? layerPainters;
   final Set<int>? suppressedOverlayNodes, chromeOwnedOverlayNodes, nativePointerOverlayNodes;
-  final FocusNode focusNode;
+  final void Function(int hit)? onFocusPress;
 
   static double _touchSlop(BuildContext context) =>
       MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble();
@@ -50,7 +50,7 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
       suppressedOverlayNodes: suppressedOverlayNodes,
       chromeOwnedOverlayNodes: chromeOwnedOverlayNodes,
       nativePointerOverlayNodes: nativePointerOverlayNodes,
-      focusNode: focusNode,
+      onFocusPress: onFocusPress,
     );
   }
 
@@ -66,7 +66,7 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
       ..chromeOwnedOverlayNodes = chromeOwnedOverlayNodes
       ..nativePointerOverlayNodes = nativePointerOverlayNodes
       ..configurePainter(painter: painter, tablePainters: tablePainters, layerPainters: layerPainters)
-      ..focusNode = focusNode;
+      ..onFocusPress = onFocusPress;
   }
 }
 
@@ -135,11 +135,9 @@ final class _NvArenaMember extends OneSequenceGestureRecognizer {
     _tracked[event.pointer] = (button, event.kind);
     final outcome = _canvas._forward(event, NvInteractionEvent.pointerDown, button);
     _keep(event.pointer, outcome);
-    final primary = button == 0 && (event.kind == PointerDeviceKind.mouse || _tracked.length == 1);
-    if (primary && outcome & nvPointerOutcomeModalBarrier == 0) {
-      _canvas._focusOnPress(event.localPosition);
-    }
   }
+
+  bool isTracking(int pointer) => _tracked.containsKey(pointer);
 
   @override
   void handleEvent(PointerEvent event) {

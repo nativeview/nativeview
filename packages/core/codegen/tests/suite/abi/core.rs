@@ -354,6 +354,51 @@ fn scroll_snap_vectors_reach_four_hosts_and_reject_malformed_scenes() {
 }
 
 #[test]
+fn press_focus_vectors_reach_four_hosts_and_reject_malformed_cases() {
+    use nativeview_abi::NodeId;
+    use nativeview_codegen::abi::top_layer_vectors::F;
+    use nativeview_codegen::{
+        FocusPressStep, FocusPressVector, FocusTargetNode, FocusTargetPress, FocusTargetVector, generate_press_focus_vector_files,
+    };
+    let id = |slot: u32| NodeId::new(slot, 0);
+    let node = |parent: NodeId| FocusTargetNode { parent, keeps_focus: false, is_focusable: true };
+    let target = FocusTargetVector {
+        name: "one field",
+        nodes: vec![node(NodeId::NULL), node(id(1))],
+        presses: vec![FocusTargetPress { hit: id(2), focused: NodeId::NULL, target: id(2) }],
+    };
+    let step = FocusPressStep {
+        event: 5, id: 0, pointer_type: 2, button: 0, x: F(1.0), y: F(-2.5), timestamp_us: 90_000_000, outcome: 256, before: true,
+        after: false,
+    };
+    let press = FocusPressVector { name: "one tap", slop: F(8.0), long_press_ms: 500, samples: vec![step] };
+    let files = generate_press_focus_vector_files(&[target.clone()], &[press.clone()]).expect("renders");
+    let paths: Vec<_> = files.iter().map(|file| file.relative_path.as_str()).collect();
+    assert_eq!(paths, [
+        "packages/core/host-cxx/tests/press_focus_vectors.generated.hpp",
+        "packages/core/host-swift/Tests/NativeViewHostTests/PressFocusVectors.generated.swift",
+        "packages/core/host-java/src/test/java/io/github/nativeview/host/generated/PressFocusVectors.java",
+        "packages/core/host-dart/test/src/press_focus_vectors.generated.dart",
+    ]);
+    assert!(files[0].content.contains("{2u, 0u, 2u}") && files[2].content.contains("90000000L"));
+    let bad_target = |change: fn(&mut FocusTargetVector)| {
+        let mut bad = target.clone();
+        change(&mut bad);
+        generate_press_focus_vector_files(&[bad], &[]).is_err()
+    };
+    assert!(bad_target(|bad| bad.name = "it's"), "a quote would break the string literals");
+    assert!(bad_target(|bad| bad.nodes[1].parent = NodeId::new(2, 0)), "a node before its parent");
+    assert!(bad_target(|bad| bad.presses.clear()), "C++ has no empty arrays");
+    let bad_press = |change: fn(&mut FocusPressVector)| {
+        let mut bad = press.clone();
+        change(&mut bad);
+        generate_press_focus_vector_files(&[], &[bad]).is_err()
+    };
+    assert!(bad_press(|bad| bad.name = "$tap"), "Dart reads a dollar sign");
+    assert!(bad_press(|bad| bad.samples.clear()), "C++ has no empty arrays");
+}
+
+#[test]
 fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
     use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
     use nativeview_codegen::direct_specs::{

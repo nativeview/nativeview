@@ -39,7 +39,7 @@ import io.github.nativeview.host.generated.NvTables
  * [NvSurface] so the first frame uses the window's appearance.
  */
 class NvSurfaceController(
-    private val host: NvRuntimeHost,
+    internal val host: NvRuntimeHost,
     val components: NvComposeComponentRegistry = NvComposeComponentRegistry.EMPTY,
     context: Context? = null,
 ) : AutoCloseable {
@@ -130,7 +130,7 @@ class NvSurfaceController(
         focusedNodeId = 0
     }
 
-    private fun setFocusedNode(next: Int) {
+    internal fun setFocusedNode(next: Int) {
         val prev = focusedNodeId
         if (next == prev) return
         focusedNodeId = next

@@ -237,6 +237,17 @@ final class SceneBuilder {
     return kinds;
   }
 
+  /// The runtime's `focusable` scene fact by node slot: whether it takes the focus.
+  final Set<int> _focusable = <int>{};
+  void focusable(int index, [bool isFocusable = true]) => isFocusable ? _focusable.add(index) : _focusable.remove(index);
+  Uint8List _focusableOf(int cap) {
+    final facts = Uint8List(cap);
+    for (final index in _focusable) {
+      facts[index] = 1;
+    }
+    return facts;
+  }
+
   void scrollOffset(int index, double x, double y) => _scroll.add((index, x, y));
 
   /// Appends an open `NvOverlayItem` for [index] at a viewport rect (published `HOISTED`), anchored
@@ -332,6 +343,7 @@ final class SceneBuilder {
       facts: sceneFactEntries(
           topLayerStates: _topLayerStates(cap),
           boxKinds: _boxKindsOf(cap),
+          focusable: _focusableOf(cap),
           layoutDirection: _layoutDirectionsOf(cap),
           closeTarget: closeTarget,
           topmostModal: topmostModal),

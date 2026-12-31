@@ -72,9 +72,9 @@ void main() {
         reason: 'the canvas forwards a raw pointerDown (core owns top-layer light dismiss)');
     expect(seen.where((e) => e.isCustom && e.name == 'close'), isEmpty,
         reason: 'hosts never synthesize close; the core pointer stage does');
-    expect(c.focusedNodeId, button, reason: 'and focuses the button under the toast');
     await press.up();
     await settle(tester, c);
+    expect(c.focusedNodeId, button, reason: 'and the tap focuses the button under the toast');
     c.dispose();
     expect(c.pressHit(center), isNull, reason: 'unknown once disposed: the view skips the press policy');
   });

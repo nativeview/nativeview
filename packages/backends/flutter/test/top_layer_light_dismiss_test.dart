@@ -68,7 +68,7 @@ void main() {
     await settle(tester, c);
     // The closing panel immediately relinquishes input and then animates out on the native clock.
     expect(c.closeRequestTarget.value, 0);
-    expect(c.focusedNodeId, target);
+    expect(c.focusedNodeId, isNot(target), reason: 'the finger may still begin to scroll');
     await pumpNative(tester, c, ms: 2000, until: () => c.withTree((t) => t.s.overlays.find(popover) < 0));
     final openAfter = c.withTree((t) => [for (var k = 0; k < t.s.overlays.count; k++) t.s.overlays.nodeId(k)]);
     expect(openAfter, isNot(contains(popover)), reason: 'the core pointer stage light-dismisses the popover on the press');
@@ -76,9 +76,10 @@ void main() {
         reason: 'hosts never synthesize close; the core pointer stage does');
     expect(seen.where((e) => e.interaction == NvInteractionEvent.pointerDown && e.isRawPointer && e.nodeId == 0), isNotEmpty,
         reason: 'the canvas forwards the raw press');
-    expect(c.focusedNodeId, target, reason: 'the dismissing press still moves focus');
-    expect(seen.where((e) => e.interaction == NvInteractionEvent.focus).map((e) => e.nodeId), [target]);
     await press.up();
     await settle(tester, c);
+    // What the target does then may move the focus on.
+    expect(seen.where((e) => e.interaction == NvInteractionEvent.focus && e.nodeId == target), hasLength(1),
+        reason: 'the dismissing press still moves focus');
   });
 }

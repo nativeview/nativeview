@@ -115,6 +115,8 @@ final class _FakePointerController extends ChangeNotifier implements NvCanvasCon
   final List<Offset> hitQueries = <Offset>[];
   final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
   final List<RuntimeEvent> rawPointers = <RuntimeEvent>[];
+  /// What the core answers to every raw pointer sample.
+  int outcome = 0;
   final ValueNotifier<int> _close = ValueNotifier<int>(0);
   final ValueNotifier<int> _focused = ValueNotifier<int>(0);
 
@@ -152,8 +154,10 @@ final class _FakePointerController extends ChangeNotifier implements NvCanvasCon
   @override
   int dispatchPointer(RuntimeEvent sample) {
     rawPointers.add(sample);
-    return 0;
+    return outcome;
   }
+  @override
+  bool tick([double dtSeconds = 0]) => false;
   @override
   bool traverseFocus({bool reverse = false, int flags = 0}) =>
       onTraverseFocus?.call(reverse: reverse, flags: flags) ?? false;
@@ -342,6 +346,70 @@ void main() {
       expect(_closeEvents(c.dispatched, popId).length, 1,
           reason: 'opaque overlay (ownPointer=$ownPointer) must dispatch strictly 1 light-dismiss close');
     }
+  });
+
+  for (final (what, overlay) in const <(String, _TestNativePtrOverlay)>[
+    ('a widget', _TestNativePtrOverlay(ownPointer: false)),
+    ('a native control', _TestNativePtrOverlay(ownPointer: true)),
+    ('a widget that lets pointers through', _TestNativePtrOverlay(ownPointer: false, passThroughWidget: true)),
+    ('a native control that lets pointers through', _TestNativePtrOverlay(ownPointer: true, passThroughWidget: true)),
+  ]) {
+    testWidgets('a press on $what moves the focus as one on the canvas does', (tester) async {
+      const at = Offset(60, 38), editing = 77;
+      final scene = _buildScene();
+      final control = scene.nodeId(2);
+      final c = _FakePointerController(scene, hitResolver: (_) => control)..setFocused(editing);
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(width: 400, height: 200, child: NvCanvasView(controller: c, overlays: [overlay])),
+      ));
+
+      final drag = await tester.startGesture(at);
+      expect(c.focusedNodeId, editing, reason: 'a finger that went down');
+      await drag.moveBy(const Offset(0, 40));
+      await drag.up();
+      expect(c.focusedNodeId, editing, reason: 'a drag');
+      await tester.tapAt(at);
+      expect(c.focusedNodeId, control, reason: 'a tap');
+
+      c.setFocused(editing);
+      final other = await tester.startGesture(at, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+      await other.up();
+      expect(c.focusedNodeId, editing, reason: 'the secondary button of a mouse');
+      final press = await tester.startGesture(at, kind: PointerDeviceKind.mouse);
+      expect(c.focusedNodeId, control, reason: 'a mouse on the way down');
+      await press.up();
+
+      c
+        ..setFocused(editing)
+        ..rawPointers.clear()
+        ..outcome = nvPointerOutcomeConsumed;
+      final taken = await tester.startGesture(at, kind: PointerDeviceKind.mouse);
+      await taken.up();
+      final appHeard = c.rawPointers.isNotEmpty;
+      expect(appHeard, overlay.passThroughWidget && !overlay.ownPointer);
+      expect(c.focusedNodeId, appHeard ? editing : control, reason: 'an app that takes the press keeps the focus');
+    });
+  }
+
+  testWidgets('a tap where nothing is takes the keyboard from a field', (tester) async {
+    final scene = _buildScene(withFocusOverlay: true);
+    final input = scene.nodeId(3);
+    final inputFocus = FocusNode();
+    addTearDown(inputFocus.dispose);
+    final c = _FakePointerController(scene, hitResolver: (p) => p.dx < 150 ? input : 0)..setFocused(input);
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: SizedBox(width: 400, height: 200, child: NvCanvasView(controller: c, overlays: [_TestFocusOverlay(inputFocus)])),
+    ));
+    inputFocus.requestFocus();
+    await tester.pump();
+    expect(inputFocus.hasPrimaryFocus, isTrue);
+    await tester.tapAt(const Offset(300, 150));
+    await tester.pump();
+    expect(c.focusedNodeId, 0);
+    expect(inputFocus.hasFocus, isFalse);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'NvCanvasView', reason: 'keys still reach the app');
   });
 
   testWidgets('modal barrier blocks ownsNativePointer yield via OverlaySlab.pressOutcome', (tester) async {
