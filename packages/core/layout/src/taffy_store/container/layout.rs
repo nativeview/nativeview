@@ -320,14 +320,14 @@ impl<'s> LayoutView<'s> {
                 }
                 (NvDisplay::Grid, true) => {
                     drop(p_style);
-                    let prev_indef = tree.parent_cross_indefinite;
-                    tree.parent_cross_indefinite = Size { width: false, height: false };
+                    let prev = (tree.parent_cross_indefinite, tree.flex_item_ctx);
+                    (tree.parent_cross_indefinite, tree.flex_item_ctx) = (Size { width: false, height: false }, (Size::NONE, 0));
                     let grid_out = if super::super::subgrid::has_subgrid_child(tree, n) {
                         super::super::subgrid::compute_subgrid_grid_layout(tree, n, inputs)
                     } else {
                         compute_grid_layout(tree, n, inputs)
                     };
-                    tree.parent_cross_indefinite = prev_indef;
+                    (tree.parent_cross_indefinite, tree.flex_item_ctx) = prev;
                     grid_out
                 }
                 (_, true) => {
@@ -365,13 +365,13 @@ impl<'s> LayoutView<'s> {
                     tree.clear_hoisted_children(n);
                     if tree.paragraphs.has_placeholders(id) {
                         drop(p_style);
-                        let prev_indef = tree.parent_cross_indefinite;
-                        tree.parent_cross_indefinite = Size { width: false, height: false };
+                        let prev = (tree.parent_cross_indefinite, tree.flex_item_ctx);
+                        (tree.parent_cross_indefinite, tree.flex_item_ctx) = (Size { width: false, height: false }, (Size::NONE, 0));
                         let ph_out = compute_placeholder_paragraph_layout(tree, n, id, inputs);
-                        tree.parent_cross_indefinite = prev_indef;
+                        (tree.parent_cross_indefinite, tree.flex_item_ctx) = prev;
                         ph_out
                     } else {
-                        super::super::style::compute_leaf_with_baseline(tree, n, &p_style, inputs)
+                        super::super::style::compute_leaf_with_baseline(tree, n, p_style, inputs)
                     }
                 }
             };
@@ -385,10 +385,10 @@ impl<'s> LayoutView<'s> {
                 }
             }
             if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
-                let prev_indef = tree.parent_cross_indefinite;
-                tree.parent_cross_indefinite = Size { width: false, height: false };
+                let prev = (tree.parent_cross_indefinite, tree.flex_item_ctx);
+                (tree.parent_cross_indefinite, tree.flex_item_ctx) = (Size { width: false, height: false }, (Size::NONE, 0));
                 compute_oof_layout(tree, n, &mut out);
-                tree.parent_cross_indefinite = prev_indef;
+                (tree.parent_cross_indefinite, tree.flex_item_ctx) = prev;
                 if direct_oof_markers { super::super::flex1d::marker::layout_direct_outside_markers(tree, n, &mut out); }
                 let flags = tree.style_flags.get(id.index()).copied().unwrap_or(NodeStyleFlags::empty());
                 if flags.contains(NodeStyleFlags::LIST_MARKER) { tree.flex_scratch.last_marker_baseline = out.baselines.first.map(|b| (id, b)); }

@@ -121,7 +121,7 @@ void nv_yg_config_free(YGConfigRef config) noexcept {
 }
 
 void nv_yg_config_set_point_scale_factor(YGConfigRef config, float scale) noexcept {
-  if (config && std::isfinite(scale) && scale > 0.0f) {
+  if (config && std::isfinite(scale) && scale >= 0.0f) {
     YGConfigSetPointScaleFactor(config, scale);
   }
 }

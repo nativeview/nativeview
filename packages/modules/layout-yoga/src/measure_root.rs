@@ -75,18 +75,18 @@ pub(crate) fn measure_root_dry_run(
         return empty;
     };
     scratch.measurer_panicked.store(false, Ordering::Release);
-    let mut raw = scratch.run_measure_with_deferred_widths(store, root_yg, constraints, ideal);
+    let mut raw = scratch.run_measure_with_deferred_widths(store, root_yg, constraints, ideal, scale);
     if scratch.resp.has_container_nodes {
         for _ in 0..crate::responsive::MAX_CONTAINER_PASSES {
             if !scratch.update_container_scopes_after_pass(store, root, None) {
                 break;
             }
             let _ = scratch.prelayout_placeholder_widgets(store, root_avail_w, scale, false);
-            raw = scratch.run_measure_with_deferred_widths(store, root_yg, constraints, ideal);
+            raw = scratch.run_measure_with_deferred_widths(store, root_yg, constraints, ideal, scale);
         }
     }
     if scratch.prelayout_placeholder_widgets(store, root_avail_w, scale, true) {
-        raw = scratch.run_measure_with_deferred_widths(store, root_yg, constraints, ideal);
+        raw = scratch.run_measure_with_deferred_widths(store, root_yg, constraints, ideal, scale);
     }
     let _panicked = scratch.measurer_panicked.swap(false, Ordering::AcqRel);
     let clamp = |v: f32, lo: f32, hi: f32| {

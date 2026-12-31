@@ -96,6 +96,9 @@ pub struct YogaLayoutEngine {
     pub(crate) active_root: NodeId,
     /// When `true` (`measure_root` scratch), exclude open overlays everywhere (do not hoist to root).
     pub(crate) dry_run: bool,
+    /// When `true`, containing-block width/height lookups read `computed_rects` before `yg_node`
+    /// so dry overlay probes restore mutated `post_resync` nodes cleanly (`P2-1`).
+    pub(crate) prefer_committed_rects: bool,
     /// `(root, width, height, scale)` of the last completed pass.
     pub(crate) last_pass: Option<(NodeId, f32, f32, f32)>,
 }
@@ -164,6 +167,7 @@ impl YogaLayoutEngine {
             ph_scratch: crate::measure::PlaceholderYogaScratch::default(),
             active_root: NodeId::ROOT,
             dry_run: false,
+            prefer_committed_rects: false,
             last_pass: None,
         })
     }

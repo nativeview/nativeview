@@ -258,11 +258,13 @@ pub(crate) fn child_post_width_flags(
             is_hoisted_overlay || matches!(l.position(), Position::Absolute | Position::Fixed);
         let def_calc = has_calc_pct_horizontal(ctx.store, l, resolved, is_row_child && !is_oof);
         let has_ar = l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0);
-        let ar_dep = !is_hoisted_overlay
-            && has_ar
+        let ar_dep = has_ar
             && (l.width().is_percent()
                 || l.min_width().is_percent()
-                || l.max_width().is_percent());
+                || l.max_width().is_percent()
+                || l.min_height().is_percent()
+                || l.max_height().is_percent()
+                || (is_row_child && !is_oof && l.flex_grow() > 0.0 && !l.min_height().is_auto()));
         (def_calc, ar_dep)
     })
 }

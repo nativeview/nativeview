@@ -155,7 +155,15 @@ impl YogaLayoutEngine {
                     || l.min_width().is_percent()
                     || l.max_width().is_percent()
             });
-        let needs_cb_w = allow_deferred_w || node_has_pct_calc || has_pct_ar_w;
+        let has_pct_ar_h = has_ar
+            && eff_layout.is_some_and(|l| {
+                l.min_height().is_percent() || l.max_height().is_percent()
+            });
+        let has_row_grow_ar = has_ar
+            && !is_oof
+            && !parent_is_col
+            && eff_layout.is_some_and(|l| l.flex_grow() > 0.0 && !l.min_height().is_auto());
+        let needs_cb_w = allow_deferred_w || node_has_pct_calc || has_pct_ar_w || has_row_grow_ar;
         let calc_cb_w = if needs_cb_w {
             let fb = self.last_pass.map_or(0.0, |(_, vw, _, _)| vw);
             Some(if is_oof {
@@ -165,6 +173,14 @@ impl YogaLayoutEngine {
             } else {
                 self.containing_block_width_laid_out(store, id, fb, interaction)
             })
+        } else {
+            None
+        };
+        let calc_cb_h = if has_pct_ar_h {
+            let fb_h = self.last_pass.map_or(0.0, |(_, _, vh, _)| vh);
+            crate::sizing_ratio::containing_block_height_laid_out(
+                self, store, id, is_oof, eff_pos == Position::Fixed, hoisted_overlay, fb_h, interaction,
+            )
         } else {
             None
         };
@@ -215,7 +231,8 @@ impl YogaLayoutEngine {
             hoisted_overlay, allow_deferred_w, hook_mask, &mut props, &mut ext,
         );
         let is_definite_pct_calc = node_has_pct_calc && deferred_w_host.is_none();
-        let is_ar_pct_cb_dep = !hoisted_overlay && deferred_w_host.is_none() && has_pct_ar_w;
+        let is_ar_pct_cb_dep =
+            deferred_w_host.is_none() && (has_pct_ar_w || has_pct_ar_h || has_row_grow_ar);
         if ((allow_deferred_w && has_pct_calc) || is_definite_pct_calc)
             && let Some(cb_w) = calc_cb_w
             && let Some(l) = eff_layout
@@ -224,62 +241,11 @@ impl YogaLayoutEngine {
                 store, l, resolved_resp.as_ref(), &media_env, cq_basis, cb_w, is_row_child_for_calc, &mut props, &mut ext,
             );
         }
-        crate::sizing_ratio::apply_dual_min_aspect_ratio(&mut props, &ext, suppressed_row_ar, calc_cb_w);
-        crate::sizing_ratio::suppress_yoga_min_height_width_backprop(&mut props, &mut ext, calc_cb_w, parent_is_col);
-        if clipped_container_needs_scroll_overflow(
-            &ctx,
-            id,
-            eff_layout,
-            visual.as_ref(),
-            scroll.as_ref(),
-            &props,
-            &ext,
-        ) {
-            ext.overflow = 2;
-        }
-        if indef_row_replaced && id.index() >= self.indef_row_leaves.len() {
-            self.indef_row_leaves.resize(store.capacity().max(id.index() + 1), 0);
-        }
-        if id.index() < self.indef_row_leaves.len() {
-            self.indef_row_leaves[id.index()] = u8::from(indef_row_replaced);
-        }
-        entry.pct_height_indefinite = cleared;
-        if !allow_deferred && !allow_deferred_w && size_override.is_none() {
-            match (entry.deferred_stretch_host.is_some(), deferred_host.is_some()) {
-                (false, true) => self.deferred_stretch_count += 1,
-                (true, false) => self.deferred_stretch_count = self.deferred_stretch_count.saturating_sub(1),
-                _ => {}
-            }
-            entry.deferred_stretch_host = deferred_host;
-            entry.pct_width_deferred = cleared_w;
-            entry.has_pct_calc_width = has_pct_calc;
-            let prev_post = entry.definite_pct_calc || entry.ar_pct_cb_dep;
-            let next_post = is_definite_pct_calc || is_ar_pct_cb_dep;
-            match (prev_post, next_post) {
-                (false, true) => self.post_width_resync_count += 1,
-                (true, false) => self.post_width_resync_count = self.post_width_resync_count.saturating_sub(1),
-                _ => {}
-            }
-            entry.definite_pct_calc = is_definite_pct_calc;
-            entry.ar_pct_cb_dep = is_ar_pct_cb_dep;
-            match (entry.deferred_width_host.is_some(), deferred_w_host.is_some()) {
-                (false, true) => self.deferred_width_count += 1,
-                (true, false) => self.deferred_width_count = self.deferred_width_count.saturating_sub(1),
-                _ => {}
-            }
-            entry.deferred_width_host = deferred_w_host;
-        }
         if let Some(ref r) = resolved_resp {
             let l = store.row_from_words::<Layout>(&r.layout_words);
-            props.apply_padding_insets(
-                &mut ext, l.padding_inline_logical(), rtl,
-                l.padding_phys_left(), l.padding_phys_right(),
-            );
+            props.apply_padding_insets(&mut ext, l.padding_inline_logical(), rtl, l.padding_phys_left(), l.padding_phys_right());
         } else if let Some(ref l) = layout {
-            props.apply_padding_insets(
-                &mut ext, l.padding_inline_logical(), rtl,
-                l.padding_phys_left(), l.padding_phys_right(),
-            );
+            props.apply_padding_insets(&mut ext, l.padding_inline_logical(), rtl, l.padding_phys_left(), l.padding_phys_right());
         }
         if let Some((il, it, ir, ib)) = entry.state_insets.or(entry.resolved_pct_insets).or(fallback_pct) {
             (props.pad_left, props.pad_top, props.pad_right, props.pad_bottom) = (il, it, ir, ib);
@@ -302,9 +268,7 @@ impl YogaLayoutEngine {
             let bb = (!vis.box_borders().is_none())
                 .then(|| store.resource::<BoxBorders>(vis.box_borders()).map(|v| v.to_owned()))
                 .flatten();
-            let [bt, br, bbot, bl] = BoxBorders::resolve_layout_widths(
-                vis.border_width(), vis.border_style(), bb.as_ref(), rtl,
-            );
+            let [bt, br, bbot, bl] = BoxBorders::resolve_layout_widths(vis.border_width(), vis.border_style(), bb.as_ref(), rtl);
             if bt == br && br == bbot && bbot == bl {
                 ext.border_width = bt;
             } else {
@@ -317,6 +281,51 @@ impl YogaLayoutEngine {
                     (props.pad_top + bt, props.pad_right + br, props.pad_bottom + bbot, props.pad_left + bl);
                 ext.border_width = 0.0;
             }
+        }
+        let pb_insets = crate::overlay_fit::box_insets(&props, &ext);
+        crate::sizing_ratio::apply_dual_min_aspect_ratio(
+            &mut props, &ext, suppressed_row_ar, calc_cb_w, calc_cb_h, parent_is_col, pb_insets,
+        );
+        crate::sizing_ratio::suppress_yoga_min_height_width_backprop(
+            &mut props, &mut ext, calc_cb_w, calc_cb_h, parent_is_col, pb_insets,
+        );
+        if clipped_container_needs_scroll_overflow(
+            &ctx, id, eff_layout, visual.as_ref(), scroll.as_ref(), &props, &ext,
+        ) {
+            ext.overflow = 2;
+        }
+        if indef_row_replaced && id.index() >= self.indef_row_leaves.len() {
+            self.indef_row_leaves.resize(store.capacity().max(id.index() + 1), 0);
+        }
+        if id.index() < self.indef_row_leaves.len() {
+            self.indef_row_leaves[id.index()] = u8::from(indef_row_replaced);
+        }
+        entry.pct_height_indefinite = cleared;
+        if !allow_deferred && !allow_deferred_w && size_override.is_none() {
+            match (entry.deferred_stretch_host.is_some(), deferred_host.is_some()) {
+                (false, true) => self.deferred_stretch_count += 1,
+                (true, false) => self.deferred_stretch_count = self.deferred_stretch_count.saturating_sub(1),
+                _ => {}
+            }
+            entry.deferred_stretch_host = deferred_host;
+            entry.pct_width_deferred = cleared_w;
+            entry.has_pct_calc_width = has_pct_calc;
+            entry.has_pct_ar_width = has_pct_ar_w;
+            let prev_post = entry.definite_pct_calc || entry.ar_pct_cb_dep;
+            let next_post = is_definite_pct_calc || is_ar_pct_cb_dep;
+            match (prev_post, next_post) {
+                (false, true) => self.post_width_resync_count += 1,
+                (true, false) => self.post_width_resync_count = self.post_width_resync_count.saturating_sub(1),
+                _ => {}
+            }
+            entry.definite_pct_calc = is_definite_pct_calc;
+            entry.ar_pct_cb_dep = is_ar_pct_cb_dep;
+            match (entry.deferred_width_host.is_some(), deferred_w_host.is_some()) {
+                (false, true) => self.deferred_width_count += 1,
+                (true, false) => self.deferred_width_count = self.deferred_width_count.saturating_sub(1),
+                _ => {}
+            }
+            entry.deferred_width_host = deferred_w_host;
         }
         let forms_cb = resolved_resp.as_ref().map_or_else(
             || static_node_forms_containing_block(store, id),

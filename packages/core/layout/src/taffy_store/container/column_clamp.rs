@@ -46,24 +46,28 @@ pub(super) fn clamped_column_definite_main_height(
         let cb = ps.box_sizing() == BoxSizing::ContentBox;
         let cb_adj_w = if cb { pb.width } else { 0.0 };
         let cb_adj = if cb { pb.height } else { 0.0 };
+        let min_w = ps
+            .min_size()
+            .width
+            .maybe_resolve(inputs.parent_size.width, calc)
+            .map(|v| v + cb_adj_w);
+        let max_w = ps
+            .max_size()
+            .width
+            .maybe_resolve(inputs.parent_size.width, calc)
+            .map(|v| v + cb_adj_w);
         let own_w = (inputs.sizing_mode == SizingMode::InherentSize)
             .then(|| {
-                let min_w = ps
-                    .min_size()
-                    .width
-                    .maybe_resolve(inputs.parent_size.width, calc)
-                    .map(|v| v + cb_adj_w);
-                let max_w = ps
-                    .max_size()
-                    .width
-                    .maybe_resolve(inputs.parent_size.width, calc)
-                    .map(|v| v + cb_adj_w);
                 ps.size()
                     .width
                     .maybe_resolve(inputs.parent_size.width, calc)
                     .map(|v| (v + cb_adj_w).maybe_clamp(min_w, max_w).max(pb.width))
             })
-            .flatten();
+            .flatten()
+            .or_else(|| match (min_w, max_w) {
+                (Some(lo), Some(hi)) if hi <= lo => Some(lo.max(pb.width)),
+                _ => None,
+            });
         let min_h = ps
             .min_size()
             .height
@@ -171,7 +175,7 @@ pub(super) fn clamped_column_definite_main_height(
             let has_ratio_only_h =
                 fb.is_none() && fb_style.is_auto() && raw_sz.height.is_none() && sz.height.is_some();
             let auto_min_eligible = (fb.is_some() || has_ratio_only_h)
-                && cs.min_size().height.is_auto()
+                && cs.raw_min_height_is_auto()
                 && ov_vis;
             let fb_or_sz = fb.or_else(|| fb_style.is_auto().then_some(sz.height).flatten());
             (

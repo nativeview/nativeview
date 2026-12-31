@@ -6,27 +6,24 @@ use std::cell::Ref;
 use nativeview_abi::define_bitflags;
 use nativeview_store::{Length, NodeId, NodeStore, NvTable, ResourceId, Word};
 use nativeview_tables::tables::{
-    AlignContent as NvAlignContent, AlignItems as NvAlignItems, AlignSelf as NvAlignSelf,
     BoxBorders, BoxSizing as NvBoxSizing, CalcExprView, CalcTable, ContainerType,
-    Display as NvDisplay, FlexDirection as NvFlexDirection, FlexWrap as NvFlexWrap,
-    GridLine as NvGridLine, JustifyContent as NvJustifyContent, Layout as NvLayout,
-    Overflow as NvOverflow, Position as NvPosition, Scroll, Visual,
+    Display as NvDisplay, GridLine as NvGridLine, Layout as NvLayout, Overflow as NvOverflow,
+    Position as NvPosition, Scroll, Visual,
 };
 
 use taffy::MaybeResolve;
 use taffy::geometry::{Line, Point, Rect, Size};
-use taffy::tree::LayoutPartialTree;
 use taffy::style::{
-    AlignContent, AlignItems, AlignSelf, BoxGenerationMode, BoxSizing, Contain,
-    ContainingBlockClaims, CoreStyle, Dimension, Direction, FlexDirection, FlexWrap,
-    FlexboxContainerStyle, FlexboxItemStyle, GridPlacement, LengthPercentage, LengthPercentageAuto,
-    Overflow, Position,
+    BoxGenerationMode, BoxSizing, Contain, ContainingBlockClaims, CoreStyle, Dimension, Direction,
+    GridPlacement, LengthPercentage, LengthPercentageAuto, Overflow, Position,
 };
 
+mod flex;
 mod grid;
 mod marker;
 pub(in crate::taffy_store) mod ratio;
 
+pub(crate) use flex::compute_leaf_with_baseline;
 pub(crate) use marker::align_outside_list_markers;
 
 use super::calc::CalcContext;
@@ -36,7 +33,7 @@ use crate::scene::EffectiveBox;
 define_bitflags! {
     /// Compact boolean flags of [`StyleView`].
     #[derive(Default)]
-    pub(crate) struct StyleViewFlags(u8) {
+    pub(crate) struct StyleViewFlags(u16) {
         const IS_ROOT = 1 << 0;
         /// Top-layer root hoisted to the layout root (`TopLayerIndex::is_hoisted`).
         const HOISTED = 1 << 1;
@@ -50,6 +47,12 @@ define_bitflags! {
         const LIST_MARKER = 1 << 6;
         /// Its size is set: `min` and `max` sizes do not count any more.
         const IS_SIZED = 1 << 7;
+        /// A registered [`crate::LeafMeasureHook`] is attached to this node.
+        const HAS_MEASURE_HOOK = 1 << 8;
+        /// Read as a flex item of a horizontal (`Row`/`RowReverse`) container.
+        const FLEX_ITEM_MAIN_H = 1 << 9;
+        /// Read as a flex item of a vertical (`Column`/`ColumnReverse`) container.
+        const FLEX_ITEM_MAIN_V = 1 << 10;
     }
 }
 
@@ -75,6 +78,8 @@ pub(crate) struct StyleView<'a> {
     /// Container-query length basis `(cq_w, cq_h)`: enclosing container's content-box axes,
     /// falling back to viewport `(vw, vh)` per CSS Containment 3 §6 (on root, equals viewport).
     pub(crate) cq_basis: (f32, f32),
+    /// Definite parent percentage basis `(w, h)` (`f32::NAN` when indefinite; 8 B to stay <= 64 B).
+    pub(crate) parent_basis: (f32, f32),
     pub(crate) id: NodeId,
     /// The shared effective-box cascade (`responsive` + live pseudo-state) for this node.
     pub(crate) effective: EffectiveBox,
@@ -212,6 +217,31 @@ impl<'a> StyleView<'a> {
             .resource::<CalcTable>(rid)
             .and_then(|t| t.get(slot))
             .map(|e| (rid, e))
+    }
+
+    #[inline(always)]
+    pub(crate) fn raw_min_height_is_auto(&self) -> bool {
+        self.layout().min_height().is_auto()
+    }
+
+    #[inline(always)]
+    fn raw_aspect_ratio(&self) -> Option<f32> {
+        self.layout().aspect_ratio().filter(|&r| r.is_finite() && r > 0.0)
+    }
+
+    #[inline]
+    fn can_zero_min_for_ratio(&self, vertical: bool) -> bool {
+        let main_flag = if vertical { StyleViewFlags::FLEX_ITEM_MAIN_V } else { StyleViewFlags::FLEX_ITEM_MAIN_H };
+        if !self.flags.contains(main_flag) {
+            return true;
+        }
+        let (ox, oy) = self.effective_overflow();
+        if (if vertical { oy } else { ox }) != NvOverflow::Visible {
+            return true;
+        }
+        self.store.children(self.id).is_empty()
+            && !self.store.is_inline_context_root(self.id)
+            && !self.flags.contains(StyleViewFlags::HAS_MEASURE_HOOK)
     }
 
     #[inline(always)]
@@ -379,25 +409,27 @@ impl CoreStyle for StyleView<'_> {
         }
         let l = self.layout();
         let raw = Size { width: self.dim(l.width()), height: self.dim(l.height()) };
-        if self.aspect_ratio().is_some()
+        if self.raw_aspect_ratio().is_some()
             && !self.flags.contains(StyleViewFlags::IS_SIZED)
             && (raw.width.is_auto() != raw.height.is_auto())
         {
             let min = Size { width: self.lpa(l.min_width()), height: self.lpa(l.min_height()) };
             let max = Size { width: self.lpa(l.max_width()), height: self.lpa(l.max_height()) };
             let is_bb = self.box_sizing() == BoxSizing::BorderBox;
-            let pb_px = if is_bb {
+            let basis = Size {
+                width: self.parent_basis.0.is_finite().then_some(self.parent_basis.0),
+                height: self.parent_basis.1.is_finite().then_some(self.parent_basis.1),
+            };
+            let calc = |val, b| self.calc_ctx.resolve_handle(self.store, val, b);
+            let pb_resolved = if is_bb {
                 let (p, b) = (self.padding(), self.border());
-                let px = |x: LengthPercentage| x.maybe_resolve(None, |_, _| f32::NAN).filter(|v| v.is_finite());
-                let sum = |a, c, d, e| Some(px(a)? + px(c)? + px(d)? + px(e)?);
-                Size {
-                    width: sum(p.left, p.right, b.left, b.right),
-                    height: sum(p.top, p.bottom, b.top, b.bottom),
-                }
+                let res = |x: LengthPercentage| x.maybe_resolve(basis.width, calc).filter(|v| v.is_finite());
+                let sum = |a, c, d, e| Some(res(a)? + res(c)? + res(d)? + res(e)?);
+                Size { width: sum(p.left, p.right, b.left, b.right), height: sum(p.top, p.bottom, b.top, b.bottom) }
             } else {
                 Size { width: Some(0.0), height: Some(0.0) }
             };
-            return ratio::clamped_size(raw, min, max, pb_px, is_bb);
+            return ratio::clamped_size(raw, min, max, pb_resolved, basis, is_bb, calc);
         }
         raw
     }
@@ -407,7 +439,11 @@ impl CoreStyle for StyleView<'_> {
         if self.flags.contains(StyleViewFlags::IS_SIZED) { return Size::auto(); }
         let l = self.layout();
         let min = Size { width: self.lpa(l.min_width()), height: self.lpa(l.min_height()) };
-        if self.aspect_ratio().is_some() { ratio::min_size(self.size(), min) } else { min }
+        if self.aspect_ratio().is_some() {
+            ratio::min_size(self.size(), min, self.can_zero_min_for_ratio(false), self.can_zero_min_for_ratio(true))
+        } else {
+            min
+        }
     }
 
     #[inline]
@@ -415,14 +451,46 @@ impl CoreStyle for StyleView<'_> {
         if self.flags.contains(StyleViewFlags::IS_SIZED) { return Size::auto(); }
         let l = self.layout();
         let max = Size { width: self.lpa(l.max_width()), height: self.lpa(l.max_height()) };
-        if self.aspect_ratio().is_some() { ratio::max_size(self.size(), max) } else { max }
+        if self.raw_aspect_ratio().is_some() {
+            let is_bb = self.box_sizing() == BoxSizing::BorderBox;
+            let basis = Size {
+                width: self.parent_basis.0.is_finite().then_some(self.parent_basis.0),
+                height: self.parent_basis.1.is_finite().then_some(self.parent_basis.1),
+            };
+            let calc = |val, b| self.calc_ctx.resolve_handle(self.store, val, b);
+            let pb_resolved = if is_bb {
+                let (p, b) = (self.padding(), self.border());
+                let res = |x: LengthPercentage| x.maybe_resolve(basis.width, calc).filter(|v| v.is_finite());
+                let sum = |a, c, d, e| Some(res(a)? + res(c)? + res(d)? + res(e)?);
+                Size { width: sum(p.left, p.right, b.left, b.right), height: sum(p.top, p.bottom, b.top, b.bottom) }
+            } else {
+                Size { width: Some(0.0), height: Some(0.0) }
+            };
+            ratio::max_size(self.size(), max, pb_resolved, basis, is_bb, calc)
+        } else {
+            max
+        }
     }
 
     #[inline]
     fn aspect_ratio(&self) -> Option<f32> {
-        self.layout()
-            .aspect_ratio()
-            .filter(|&r| r.is_finite() && r > 0.0)
+        let ar = self.raw_aspect_ratio()?;
+        let l = self.layout();
+        // Suppress Taffy's FlexItem transferred `min_size` bug (#1418) on the main axis when
+        // CSS Flexbox §4.5 automatic minimum size (`min_size: auto`) must stay intact (`P1-1`).
+        if self.flags.contains(StyleViewFlags::FLEX_ITEM_MAIN_H)
+            && !l.width().is_auto() && l.min_width().is_auto() && !l.min_height().is_auto()
+            && !self.can_zero_min_for_ratio(false)
+        {
+            return None;
+        }
+        if self.flags.contains(StyleViewFlags::FLEX_ITEM_MAIN_V)
+            && !l.height().is_auto() && l.min_height().is_auto() && !l.min_width().is_auto()
+            && !self.can_zero_min_for_ratio(true)
+        {
+            return None;
+        }
+        Some(ar)
     }
 
     #[inline]
@@ -489,127 +557,4 @@ impl CoreStyle for StyleView<'_> {
             }
         }
     }
-}
-
-impl FlexboxContainerStyle for StyleView<'_> {
-    #[inline]
-    fn flex_direction(&self) -> FlexDirection {
-        match self.layout().flex_direction() {
-            NvFlexDirection::Column => FlexDirection::Column,
-            NvFlexDirection::Row => FlexDirection::Row,
-            NvFlexDirection::ColumnReverse => FlexDirection::ColumnReverse,
-            NvFlexDirection::RowReverse => FlexDirection::RowReverse,
-        }
-    }
-
-    #[inline]
-    fn flex_wrap(&self) -> FlexWrap {
-        match self.layout().flex_wrap() {
-            NvFlexWrap::NoWrap => FlexWrap::NoWrap,
-            NvFlexWrap::Wrap => FlexWrap::Wrap,
-            NvFlexWrap::WrapReverse => FlexWrap::WrapReverse,
-        }
-    }
-
-    #[inline]
-    fn gap(&self) -> Size<LengthPercentage> {
-        let l = self.layout();
-        Size {
-            width: self.lp(l.column_gap()),
-            height: self.lp(l.row_gap()),
-        }
-    }
-
-    #[inline]
-    fn align_content(&self) -> AlignContent {
-        match self.layout().align_content() {
-            NvAlignContent::Stretch => AlignContent::STRETCH,
-            NvAlignContent::FlexStart => AlignContent::FLEX_START,
-            NvAlignContent::Center => AlignContent::CENTER,
-            NvAlignContent::FlexEnd => AlignContent::FLEX_END,
-            NvAlignContent::SpaceBetween => AlignContent::SPACE_BETWEEN,
-            NvAlignContent::SpaceAround => AlignContent::SPACE_AROUND,
-            NvAlignContent::SpaceEvenly => AlignContent::SPACE_EVENLY,
-        }
-    }
-
-    #[inline]
-    fn align_items(&self) -> AlignItems {
-        match self.layout().align_items() {
-            NvAlignItems::Stretch => AlignItems::STRETCH,
-            NvAlignItems::FlexStart => AlignItems::FLEX_START,
-            NvAlignItems::Center => AlignItems::CENTER,
-            NvAlignItems::FlexEnd => AlignItems::FLEX_END,
-            NvAlignItems::Baseline => AlignItems::BASELINE,
-        }
-    }
-
-    #[inline]
-    fn justify_content(&self) -> AlignContent {
-        match self.layout().justify_content() {
-            NvJustifyContent::FlexStart => AlignContent::FLEX_START,
-            NvJustifyContent::Center => AlignContent::CENTER,
-            NvJustifyContent::FlexEnd => AlignContent::FLEX_END,
-            NvJustifyContent::SpaceBetween => AlignContent::SPACE_BETWEEN,
-            NvJustifyContent::SpaceAround => AlignContent::SPACE_AROUND,
-            NvJustifyContent::SpaceEvenly => AlignContent::SPACE_EVENLY,
-        }
-    }
-}
-
-impl FlexboxItemStyle for StyleView<'_> {
-    #[inline]
-    fn flex_basis(&self) -> Dimension {
-        self.dim(self.layout().flex_basis())
-    }
-
-    #[inline]
-    fn flex_grow(&self) -> f32 {
-        self.layout().flex_grow()
-    }
-
-    #[inline]
-    fn flex_shrink(&self) -> f32 {
-        self.layout().flex_shrink()
-    }
-
-    #[inline]
-    fn align_self(&self) -> Option<AlignSelf> {
-        match self.layout().align_self() {
-            NvAlignSelf::Auto => None,
-            NvAlignSelf::Stretch => Some(AlignSelf::STRETCH),
-            NvAlignSelf::FlexStart => Some(AlignSelf::FLEX_START),
-            NvAlignSelf::Center => Some(AlignSelf::CENTER),
-            NvAlignSelf::FlexEnd => Some(AlignSelf::FLEX_END),
-            NvAlignSelf::Baseline => Some(AlignSelf::BASELINE),
-        }
-    }
-}
-
-/// Computes leaf layout and stamps `baselines.first` from `measure_with_baseline`.
-pub(crate) fn compute_leaf_with_baseline(
-    ro: &super::view::LayoutView<'_>,
-    n: taffy::NodeId,
-    p_style: &StyleView<'_>,
-    inputs: taffy::tree::LayoutInput,
-) -> taffy::tree::LayoutOutput {
-    use taffy::util::ResolveOrZero;
-    let mut first_b = None;
-    let mut leaf = taffy::compute_leaf_layout(
-        inputs,
-        p_style,
-        |val, basis| ro.resolve_calc_value(val, basis),
-        |k, a| {
-            let (sz, fb) = ro.measure_with_baseline(n, k, a, inputs.parent_size);
-            first_b = fb;
-            sz
-        },
-    );
-    if let Some(fb) = first_b && !p_style.contain().suppresses_baseline() {
-        let calc = |val, basis| ro.resolve_calc_value(val, basis);
-        let top = p_style.padding().top.resolve_or_zero(inputs.parent_size.width, calc)
-            + p_style.border().top.resolve_or_zero(inputs.parent_size.width, calc);
-        leaf.baselines.first = Some(top + fb);
-    }
-    leaf
 }

@@ -176,10 +176,11 @@ fn own_axis_is_definite(
         && pick(style.size().maybe_resolve(inputs.parent_size, calc).maybe_apply_aspect_ratio(ar)).is_some()
 }
 
-/// Returns `true` when `n` is an indefinite-width, indefinite-height column flex container being
-/// measured for height (`ComputeSize` `Both`/`Vertical`) or laid out directly as an auto-width
-/// root (`PerformLayout`, e.g. `measure_root` / `RootSizing::Content`), so its height must be
-/// resolved against its settled outer width once [`subtree_has_width_dependent_height`] confirms it.
+/// Returns `true` when `n` is an indefinite-width, indefinite-height column flex container (or
+/// an auto-sized flex row carrying its own `aspect-ratio`, `P2-2`) being measured for height
+/// (`ComputeSize` `Both`/`Vertical`) or laid out directly as an auto-width root (`PerformLayout`,
+/// e.g. `measure_root` / `RootSizing::Content`), so its height must be resolved against its
+/// settled outer width.
 #[inline]
 pub(super) fn needs_settled_width_pass(
     style: &StyleView<'_>,
@@ -189,11 +190,14 @@ pub(super) fn needs_settled_width_pass(
     if (inputs.run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal)
         || inputs.known_dimensions.width.is_some()
         || inputs.known_dimensions.height.is_some()
-        || !matches!(
-            style.flex_direction(),
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        )
     {
+        return false;
+    }
+    let is_col = matches!(
+        style.flex_direction(),
+        FlexDirection::Column | FlexDirection::ColumnReverse
+    );
+    if !is_col && style.aspect_ratio().is_none() {
         return false;
     }
     !own_axis_is_definite(style, inputs, calc, false)
@@ -252,31 +256,71 @@ pub(super) fn dispatch_flexbox_with_style(
         }
     }
     let cross_indef = flex_cross_is_indefinite(&p_style, inputs, calc);
+    let child_basis = {
+        let pb = (p_style.padding().resolve_or_zero(inputs.parent_size.width, calc)
+            + p_style.border().resolve_or_zero(inputs.parent_size.width, calc))
+        .sum_axes();
+        let adj = if p_style.box_sizing() == BoxSizing::ContentBox { pb } else { Size::ZERO };
+        let ar = p_style.aspect_ratio();
+        let min_sz = p_style.min_size().maybe_resolve(inputs.parent_size, calc).maybe_apply_aspect_ratio(ar).maybe_add(adj);
+        let max_sz = p_style.max_size().maybe_resolve(inputs.parent_size, calc).maybe_apply_aspect_ratio(ar).maybe_add(adj);
+        let own_sz = if inputs.sizing_mode == SizingMode::InherentSize {
+            p_style.size().maybe_resolve(inputs.parent_size, calc).maybe_apply_aspect_ratio(ar).maybe_add(adj)
+        } else {
+            Size::NONE
+        };
+        let axis_inner = |kd: Option<f32>, kd_def: bool, indef: bool, own: Option<f32>, lo: Option<f32>, hi: Option<f32>, pb_a: f32| {
+            if indef {
+                return None;
+            }
+            if let Some(v) = kd {
+                return kd_def.then(|| (v - pb_a).max(0.0));
+            }
+            if let (Some(l), Some(h)) = (lo, hi) && h <= l {
+                return Some((l.max(pb_a) - pb_a).max(0.0));
+            }
+            own.map(|v| (v.maybe_clamp(lo, hi).max(pb_a) - pb_a).max(0.0))
+        };
+        Size {
+            width: axis_inner(inputs.known_dimensions.width, inputs.known_dimensions_are_definite.width, cross_indef.width, own_sz.width, min_sz.width, max_sz.width, pb.width),
+            height: axis_inner(inputs.known_dimensions.height, inputs.known_dimensions_are_definite.height, cross_indef.height, own_sz.height, min_sz.height, max_sz.height, pb.height),
+        }
+    };
     // Container children with `aspect_ratio` measured under `SizingMode::ContentSize` ignore
-    // `min_size`/`max_size` inside `taffy::compute_flexbox_layout`; clamp the transferred axis
-    // after layout so `max-height` / `min-height` clamps hold under `AvailableSpace::Definite`.
+    // `aspect_ratio` and `min_size`/`max_size` inside `taffy::compute_flexbox_layout`; apply
+    // CSS Sizing 4 §5.1 ratio transfer + clamps after layout (`P1-1` `B1a`/`B1b`, `C7b`).
     let ratio_clamp = (inputs.run_mode == RunMode::ComputeSize
         && inputs.sizing_mode == SizingMode::ContentSize
-        && p_style.aspect_ratio().is_some()
         && inputs.known_dimensions.width.is_some() != inputs.known_dimensions.height.is_some())
     .then(|| {
-        let pb = if p_style.box_sizing() == BoxSizing::ContentBox {
-            (p_style.padding().resolve_or_zero(inputs.parent_size.width, calc)
-                + p_style.border().resolve_or_zero(inputs.parent_size.width, calc))
-            .sum_axes()
-        } else {
-            Size::ZERO
-        };
+        let ar = p_style.aspect_ratio()?;
+        let pb = (p_style.padding().resolve_or_zero(inputs.parent_size.width, calc)
+            + p_style.border().resolve_or_zero(inputs.parent_size.width, calc))
+        .sum_axes();
+        let cb = p_style.box_sizing() == BoxSizing::ContentBox;
+        let adj = if cb { pb } else { Size::ZERO };
         let min_sz = p_style.min_size().maybe_resolve(inputs.parent_size, calc);
         let max_sz = p_style.max_size().maybe_resolve(inputs.parent_size, calc);
-        (
-            inputs.known_dimensions.width.is_some(),
-            min_sz.width.map(|v| v + pb.width),
-            max_sz.width.map(|v| v + pb.width),
-            min_sz.height.map(|v| v + pb.height),
-            max_sz.height.map(|v| v + pb.height),
-        )
-    });
+        let w_known = inputs.known_dimensions.width.is_some();
+        let ratio_target = if let Some(kw) = inputs.known_dimensions.width {
+            if cb { (kw - pb.width).max(0.0) / ar + pb.height } else { kw / ar }
+        } else {
+            let kh = inputs.known_dimensions.height?;
+            if cb { (kh - pb.height).max(0.0) * ar + pb.width } else { kh * ar }
+        };
+        let ov_vis = if w_known { p_style.overflow().y == Overflow::Visible } else { p_style.overflow().x == Overflow::Visible };
+        Some((
+            w_known,
+            ratio_target,
+            ov_vis,
+            min_sz.width.map(|v| v + adj.width),
+            max_sz.width.map(|v| v + adj.width),
+            min_sz.height.map(|v| v + adj.height),
+            max_sz.height.map(|v| v + adj.height),
+        ))
+    })
+    .flatten();
+    let main_axis_tag = if matches!(p_style.flex_direction(), FlexDirection::Row | FlexDirection::RowReverse) { 1 } else { 2 };
     let needs_col_max_h_clamp = (inputs.run_mode == RunMode::PerformLayout
         || inputs.axis != RequestedAxis::Horizontal)
         && matches!(p_style.flex_direction(), FlexDirection::Column | FlexDirection::ColumnReverse)
@@ -299,6 +343,8 @@ pub(super) fn dispatch_flexbox_with_style(
         .flatten();
     drop(p_style);
     tree.parent_cross_indefinite = cross_indef;
+    let prev_flex_ctx = tree.flex_item_ctx;
+    tree.flex_item_ctx = (child_basis, main_axis_tag);
     let mut res = match prepared {
         Some(Flex1dEntry::ShortCircuit(out)) => {
             #[cfg(test)]
@@ -337,12 +383,23 @@ pub(super) fn dispatch_flexbox_with_style(
             }
         }
     }
+    tree.flex_item_ctx = prev_flex_ctx;
     tree.parent_cross_indefinite = prev_indef;
-    if let Some((w_known, min_w, max_w, min_h, max_h)) = ratio_clamp {
+    if let Some((w_known, ratio_target, ov_vis, min_w, max_w, min_h, max_h)) = ratio_clamp {
         if w_known {
-            res.0.size.height = res.0.size.height.maybe_clamp(min_h, max_h);
+            let base = if ratio_target.is_finite() {
+                if ov_vis { res.0.size.height.max(ratio_target) } else { ratio_target }
+            } else {
+                res.0.size.height
+            };
+            res.0.size.height = base.maybe_clamp(min_h, max_h);
         } else {
-            res.0.size.width = res.0.size.width.maybe_clamp(min_w, max_w);
+            let base = if ratio_target.is_finite() {
+                if ov_vis { res.0.size.width.max(ratio_target) } else { ratio_target }
+            } else {
+                res.0.size.width
+            };
+            res.0.size.width = base.maybe_clamp(min_w, max_w);
         }
     }
     res
@@ -364,9 +421,33 @@ pub(super) fn compute_column_with_settled_width(
         ..inputs
     };
     let p_style = tree.style(n);
+    let own_ar_spec = p_style.aspect_ratio().map(|ar| {
+        let calc = |val, basis| tree.resolve_calc_value(val, basis);
+        let pb = (p_style.padding().resolve_or_zero(inputs.parent_size.width, calc)
+            + p_style.border().resolve_or_zero(inputs.parent_size.width, calc))
+        .sum_axes();
+        let cb = p_style.box_sizing() == BoxSizing::ContentBox;
+        let adj = if cb { pb } else { Size::ZERO };
+        let min_w = p_style.min_size().width.maybe_resolve(inputs.parent_size.width, calc).map(|v| v + adj.width);
+        let max_w = p_style.max_size().width.maybe_resolve(inputs.parent_size.width, calc).map(|v| v + adj.width);
+        let min_h = p_style.min_size().height.maybe_resolve(inputs.parent_size.height, calc).map(|v| v + adj.height);
+        let max_h = p_style.max_size().height.maybe_resolve(inputs.parent_size.height, calc).map(|v| v + adj.height);
+        (ar, pb, cb, p_style.overflow().y == Overflow::Visible, p_style.raw_min_height_is_auto(), min_w, max_w, min_h, max_h)
+    });
     let (mut out, _) = dispatch_flexbox_with_style(tree, n, p_style, pass1);
-    let settled_w = out.size.width;
+    let mut settled_w = out.size.width;
     if settled_w.is_finite() {
+        // CSS Sizing 4 §5.1 transferred width constraints (`max-height -> max-width`,
+        // `min-height -> min-width`) apply when width is auto and own `aspect-ratio` is set (`C4`).
+        if let Some((ar, pb, cb, _, _, min_w, max_w, min_h, max_h)) = own_ar_spec {
+            let to_w = |h: f32| if cb { (h - pb.height).max(0.0) * ar + pb.width } else { h * ar };
+            let t_max_w = max_h.map(to_w).filter(|v| v.is_finite());
+            let eff_max_w = max_w.maybe_min(t_max_w);
+            let t_min_w = min_h.map(to_w).filter(|v| v.is_finite()).maybe_min(eff_max_w);
+            let eff_min_w = min_w.maybe_max(t_min_w);
+            settled_w = settled_w.maybe_clamp(eff_min_w, eff_max_w).max(pb.width);
+            out.size.width = settled_w;
+        }
         let mut pass2 = inputs;
         if pass2.run_mode == RunMode::ComputeSize {
             pass2.axis = RequestedAxis::Vertical;
@@ -376,29 +457,18 @@ pub(super) fn compute_column_with_settled_width(
         let prev_w_indef = tree.parent_cross_indefinite.width;
         tree.parent_cross_indefinite.width = false;
         let p_style = tree.style(n);
-        let own_ar_spec = p_style.aspect_ratio().map(|ar| {
-            let calc = |val, basis| tree.resolve_calc_value(val, basis);
-            let pb = (p_style.padding().resolve_or_zero(inputs.parent_size.width, calc)
-                + p_style.border().resolve_or_zero(inputs.parent_size.width, calc))
-            .sum_axes();
-            let cb = p_style.box_sizing() == BoxSizing::ContentBox;
-            let adj = if cb { pb.height } else { 0.0 };
-            let min_h = p_style.min_size().height.maybe_resolve(inputs.parent_size.height, calc).map(|v| v + adj);
-            let max_h = p_style.max_size().height.maybe_resolve(inputs.parent_size.height, calc).map(|v| v + adj);
-            (ar, pb, cb, p_style.overflow().y == Overflow::Visible, min_h, max_h)
-        });
         let (mut pass2_out, mut pass2_markers) = dispatch_flexbox_with_style(tree, n, p_style, pass2);
         // Taffy 0.17 ignores `style.aspect_ratio()` on a flex container under `SizingMode::ContentSize`
         // (OOF / intrinsic measurement) even when `known_dimensions.width` is settled; apply CSS Sizing
-        // 4 §5.1 directly against `settled_w` (`P2-2`).
-        if let Some((ar, pb, cb, ov_vis, min_h, max_h)) = own_ar_spec {
+        // 4 §5.1 directly against `settled_w` (`P2-2`: `C2`, `C4`, `C7`).
+        if let Some((ar, pb, cb, ov_vis, raw_min_h_auto, _, _, min_h, max_h)) = own_ar_spec {
             let ratio_h = if cb {
                 (settled_w - pb.width).max(0.0) / ar + pb.height
             } else {
                 settled_w / ar
             };
             if ratio_h.is_finite() {
-                let raw_h = if ov_vis && min_h.is_none() {
+                let raw_h = if ov_vis && raw_min_h_auto {
                     pass2_out.size.height.max(ratio_h)
                 } else {
                     ratio_h
@@ -428,215 +498,5 @@ pub(super) fn compute_column_with_settled_width(
 }
 
 #[cfg(test)]
-mod tests {
-    use nativeview_engine::Viewport;
-    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nativeview_tables::tables::{AlignItems, FlexDirection, Layout, Position};
-
-    use crate::TaffyStoreLayout;
-
-    const VP: Viewport = Viewport { width: 402.0, height: 874.0, scale_factor: 1.0 };
-
-    fn px(v: f32) -> Length {
-        Length::points(v)
-    }
-
-    /// Regression for Pass-1 P0 #1: a 4,095-node pure-`flex1d` binary tree (`D=11`, auto-width
-    /// columns with fixed leaves) scales strictly linearly (`hits(D=11) <= 2.1 * hits(D=10)`) and
-    /// a `D=30` chain with distinct sibling widths stays `O(D)` and matches `force_taffy_flexbox`.
-    #[test]
-    fn pure_fixed_binary_tree_and_deep_chain_stay_linear_and_match_taffy() {
-        fn build_binary(tx: &mut nativeview_store::Transaction<'_>, d: usize) -> NodeId {
-            let n = tx.create();
-            tx.edit::<Layout>(n)
-                .flex_direction(FlexDirection::Column)
-                .align_items(AlignItems::FlexStart)
-                .flex_shrink(0.0);
-            if d == 0 {
-                tx.edit::<Layout>(n).width(px(12.0)).height(px(8.0));
-            } else {
-                let (l, r) = (build_binary(tx, d - 1), build_binary(tx, d - 1));
-                tx.set_children(n, &[l, r]);
-            }
-            n
-        }
-        let run_binary = |depth: usize| -> u64 {
-            let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
-            let root_col = {
-                let mut tx = store.tx();
-                let r = build_binary(&mut tx, depth);
-                tx.edit::<Layout>(r).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0));
-                tx.set_children(NodeId::ROOT, &[r]);
-                tx.commit_into(&mut changes);
-                r
-            };
-            let mut fast = TaffyStoreLayout::new();
-            fast.sync_changes(&store, &changes);
-            assert!(fast.compute_layout(&store, NodeId::ROOT, VP));
-            let rect = fast.layout_of(root_col).expect("binary root");
-            assert_eq!((rect.width, rect.height), (12.0, 8.0 * (1u32 << depth) as f32));
-            fast.flex1d_hits
-        };
-        let hits_d10 = run_binary(10);
-        let hits_d11 = run_binary(11);
-        // Doubling N (2,047 -> 4,095 boxes) must at most double flex1d hits (exact O(N) scaling;
-        // pre-fix overflowed Taffy's 9-slot cache and blew up super-polynomially).
-        assert!(
-            hits_d11 <= (hits_d10 * 21) / 10 && hits_d11 <= 22_000,
-            "binary tree scaling non-linear: D=10 hits={hits_d10}, D=11 hits={hits_d11}"
-        );
-
-        // 2. D=30 chain with distinct sibling widths `50 + 15*(30-d)` (both pure fixed AND with
-        //    a width-dependent `cover` at the bottom).
-        for with_cover in [false, true] {
-            let mut store = NodeStore::new();
-            let mut changes = ChangeSet::default();
-            let (top, cover) = {
-                let mut tx = store.tx();
-                let top = tx.create();
-                tx.edit::<Layout>(top)
-                    .position(Position::Fixed)
-                    .inset_left(px(0.0))
-                    .inset_top(px(0.0))
-                    .flex_direction(FlexDirection::Column);
-                tx.set_children(NodeId::ROOT, &[top]);
-                let mut cur = top;
-                for d in 0..30usize {
-                    let sib = tx.create();
-                    tx.edit::<Layout>(sib)
-                        .width(px(50.0 + 15.0 * (30 - d) as f32))
-                        .height(px(10.0))
-                        .flex_shrink(0.0);
-                    let next = tx.create();
-                    tx.edit::<Layout>(next).flex_direction(FlexDirection::Column).flex_shrink(0.0);
-                    tx.set_children(cur, &[sib, next]);
-                    cur = next;
-                }
-                let cover = if with_cover {
-                    let c = tx.create();
-                    tx.edit::<Layout>(c)
-                        .width(Length::percent(100.0))
-                        .aspect_ratio(Some(2.0))
-                        .flex_shrink(0.0);
-                    tx.set_children(cur, &[c]);
-                    Some(c)
-                } else {
-                    None
-                };
-                tx.commit_into(&mut changes);
-                (top, cover)
-            };
-            let (mut fast, mut reference) = (TaffyStoreLayout::new(), TaffyStoreLayout::new());
-            reference.force_taffy_flexbox = true;
-            fast.sync_changes(&store, &changes);
-            reference.sync_changes(&store, &changes);
-            assert!(fast.compute_layout(&store, NodeId::ROOT, VP));
-            assert!(reference.compute_layout(&store, NodeId::ROOT, VP));
-            assert_eq!(fast.layout_of(top), reference.layout_of(top), "with_cover={with_cover}");
-            let r = fast.layout_of(top).expect("top");
-            let expected_h = 300.0 + if with_cover { 250.0 } else { 0.0 };
-            assert_eq!((r.width, r.height), (500.0, expected_h), "with_cover={with_cover}");
-            if let Some(c) = cover {
-                let cr = fast.layout_of(c).expect("cover");
-                assert_eq!((cr.width, cr.height), (500.0, 250.0));
-            }
-            assert!(
-                fast.flex1d_hits <= 400,
-                "D=30 chain (with_cover={with_cover}) ran {} flex1d hits (expected O(D) <= 400)",
-                fast.flex1d_hits
-            );
-        }
-
-        // 3. Pass-4 P0-1: nested auto-height `Row` chain (`D=20`, both `FlexStart` and default
-        //    `Stretch` inside a `Column` root) and `D=11` binary tree of `Row`s must stay strictly
-        //    `O(N)` (pre-fix cache bypass blew up as `O(3^D)` / `O(6^D)`).
-        for align in [AlignItems::FlexStart, AlignItems::Stretch] {
-            let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
-            let top = {
-                let mut tx = store.tx();
-                let top = tx.create();
-                tx.edit::<Layout>(top)
-                    .flex_direction(FlexDirection::Row)
-                    .align_items(align)
-                    .flex_shrink(0.0);
-                tx.set_children(NodeId::ROOT, &[top]);
-                let mut cur = top;
-                for _ in 0..20 {
-                    let next = tx.create();
-                    tx.edit::<Layout>(next)
-                        .flex_direction(FlexDirection::Row)
-                        .align_items(align)
-                        .flex_shrink(0.0);
-                    tx.set_children(cur, &[next]);
-                    cur = next;
-                }
-                let leaf = tx.create();
-                tx.edit::<Layout>(leaf).width(px(10.0)).height(px(10.0)).flex_shrink(0.0);
-                tx.set_children(cur, &[leaf]);
-                tx.commit_into(&mut changes);
-                top
-            };
-            let (mut fast, mut reference) = (TaffyStoreLayout::new(), TaffyStoreLayout::new());
-            reference.force_taffy_flexbox = true;
-            fast.sync_changes(&store, &changes);
-            reference.sync_changes(&store, &changes);
-            let t0 = std::time::Instant::now();
-            assert!(fast.compute_layout(&store, NodeId::ROOT, VP));
-            let elapsed = t0.elapsed();
-            assert!(reference.compute_layout(&store, NodeId::ROOT, VP));
-            assert_eq!(fast.layout_of(top), reference.layout_of(top), "D=20 row chain {align:?}");
-            let r = fast.layout_of(top).expect("row top");
-            assert_eq!((r.width, r.height), (402.0, 10.0), "D=20 row chain {align:?}");
-            assert!(
-                fast.flex1d_hits <= 300,
-                "D=20 row chain ({align:?}) blew up: hits={}, elapsed={elapsed:?}",
-                fast.flex1d_hits
-            );
-            #[cfg(not(debug_assertions))]
-            assert!(elapsed.as_millis() < 50, "D=20 row chain ({align:?}) slow in release: {elapsed:?}");
-        }
-
-        fn build_row_binary(tx: &mut nativeview_store::Transaction<'_>, d: usize) -> NodeId {
-            let n = tx.create();
-            tx.edit::<Layout>(n)
-                .flex_direction(FlexDirection::Row)
-                .align_items(AlignItems::FlexStart)
-                .flex_shrink(0.0);
-            if d == 0 {
-                tx.edit::<Layout>(n).width(px(2.0)).height(px(10.0));
-            } else {
-                let (l, r) = (build_row_binary(tx, d - 1), build_row_binary(tx, d - 1));
-                tx.set_children(n, &[l, r]);
-            }
-            n
-        }
-        let run_row_binary = |depth: usize| -> (u64, std::time::Duration) {
-            let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
-            let top = {
-                let mut tx = store.tx();
-                let r = build_row_binary(&mut tx, depth);
-                tx.edit::<Layout>(r).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0));
-                tx.set_children(NodeId::ROOT, &[r]);
-                tx.commit_into(&mut changes);
-                r
-            };
-            let mut fast = TaffyStoreLayout::new();
-            fast.sync_changes(&store, &changes);
-            let t0 = std::time::Instant::now();
-            assert!(fast.compute_layout(&store, NodeId::ROOT, VP));
-            let dt = t0.elapsed();
-            let r = fast.layout_of(top).expect("row binary root");
-            assert_eq!((r.width, r.height), (2.0 * (1u32 << depth) as f32, 10.0));
-            (fast.flex1d_hits, dt)
-        };
-        let (rh10, _) = run_row_binary(10);
-        let (rh11, rdt11) = run_row_binary(11);
-        assert!(
-            rh11 <= (rh10 * 21) / 10 && rh11 <= 22_000,
-            "row binary tree scaling non-linear: D=10 hits={rh10}, D=11 hits={rh11} ({rdt11:?})"
-        );
-        #[cfg(not(debug_assertions))]
-        assert!(rdt11.as_millis() < 50, "D=11 row binary tree slow in release: {rdt11:?}");
-        let _ = rdt11;
-    }
-}
+#[path = "intrinsic_tests.rs"]
+mod tests;

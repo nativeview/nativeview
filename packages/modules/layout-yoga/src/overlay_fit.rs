@@ -110,7 +110,7 @@ impl YogaLayoutEngine {
             Some(known) if known.width == width => known.height,
             _ => {
                 let height = self
-                    .calculate_subtree(store, id, (Some(width), None), true, viewport, interaction)
+                    .calculate_subtree(store, id, (Some(width), None), (true, true), viewport, interaction)
                     .map_or(own.size.height, |(_, height)| height);
                 let _ = self.sync_node_props_with_deferred(store, id, None, None, None, interaction);
                 fit.measured = Some(Size::new(width, height));

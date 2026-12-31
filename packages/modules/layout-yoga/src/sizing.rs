@@ -492,28 +492,29 @@ impl YogaLayoutEngine {
     }
 
     #[inline]
-    fn laid_out_or_style_outer_width(
+    pub(crate) fn laid_out_or_style_outer_width(
         &self,
         ctx: &YogaLayoutCtx<'_>,
         p: NodeId,
         fallback_w: f32,
     ) -> Option<f32> {
+        let from_committed = || {
+            self.computed_rects
+                .get(&p)
+                .map(|r| r.width)
+                .filter(|w| w.is_finite() && *w >= 0.0)
+        };
+        let from_yg = || {
+            self.nodes.get(&p).and_then(|e| {
+                // SAFETY: `e.yg_node` is a live owned Yoga node after `calculate_layout`.
+                let pr = unsafe { nv_yg_node_get_layout_rect(e.yg_node) };
+                (pr.width.is_finite() && pr.width >= 0.0).then_some(pr.width)
+            })
+        };
         self.calc_override_width
             .filter(|&(h, w)| h == p && w.is_finite() && w >= 0.0)
             .map(|(_, w)| w)
-            .or_else(|| {
-                self.nodes.get(&p).and_then(|e| {
-                    // SAFETY: `e.yg_node` is a live owned Yoga node after `calculate_layout`.
-                    let pr = unsafe { nv_yg_node_get_layout_rect(e.yg_node) };
-                    (pr.width.is_finite() && pr.width >= 0.0).then_some(pr.width)
-                })
-            })
-            .or_else(|| {
-                self.computed_rects
-                    .get(&p)
-                    .map(|r| r.width)
-                    .filter(|w| w.is_finite() && *w >= 0.0)
-            })
+            .or_else(|| if self.prefer_committed_rects { from_committed().or_else(from_yg) } else { from_yg().or_else(from_committed) })
             .or_else(|| {
                 ctx.with_layout(p, |l| {
                     l.map(|l| l.width())
@@ -576,6 +577,7 @@ impl YogaLayoutEngine {
                             has_tf
                         } else {
                             has_tf
+                                || (!self.dry_run && self.top_layer.is_hoisted(p))
                                 || l.is_some_and(|l| l.position() != Position::Static)
                                 || store.try_row::<Accessibility>(p).is_some_and(|a| a.role() == Some(AriaRole::ListItem))
                         }

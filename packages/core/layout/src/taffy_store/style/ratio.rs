@@ -2,7 +2,7 @@
 
 use nativeview_tables::tables::Layout as NvLayout;
 use taffy::geometry::Size;
-use taffy::style::{BoxSizing, Dimension, LengthPercentageAuto};
+use taffy::style::{BoxSizing, CalcHandle, Dimension, LengthPercentageAuto};
 use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use taffy::{CoreStyle, LayoutPartialTree};
 
@@ -12,15 +12,17 @@ use super::super::view::{LayoutView, ix};
 /// The smallest size of a box with an aspect ratio, as Taffy needs it (the exact dual of
 /// [`max_size`] for DioxusLabs/taffy#1418): when one axis has an explicit size (`px` or `%`)
 /// and the other axis has `min_*`, Taffy transfers `min_*` onto the explicit-size axis unless
-/// it carries a `0` floor (`0px` for definite length, `0%` for `%`/`calc` so an indefinite parent
-/// still resolves to `None` and falls back to automatic transfer).
+/// it carries a `0` floor. Only applied on an axis when `can_zero_*` confirms CSS Flexbox §4.5
+/// automatic minimum size cannot be non-zero on that axis (`P1-1`).
 pub(super) fn min_size(
     size: Size<Dimension>,
     min: Size<LengthPercentageAuto>,
+    can_zero_w: bool,
+    can_zero_h: bool,
 ) -> Size<LengthPercentageAuto> {
     match (min.width.is_auto(), min.height.is_auto()) {
-        (true, false) => Size { width: near_zero(size.width), ..min },
-        (false, true) => Size { height: near_zero(size.height), ..min },
+        (true, false) if can_zero_w => Size { width: near_zero(size.width), ..min },
+        (false, true) if can_zero_h => Size { height: near_zero(size.height), ..min },
         _ => min,
     }
 }
@@ -35,24 +37,31 @@ fn near_zero(size: Dimension) -> LengthPercentageAuto {
     }
 }
 
-/// Clamps a single explicit axis of `size` (definite `px` against definite `px` `(min, max)` and
-/// `border-box` padding+border floor, or `%` against same-unit `%` `(min, max)`) BEFORE Taffy
-/// transfers it through `aspect-ratio` (CSS Sizing 4 §5.1).
+/// Clamps a single explicit axis of `size` against `(min, max)` and the `border-box`
+/// padding+border floor BEFORE Taffy transfers it through `aspect-ratio` (CSS Sizing 4 §5.1).
+/// Resolves `%` and `calc(...)` whenever `parent_basis` is definite, and falls back to same-unit
+/// `px`/`%` static clamping otherwise; leaves `size` untouched when bounds do not alter it.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn clamped_size(
     size: Size<Dimension>,
     min: Size<LengthPercentageAuto>,
     max: Size<LengthPercentageAuto>,
-    pb_px: Size<Option<f32>>,
+    pb_resolved: Size<Option<f32>>,
+    parent_basis: Size<Option<f32>>,
     is_border_box: bool,
+    calc: impl Fn(CalcHandle, f32) -> f32 + Copy,
 ) -> Size<Dimension> {
-    let lpa_px = |x: LengthPercentageAuto| x.maybe_resolve(None, |_, _| f32::NAN).filter(|v| v.is_finite());
     let lpa_pct = |x: LengthPercentageAuto| {
         (x.into_raw().tag() == taffy::CompactLength::PERCENT_TAG).then(|| x.into_raw().value())
     };
-    let clamp_axis = |dim: Dimension, lo: LengthPercentageAuto, hi: LengthPercentageAuto, pb: Option<f32>| {
-        if let Some(v) = dim.into_option() {
-            let lo_v = if lo.is_auto() { None } else { lpa_px(lo) };
-            let hi_v = if hi.is_auto() { None } else { lpa_px(hi) };
+    let clamp_axis = |dim: Dimension,
+                      lo: LengthPercentageAuto,
+                      hi: LengthPercentageAuto,
+                      pb: Option<f32>,
+                      basis: Option<f32>| {
+        if let Some(v) = dim.maybe_resolve(basis, calc).filter(|x| x.is_finite()) {
+            let lo_v = if lo.is_auto() { None } else { lo.maybe_resolve(basis, calc).filter(|x| x.is_finite()) };
+            let hi_v = if hi.is_auto() { None } else { hi.maybe_resolve(basis, calc).filter(|x| x.is_finite()) };
             if (!lo.is_auto() && lo_v.is_none()) || (!hi.is_auto() && hi_v.is_none()) {
                 return dim;
             }
@@ -61,7 +70,10 @@ pub(super) fn clamped_size(
                 let Some(floor) = pb else { return dim };
                 c = c.max(floor);
             }
-            return Dimension::length(c);
+            if (c - v).abs() > 1e-5 {
+                return Dimension::length(c);
+            }
+            return dim;
         }
         if dim.into_raw().tag() == taffy::CompactLength::PERCENT_TAG {
             let lo_p = if lo.is_auto() { None } else { lpa_pct(lo) };
@@ -69,17 +81,23 @@ pub(super) fn clamped_size(
             if (!lo.is_auto() && lo_p.is_none()) || (!hi.is_auto() && hi_p.is_none()) {
                 return dim;
             }
-            return Dimension::percent(dim.into_raw().value().maybe_clamp(lo_p, hi_p).max(0.0));
+            let orig = dim.into_raw().value();
+            let c = orig.maybe_clamp(lo_p, hi_p).max(0.0);
+            if (c - orig).abs() > 1e-6 {
+                return Dimension::percent(c);
+            }
         }
         dim
     };
     match (size.width.is_auto(), size.height.is_auto()) {
-        (false, true) => {
-            Size { width: clamp_axis(size.width, min.width, max.width, pb_px.width), height: size.height }
-        }
-        (true, false) => {
-            Size { width: size.width, height: clamp_axis(size.height, min.height, max.height, pb_px.height) }
-        }
+        (false, true) => Size {
+            width: clamp_axis(size.width, min.width, max.width, pb_resolved.width, parent_basis.width),
+            height: size.height,
+        },
+        (true, false) => Size {
+            width: size.width,
+            height: clamp_axis(size.height, min.height, max.height, pb_resolved.height, parent_basis.height),
+        },
         _ => size,
     }
 }
@@ -91,8 +109,25 @@ pub(super) fn clamped_size(
 /// `max-height` is reached. It leaves an axis alone that has a limit already, so this gives it one that no box reaches.
 pub(super) fn max_size(
     size: Size<Dimension>,
-    max: Size<LengthPercentageAuto>,
+    mut max: Size<LengthPercentageAuto>,
+    pb_resolved: Size<Option<f32>>,
+    parent_basis: Size<Option<f32>>,
+    is_border_box: bool,
+    calc: impl Fn(CalcHandle, f32) -> f32 + Copy,
 ) -> Size<LengthPercentageAuto> {
+    if is_border_box {
+        let floor_axis = |m: LengthPercentageAuto, pb: Option<f32>, basis: Option<f32>| {
+            if !m.is_auto()
+                && let (Some(v), Some(floor)) = (m.maybe_resolve(basis, calc).filter(|x| x.is_finite()), pb)
+                && v < floor
+            {
+                return LengthPercentageAuto::length(floor);
+            }
+            m
+        };
+        max.width = floor_axis(max.width, pb_resolved.width, parent_basis.width);
+        max.height = floor_axis(max.height, pb_resolved.height, parent_basis.height);
+    }
     match (max.width.is_auto(), max.height.is_auto()) {
         (true, false) => Size { width: far_from(size.width), ..max },
         (false, true) => Size { height: far_from(size.height), ..max },
@@ -256,12 +291,12 @@ pub(in crate::taffy_store) fn content_size(
             }
         },
         // Neither axis is known (or speculative stretch was stripped): transfer definite `min_*`
-        // (including dual `min_width` + `min_height`, CSS Sizing 4 §5.1).
+        // (including dual `min_width` + `min_height` and border-box `pb` floor, CSS Sizing 4 §5.1).
         (None, None) => match (min_w, min_h) {
             (Some(mw), None) => match style.box_sizing() {
                 BoxSizing::BorderBox => {
-                    let mw = finite(mw);
-                    let h = (mw / ratio).maybe_clamp(None, max_h);
+                    let mw = finite(mw).max(pb.width);
+                    let h = (mw / ratio).maybe_clamp(None, max_h).max(pb.height);
                     (mw - pb.width, h - pb.height)
                 }
                 BoxSizing::ContentBox => {
@@ -271,8 +306,8 @@ pub(in crate::taffy_store) fn content_size(
             },
             (None, Some(mh)) => match style.box_sizing() {
                 BoxSizing::BorderBox => {
-                    let mh = finite(mh);
-                    let w = (mh * ratio).maybe_clamp(None, max_w);
+                    let mh = finite(mh).max(pb.height);
+                    let w = (mh * ratio).maybe_clamp(None, max_w).max(pb.width);
                     (w - pb.width, mh - pb.height)
                 }
                 BoxSizing::ContentBox => {
@@ -282,7 +317,7 @@ pub(in crate::taffy_store) fn content_size(
             },
             (Some(mw), Some(mh)) => match style.box_sizing() {
                 BoxSizing::BorderBox => {
-                    let (mw, mh) = (finite(mw), finite(mh));
+                    let (mw, mh) = (finite(mw).max(pb.width), finite(mh).max(pb.height));
                     let w = mw.max((mh * ratio).maybe_clamp(None, max_w));
                     let h = mh.max((mw / ratio).maybe_clamp(None, max_h));
                     (w - pb.width, h - pb.height)

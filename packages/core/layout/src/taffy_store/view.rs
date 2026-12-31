@@ -61,31 +61,55 @@ pub(in crate::taffy_store) struct PlaceholderScratch {
 }
 
 /// Per-node Taffy cache paired with a 1-bit `parent_cross_indefinite.height` regime tag
-/// (`0` = untagged, `1` = definite cross-height, `2` = indefinite cross-height). Prevents
-/// cross-regime cache poisoning (`P2-3`) without disabling caching on nested auto-height `Row`
-/// trees (`P0-1`) or thrashing Pass-1/Pass-2 auto-width `Column` caches.
+/// (`0` = untagged, `1` = definite cross-height, `2` = indefinite cross-height) and the definite
+/// `parent_size.height` bit pattern (`u32::MAX` when `None`). Prevents cross-regime poisoning
+/// (`P2-3`) and stale definite-height `%`-height `ComputeSize` hits (`P3-1`) while keeping nested
+/// auto-height `Row` and auto-width `Column` trees strictly `O(N)`.
 pub(super) struct CacheSlot {
     cache: Cache,
     indef_h_regime: u8,
+    parent_h_bits: u32,
 }
 
 impl CacheSlot {
-    #[inline] pub(super) fn new() -> Self { Self { cache: Cache::new(), indef_h_regime: 0 } }
-    #[inline] pub(super) fn clear(&mut self) -> ClearState { self.indef_h_regime = 0; self.cache.clear() }
+    #[inline] pub(super) fn new() -> Self { Self { cache: Cache::new(), indef_h_regime: 0, parent_h_bits: u32::MAX } }
+    #[inline] pub(super) fn clear(&mut self) -> ClearState { self.indef_h_regime = 0; self.parent_h_bits = u32::MAX; self.cache.clear() }
     #[cfg(test)] #[inline] pub(super) fn is_empty(&self) -> bool { self.cache.is_empty() }
 
     #[inline]
     fn get(&self, key: &LayoutInput, indef_h: bool) -> Option<LayoutOutput> {
         let tag = if indef_h { 2 } else { 1 };
-        if self.indef_h_regime != 0 && self.indef_h_regime != tag { return None; }
+        if self.indef_h_regime != 0 && self.indef_h_regime != tag {
+            return None;
+        }
+        if key.run_mode == RunMode::ComputeSize
+            && let Some(ph) = key.parent_size.height
+            && self.parent_h_bits != u32::MAX
+            && self.parent_h_bits != ph.to_bits()
+        {
+            return None;
+        }
         self.cache.get(key)
     }
 
     #[inline]
     fn store(&mut self, key: &LayoutInput, output: LayoutOutput, indef_h: bool) {
         let tag = if indef_h { 2 } else { 1 };
-        if self.indef_h_regime != 0 && self.indef_h_regime != tag { self.cache.clear(); }
+        let regime_changed = self.indef_h_regime != 0 && self.indef_h_regime != tag;
+        let ph_changed = key.run_mode == RunMode::ComputeSize
+            && key.parent_size.height.is_some_and(|ph| {
+                self.parent_h_bits != u32::MAX && self.parent_h_bits != ph.to_bits()
+            });
+        if regime_changed || ph_changed {
+            self.cache.clear();
+            self.parent_h_bits = u32::MAX;
+        }
         self.indef_h_regime = tag;
+        if key.run_mode == RunMode::ComputeSize
+            && let Some(ph) = key.parent_size.height
+        {
+            self.parent_h_bits = ph.to_bits();
+        }
         self.cache.store(key, output);
     }
 }
@@ -119,6 +143,9 @@ pub(super) struct LayoutView<'s> {
     /// is indefinite (`width` for auto-width columns, `height` for auto-height rows), so
     /// speculative cross-axis stretch is never transferred through `aspect_ratio` or replaced hooks.
     pub(super) parent_cross_indefinite: Size<bool>,
+    /// Definite inner size `(basis, main_axis)` (`0` none, `1` horizontal, `2` vertical) of the
+    /// active flex container, exposed via `get_flexbox_child_style` (`P1-1`, `P1-2`).
+    pub(super) flex_item_ctx: (Size<Option<f32>>, u8),
     pub(super) active_container: ActiveContainer,
     pub(super) measure_paragraphs: RefCell<&'s mut MeasureParagraphs>,
     pub(super) resp_memo_slot: &'s [RespMemoSlot],
@@ -161,23 +188,14 @@ pub(super) fn tid_from_nv(id: NodeId) -> taffy::NodeId {
 }
 
 impl<'s> LayoutView<'s> {
-    #[inline(always)]
-    pub(super) fn id_of(&self, n: taffy::NodeId) -> NodeId {
-        self.store.id_at(ix(n)).unwrap_or(NodeId::NULL)
-    }
+    #[inline(always)] pub(super) fn id_of(&self, n: taffy::NodeId) -> NodeId { self.store.id_at(ix(n)).unwrap_or(NodeId::NULL) }
+    #[inline(always)] pub(super) fn style(&self, n: taffy::NodeId) -> StyleView<'s> { self.style_with_ctx(n, Size::NONE, 0) }
 
     #[inline(always)]
-    pub(super) fn style(&self, n: taffy::NodeId) -> StyleView<'s> {
-        let i = ix(n);
-        let id = self.id_of(n);
-        let node_flags = self
-            .style_flags
-            .get(i)
-            .copied()
-            .unwrap_or(NodeStyleFlags::empty());
-        let responsive = if self.responsive_node_count > 0
-            && node_flags.contains(NodeStyleFlags::LAYOUT_RULES)
-        {
+    pub(super) fn style_with_ctx(&self, n: taffy::NodeId, parent_basis: Size<Option<f32>>, flex_main_axis: u8) -> StyleView<'s> {
+        let (i, id) = (ix(n), self.id_of(n));
+        let node_flags = self.style_flags.get(i).copied().unwrap_or(NodeStyleFlags::empty());
+        let responsive = if self.responsive_node_count > 0 && node_flags.contains(NodeStyleFlags::LAYOUT_RULES) {
             self.resolved_responsive(id)
         } else {
             None
@@ -198,9 +216,8 @@ impl<'s> LayoutView<'s> {
                 (LayoutSource::Direct(raw.unwrap_or(DEFAULT_LAYOUT_WORDS)), base, tf)
             }
         };
-        if effective.display == NvDisplay::None {
-            effective.container_type = ContainerType::Normal;
-        }
+        if effective.display == NvDisplay::None { effective.container_type = ContainerType::Normal; }
+        let has_hook = !self.measure_hooks.is_empty() && (self.store.node_tables(id).raw() & self.measure_hooks.registered_mask()) != 0;
         let mut flags = StyleViewFlags::empty();
         flags.set(StyleViewFlags::IS_ROOT, is_root);
         flags.set(StyleViewFlags::HOISTED, !is_root && self.top_layer.is_hoisted(id));
@@ -210,11 +227,15 @@ impl<'s> LayoutView<'s> {
         flags.set(StyleViewFlags::HAS_TRANSFORM, has_tf);
         flags.set(StyleViewFlags::LIST_ITEM, node_flags.contains(NodeStyleFlags::LIST_ITEM));
         flags.set(StyleViewFlags::LIST_MARKER, node_flags.contains(NodeStyleFlags::LIST_MARKER));
+        flags.set(StyleViewFlags::HAS_MEASURE_HOOK, has_hook);
+        flags.set(StyleViewFlags::FLEX_ITEM_MAIN_H, flex_main_axis == 1);
+        flags.set(StyleViewFlags::FLEX_ITEM_MAIN_V, flex_main_axis == 2);
         StyleView {
             store: self.store,
             source,
             calc_ctx: self.calc_ctx,
             cq_basis: self.cq_basis_of(id, is_root),
+            parent_basis: (parent_basis.width.unwrap_or(f32::NAN), parent_basis.height.unwrap_or(f32::NAN)),
             id,
             effective,
             flags,
@@ -250,18 +271,10 @@ impl<'s> LayoutView<'s> {
 
     #[inline]
     fn resolved_aspect_ratio(&self, n: taffy::NodeId, id: NodeId) -> Option<f32> {
-        let i = ix(n);
-        let is_responsive = self.responsive_node_count > 0
-            && self
-                .style_flags
-                .get(i)
-                .is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES));
-        if !is_responsive {
-            return self
-                .store
-                .try_row::<NvLayout>(id)
-                .and_then(|l| l.aspect_ratio())
-                .filter(|&r| r.is_finite() && r > 0.0);
+        let is_resp = self.responsive_node_count > 0
+            && self.style_flags.get(ix(n)).is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES));
+        if !is_resp {
+            return self.store.try_row::<NvLayout>(id).and_then(|l| l.aspect_ratio()).filter(|&r| r.is_finite() && r > 0.0);
         }
         self.style(n).aspect_ratio()
     }
@@ -470,18 +483,12 @@ impl CacheTree for LayoutView<'_> {
     #[inline]
     fn cache_get(&self, n: taffy::NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
         let i = ix(n);
-        if let Some((gens, cur)) = self.cache_gen.as_ref()
-            && gens[i] != *cur
-        {
-            return None;
-        }
+        if let Some((gens, cur)) = self.cache_gen.as_ref() && gens[i] != *cur { return None; }
         if self.responsive_node_count > 0
             && self.subtree_has_responsive.get(i).copied().unwrap_or(0) != 0
+            && self.cached_env_hash.get(i).copied().unwrap_or(0) != self.responsive_cache_key(self.id_of(n))
         {
-            let h = self.responsive_cache_key(self.id_of(n));
-            if self.cached_env_hash.get(i).copied().unwrap_or(0) != h {
-                return None;
-            }
+            return None;
         }
         let key = self.cache_input(input);
         self.caches[i].get(&key, self.parent_cross_indefinite.height)
@@ -490,19 +497,13 @@ impl CacheTree for LayoutView<'_> {
     #[inline]
     fn cache_store(&mut self, n: taffy::NodeId, input: &LayoutInput, output: LayoutOutput) {
         let i = ix(n);
-        if let Some((gens, cur)) = self.cache_gen.as_mut()
-            && gens[i] != *cur
-        {
+        if let Some((gens, cur)) = self.cache_gen.as_mut() && gens[i] != *cur {
             self.caches[i].clear();
             gens[i] = *cur;
         }
-        if self.responsive_node_count > 0
-            && self.subtree_has_responsive.get(i).copied().unwrap_or(0) != 0
-        {
+        if self.responsive_node_count > 0 && self.subtree_has_responsive.get(i).copied().unwrap_or(0) != 0 {
             let h = self.responsive_cache_key(self.id_of(n));
-            if let Some(slot) = self.cached_env_hash.get_mut(i)
-                && *slot != h
-            {
+            if let Some(slot) = self.cached_env_hash.get_mut(i) && *slot != h {
                 self.caches[i].clear();
                 *slot = h;
             }
@@ -605,7 +606,7 @@ impl LayoutFlexboxContainer for LayoutView<'_> {
     type FlexboxContainerStyle<'a> = StyleView<'a> where Self: 'a;
     type FlexboxItemStyle<'a> = StyleView<'a> where Self: 'a;
     #[inline] fn get_flexbox_container_style(&self, n: taffy::NodeId) -> Self::FlexboxContainerStyle<'_> { self.style(n) }
-    #[inline] fn get_flexbox_child_style(&self, n: taffy::NodeId) -> Self::FlexboxItemStyle<'_> { self.style(n) }
+    #[inline] fn get_flexbox_child_style(&self, n: taffy::NodeId) -> Self::FlexboxItemStyle<'_> { self.style_with_ctx(n, self.flex_item_ctx.0, self.flex_item_ctx.1) }
 }
 
 impl LayoutGridContainer for LayoutView<'_> {

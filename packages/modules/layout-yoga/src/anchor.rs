@@ -108,7 +108,7 @@ impl YogaLayoutEngine {
             clear_min_max,
         } = req;
         let (out_w, out_h) = self.calculate_subtree(
-            store, id, (known_w, known_h), clear_min_max, viewport, interaction,
+            store, id, (known_w, known_h), (clear_min_max, false), viewport, interaction,
         )?;
         self.collect_rects_from(
             store,
@@ -137,7 +137,7 @@ impl YogaLayoutEngine {
         store: &NodeStore,
         id: NodeId,
         known: (Option<f32>, Option<f32>),
-        clear_min_max: bool,
+        (clear_min_max, restore_post_resync): (bool, bool),
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
     ) -> Option<(f32, f32)> {
@@ -149,7 +149,7 @@ impl YogaLayoutEngine {
         let width = known.0.unwrap_or(committed.width);
         let height = known.1.or((own.height_tag != 0).then_some(committed.height));
         Some(self.calculate_subtree_with_deferred_widths(
-            store, id, yg, width, height, clear_min_max, viewport, interaction,
+            store, id, yg, width, height, clear_min_max, restore_post_resync, viewport, interaction,
         ))
     }
 

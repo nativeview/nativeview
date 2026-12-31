@@ -404,6 +404,7 @@ impl TaffyStoreLayout {
                 overlay_fits: None,
                 sized_overlay: None,
                 parent_cross_indefinite: taffy::geometry::Size { width: false, height: false },
+                flex_item_ctx: (taffy::geometry::Size::NONE, 0),
                 active_container: ActiveContainer::detached(enclosing),
                 measure_paragraphs: std::cell::RefCell::new(&mut self.measure_paragraphs),
                 resp_memo_slot: &self.resp_memo_slot,
