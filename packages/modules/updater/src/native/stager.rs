@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(feature = "ota")]
+use crate::crypto::verify_sha256_bytes;
 use crate::crypto::{
     TrustedPublicKey, normalize_hex_lower, sha256_hex_file, stable_id_hex, validate_update_url,
-    verify_sha256_bytes, verify_sha256_file,
+    verify_sha256_file,
 };
 use crate::error::UpdaterError;
 #[cfg(feature = "native")]

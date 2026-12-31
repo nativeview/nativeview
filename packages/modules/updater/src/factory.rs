@@ -423,6 +423,7 @@ pub fn build_production_engine_for_origin(
     // 1. Reconcile any pending native swap BEFORE resolving OTA scope, store hints, or providers
     //    so a rolled-back v3 rebuilds the ENTIRE restored v2 configuration cleanly (P0.3)!
     let recovery = reconcile_native_boot_before_ota(config)?;
+    #[cfg(feature = "ota")]
     let allow_native_invalidation = !matches!(
         recovery.outcome,
         SwapReconcileResult::AwaitingHealth { .. } | SwapReconcileResult::RollbackDeferred { .. }
