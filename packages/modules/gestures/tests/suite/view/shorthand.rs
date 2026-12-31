@@ -358,3 +358,142 @@ fn stage3_press_suppression_handles_delayed_web_click_multitouch_keyboard_cancel
         "all 6 simultaneous taken-over contacts must suppress their release presses"
     );
 }
+
+#[test]
+fn stage3_monotonic_touch_ids_non_gesture_ancestor_and_null_or_dead_nodes_fail_closed() {
+    use nativeview_abi::{
+        EventBatchBuf, EventFlags, InteractionEvent, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH,
+        NodeId, PointerEventInput, TimestampUs,
+    };
+    use nativeview_reactive::LocalSignal;
+    use nativeview_view::Show;
+    use super::fixture::S;
+
+    let log = log();
+    let l = log.clone();
+    let card_slot = id_slot();
+    let handle_slot = id_slot();
+    let (sc, sh) = (card_slot.clone(), handle_slot.clone());
+    let show_handle = std::rc::Rc::new(std::cell::Cell::new(None::<LocalSignal<bool>>));
+    let sh_sig = show_handle.clone();
+    let mut f = ViewFx::new(Stage::Three, move || {
+        let visible = LocalSignal::new(true);
+        sh_sig.set(Some(visible));
+        let (lc, lp, lk) = (l.clone(), l.clone(), l);
+        Node::new().child(
+            Node::new()
+                .with(place(&sc, 0.0, 0.0, 300.0, 200.0))
+                .on_press(move |_| push(&lc, "press card"))
+                .child(Show::new(
+                    move || visible.get(),
+                    move || {
+                        let (lp, lk) = (lp.clone(), lk.clone());
+                        Node::new()
+                            .with(place(&sh, 10.0, 10.0, 120.0, 120.0))
+                            .on_pan(move |ev| push(&lp, format!("pan {:?}", ev.common.phase)))
+                            .on_press(move |_| push(&lk, "press handle"))
+                    },
+                )),
+        )
+    });
+
+    let push_ptr = |b: &mut EventBatchBuf,
+                    node: NodeId,
+                    ptype: u8,
+                    id: u32,
+                    ev: InteractionEvent,
+                    ms: u64,
+                    x: f32,
+                    buttons: u16| {
+        b.push_pointer(PointerEventInput {
+            surface: S,
+            node,
+            timestamp: TimestampUs(ms * 1_000),
+            event: ev,
+            x,
+            y: 50.0,
+            pointer_id: id,
+            buttons,
+            pointer_type: ptype,
+            primary: true,
+            flags: EventFlags::EMPTY,
+            norm: None,
+        });
+    };
+    let dispatch = |f: &mut ViewFx, b: EventBatchBuf| {
+        let _ = f.surface.dispatch_events(b.as_validated());
+        f.reconcile();
+    };
+    let (card, handle) = (card_slot.get(), handle_slot.get());
+
+    // 1. Monotonic Touch IDs: Touch id=1 drags handle and lifts without click;
+    //    even 20ms OR 150ms later, Touch id=2 taps handle -> MUST fire press handle!
+    for delay_ms in [20u64, 150u64] {
+        let base = delay_ms * 100;
+        let mut b = EventBatchBuf::new();
+        push_ptr(&mut b, handle, NV_POINTER_TYPE_TOUCH, 1, Down, base, 20.0, 1);
+        push_ptr(&mut b, handle, NV_POINTER_TYPE_TOUCH, 1, Move, base + 16, 100.0, 1);
+        push_ptr(&mut b, handle, NV_POINTER_TYPE_TOUCH, 1, Up, base + 32, 100.0, 0);
+        dispatch(&mut f, b);
+        let _ = take(&log);
+
+        let mut tap = EventBatchBuf::new();
+        push_ptr(&mut tap, handle, NV_POINTER_TYPE_TOUCH, 2, Down, base + 32 + delay_ms, 50.0, 1);
+        push_ptr(&mut tap, handle, NV_POINTER_TYPE_TOUCH, 2, Up, base + 52 + delay_ms, 50.0, 0);
+        tap.push_press_with_detail(S, handle, TimestampUs((base + 52 + delay_ms) * 1_000), 50.0, 50.0, 1);
+        dispatch(&mut f, tap);
+        assert!(
+            take(&log).iter().any(|s| s == "press handle"),
+            "Touch id=2 tap {delay_ms}ms after Touch id=1 no-click drag must fire press"
+        );
+    }
+
+    // 2. Non-gesture ancestor click: Mouse drags handle and lifts without click;
+    //    150ms later user clicks non-gesture `card` (no PointerDown seen by Stage 3) -> MUST fire!
+    let mut b = EventBatchBuf::new();
+    push_ptr(&mut b, handle, NV_POINTER_TYPE_MOUSE, 1, Down, 30_000, 20.0, 1);
+    push_ptr(&mut b, handle, NV_POINTER_TYPE_MOUSE, 1, Move, 30_016, 100.0, 1);
+    push_ptr(&mut b, handle, NV_POINTER_TYPE_MOUSE, 1, Up, 30_032, 100.0, 0);
+    dispatch(&mut f, b);
+    let _ = take(&log);
+    let mut card_click = EventBatchBuf::new();
+    card_click.push_press_with_detail(S, card, TimestampUs(30_182_000), 250.0, 50.0, 1);
+    dispatch(&mut f, card_click);
+    assert_eq!(
+        take(&log),
+        ["press card"],
+        "150ms post-drag click on non-gesture ancestor card must not be swallowed"
+    );
+
+    // 3. Off-surface NULL up_node release MUST NOT push a wildcard swallow.
+    let mut b = EventBatchBuf::new();
+    push_ptr(&mut b, handle, NV_POINTER_TYPE_MOUSE, 1, Down, 40_000, 20.0, 1);
+    push_ptr(&mut b, handle, NV_POINTER_TYPE_MOUSE, 1, Move, 40_016, 100.0, 1);
+    push_ptr(&mut b, NodeId::NULL, NV_POINTER_TYPE_MOUSE, 1, Up, 40_032, -50.0, 0);
+    b.push_press_with_detail(S, card, TimestampUs(40_035_000), 250.0, 50.0, 1);
+    dispatch(&mut f, b);
+    assert!(
+        take(&log).iter().any(|s| s == "press card"),
+        "NULL up_node off-surface release must fail closed and never swallow card press"
+    );
+
+    // 4. Dead down_node/up_node unmounted before Press MUST fail closed (never match card).
+    let mut b = EventBatchBuf::new();
+    push_ptr(&mut b, handle, NV_POINTER_TYPE_MOUSE, 1, Down, 50_000, 20.0, 1);
+    push_ptr(&mut b, handle, NV_POINTER_TYPE_MOUSE, 1, Move, 50_016, 100.0, 1);
+    push_ptr(&mut b, handle, NV_POINTER_TYPE_MOUSE, 1, Up, 50_032, 100.0, 0);
+    dispatch(&mut f, b);
+    let _ = take(&log);
+    // Unmount `handle` before a Press arrives on `card` within 10ms.
+    let sig = show_handle.get().expect("visible signal");
+    f.surface.run_in_runtime(|| sig.set(false));
+    f.reconcile();
+    let mut press = EventBatchBuf::new();
+    press.push_press_with_detail(S, card, TimestampUs(50_040_000), 250.0, 50.0, 1);
+    dispatch(&mut f, press);
+    assert_eq!(
+        take(&log),
+        ["press card"],
+        "unmounted/dead drag node swallow must fail closed and not swallow card press"
+    );
+}

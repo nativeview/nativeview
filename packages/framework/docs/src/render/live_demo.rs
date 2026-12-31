@@ -5,7 +5,10 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_island::{IslandRegionValue, IslandTrigger};
 use nativeview_mdx::Block;
-use nativeview_reactive::{ErrorBoundaryReset, LocalSignal, UiErrorReport};
+use nativeview_reactive::{
+    ErrorBoundaryReset, LocalSignal, ScopeId, Signal, UiErrorReport, provide_context_in_scope,
+    try_use_context,
+};
 use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow};
@@ -326,16 +329,54 @@ pub fn ModuleBentoView(id: String, hydrate: IslandTrigger) -> impl View {
         .child(content)
 }
 
+#[derive(Clone, Copy)]
+struct SplitChunkRetryEpoch(Signal<u32>);
+
+fn split_chunk_retry_epoch() -> Signal<u32> {
+    if let Some(existing) = try_use_context::<SplitChunkRetryEpoch>() {
+        return existing.0;
+    }
+    let sig = Signal::new_in_scope(ScopeId::ROOT, 0u32);
+    provide_context_in_scope(ScopeId::ROOT, SplitChunkRetryEpoch(sig));
+    sig
+}
+
 /// Wraps a lazily code-split view in a zero-wrapper [`ErrorBoundary`] that renders a compact
 /// inline retry card if the split chunk fails to download or instantiate (e.g. HTTP 500/offline).
+/// Clicking Retry bumps a shared per-surface recovery epoch so sibling boundaries backed by the
+/// same chunk (e.g. overview + directory on `/docs/modules/`) recover together in one click.
 pub fn split_chunk_error_boundary<V: View + 'static>(
     render: impl Fn() -> V + 'static,
 ) -> ErrorBoundary {
-    ErrorBoundary::new(render, split_chunk_error_card)
+    split_chunk_error_boundary_inner(render, false)
 }
 
-fn split_chunk_error_card(_report: UiErrorReport, reset: ErrorBoundaryReset) -> Node {
-    Node::new()
+/// Full-bleed custom-page variant of [`split_chunk_error_boundary`] that wraps the retry card in
+/// a centered `1180px` padded container matching custom page bands (never flush against the navbar).
+pub fn split_chunk_page_error_boundary<V: View + 'static>(
+    render: impl Fn() -> V + 'static,
+) -> ErrorBoundary {
+    split_chunk_error_boundary_inner(render, true)
+}
+
+fn split_chunk_error_boundary_inner<V: View + 'static>(
+    render: impl Fn() -> V + 'static,
+    padded: bool,
+) -> ErrorBoundary {
+    let epoch = split_chunk_retry_epoch();
+    ErrorBoundary::new(render, move |report, reset| {
+        split_chunk_error_card(report, reset, epoch, padded)
+    })
+    .reset_key(move || epoch.get())
+}
+
+fn split_chunk_error_card(
+    _report: UiErrorReport,
+    reset: ErrorBoundaryReset,
+    epoch: Signal<u32>,
+    padded: bool,
+) -> Node {
+    let card = Node::new()
         .test_id("docs-split-chunk-error")
         .aria(AriaProps::new().role(AriaRole::Alert))
         .style(move || {
@@ -360,6 +401,9 @@ fn split_chunk_error_card(_report: UiErrorReport, reset: ErrorBoundaryReset) -> 
                 .aria(AriaProps::new().role(AriaRole::Button).label("Retry loading section"))
                 .style(move || {
                     let t = use_theme();
+                    let hover = t.state.hover;
+                    let active = t.state.active;
+                    let focus = t.border.focus;
                     TypedStyle::row()
                         .flex_shrink(0.0)
                         .align_items(FlexAlign::Center)
@@ -368,8 +412,14 @@ fn split_chunk_error_card(_report: UiErrorReport, reset: ErrorBoundaryReset) -> 
                         .bg(t.surface.raised)
                         .border(1.0, t.border.strong)
                         .cursor(CursorKind::Pointer)
+                        .on_hover_with(|s| s.bg(hover))
+                        .on_active_with(|s| s.bg(active))
+                        .on_focus_visible_with(|s| s.outline(2.0, focus).outline_offset(-2.0))
                 })
-                .on_press(move |_| reset.reset())
+                .on_press(move |_| {
+                    epoch.update(|n| *n = n.wrapping_add(1));
+                    reset.reset();
+                })
                 .child(Text("Retry").style(move || {
                     let t = use_theme();
                     TypedStyle::new()
@@ -377,5 +427,18 @@ fn split_chunk_error_card(_report: UiErrorReport, reset: ErrorBoundaryReset) -> 
                         .font_weight(600)
                         .color(t.text.primary)
                 })),
-        )
+        );
+    if padded {
+        Node::new()
+            .test_id("docs-split-chunk-error-frame")
+            .style(
+                TypedStyle::col()
+                    .width_pct(100.0)
+                    .max_width_px(1180.0)
+                    .padding_xy(32.0, 48.0),
+            )
+            .child(card)
+    } else {
+        card
+    }
 }

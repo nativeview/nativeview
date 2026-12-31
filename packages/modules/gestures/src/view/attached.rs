@@ -250,10 +250,13 @@ impl GestureHost for ViewHost<'_> {
             contact.taken_over = true;
             return;
         }
-        if let Some(slot) = self.contacts.iter_mut().find(|s| s.is_none()) {
+        if let Some(down_node) = self.hit
+            && !down_node.is_null()
+            && let Some(slot) = self.contacts.iter_mut().find(|s| s.is_none())
+        {
             *slot = Some(ActiveContact {
                 key,
-                down_node: self.hit.unwrap_or(NodeId::NULL),
+                down_node,
                 taken_over: true,
             });
         }

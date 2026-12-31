@@ -246,7 +246,7 @@ pub fn nv_site_custom_pages() -> Arc<CustomPageRegistry> {
             if let Some(route) = DocsSiteCustomRoute::parse_uri(meta.route) {
                 reg.register(meta.route, move || {
                     let route = route.clone();
-                    nativeview_docs::registry::split_chunk_error_boundary(move || {
+                    nativeview_docs::registry::split_chunk_page_error_boundary(move || {
                         route.render_view()
                     })
                 });

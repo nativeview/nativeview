@@ -44,9 +44,10 @@ use crate::events::GestureEvent;
 /// callbacks of those commands' events stop here).
 const MAX_COMMAND_ROUNDS: usize = 4;
 
-/// Maximum delay after a taken-over pointer's `PointerUp` during which its browser-derived
-/// `Press` (`click`) can still arrive (matches `packages/modules/gestures/web/src/click.rs`).
-const DERIVED_PRESS_WINDOW_US: u64 = 400_000;
+/// Maximum delay after a taken-over pointer's `PointerUp` during which its same-event-turn
+/// derived `Press` (`click`) can still arrive (`0 us` on `LaidOutScene`, `< 5 ms` on Web
+/// `pointerup -> click`, while rapid post-drag human clicks at `>= 100-150 ms` never collide).
+const DERIVED_PRESS_WINDOW_US: u64 = 50_000;
 
 /// One released taken-over contact whose pointer-derived `Press` should be swallowed once.
 #[derive(Clone, Copy)]
@@ -102,9 +103,24 @@ impl Inner {
         })
     }
 
-    fn record_down(&mut self, key: PointerKey, down_node: NodeId, now: TimestampUs) {
+    fn record_down(
+        &mut self,
+        store: &NodeStore,
+        key: PointerKey,
+        down_node: NodeId,
+        now: TimestampUs,
+    ) {
         self.prune_expired_swallows(now);
-        self.clear_swallows_for_key(key);
+        let no_other_active = self.contacts.iter().flatten().all(|c| c.key == key);
+        for slot in &mut self.swallows {
+            let Some(sw) = *slot else { continue };
+            let clear = sw.key == key
+                || (now.0 > sw.released_at.0
+                    && (no_other_active || nodes_overlap(store, down_node, sw)));
+            if clear {
+                *slot = None;
+            }
+        }
         let entry = ActiveContact { key, down_node, taken_over: false };
         if let Some(slot) = self.contacts.iter_mut().find(|s| s.is_some_and(|c| c.key == key)) {
             *slot = Some(entry);
@@ -203,21 +219,27 @@ fn is_ancestor_or_same(store: &NodeStore, ancestor: NodeId, descendant: NodeId) 
     false
 }
 
-fn swallow_matches_press(store: &NodeStore, press_node: NodeId, sw: PendingSwallow) -> bool {
-    if press_node.is_null() {
+fn nodes_overlap(store: &NodeStore, node: NodeId, sw: PendingSwallow) -> bool {
+    if node.is_null() || !store.is_live(node) {
         return false;
     }
-    let down_ok = if !sw.down_node.is_null() && store.is_live(sw.down_node) {
-        is_ancestor_or_same(store, press_node, sw.down_node)
-    } else {
-        press_node == sw.down_node || sw.down_node.is_null()
-    };
-    let up_ok = if !sw.up_node.is_null() && store.is_live(sw.up_node) {
-        is_ancestor_or_same(store, press_node, sw.up_node)
-    } else {
-        true
-    };
-    down_ok && up_ok
+    is_ancestor_or_same(store, node, sw.down_node)
+        || is_ancestor_or_same(store, sw.down_node, node)
+        || is_ancestor_or_same(store, node, sw.up_node)
+        || is_ancestor_or_same(store, sw.up_node, node)
+}
+
+fn swallow_matches_press(store: &NodeStore, press_node: NodeId, sw: PendingSwallow) -> bool {
+    if press_node.is_null()
+        || sw.down_node.is_null()
+        || sw.up_node.is_null()
+        || !store.is_live(sw.down_node)
+        || !store.is_live(sw.up_node)
+    {
+        return false;
+    }
+    is_ancestor_or_same(store, press_node, sw.down_node)
+        && is_ancestor_or_same(store, press_node, sw.up_node)
 }
 
 impl ViewGestures {
@@ -412,7 +434,9 @@ impl ViewGestures {
         if let Sample::Pointer(ref s) = sample
             && s.phase == PointerPhase::Down
         {
-            self.inner.borrow_mut().record_down(s.key, ev.node(), s.timestamp);
+            self.inner
+                .borrow_mut()
+                .record_down(store, s.key, ev.node(), s.timestamp);
         }
         let hit = Some(ev.node()).filter(|n| !n.is_null());
         let ran = self.drive(store, ev.surface(), |local, host, out| {
@@ -430,12 +454,19 @@ impl ViewGestures {
                     if let Some(contact) = inner.take_contact(s.key)
                         && contact.taken_over
                     {
-                        inner.push_swallow(PendingSwallow {
-                            key: s.key,
-                            down_node: contact.down_node,
-                            up_node: ev.node(),
-                            released_at: s.timestamp,
-                        });
+                        let up_node = ev.node();
+                        if !contact.down_node.is_null()
+                            && store.is_live(contact.down_node)
+                            && !up_node.is_null()
+                            && store.is_live(up_node)
+                        {
+                            inner.push_swallow(PendingSwallow {
+                                key: s.key,
+                                down_node: contact.down_node,
+                                up_node,
+                                released_at: s.timestamp,
+                            });
+                        }
                     }
                 }
                 PointerPhase::Cancel => {
