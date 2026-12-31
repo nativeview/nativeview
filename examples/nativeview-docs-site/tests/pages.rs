@@ -1372,7 +1372,15 @@ fn playground_media_header_switches_covers_polarity_high_contrast_and_rtl() {
         other => panic!("expected linear gradient in RTL, got {other:?}"),
     }
 
-    // Switching to High contrast replaces gradient with opaque solid surface.
+    // Switching to Forced colors replaces gradient with opaque solid surface without changing theme.
+    h.press("pg-media-header-surface-forced");
+    assert_eq!(aria_pressed(&h, "pg-media-header-surface-forced"), Some(AriaTriState::True));
+    assert!(
+        preview_fill(&h).is_none(),
+        "Forced colors must clear gradient fill to solid opaque surface"
+    );
+
+    // Switching to High contrast also renders opaque solid surface.
     h.press("pg-media-header-surface-hc");
     assert_eq!(aria_pressed(&h, "pg-media-header-surface-hc"), Some(AriaTriState::True));
     assert!(
@@ -1386,9 +1394,21 @@ fn playground_media_header_switches_covers_polarity_high_contrast_and_rtl() {
     assert_eq!(aria_pressed(&h, "pg-media-header-cover-fallback"), Some(AriaTriState::True));
     assert!(preview_fill(&h).is_some(), "Dark fallback renders neutral linear gradient");
 
-    // Action buttons inside MediaHeader remain interactive.
+    // Action buttons inside MediaHeader toggle labels in both RTL and LTR.
+    assert_eq!(h.text_of("pg-media-header-play"), "تشغيل");
+    assert_eq!(h.text_of("pg-media-header-save"), "حفظ");
     h.press("pg-media-header-play");
     h.press("pg-media-header-save");
+    assert_eq!(h.text_of("pg-media-header-play"), "إيقاف");
+    assert_eq!(h.text_of("pg-media-header-save"), "تم الحفظ");
+
+    h.press("pg-media-header-dir-ltr");
+    assert_eq!(h.text_of("pg-media-header-play"), "Pause");
+    assert_eq!(h.text_of("pg-media-header-save"), "Saved");
+    h.press("pg-media-header-play");
+    h.press("pg-media-header-save");
+    assert_eq!(h.text_of("pg-media-header-play"), "Play");
+    assert_eq!(h.text_of("pg-media-header-save"), "Save");
 }
 
 #[test]
@@ -1398,13 +1418,16 @@ fn playground_media_header_skia_renders_rich_wash_and_rtl() {
     use nativeview_engine::{StoreBackend, Viewport};
     use nativeview_interop::traits::reactive::ReactiveTraitStore;
     use nativeview_interop::traits::{SizeClass, TraitStore};
+    use nativeview_tables::tables::DebugId;
     use nativeview_ui::{Theme, ThemeProvider};
     use nativeview_view::{AnyView, ReactiveSurface, TraitProvider};
 
+    let img_cache = std::sync::Arc::new(nativeview_image::ImageCache::new(16, 4 * 1024 * 1024));
+    img_cache.set_decode_mode(nativeview_image::DecodeMode::Sync);
     let mut skia = SkiaBackend::new();
-    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
+    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::with_cache(img_cache));
     nativeview_button_skia::register(skia.table_registry_mut());
-    let (w, h) = (680u32, 260u32);
+    let (w, h) = (680u32, 360u32);
     skia.set_viewport(SurfaceId::ROOT, Viewport { width: w as f32, height: h as f32, scale_factor: 1.0 });
 
     let traits = ReactiveTraitStore::new_root(TraitStore::new());
@@ -1433,29 +1456,92 @@ fn playground_media_header_skia_renders_rich_wash_and_rtl() {
         *frame += 1;
         surface.commit_to(FrameId(*frame), skia).expect("skia commit after press");
     };
+    let find_slot = |surface: &ReactiveSurface, root: nativeview_store::NodeId, slot: &str| {
+        let store = surface.store();
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            if store.try_row::<DebugId>(id).is_some_and(|d| d.slot() == slot) {
+                return Some(id);
+            }
+            stack.extend_from_slice(store.children(id));
+        }
+        None
+    };
 
     let mut frames: Vec<PixelBuffer> = Vec::new();
     let steps: &[&[&str]] = &[
         &["pg-media-header-surface-dark"],
         &["pg-media-header-surface-light"],
         &["pg-media-header-surface-dark", "pg-media-header-cover-crimson"],
-        &["pg-media-header-cover-midnight", "pg-media-header-surface-hc"],
+        &["pg-media-header-cover-midnight", "pg-media-header-surface-forced"],
+        &["pg-media-header-surface-hc"],
         &["pg-media-header-surface-dark", "pg-media-header-dir-rtl"],
     ];
-    for clicks in steps {
+    let mut ltr_rects = None;
+    let mut rtl_rects = None;
+    let mut forced_rect = None;
+    let mut dark_rect = None;
+
+    for (idx, clicks) in steps.iter().enumerate() {
         for tid in *clicks {
             press(&mut surface, &mut skia, &mut frame, tid);
         }
         let mut buf = PixelBuffer::new(w, h);
-        skia.rasterize(&mut buf, ColorRgba::rgb(0x09, 0x09, 0x0b));
+        skia.rasterize_with_store(surface.store(), &mut buf, ColorRgba::rgb(0x09, 0x09, 0x0b));
         let non_bg = buf.pixels().iter().filter(|&&px| (px & 0x00ff_ffff) != 0x0009_090b).count();
         assert!(non_bg > 25_000, "Skia MediaHeaderDemo must draw rich visible content, got {non_bg}");
+
+        let preview = surface.store().find_by_test_id("pg-media-header-preview").expect("preview");
+        let art = find_slot(&surface, preview, "media-header-artwork").expect("artwork");
+        let meta = find_slot(&surface, preview, "media-header-meta").expect("meta");
+        let p_rect = skia.layout_of(preview).expect("preview rect");
+        let a_rect = skia.layout_of(art).expect("artwork rect");
+        let m_rect = skia.layout_of(meta).expect("meta rect");
+        assert!(
+            p_rect.y + p_rect.height <= h as f32,
+            "step {idx}: card bottom ({}) must fit inside unclipped viewport ({h})",
+            p_rect.y + p_rect.height
+        );
+        if idx == 0 {
+            dark_rect = Some(p_rect);
+            ltr_rects = Some((a_rect, m_rect));
+            // Verify real non-uniform decoded Midnight cover artwork pixels inside artwork rect.
+            let (mut bright_orb, mut deep_base) = (0usize, 0usize);
+            for y in (a_rect.y as u32 + 4)..((a_rect.y + a_rect.height) as u32 - 4) {
+                for x in (a_rect.x as u32 + 4)..((a_rect.x + a_rect.width) as u32 - 4) {
+                    if let Some((r, g, b)) = buf.get_rgb(x, y) {
+                        if b > 180 && g > 120 {
+                            bright_orb += 1;
+                        } else if b > 120 && r < 60 {
+                            deep_base += 1;
+                        }
+                    }
+                }
+            }
+            assert!(
+                bright_orb > 200 && deep_base > 500,
+                "Skia ImageSkiaSystem must render non-uniform decoded Midnight cover PNG \
+                 inside artwork rect (bright_orb={bright_orb}, deep_base={deep_base})"
+            );
+        } else if idx == 3 {
+            forced_rect = Some(p_rect);
+        } else if idx == 5 {
+            rtl_rects = Some((a_rect, m_rect));
+        }
         frames.push(buf);
     }
+
+    assert_eq!(dark_rect, forced_rect, "Dark <-> Forced colors must cause 0 layout shift");
+    let (ltr_art, ltr_meta) = ltr_rects.expect("ltr rects");
+    let (rtl_art, rtl_meta) = rtl_rects.expect("rtl rects");
+    assert!(ltr_art.x < ltr_meta.x, "LTR artwork ({ltr_art:?}) must be left of meta ({ltr_meta:?})");
+    assert!(rtl_art.x > rtl_meta.x, "RTL artwork ({rtl_art:?}) must be right of meta ({rtl_meta:?})");
+
     assert_ne!(frames[0].pixels(), frames[1].pixels(), "Dark and Light washes must differ in Skia");
     assert_ne!(frames[0].pixels(), frames[2].pixels(), "Cobalt and Crimson washes must differ in Skia");
-    assert_ne!(frames[0].pixels(), frames[3].pixels(), "Chromatic and High Contrast must differ in Skia");
-    assert_ne!(frames[0].pixels(), frames[4].pixels(), "LTR and RTL renders must differ in Skia");
+    assert_ne!(frames[0].pixels(), frames[3].pixels(), "Dark and Forced colors must differ in Skia");
+    assert_ne!(frames[0].pixels(), frames[4].pixels(), "Dark and High Contrast must differ in Skia");
+    assert_ne!(frames[0].pixels(), frames[5].pixels(), "LTR and RTL renders must differ in Skia");
 
     if let Ok(path) = std::env::var("NV_MEDIA_HEADER_SKIA_SHOT") {
         let total_h = h * frames.len() as u32;
@@ -1466,4 +1552,87 @@ fn playground_media_header_skia_renders_rich_wash_and_rtl() {
         let png = nativeview_image::encode_rgba_png(w, total_h, &rgba).expect("encode skia png");
         std::fs::write(&path, png).expect("write skia qa png");
     }
+}
+
+#[test]
+fn playground_media_header_skia_decode_failure_triggers_live_fallback_without_synthetic_events() {
+    use nativeview_abi::{ColorRgba, EventBatchBuf};
+    use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_image::Image as ImageTable;
+    use nativeview_tables::tables::{DebugId, Visual};
+    use nativeview_ui::{ImageSrc, MediaHeader, MediaWashSource, Theme, ThemeProvider};
+    use nativeview_view::{AnyView, ReactiveSurface};
+
+    let img_cache = std::sync::Arc::new(nativeview_image::ImageCache::new(16, 4 * 1024 * 1024));
+    img_cache.set_decode_mode(nativeview_image::DecodeMode::Sync);
+    let mut skia = SkiaBackend::new();
+    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::with_cache(img_cache));
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width: 480.0, height: 200.0, scale_factor: 1.0 });
+
+    // Mount MediaHeader with a real unresolvable file:// URL (passes static validation so <Image>
+    // mounts, then fails real Skia decoding in ImageSkiaSystem::draw_direct).
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        ThemeProvider::builder()
+            .theme(Theme::DARK)
+            .children(AnyView::new(
+                MediaHeader::builder()
+                    .test_id("mh-err")
+                    .title("Broken Cover")
+                    .artwork_src(ImageSrc::Url("file:///nonexistent/nv-missing-cover-404.png".into()))
+                    .wash_source(MediaWashSource::Dominant(ColorRgba::rgb(0x1E, 0x64, 0xD8)))
+                    .build(),
+            ))
+            .build()
+    });
+    surface.commit_to(FrameId(1), &mut skia).expect("commit 1");
+
+    let has_image_leaf = |s: &ReactiveSurface| {
+        let store = s.store();
+        let mut stack = vec![nativeview_store::NodeId::ROOT];
+        while let Some(id) = stack.pop() {
+            if store.try_row::<ImageTable>(id).is_some() {
+                return true;
+            }
+            stack.extend_from_slice(store.children(id));
+        }
+        false
+    };
+    let has_active_artwork_border = |s: &ReactiveSurface| {
+        let store = s.store();
+        let mut stack = vec![nativeview_store::NodeId::ROOT];
+        while let Some(id) = stack.pop() {
+            if store
+                .try_row::<DebugId>(id)
+                .is_some_and(|d| d.slot() == "media-header-artwork-border")
+                && store.try_row::<Visual>(id).is_some_and(|v| v.border_width() >= 1.0)
+            {
+                return true;
+            }
+            stack.extend_from_slice(store.children(id));
+        }
+        false
+    };
+
+    assert!(has_image_leaf(&surface), "URL artwork initially mounts Image leaf");
+    assert!(!has_active_artwork_border(&surface));
+
+    // Real Skia rasterize hits ImageLookup::Failed -> queues custom "error" into drain_events!
+    let mut buf = PixelBuffer::new(480, 200);
+    skia.rasterize_with_store(surface.store(), &mut buf, ColorRgba::BLACK);
+
+    let mut events = EventBatchBuf::new();
+    skia.drain_events(&mut events);
+    assert!(
+        events.as_validated().iter().any(|e| e.custom_name() == "error"),
+        "SkiaBackend::drain_events must deliver real ImageSkiaSystem decode failure event"
+    );
+
+    let _ = surface.dispatch_events(events.as_validated());
+    surface.commit_to(FrameId(2), &mut skia).expect("commit 2");
+    assert!(!has_image_leaf(&surface), "real runtime error event must unmount broken Image leaf");
+    assert!(
+        has_active_artwork_border(&surface),
+        "real runtime error event must activate placeholder border"
+    );
 }

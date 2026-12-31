@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_image::encode_rgba_png;
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{LocalSignal, Memo};
 use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{AriaTriState, FlexWrap};
@@ -22,7 +22,7 @@ use super::source::file_region;
 pub fn media_header_source() -> String {
     let body = file_region("snippets/media_header.rs", "media_header");
     format!(
-        "use nativeview_reactive::LocalSignal;\nuse nativeview_ui::prelude::*;\nuse nativeview_view::{{AnyView, View, component, view}};\n\n{body}"
+        "use std::sync::Arc;\n\nuse nativeview_reactive::LocalSignal;\nuse nativeview_ui::prelude::*;\nuse nativeview_view::{{AnyView, View, component, view}};\n\n{body}"
     )
 }
 
@@ -39,6 +39,7 @@ enum CoverPreset {
 enum SurfacePreset {
     Light,
     Dark,
+    ForcedColors,
     HighContrast,
 }
 
@@ -216,20 +217,31 @@ fn ControlGroup(label: &'static str, children: AnyView) -> impl View {
 
 #[component]
 pub fn MediaHeaderDemo() -> impl View {
+    let parent_theme = Memo::new(use_theme);
     let cover = LocalSignal::new(CoverPreset::Midnight);
-    let surface = LocalSignal::new(if use_theme().is_dark() {
-        SurfacePreset::Dark
-    } else {
-        SurfacePreset::Light
-    });
+    let surface_override: LocalSignal<Option<SurfacePreset>> = LocalSignal::new(None);
     let direction = LocalSignal::new(LayoutDirection::Ltr);
     let playing = LocalSignal::new(false);
     let saved = LocalSignal::new(false);
 
-    let stage_theme = move || match surface.get() {
-        SurfacePreset::Light => Theme::LIGHT,
-        SurfacePreset::Dark => Theme::DARK,
-        SurfacePreset::HighContrast => Theme::HIGH_CONTRAST_DARK,
+    let active_surface = move || {
+        surface_override.get().unwrap_or_else(|| {
+            let t = parent_theme.get();
+            if t.is_high_contrast() {
+                SurfacePreset::HighContrast
+            } else if t.is_dark() {
+                SurfacePreset::Dark
+            } else {
+                SurfacePreset::Light
+            }
+        })
+    };
+
+    let stage_theme = move || match surface_override.get() {
+        None => parent_theme.get(),
+        Some(SurfacePreset::Light) => Theme::LIGHT,
+        Some(SurfacePreset::Dark | SurfacePreset::ForcedColors) => Theme::DARK,
+        Some(SurfacePreset::HighContrast) => Theme::HIGH_CONTRAST_DARK,
     };
 
     view! {
@@ -297,25 +309,33 @@ pub fn MediaHeaderDemo() -> impl View {
                         test_id: "pg-media-header-surface-light",
                         label: "Light",
                         size: ButtonSize::Sm,
-                        aria_pressed: move || Some(if surface.get() == SurfacePreset::Light { AriaTriState::True } else { AriaTriState::False }),
-                        variant: move || if surface.get() == SurfacePreset::Light { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-                        on_press: move |()| surface.set(SurfacePreset::Light),
+                        aria_pressed: move || Some(if active_surface() == SurfacePreset::Light { AriaTriState::True } else { AriaTriState::False }),
+                        variant: move || if active_surface() == SurfacePreset::Light { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                        on_press: move |()| surface_override.set(Some(SurfacePreset::Light)),
                     )
                     Button(
                         test_id: "pg-media-header-surface-dark",
                         label: "Dark",
                         size: ButtonSize::Sm,
-                        aria_pressed: move || Some(if surface.get() == SurfacePreset::Dark { AriaTriState::True } else { AriaTriState::False }),
-                        variant: move || if surface.get() == SurfacePreset::Dark { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-                        on_press: move |()| surface.set(SurfacePreset::Dark),
+                        aria_pressed: move || Some(if active_surface() == SurfacePreset::Dark { AriaTriState::True } else { AriaTriState::False }),
+                        variant: move || if active_surface() == SurfacePreset::Dark { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                        on_press: move |()| surface_override.set(Some(SurfacePreset::Dark)),
+                    )
+                    Button(
+                        test_id: "pg-media-header-surface-forced",
+                        label: "Forced colors",
+                        size: ButtonSize::Sm,
+                        aria_pressed: move || Some(if active_surface() == SurfacePreset::ForcedColors { AriaTriState::True } else { AriaTriState::False }),
+                        variant: move || if active_surface() == SurfacePreset::ForcedColors { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                        on_press: move |()| surface_override.set(Some(SurfacePreset::ForcedColors)),
                     )
                     Button(
                         test_id: "pg-media-header-surface-hc",
                         label: "High contrast",
                         size: ButtonSize::Sm,
-                        aria_pressed: move || Some(if surface.get() == SurfacePreset::HighContrast { AriaTriState::True } else { AriaTriState::False }),
-                        variant: move || if surface.get() == SurfacePreset::HighContrast { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
-                        on_press: move |()| surface.set(SurfacePreset::HighContrast),
+                        aria_pressed: move || Some(if active_surface() == SurfacePreset::HighContrast { AriaTriState::True } else { AriaTriState::False }),
+                        variant: move || if active_surface() == SurfacePreset::HighContrast { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                        on_press: move |()| surface_override.set(Some(SurfacePreset::HighContrast)),
                     )
                 }
                 ControlGroup(label: "Direction") {
@@ -374,7 +394,7 @@ pub fn MediaHeaderDemo() -> impl View {
                         artwork_size: 104.0,
                         wash_source: MediaWashSource::Auto,
                         direction: move || Some(direction.get()),
-                        forced_colors: move || surface.get() == SurfacePreset::HighContrast,
+                        forced_colors: move || active_surface() == SurfacePreset::ForcedColors,
                         actions: AnyView::new(view! {
                             Row(gap: 8.0) {
                                 Button(

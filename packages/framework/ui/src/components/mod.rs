@@ -196,7 +196,8 @@ pub use craft::InlineEdit;
 pub use craft::{
     CoverWashPalette, DEFAULT_NEUTRAL_DOMINANT, MediaHeader, MediaHeaderWashColors,
     MediaWashSource, PixelFormat, PolarityWash, cover_wash_from_color,
-    extract_cover_wash_from_image, extract_cover_wash_palette, resolve_media_header_wash,
+    extract_cover_wash_from_image, extract_cover_wash_palette,
+    resolve_media_header_gradient_angle, resolve_media_header_wash,
 };
 pub use craft::{
     BadgeAnchorOffset, BadgeCorner, BadgePlacement, BadgePlacementConfig, BlurEdgeSide, BlurSwap,

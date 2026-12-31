@@ -7,7 +7,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_ui::prelude::*;
 use nativeview_view::{AnyView, View, component, view};
 
-fn sample_cover_png() -> Arc<[u8]> {
+pub fn sample_cover_png() -> Arc<[u8]> {
     let mut rgba = vec![0u8; 32 * 32 * 4];
     for y in 0..32u32 {
         for x in 0..32u32 {
@@ -23,10 +23,10 @@ fn sample_cover_png() -> Arc<[u8]> {
 
 // region: media_header
 #[component]
-pub fn AlbumHeader() -> impl View {
+pub fn AlbumHeader(cover_bytes: Arc<[u8]>) -> impl View {
     let playing = LocalSignal::new(false);
     let saved = LocalSignal::new(false);
-    let cover = ImageSrc::EncodedBytes(sample_cover_png());
+    let cover = ImageSrc::EncodedBytes(cover_bytes);
 
     view! {
         MediaHeader(

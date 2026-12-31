@@ -287,7 +287,7 @@ Set `decorative` when the name stands next to the avatar. Otherwise a screen rea
 
 ## Tint a header from cover art
 
-`MediaHeader` extracts the dominant color from cover art and paints a contrast-safe gradient behind the artwork, title, metadata, and actions. When you pass inline image bytes to `artwork_src`, it derives light and dark washes automatically and falls back to a neutral surface when artwork is missing or fails to load. Switch covers, polarity, or reading direction below to see the gradient anchor follow the artwork edge.
+`MediaHeader` extracts the dominant color from cover art and paints a contrast-safe gradient behind the artwork, title, metadata, and actions. Enable the `image` feature on `nativeview-ui` (also included in the media feature set) to use it. When you pass inline image bytes to `artwork_src`, it derives light and dark washes automatically and falls back to a neutral surface when artwork is missing or fails to load. Switch covers, polarity, or reading direction below to see the gradient anchor follow the artwork edge.
 
 <LiveDemo id="media-header" hydrate="interaction" height={340} />
 
@@ -296,7 +296,7 @@ Set `decorative` when the name stands next to the avatar. Otherwise a screen rea
 ```rust file=../../../examples/nativeview-docs-site/snippets/media_header.rs region=media_header
 ```
 
-Pass `wash_source` with a known color or raw pixel buffer when cover art loads from a remote URL. Enable `forced_colors` or a high-contrast theme to replace the gradient with an opaque surface without shifting layout.
+Pass `wash_source` with a known color or shared pixel buffer when cover art loads from a remote URL. Enable `forced_colors` or a high-contrast theme to replace the gradient with an opaque surface without shifting layout.
 
 </LangOnly>
 

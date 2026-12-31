@@ -6,24 +6,25 @@
 //! from inline `ImageSrc::EncodedBytes` artwork with neutral fallback.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
-use nativeview_image::decode_encoded_bytes_scaled;
+use nativeview_image::{ALPHA_THRESHOLD, decode_encoded_bytes_scaled, sniff_image_mime};
 pub use nativeview_image::{
     CoverWashPalette, DEFAULT_NEUTRAL_DOMINANT, PixelFormat, PolarityWash, cover_wash_from_color,
     extract_cover_wash_from_image, extract_cover_wash_palette,
 };
 use nativeview_interop::traits::{HighContrast, SizeClass, use_trait};
-use nativeview_reactive::{LocalSignal, Memo, create_effect};
+use nativeview_reactive::{LocalSignal, Memo, create_effect, untrack};
 use nativeview_style::{StyleSpec, TypedStyle, tw};
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::tables::{AriaRole, BlendMode, OverflowWrap, PointerEvents, TextAlign};
 use nativeview_view::{
-    AnyView, AriaProps, CustomEventModifier, ModifierList, Node, OptProp, OptTextProp, Prop, Show,
-    Text, TextProp, View, component,
+    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp,
+    View, component,
 };
 
 use crate::components::primitives::{Image, ImageFit, ImageSrc};
@@ -92,7 +93,13 @@ impl MediaWashSource {
     pub fn resolve_palette(&self) -> CoverWashPalette {
         match self {
             Self::Palette(p) => *p,
-            Self::Dominant(c) => cover_wash_from_color(*c, false),
+            Self::Dominant(c) => {
+                if c.a < ALPHA_THRESHOLD {
+                    cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true)
+                } else {
+                    cover_wash_from_color(*c, false)
+                }
+            }
             Self::Pixels {
                 pixels,
                 width,
@@ -104,6 +111,27 @@ impl MediaWashSource {
         }
     }
 
+    /// Resolves this source and reports whether inline `ImageSrc::EncodedBytes` decoding failed
+    /// under [`Self::Auto`], avoiding a second decode pass when validating artwork mountability.
+    #[must_use]
+    fn resolve_palette_with_status(
+        &self,
+        artwork_src: Option<&ImageSrc>,
+    ) -> (CoverWashPalette, bool) {
+        match self {
+            Self::Auto => match artwork_src {
+                Some(ImageSrc::EncodedBytes(bytes)) if !bytes.is_empty() => {
+                    match decode_encoded_bytes_scaled(bytes, Some(AUTO_EXTRACT_MAX_EDGE)) {
+                        Ok(decoded) => (extract_cover_wash_from_image(&decoded), false),
+                        Err(_) => (cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true), true),
+                    }
+                }
+                _ => (cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true), false),
+            },
+            _ => (self.resolve_palette(), false),
+        }
+    }
+
     /// Resolves this source into a WCAG AA contrast-safe [`CoverWashPalette`], decoding inline
     /// `ImageSrc::EncodedBytes` artwork automatically when `self` is [`Self::Auto`].
     #[must_use]
@@ -111,18 +139,7 @@ impl MediaWashSource {
         &self,
         artwork_src: Option<&ImageSrc>,
     ) -> CoverWashPalette {
-        match self {
-            Self::Auto => match artwork_src {
-                Some(ImageSrc::EncodedBytes(bytes)) if !bytes.is_empty() => {
-                    match decode_encoded_bytes_scaled(bytes, Some(AUTO_EXTRACT_MAX_EDGE)) {
-                        Ok(decoded) => extract_cover_wash_from_image(&decoded),
-                        Err(_) => cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true),
-                    }
-                }
-                _ => cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true),
-            },
-            _ => self.resolve_palette(),
-        }
+        self.resolve_palette_with_status(artwork_src).0
     }
 }
 
@@ -188,21 +205,27 @@ pub fn resolve_media_header_wash(
     }
 }
 
-/// Resolves the CSS linear-gradient angle in degrees for [`MediaHeader`], sanitizing non-finite
-/// values to `135.0` and mirroring across the vertical axis in RTL (`(360.0 - angle).rem_euclid(360.0)`)
-/// so `wash_start` anchors behind the leading artwork edge in both LTR and RTL.
+/// Resolves the CSS linear-gradient angle in degrees for [`MediaHeader`], normalizing finite
+/// values into `[0.0, 360.0)` (sanitizing non-finite values to `135.0` and `-0.0` to `0.0`) and
+/// mirroring across the vertical axis in RTL (`(360.0 - angle).rem_euclid(360.0)`) so `wash_start`
+/// anchors behind the leading artwork edge in both LTR and RTL.
 #[must_use]
 #[inline]
 pub fn resolve_media_header_gradient_angle(angle_deg: f32, is_rtl: bool) -> f32 {
     let angle = if angle_deg.is_finite() {
-        angle_deg
+        angle_deg.rem_euclid(360.0)
     } else {
         135.0
     };
-    if is_rtl {
+    let resolved = if is_rtl {
         (360.0 - angle).rem_euclid(360.0)
     } else {
         angle
+    };
+    if resolved == 0.0 || resolved >= 360.0 {
+        0.0
+    } else {
+        resolved
     }
 }
 
@@ -264,56 +287,63 @@ pub fn MediaHeader(
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
 
-    let palette_memo = Memo::new(move || {
+    let artwork_src_memo = Memo::new(move || artwork_src_copy.get());
+    let palette_status_memo = Memo::new(move || {
         wash_source_copy.with(|src| match src {
             MediaWashSource::Auto => {
-                artwork_src_copy.with(|art| src.resolve_palette_with_artwork(art.as_ref()))
+                artwork_src_memo.with(|art| src.resolve_palette_with_status(art.as_ref()))
             }
-            _ => src.resolve_palette(),
+            _ => (src.resolve_palette(), false),
         })
     });
     let colors_memo = Memo::new(move || {
         let theme = use_theme();
         let forced = forced_colors_copy.get() || use_trait::<HighContrast>();
-        resolve_media_header_wash(palette_memo.get(), &theme, forced)
+        resolve_media_header_wash(palette_status_memo.get().0, &theme, forced)
     });
 
     let artwork_failed = LocalSignal::new(false);
+    let prev_artwork_src: Rc<RefCell<Option<Option<ImageSrc>>>> = Rc::new(RefCell::new(None));
+    let prev_artwork_src_fx = Rc::clone(&prev_artwork_src);
     create_effect(move || {
-        artwork_src_copy.with(|_| {});
-        let _ = artwork_failed.try_set(false);
+        let current = artwork_src_memo.get();
+        let mut prev = prev_artwork_src_fx.borrow_mut();
+        let changed = prev.as_ref().is_some_and(|last| last != &current);
+        *prev = Some(current);
+        drop(prev);
+        if changed && untrack(|| artwork_failed.try_with(|v| *v).unwrap_or(false)) {
+            let _ = artwork_failed.try_set(false);
+        }
     });
     let has_valid_artwork = move || {
         !artwork_failed.try_with(|v| *v).unwrap_or(false)
-            && artwork_src_copy.with(|src| {
+            && !palette_status_memo.get().1
+            && artwork_src_memo.with(|src| {
                 src.as_ref().is_some_and(|s| match s {
                     ImageSrc::Url(u) => !u.trim().is_empty(),
-                    ImageSrc::EncodedBytes(b) => !b.is_empty(),
+                    ImageSrc::EncodedBytes(b) => !b.is_empty() && sniff_image_mime(b).is_some(),
                 })
             })
     };
 
     // Base artwork frame renders the scrim placeholder underneath (matching `Avatar`) so loading
-    // or decode failure never flashes blank, while loaded artwork uses `Image::inset_ring(true)`
-    // for a clean polarity-aware hairline perimeter over the chromatic wash.
+    // or decode failure never flashes blank, while loaded artwork uses `Image::inset_ring`
+    // (disabled under high-contrast / forced-colors where `artwork_border_overlay` frames it).
     let artwork_image = Show::new(has_valid_artwork, move || {
-        let mut img_mods = ModifierList::new();
-        img_mods.push(CustomEventModifier {
-            name: Cow::Borrowed("error"),
-            listener: Rc::new(move |_| {
-                let _ = artwork_failed.try_set(true);
-            }),
-        });
         Image::builder()
             .src(Prop::Derived(Box::new(move || {
-                artwork_src_copy
+                artwork_src_memo
                     .get()
                     .unwrap_or_else(|| ImageSrc::Url(String::new()))
             })))
             .alt(TextProp::Derived(Box::new(move || artwork_alt_copy.get())))
             .fit(ImageFit::Cover)
-            .inset_ring(true)
-            .with(img_mods)
+            .inset_ring(Prop::Derived(Box::new(move || {
+                !colors_memo.get().opaque_fallback
+            })))
+            .on_error(move |()| {
+                let _ = artwork_failed.try_set(true);
+            })
             .nv_style(OptProp::Derived(Box::new(move || {
                 let theme = use_theme();
                 Some(
@@ -331,29 +361,34 @@ pub fn MediaHeader(
     });
 
     // Crisp 1px perimeter border for high-contrast / forced-colors and absent-artwork placeholder
-    // states, rendered as a layout-neutral overlay so toggling forced-colors never shifts layout.
-    let artwork_border_overlay = Show::new(
-        move || colors_memo.get().opaque_fallback || !has_valid_artwork(),
-        move || {
-            Node::new()
-                .data_slot("media-header-artwork-border")
-                .aria(AriaProps::new().hidden(true))
-                .style(move || {
-                    let theme = use_theme();
-                    let c = colors_memo.get();
-                    TypedStyle::new()
-                        .position_absolute()
-                        .inset_top_px(0.0)
-                        .inset_left_px(0.0)
-                        .width_pct(100.0)
-                        .height_pct(100.0)
-                        .pointer_events(PointerEvents::None)
-                        .border(1.0, c.border)
-                        .squircle()
-                        .rounded_concentric_min(theme.radius.md)
-                })
-        },
-    );
+    // states. Always mounted as a layout-neutral overlay (toggling border width 0 <-> 1) so SSR
+    // appearance variants (`prefers-contrast: more`) and forced-colors toggles preserve identical
+    // DOM structure with zero layout shift.
+    let artwork_border_overlay = Node::new()
+        .data_slot("media-header-artwork-border")
+        .aria(AriaProps::new().hidden(true))
+        .style(move || {
+            let theme = use_theme();
+            let c = colors_memo.get();
+            let active = c.opaque_fallback || !has_valid_artwork();
+            TypedStyle::new()
+                .position_absolute()
+                .inset_top_px(0.0)
+                .inset_left_px(0.0)
+                .width_pct(100.0)
+                .height_pct(100.0)
+                .pointer_events(PointerEvents::None)
+                .border(
+                    if active { 1.0 } else { 0.0 },
+                    if active {
+                        c.border
+                    } else {
+                        ColorRgba::TRANSPARENT
+                    },
+                )
+                .squircle()
+                .rounded_concentric_min(theme.radius.md)
+        });
 
     let artwork_view = Node::new()
         .data_slot("media-header-artwork")

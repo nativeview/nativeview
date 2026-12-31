@@ -1,7 +1,9 @@
 //! `MediaHeader`: unsmothered dominant-color gradient wash, WCAG AA contrast across light/dark/HC,
-//! zero-shift forced-colors border/ring fallback, zero-copy `Arc<[u8]>` pixels, automatic
-//! extraction from `ImageSrc::EncodedBytes`, RTL gradient/layout mirroring, `Image::inset_ring`,
-//! and `CountingAlloc == 0` steady-state + memo caching proofs.
+//! zero-shift forced-colors 2 px border/ring fallback, zero-copy `Arc<[u8]>` pixels, automatic
+//! extraction from `ImageSrc::EncodedBytes`, RTL gradient/layout mirroring, reactive
+//! `Image::inset_ring`, and `CountingAlloc == 0` steady-state + memo caching proofs.
+
+mod edge_cases;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -10,25 +12,25 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
-use nativeview_image::encode_rgba_png;
+use nativeview_image::{Image as ImageTable, encode_rgba_png};
 use nativeview_interop::traits::{HighContrast, Locale, SizeClass};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, BackgroundFillRes, BlendMode, BoxBorders, CornerRadiusMode, Direction,
-    Layout, Visual,
+    Accessibility, AriaRole, BackgroundFillRes, BlendMode, BoxBorders, BoxShadows,
+    CornerRadiusMode, Direction, Layout, Visual,
 };
 use nativeview_test_support::measure_allocs;
-use nativeview_ui::components::craft::media_header::resolve_media_header_gradient_angle;
 use nativeview_ui::prelude::*;
+use nativeview_ui::resolve_media_header_gradient_angle;
 use nativeview_ui::theme::wcag_contrast;
 use nativeview_view::{AnyView, Node, Prop};
 
 use crate::common::{TextScope, UiHarness, subtree_text};
 
-fn composite_blend(fg: ColorRgba, bg: ColorRgba, mode: BlendMode) -> ColorRgba {
+pub(super) fn composite_blend(fg: ColorRgba, bg: ColorRgba, mode: BlendMode) -> ColorRgba {
     let a = f32::from(fg.a) / 255.0;
     let ch = |s: u8, d: u8| -> u8 {
         let (s, d) = (f32::from(s) / 255.0, f32::from(d) / 255.0);
@@ -42,17 +44,21 @@ fn composite_blend(fg: ColorRgba, bg: ColorRgba, mode: BlendMode) -> ColorRgba {
     ColorRgba::rgb(ch(fg.r, bg.r), ch(fg.g, bg.g), ch(fg.b, bg.b))
 }
 
-fn rgb_l1_dist(a: (u8, u8, u8), b: ColorRgba) -> i32 {
+pub(super) fn rgb_l1_dist(a: (u8, u8, u8), b: ColorRgba) -> i32 {
     (i32::from(a.0) - i32::from(b.r)).abs()
         + (i32::from(a.1) - i32::from(b.g)).abs()
         + (i32::from(a.2) - i32::from(b.b)).abs()
 }
 
-fn chroma_spread(rgb: (u8, u8, u8)) -> u8 {
+pub(super) fn chroma_spread(rgb: (u8, u8, u8)) -> u8 {
     rgb.0.max(rgb.1).max(rgb.2) - rgb.0.min(rgb.1).min(rgb.2)
 }
 
-fn find_slot(h: &UiHarness, root: nativeview_abi::NodeId, slot: &str) -> Option<nativeview_abi::NodeId> {
+pub(super) fn find_slot(
+    h: &UiHarness,
+    root: nativeview_abi::NodeId,
+    slot: &str,
+) -> Option<nativeview_abi::NodeId> {
     let store = h.surface.store();
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
@@ -64,7 +70,26 @@ fn find_slot(h: &UiHarness, root: nativeview_abi::NodeId, slot: &str) -> Option<
     None
 }
 
-fn skia_commit_and_raster(h: &UiHarness, width: u32, height: u32) -> (SkiaBackend, PixelBuffer) {
+pub(super) fn find_image_leaf(
+    h: &UiHarness,
+    root: nativeview_abi::NodeId,
+) -> Option<nativeview_abi::NodeId> {
+    let store = h.surface.store();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if store.try_row::<ImageTable>(id).is_some() {
+            return Some(id);
+        }
+        stack.extend_from_slice(store.children(id));
+    }
+    None
+}
+
+pub(super) fn skia_commit_and_raster(
+    h: &UiHarness,
+    width: u32,
+    height: u32,
+) -> (SkiaBackend, PixelBuffer) {
     let mut skia = SkiaBackend::new();
     skia.set_viewport(
         SurfaceId::ROOT,
@@ -76,7 +101,7 @@ fn skia_commit_and_raster(h: &UiHarness, width: u32, height: u32) -> (SkiaBacken
     (skia, pixels)
 }
 
-fn maybe_save_skia_shot(pixels: &PixelBuffer, name: &str) {
+pub(super) fn maybe_save_skia_shot(pixels: &PixelBuffer, name: &str) {
     if let Ok(dir) = std::env::var("NV_MEDIA_HEADER_SKIA_DIR") {
         let png = encode_rgba_png(pixels.width(), pixels.height(), &pixels.to_rgba8()).expect("png");
         let _ = std::fs::create_dir_all(&dir);
@@ -84,7 +109,10 @@ fn maybe_save_skia_shot(pixels: &PixelBuffer, name: &str) {
     }
 }
 
-fn read_gradient(h: &UiHarness, node: nativeview_abi::NodeId) -> Option<BackgroundFill> {
+pub(super) fn read_gradient(
+    h: &UiHarness,
+    node: nativeview_abi::NodeId,
+) -> Option<BackgroundFill> {
     let store = h.surface.store();
     let vis = store.try_row::<Visual>(node)?;
     store.resource::<BackgroundFillRes>(vis.background_fill()).map(|v| v.to_owned())
@@ -100,6 +128,8 @@ fn media_header_wcag_aa_wash_polarity_forced_colors_inset_ring_and_fallback() {
         MediaWashSource::Dominant(ColorRgba::rgb(0xD9, 0x38, 0x4E)),
         MediaWashSource::Dominant(ColorRgba::rgb(0xFA, 0xD4, 0x22)),
         MediaWashSource::Dominant(ColorRgba::rgb(0x14, 0x8F, 0x5A)),
+        MediaWashSource::Dominant(ColorRgba::rgb(0xFF, 0xFF, 0x00)),
+        MediaWashSource::Dominant(ColorRgba::rgb(0x00, 0xFF, 0x00)),
         MediaWashSource::Dominant(ColorRgba::rgb(0x00, 0xFF, 0xFF)),
         MediaWashSource::Dominant(ColorRgba::rgb(0xFF, 0x00, 0xFF)),
         MediaWashSource::Dominant(ColorRgba::rgb(0xFF, 0xFF, 0xFF)),
@@ -138,14 +168,24 @@ fn media_header_wcag_aa_wash_polarity_forced_colors_inset_ring_and_fallback() {
                 );
             }
         }
-        let fc = resolve_media_header_wash(palette, &Theme::LIGHT, true);
-        assert!(fc.opaque_fallback && fc.muted_blend == BlendMode::Normal && fc.foreground == Theme::LIGHT.text.primary);
-        let hc = resolve_media_header_wash(palette, &Theme::HIGH_CONTRAST_DARK, false);
-        assert!(hc.opaque_fallback && hc.muted_blend == BlendMode::Normal);
+        for theme in [&Theme::LIGHT, &Theme::DARK, &Theme::HIGH_CONTRAST_LIGHT, &Theme::HIGH_CONTRAST_DARK] {
+            let fc = resolve_media_header_wash(palette, theme, true);
+            assert!(fc.opaque_fallback && fc.muted_blend == BlendMode::Normal);
+            assert_eq!(fc.foreground, theme.text.primary);
+            assert_eq!(fc.muted_foreground, theme.text.secondary);
+            assert!(wcag_contrast(fc.foreground, fc.wash_start) >= 4.5);
+            assert!(wcag_contrast(fc.muted_foreground, fc.wash_start) >= 4.5);
+        }
+        for hc_theme in [&Theme::HIGH_CONTRAST_LIGHT, &Theme::HIGH_CONTRAST_DARK] {
+            let hc = resolve_media_header_wash(palette, hc_theme, false);
+            assert!(hc.opaque_fallback && hc.muted_blend == BlendMode::Normal);
+            assert!(wcag_contrast(hc.foreground, hc.wash_start) >= 4.5);
+            assert!(wcag_contrast(hc.muted_foreground, hc.wash_start) >= 4.5);
+        }
     }
 
-    // 2. Mounted tree: Region role, concentric artwork with Image::inset_ring(true), NO full-bleed
-    //    scrim layer, PlusLighter -> Normal on HighContrast, and placeholder + border on Image error.
+    // 2. Mounted tree: Region role, concentric artwork with reactive Image::inset_ring (disabled in
+    //    HighContrast / forced_colors so no double stroke), NO full-bleed scrim layer, and error fallback.
     let mut h = UiHarness::new(|| {
         ThemeProvider::builder()
             .theme(Theme::DARK)
@@ -175,28 +215,46 @@ fn media_header_wcag_aa_wash_polarity_forced_colors_inset_ring_and_fallback() {
         h.surface.store().try_row::<Visual>(artwork).expect("artwork vis").corner_radius_mode(),
         CornerRadiusMode::Concentric
     );
-    assert!(find_slot(&h, artwork, "image-inset-ring").is_some(), "cover Image must enable inset_ring(true)");
-    assert!(find_slot(&h, artwork, "media-header-artwork-border").is_none());
-
-    let image_node = {
+    let ring_id = find_slot(&h, artwork, "image-inset-ring").expect("inset ring overlay");
+    let ring_has_shadow = |h: &UiHarness, id: nativeview_abi::NodeId| {
         let store = h.surface.store();
-        let mut stack = vec![artwork];
-        let mut found = None;
-        while let Some(id) = stack.pop() {
-            if store.try_row::<Accessibility>(id).and_then(|a| a.role()) == Some(AriaRole::Image) {
-                found = Some(id);
-                break;
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        found.expect("artwork image mounted")
+        store
+            .try_row::<Visual>(id)
+            .and_then(|v| store.resource::<BoxShadows>(v.box_shadows()))
+            .is_some_and(|s| !s.is_empty())
     };
+    let artwork_border_active = |h: &UiHarness, artwork_id: nativeview_abi::NodeId| {
+        find_slot(h, artwork_id, "media-header-artwork-border").is_some_and(|id| {
+            h.surface
+                .store()
+                .try_row::<Visual>(id)
+                .is_some_and(|v| v.border_width() >= 1.0)
+        })
+    };
+    assert!(ring_has_shadow(&h, ring_id), "cover Image inset ring active in normal Dark mode");
+    assert!(!artwork_border_active(&h, artwork), "artwork border inactive in normal Dark mode");
+
+    // Under HighContrast with valid artwork: inset_ring clears so only artwork-border paints (P2-1).
+    let traits = h.traits.clone();
+    h.surface.in_root_scope(|| traits.set::<HighContrast>(true));
+    h.render();
+    assert!(!ring_has_shadow(&h, ring_id), "HighContrast must disable image-inset-ring to avoid double border");
+    assert!(artwork_border_active(&h, artwork), "HighContrast activates 1px artwork border");
+    assert!(read_gradient(&h, root).is_none(), "HighContrast clears gradient to opaque surface");
+
+    h.surface.in_root_scope(|| traits.set::<HighContrast>(false));
+    h.render();
+    assert!(ring_has_shadow(&h, ring_id), "returning from HighContrast restores image-inset-ring");
+    assert!(!artwork_border_active(&h, artwork), "returning from HighContrast clears artwork border");
+
+    // Non-bubbling "error" event directly on the `nv.image` (`image-media`) leaf unmounts broken Image.
+    let image_leaf = find_image_leaf(&h, artwork).expect("nv.image leaf mounted");
     let mut b_err = EventBatchBuf::new();
-    b_err.push_custom(SurfaceId::ROOT, image_node, TimestampUs(h.next_ts()), "error", b"");
+    b_err.push_custom(SurfaceId::ROOT, image_leaf, TimestampUs(h.next_ts()), "error", b"");
     let _ = h.dispatch_events(b_err.as_validated());
     h.render();
-    assert!(!h.surface.store().is_live(image_node), "error must unmount broken Image");
-    assert!(find_slot(&h, artwork, "media-header-artwork-border").is_some());
+    assert!(!h.surface.store().is_live(image_leaf), "error on nv.image leaf must unmount broken Image");
+    assert!(artwork_border_active(&h, artwork), "decode error activates placeholder artwork border");
 
     let has_plus_lighter = |h: &UiHarness| -> bool {
         let store = h.surface.store();
@@ -210,19 +268,17 @@ fn media_header_wcag_aa_wash_polarity_forced_colors_inset_ring_and_fallback() {
         false
     };
     assert!(has_plus_lighter(&h));
-    let traits = h.traits.clone();
     h.surface.in_root_scope(|| {
         traits.set::<HighContrast>(true);
         traits.set::<SizeClass>(SizeClass::Compact);
     });
     h.render();
     assert!(!has_plus_lighter(&h));
-    assert!(read_gradient(&h, root).is_none(), "HighContrast clears gradient to opaque surface");
 }
 
 /// Rendered Skia pixels visibly transition in chroma from `wash_start` to `wash_end` (zero flat
 /// scrim washout) across Dark & Light polarity, keep action ink crisp, and fall back to solid
-/// opaque surface under `forced_colors`.
+/// opaque surface with a rendered 2 px border under `forced_colors`.
 #[test]
 fn media_header_skia_gradient_chroma_transition_without_scrim_washout() {
     const ACTION_INK: ColorRgba = ColorRgba::rgb(0xFF, 0x00, 0xFF);
@@ -274,29 +330,44 @@ fn media_header_skia_gradient_chroma_transition_without_scrim_washout() {
         }
     }
 
-    let mut h_fc = UiHarness::new(|| {
-        ThemeProvider::builder()
-            .theme(Theme::DARK)
-            .children(AnyView::new(
-                MediaHeader::builder()
-                    .test_id("mh")
-                    .title("Midnight Horizon")
-                    .forced_colors(true)
-                    .wash_source(MediaWashSource::Dominant(ColorRgba::rgb(0x1E, 0x64, 0xD8)))
-                    .build(),
-            ))
-            .build()
-    });
-    let traits = h_fc.traits.clone();
-    h_fc.surface.in_root_scope(|| traits.set::<SizeClass>(SizeClass::Expanded));
-    h_fc.render();
-    let (skia_fc, px_fc) = skia_commit_and_raster(&h_fc, 800, 240);
-    maybe_save_skia_shot(&px_fc, "skia_cobalt_forced_colors");
-    let r = skia_fc.visual_rect_of(h_fc.surface.store(), h_fc.find("mh")).expect("fc rect");
-    let a = px_fc.get_rgb((r.x + 12.0) as u32, (r.y + 8.0) as u32).expect("fc lead");
-    let b = px_fc.get_rgb((r.x + r.width - 12.0) as u32, (r.y + r.height - 8.0) as u32).expect("fc trail");
-    assert_eq!(a, b);
-    assert_eq!(a, (Theme::DARK.surface.raised.r, Theme::DARK.surface.raised.g, Theme::DARK.surface.raised.b));
+    // Forced colors: solid opaque surface AND rendered 2px visual border (1px border + 1px inset ring).
+    for theme in [Theme::DARK, Theme::LIGHT] {
+        let mut h_fc = UiHarness::new(move || {
+            ThemeProvider::builder()
+                .theme(theme)
+                .children(AnyView::new(
+                    MediaHeader::builder()
+                        .test_id("mh")
+                        .title("Midnight Horizon")
+                        .forced_colors(true)
+                        .wash_source(MediaWashSource::Dominant(ColorRgba::rgb(0x1E, 0x64, 0xD8)))
+                        .build(),
+                ))
+                .build()
+        });
+        let traits = h_fc.traits.clone();
+        h_fc.surface.in_root_scope(|| traits.set::<SizeClass>(SizeClass::Expanded));
+        h_fc.render();
+        let (skia_fc, px_fc) = skia_commit_and_raster(&h_fc, 800, 240);
+        if theme.is_dark() {
+            maybe_save_skia_shot(&px_fc, "skia_cobalt_forced_colors");
+        }
+        let r = skia_fc.visual_rect_of(h_fc.surface.store(), h_fc.find("mh")).expect("fc rect");
+        let a = px_fc.get_rgb((r.x + 12.0) as u32, (r.y + 8.0) as u32).expect("fc lead");
+        let b = px_fc.get_rgb((r.x + r.width - 12.0) as u32, (r.y + r.height - 8.0) as u32).expect("fc trail");
+        assert_eq!(a, b);
+        assert_eq!(a, (theme.surface.raised.r, theme.surface.raised.g, theme.surface.raised.b));
+
+        // Verify actual rendered 2px border on left edge (mid-height, clear of rounded corners).
+        let mid_y = (r.y + r.height * 0.5) as u32;
+        let expected_border = theme.border.strong;
+        let p0 = px_fc.get_rgb(r.x as u32, mid_y).expect("border px 0");
+        let p1 = px_fc.get_rgb(r.x as u32 + 1, mid_y).expect("border px 1");
+        let p2 = px_fc.get_rgb(r.x as u32 + 2, mid_y).expect("fill px 2");
+        assert!(rgb_l1_dist(p0, expected_border) <= 8, "outer border px0 {p0:?} vs {expected_border:?}");
+        assert!(rgb_l1_dist(p1, expected_border) <= 8, "inset ring px1 {p1:?} vs {expected_border:?} (2px parity with Web)");
+        assert_eq!(p2, (theme.surface.raised.r, theme.surface.raised.g, theme.surface.raised.b), "surface starts at px2");
+    }
 }
 
 /// Toggling `forced_colors` must cause strictly zero `LayoutRect` shift (`[INV:ui-state-invariant-border-width]`).
@@ -371,89 +442,28 @@ fn media_header_forced_colors_toggle_has_zero_layout_shift() {
     assert!(h_hc.surface.store().resource::<BoxBorders>(vis_hc.box_borders()).is_none());
 }
 
-/// Default `MediaWashSource::Auto` automatically decodes inline `ImageSrc::EncodedBytes` and falls
-/// back gracefully on corrupt/empty/URL/None sources; `Pixels::clone` is zero-copy `Arc<[u8]>`.
-#[test]
-fn media_header_auto_extracts_from_encoded_bytes_and_falls_back_gracefully() {
-    let crimson_rgba = [0xD9u8, 0x38, 0x4E, 0xFF].repeat(64);
-    let crimson_png: Arc<[u8]> = Arc::from(encode_rgba_png(8, 8, &crimson_rgba).expect("crimson png"));
-    let blue_rgba = [0x1Eu8, 0x64, 0xD8, 0xFF].repeat(64);
-    let blue_png: Arc<[u8]> = Arc::from(encode_rgba_png(8, 8, &blue_rgba).expect("blue png"));
-
-    let expected_crimson = extract_cover_wash_palette(&crimson_rgba, 8, 8, 32, PixelFormat::Rgba8);
-    let expected_blue = extract_cover_wash_palette(&blue_rgba, 8, 8, 32, PixelFormat::Rgba8);
-    let expected_fallback = cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true);
-
-    let art_slot: Rc<Cell<Option<LocalSignal<Option<ImageSrc>>>>> = Rc::new(Cell::new(None));
-    let art_slot_init = Rc::clone(&art_slot);
-    let initial_crimson = Arc::clone(&crimson_png);
-    let mut h = UiHarness::new(move || {
-        let art_sig = LocalSignal::new(Some(ImageSrc::EncodedBytes(initial_crimson)));
-        art_slot_init.set(Some(art_sig));
-        ThemeProvider::builder()
-            .theme(Theme::DARK)
-            .children(AnyView::new(
-                MediaHeader::builder()
-                    .test_id("mh")
-                    .title("Auto Cover")
-                    .artwork_src(move || art_sig.get())
-                    .build(),
-            ))
-            .build()
-    });
-    let art_sig = art_slot.get().expect("art signal");
-    let root = h.find("mh");
-
-    let stops_of = |h: &UiHarness| -> (ColorRgba, ColorRgba) {
-        match read_gradient(h, root).expect("linear gradient") {
-            BackgroundFill::Linear(lg) => (lg.stops[0].color, lg.stops[1].color),
-            other => panic!("expected LinearGradient, got {other:?}"),
-        }
-    };
-
-    assert_eq!(stops_of(&h), (expected_crimson.dark.wash_start, expected_crimson.dark.wash_end));
-
-    h.surface.in_root_scope(|| art_sig.set(Some(ImageSrc::EncodedBytes(Arc::clone(&blue_png)))));
-    h.render();
-    assert_eq!(stops_of(&h), (expected_blue.dark.wash_start, expected_blue.dark.wash_end));
-
-    for fallback_src in [
-        Some(ImageSrc::EncodedBytes(Arc::from(&b"corrupt-png"[..]))),
-        Some(ImageSrc::EncodedBytes(Arc::from(&[][..]))),
-        Some(ImageSrc::Url("https://cdn.example.invalid/cover.png".into())),
-        None,
-    ] {
-        h.surface.in_root_scope(|| art_sig.set(fallback_src));
-        h.render();
-        assert_eq!(stops_of(&h), (expected_fallback.dark.wash_start, expected_fallback.dark.wash_end));
-    }
-
-    let explicit_fb = MediaWashSource::Fallback
-        .resolve_palette_with_artwork(Some(&ImageSrc::EncodedBytes(Arc::clone(&crimson_png))));
-    assert!(explicit_fb.is_fallback && explicit_fb == expected_fallback);
-
-    let shared: Arc<[u8]> = Arc::from(crimson_rgba);
-    let src_a = MediaWashSource::from_pixels(Arc::clone(&shared), 8, 8, 32, PixelFormat::Rgba8);
-    let src_b = src_a.clone();
-    match (&src_a, &src_b) {
-        (MediaWashSource::Pixels { pixels: a, .. }, MediaWashSource::Pixels { pixels: b, .. }) => {
-            assert!(Arc::ptr_eq(a, b), "Pixels::clone must share Arc<[u8]> with zero copy");
-        }
-        _ => unreachable!(),
-    }
-}
-
-/// RTL mirrors CSS gradient angle (`(360 - angle) % 360`), flips desktop flex layout so artwork
-/// anchors on the right edge, honors ambient `Locale` RTL, and keeps `SizeClass::Compact` stacked.
+/// RTL mirrors CSS gradient angle (`(360 - angle) % 360`), normalizes LTR/RTL identically into
+/// `[0.0, 360.0)`, flips desktop flex layout so artwork anchors on the right edge, honors ambient
+/// `Locale` RTL, and keeps `SizeClass::Compact` stacked.
 #[test]
 fn media_header_rtl_mirrors_gradient_angle_and_flips_layout() {
     assert_eq!(resolve_media_header_gradient_angle(135.0, false), 135.0);
     assert_eq!(resolve_media_header_gradient_angle(135.0, true), 225.0);
     assert_eq!(resolve_media_header_gradient_angle(90.0, true), 270.0);
     assert_eq!(resolve_media_header_gradient_angle(0.0, true), 0.0);
+    assert_eq!(resolve_media_header_gradient_angle(360.0, false), 0.0);
     assert_eq!(resolve_media_header_gradient_angle(180.0, true), 180.0);
     assert_eq!(resolve_media_header_gradient_angle(45.0, true), 315.0);
+    assert_eq!(resolve_media_header_gradient_angle(-45.0, false), 315.0);
     assert_eq!(resolve_media_header_gradient_angle(-45.0, true), 45.0);
+    assert_eq!(resolve_media_header_gradient_angle(495.0, false), 135.0);
+    assert_eq!(resolve_media_header_gradient_angle(495.0, true), 225.0);
+    let neg_zero_ltr = resolve_media_header_gradient_angle(-0.0, false);
+    assert_eq!(neg_zero_ltr, 0.0);
+    assert!(!neg_zero_ltr.is_sign_negative(), "-0.0 must normalize to +0.0");
+    let neg_zero_rtl = resolve_media_header_gradient_angle(-0.0, true);
+    assert_eq!(neg_zero_rtl, 0.0);
+    assert!(!neg_zero_rtl.is_sign_negative(), "-0.0 RTL must normalize to +0.0");
     assert_eq!(resolve_media_header_gradient_angle(f32::NAN, false), 135.0);
     assert_eq!(resolve_media_header_gradient_angle(f32::NAN, true), 225.0);
     assert_eq!(resolve_media_header_gradient_angle(f32::INFINITY, true), 225.0);
@@ -492,7 +502,6 @@ fn media_header_rtl_mirrors_gradient_angle_and_flips_layout() {
         }
     };
 
-    // 1. Desktop LTR: 135°, artwork left of meta.
     assert_eq!(angle_of(&h), 135.0);
     assert_eq!(h.surface.store().try_row::<Layout>(root).unwrap().direction(), Direction::Ltr);
     let (skia_ltr, px_ltr) = skia_commit_and_raster(&h, 800, 240);
@@ -500,7 +509,6 @@ fn media_header_rtl_mirrors_gradient_angle_and_flips_layout() {
     let meta_ltr = skia_ltr.visual_rect_of(h.surface.store(), meta).expect("meta ltr");
     assert!(art_ltr.x + art_ltr.width <= meta_ltr.x + 1.0, "LTR artwork left of meta: {art_ltr:?} vs {meta_ltr:?}");
 
-    // 2. Desktop explicit RTL: 225°, artwork right of meta, top-right anchors leading chroma.
     h.surface.in_root_scope(|| dir_sig.set(Some(LayoutDirection::Rtl)));
     h.render();
     assert_eq!(angle_of(&h), 225.0);
@@ -524,7 +532,6 @@ fn media_header_rtl_mirrors_gradient_angle_and_flips_layout() {
         "RTL top-right ({rtl_top_right:?}) mirrors LTR top-left ({ltr_top_left:?})"
     );
 
-    // 3. Ambient Locale RTL (`direction == None`) + Compact mobile stack stays non-collapsed.
     h.surface.in_root_scope(|| {
         dir_sig.set(None);
         traits.set::<Locale>(Locale::new("ar"));
