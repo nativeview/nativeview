@@ -9,6 +9,9 @@ pub const CUTOUT_AVOIDANCE_MARGIN_PT: f32 = 8.0;
 pub const SWIPE_DISMISS_DISTANCE_PT: f32 = 24.0;
 /// Upward fling velocity threshold that commits dismissal (logical pt/s).
 pub const SWIPE_DISMISS_VELOCITY_PT_S: f32 = 320.0;
+/// Downward reversal velocity threshold (logical pt/s) that cancels distance-based swipe-up
+/// dismissal when the user pulls the island toast sharply back downward before releasing.
+pub const SWIPE_REVERSAL_VELOCITY_PT_S: f32 = 180.0;
 /// Minimum horizontal viewport margin on each side of the expanded toast (logical pt).
 pub const VIEWPORT_SIDE_MARGIN_PT: f32 = 12.0;
 

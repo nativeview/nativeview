@@ -385,7 +385,7 @@ fn island_toast_reduced_motion_settles_drag_y_on_sub_threshold_and_cancel() {
     phys.begin_drag(0.0, 300);
     phys.update_drag(-80.0, -80.0, 360);
     assert!(phys.frame().y < rest_y - 40.0, "large drag must displace y");
-    phys.cancel_drag();
+    phys.cancel_drag(true);
     assert!(
         (phys.frame().y - rest_y).abs() < 1e-4,
         "reduced-motion cancel_drag must settle drag_y to 0 (got {} vs rest {})",

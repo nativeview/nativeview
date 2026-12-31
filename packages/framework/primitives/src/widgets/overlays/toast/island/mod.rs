@@ -11,26 +11,41 @@ mod geometry;
 pub use geometry::{
     CUTOUT_AVOIDANCE_MARGIN_PT, IslandToastAnchor, IslandToastFrame, IslandToastGeometry,
     IslandToastPhase, IslandToastRect, SWIPE_DISMISS_DISTANCE_PT, SWIPE_DISMISS_VELOCITY_PT_S,
-    VIEWPORT_SIDE_MARGIN_PT, resolve_island_geometry,
+    SWIPE_REVERSAL_VELOCITY_PT_S, VIEWPORT_SIDE_MARGIN_PT, resolve_island_geometry,
 };
 
 use nativeview_physics::{
     RubberBandSpec, SpringSpec, SpringState, VelocityTracker, VelocityTrackerConfig,
 };
 
+use super::swipe::{TOAST_RETURN_SETTLE_PX, TOAST_RETURN_SPRING, bounded_toast_return_velocity};
+
+const ISLAND_RUBBER_BAND_VP_PT: f32 = 120.0;
+
 /// Returns `true` when releasing an island toast at cumulative vertical displacement `dy`
 /// (`< 0` = upward toward the top edge, `> 0` = downward rubber-band pull) and vertical velocity
 /// `vy_pt_s` commits swipe-up dismissal.
 ///
 /// Velocity-based dismissal requires `dy < 0.0` so snapping back upward from a downward
-/// rubber-band pull never falsely dismisses the toast.
+/// rubber-band pull never falsely dismisses the toast, and sharp downward reversal velocity
+/// (`vy_pt_s >= SWIPE_REVERSAL_VELOCITY_PT_S`) cancels distance-based dismissal.
 #[inline]
 #[must_use]
 pub fn should_dismiss_island_swipe(dy: f32, vy_pt_s: f32) -> bool {
     if !dy.is_finite() || !vy_pt_s.is_finite() {
         return false;
     }
-    dy <= -SWIPE_DISMISS_DISTANCE_PT || (dy < 0.0 && vy_pt_s <= -SWIPE_DISMISS_VELOCITY_PT_S)
+    (dy <= -SWIPE_DISMISS_DISTANCE_PT && vy_pt_s < SWIPE_REVERSAL_VELOCITY_PT_S)
+        || (dy < 0.0 && vy_pt_s <= -SWIPE_DISMISS_VELOCITY_PT_S)
+}
+
+#[inline]
+fn island_drag_visual(raw_dy: f32) -> f32 {
+    if raw_dy <= 0.0 {
+        raw_dy
+    } else {
+        RubberBandSpec::APPLE.forward(raw_dy, ISLAND_RUBBER_BAND_VP_PT)
+    }
 }
 
 /// Zero-allocation spring-morphing physics controller for Island Toasts.
@@ -53,6 +68,7 @@ pub struct IslandToastPhysics {
     active_id: Option<u64>,
     reduced_motion: bool,
     raw_drag_y: f32,
+    drag_origin_raw: f32,
 }
 
 impl Default for IslandToastPhysics {
@@ -84,13 +100,50 @@ impl IslandToastPhysics {
             active_id: None,
             reduced_motion: false,
             raw_drag_y: 0.0,
+            drag_origin_raw: 0.0,
         }
     }
 
-    /// Configures reduced-motion preference (`true` swaps spring morphing for in-place cross-fade).
+    /// Configures reduced-motion preference (`true` swaps spring morphing for in-place cross-fade
+    /// and immediately settles any in-flight drag-return / geometry morph springs).
     #[inline]
     pub fn set_reduced_motion(&mut self, reduced: bool) {
+        let turned_on = reduced && !self.reduced_motion;
         self.reduced_motion = reduced;
+        if !turned_on {
+            return;
+        }
+        if !matches!(self.phase, IslandToastPhase::Dragging) {
+            self.drag_y = SpringState::settled(0.0);
+            self.raw_drag_y = 0.0;
+            self.drag_origin_raw = 0.0;
+        }
+        match self.phase {
+            IslandToastPhase::Expanding => {
+                self.snap_geometry_to(self.geom.expanded);
+                if self.opacity.is_settled(&self.fade_spring)
+                    && self.content_opacity.is_settled(&self.fade_spring)
+                {
+                    self.opacity.snap_to_target();
+                    self.content_opacity.snap_to_target();
+                    self.phase = IslandToastPhase::Open;
+                }
+            }
+            IslandToastPhase::Collapsing => {
+                self.snap_geometry_to(self.geom.expanded);
+                if self.opacity.is_settled(&self.fade_spring)
+                    && self.content_opacity.is_settled(&self.fade_spring)
+                {
+                    self.opacity.snap_to_target();
+                    self.content_opacity.snap_to_target();
+                    self.phase = IslandToastPhase::Hidden;
+                }
+            }
+            IslandToastPhase::Dragging => {
+                self.snap_geometry_to(self.geom.expanded);
+            }
+            IslandToastPhase::Open | IslandToastPhase::Hidden => {}
+        }
     }
 
     /// Current lifecycle phase.
@@ -135,6 +188,7 @@ impl IslandToastPhysics {
             self.snap_to_rect(geom.expanded, 1.0, 1.0);
             self.drag_y = SpringState::settled(0.0);
             self.raw_drag_y = 0.0;
+            self.drag_origin_raw = 0.0;
             self.phase = IslandToastPhase::Open;
             return;
         }
@@ -155,6 +209,7 @@ impl IslandToastPhysics {
             self.content_opacity.retarget(1.0);
             self.drag_y = SpringState::settled(0.0);
             self.raw_drag_y = 0.0;
+            self.drag_origin_raw = 0.0;
             self.phase = IslandToastPhase::Expanding;
             return;
         }
@@ -227,6 +282,7 @@ impl IslandToastPhysics {
             self.snap_to_rect(self.geom.collapsed, 0.0, 0.0);
             self.drag_y = SpringState::settled(0.0);
             self.raw_drag_y = 0.0;
+            self.drag_origin_raw = 0.0;
             self.phase = IslandToastPhase::Hidden;
             return;
         }
@@ -236,6 +292,7 @@ impl IslandToastPhysics {
             self.content_opacity.retarget(0.0);
             self.drag_y = SpringState::settled(0.0);
             self.raw_drag_y = 0.0;
+            self.drag_origin_raw = 0.0;
             self.phase = IslandToastPhase::Collapsing;
             return;
         }
@@ -244,6 +301,7 @@ impl IslandToastPhysics {
         self.top_y.value += self.drag_y.value;
         self.drag_y = SpringState::settled(0.0);
         self.raw_drag_y = 0.0;
+        self.drag_origin_raw = 0.0;
         if release_velocity_y.is_finite() {
             self.top_y.velocity += release_velocity_y.clamp(-2400.0, 600.0);
         }
@@ -259,7 +317,8 @@ impl IslandToastPhysics {
         self.phase = IslandToastPhase::Collapsing;
     }
 
-    /// Starts an interactive vertical swipe gesture at monotonic timestamp `now_ms`.
+    /// Starts an interactive vertical swipe gesture at monotonic timestamp `now_ms`, seamlessly
+    /// interrupting any in-flight drag-return spring without jumping visual `y`.
     pub fn begin_drag(&mut self, _y: f32, now_ms: u64) {
         if !matches!(
             self.phase,
@@ -267,9 +326,22 @@ impl IslandToastPhysics {
         ) {
             return;
         }
+        let cur_visual = if matches!(self.phase, IslandToastPhase::Expanding)
+            && self.drag_y.value.is_finite()
+        {
+            self.drag_y.value
+        } else {
+            0.0
+        };
+        self.drag_origin_raw = if cur_visual <= 0.0 {
+            cur_visual
+        } else {
+            let raw = RubberBandSpec::APPLE.inverse(cur_visual, ISLAND_RUBBER_BAND_VP_PT);
+            if raw.is_finite() { raw } else { cur_visual }
+        };
         self.velocity_tracker.start(now_ms);
-        self.raw_drag_y = 0.0;
-        self.drag_y = SpringState::settled(0.0);
+        self.raw_drag_y = self.drag_origin_raw;
+        self.drag_y = SpringState::settled(cur_visual);
         self.phase = IslandToastPhase::Dragging;
     }
 
@@ -278,77 +350,101 @@ impl IslandToastPhysics {
         if !matches!(self.phase, IslandToastPhase::Dragging) || !dy.is_finite() {
             return;
         }
-        let step_dy = dy - self.raw_drag_y;
+        let effective_dy = self.drag_origin_raw + dy;
+        let step_dy = effective_dy - self.raw_drag_y;
         self.velocity_tracker.record_at(step_dy, now_ms);
-        self.raw_drag_y = dy;
-        let visual = if dy <= 0.0 {
-            dy
-        } else {
-            // Downward pull resists gently with Apple rubber-band elasticity.
-            RubberBandSpec::APPLE.forward(dy, 120.0)
-        };
-        self.drag_y = SpringState::settled(visual);
+        self.raw_drag_y = effective_dy;
+        self.drag_y = SpringState::settled(island_drag_visual(effective_dy));
     }
 
-    /// Ends an active vertical swipe gesture using caller-supplied cumulative delta `dy` and
-    /// release velocity `vy_pt_s` (e.g. OS event-clock velocity from `PanEvent`). Returns `true`
-    /// when swipe-up dismissal commits; otherwise springs back to `Open` (or snaps immediately
-    /// when `!animated` or `reduced_motion`).
-    pub fn end_drag_with_velocity(&mut self, dy: f32, vy_pt_s: f32, animated: bool) -> bool {
+    fn end_drag_effective(&mut self, effective_dy: f32, vy_pt_s: f32, animated: bool) -> bool {
         if !matches!(self.phase, IslandToastPhase::Dragging) {
             return false;
         }
-        if !dy.is_finite() {
+        if !effective_dy.is_finite() {
             self.finish_drag_return(0.0, animated);
             return false;
         }
-        self.raw_drag_y = dy;
-        let visual = if dy <= 0.0 {
-            dy
-        } else {
-            RubberBandSpec::APPLE.forward(dy, 120.0)
-        };
-        self.drag_y = SpringState::settled(visual);
+        self.raw_drag_y = effective_dy;
+        self.drag_y = SpringState::settled(island_drag_visual(effective_dy));
         let vy = if vy_pt_s.is_finite() { vy_pt_s } else { 0.0 };
         if should_dismiss_island_swipe(self.raw_drag_y, vy) {
             self.dismiss(vy, animated);
             true
         } else {
-            self.finish_drag_return(vy.clamp(-1200.0, 1200.0), animated);
+            self.finish_drag_return(vy, animated);
             false
         }
+    }
+
+    /// Ends an active vertical swipe gesture using caller-supplied cumulative delta `dy` and
+    /// release velocity `vy_pt_s` (e.g. OS event-clock velocity from `PanEvent`). Returns `true`
+    /// when swipe-up dismissal commits; otherwise springs back to `Open` (or snaps immediately
+    /// when `!animated`, `reduced_motion`, or already at rest).
+    pub fn end_drag_with_velocity(&mut self, dy: f32, vy_pt_s: f32, animated: bool) -> bool {
+        let effective_dy = if dy.is_finite() {
+            self.drag_origin_raw + dy
+        } else {
+            f32::NAN
+        };
+        self.end_drag_effective(effective_dy, vy_pt_s, animated)
     }
 
     /// Ends an active vertical swipe gesture. Returns `true` when the gesture commits swipe-up
     /// dismissal (launching collapse with release velocity); otherwise springs back to `Open`.
     pub fn end_drag(&mut self) -> bool {
-        self.end_drag_with_velocity(self.raw_drag_y, self.velocity_tracker.velocity(), true)
+        self.end_drag_effective(self.raw_drag_y, self.velocity_tracker.velocity(), true)
     }
 
     /// Cancels an active vertical swipe gesture, always returning to `Open` without evaluating
-    /// dismissal thresholds (e.g. pointer cancel or mid-drag keyed toast replacement).
-    pub fn cancel_drag(&mut self) {
+    /// dismissal thresholds (e.g. pointer cancel or mid-drag keyed toast replacement). Pass
+    /// `animated = false` on non-animating hosts (e.g. `HostToolkit::Headless`) to settle at rest.
+    pub fn cancel_drag(&mut self, animated: bool) {
         if matches!(self.phase, IslandToastPhase::Dragging) {
-            self.finish_drag_return(0.0, true);
+            self.finish_drag_return(0.0, animated);
         }
+    }
+
+    fn is_non_drag_settled(&self) -> bool {
+        let fade_done = self.opacity.is_settled(&self.fade_spring)
+            && self.content_opacity.is_settled(&self.fade_spring);
+        if self.reduced_motion {
+            return fade_done;
+        }
+        fade_done
+            && self.center_x.is_settled(&self.expand_spring)
+            && self.top_y.is_settled(&self.expand_spring)
+            && self.width.is_settled(&self.expand_spring)
+            && self.height.is_settled(&self.expand_spring)
+            && self.corner_radius.is_settled(&self.expand_spring)
     }
 
     fn finish_drag_return(&mut self, velocity_y: f32, animated: bool) {
         self.raw_drag_y = 0.0;
-        if !animated || self.reduced_motion {
+        self.drag_origin_raw = 0.0;
+        let y0 = self.drag_y.value;
+        let snap_drag = !animated
+            || self.reduced_motion
+            || !y0.is_finite()
+            || y0.abs() <= TOAST_RETURN_SETTLE_PX;
+        if snap_drag {
             self.drag_y = SpringState::settled(0.0);
-            let settled = self.opacity.value == self.opacity.target
-                && self.opacity.velocity == 0.0
-                && self.content_opacity.value == self.content_opacity.target
-                && self.content_opacity.velocity == 0.0;
-            self.phase = if !animated || settled {
-                IslandToastPhase::Open
+            if !animated {
+                self.snap_to_rect(self.geom.expanded, 1.0, 1.0);
+                self.phase = IslandToastPhase::Open;
             } else {
-                IslandToastPhase::Expanding
-            };
+                self.phase = if self.is_non_drag_settled() {
+                    IslandToastPhase::Open
+                } else {
+                    IslandToastPhase::Expanding
+                };
+            }
         } else {
+            let reverse_band =
+                (y0 > 0.0).then_some((RubberBandSpec::APPLE, ISLAND_RUBBER_BAND_VP_PT));
+            let launch_v = bounded_toast_return_velocity(y0, velocity_y, reverse_band, 1200.0);
             self.drag_y.retarget(0.0);
-            self.drag_y.velocity = velocity_y;
+            self.drag_y.velocity = launch_v;
             self.phase = IslandToastPhase::Expanding;
         }
     }
@@ -379,7 +475,7 @@ impl IslandToastPhysics {
             active |= !self.width.step(&spec, dt);
             active |= !self.height.step(&spec, dt);
             active |= !self.corner_radius.step(&spec, dt);
-            active |= !self.drag_y.step(&spec, dt);
+            active |= !self.drag_y.step(&TOAST_RETURN_SPRING, dt);
         }
         active |= !self.opacity.step(&self.fade_spring, dt);
         active |= !self.content_opacity.step(&self.fade_spring, dt);
@@ -425,12 +521,17 @@ impl IslandToastPhysics {
     }
 
     #[inline]
-    fn snap_to_rect(&mut self, r: IslandToastRect, opacity: f32, content_opacity: f32) {
+    fn snap_geometry_to(&mut self, r: IslandToastRect) {
         self.center_x = SpringState::settled(r.center_x());
         self.top_y = SpringState::settled(r.y);
         self.width = SpringState::settled(r.width);
         self.height = SpringState::settled(r.height);
         self.corner_radius = SpringState::settled(r.corner_radius);
+    }
+
+    #[inline]
+    fn snap_to_rect(&mut self, r: IslandToastRect, opacity: f32, content_opacity: f32) {
+        self.snap_geometry_to(r);
         self.opacity = SpringState::settled(opacity);
         self.content_opacity = SpringState::settled(content_opacity);
     }

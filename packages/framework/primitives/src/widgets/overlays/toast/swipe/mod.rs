@@ -20,6 +20,54 @@ pub const CORNER_SWIPE_REVERSAL_VELOCITY_PX_S: f32 = 180.0;
 /// and asymptotically bounded below `48.0 px` instead of a flat linear clamp).
 pub const CORNER_SWIPE_RUBBER_BAND_DIM_PX: f32 = 48.0;
 
+/// Universal critically/overdamped spring (`k = 420, c = 41, m = 1`, exact roots `-20, -21`,
+/// `zeta ≈ 1.0003 >= 1.0`) shared by corner and island toast drag-return animations.
+pub(crate) const TOAST_RETURN_SPRING: SpringSpec = SpringSpec::from_raw(420.0, 41.0, 1.0);
+
+/// Sub-pixel settle floor below which a toast drag-return snaps straight to `0.0` without
+/// spawning a spring animation loop.
+pub(crate) const TOAST_RETURN_SETTLE_PX: f32 = 0.25;
+
+/// Converts raw release velocity `raw_v` into a physically faithful visual launch velocity for
+/// [`TOAST_RETURN_SPRING`] starting at visual displacement `x0`:
+/// - On a resisted `RubberBandSpec` side (`reverse_band = Some((spec, viewport))`), scales `raw_v`
+///   by the exact local rubber-band derivative `c * (1 - |x0| / D)^2` where `D = max(viewport, spec.min_viewport)`.
+/// - Clamps inward velocity directed toward `0.0` (`launch_v * x0 < 0`) to `omega_0 * |x0|`,
+///   mathematically preventing zero-crossing overshoot across all frame deltas.
+/// - Clamps outward velocity on a resisted side (`launch_v * x0 > 0`) to `min(900, 50 * (D - |x0|))`,
+///   guaranteeing peak excursion `<= |x0| + |v0| / (20 * e) < D` for every finite velocity.
+#[inline]
+pub(crate) fn bounded_toast_return_velocity(
+    x0: f32,
+    raw_v: f32,
+    reverse_band: Option<(RubberBandSpec, f32)>,
+    max_free_v: f32,
+) -> f32 {
+    if !x0.is_finite() || !raw_v.is_finite() {
+        return 0.0;
+    }
+    let mut launch_v = if let Some((spec, viewport)) = reverse_band {
+        let d = viewport.max(spec.min_viewport).max(1.0);
+        let ratio = (x0.abs() / d).clamp(0.0, 1.0);
+        let slope = spec.c * (1.0 - ratio) * (1.0 - ratio);
+        (raw_v * slope).clamp(-900.0, 900.0)
+    } else {
+        raw_v.clamp(-max_free_v, max_free_v)
+    };
+    if launch_v * x0 < 0.0 {
+        let max_return_v = TOAST_RETURN_SPRING.angular_frequency() * x0.abs();
+        launch_v = launch_v.clamp(-max_return_v, max_return_v);
+    } else if let Some((spec, viewport)) = reverse_band
+        && launch_v * x0 > 0.0
+    {
+        let d = viewport.max(spec.min_viewport);
+        let headroom = (d - x0.abs()).max(0.0);
+        let max_outward_v = 900.0_f32.min(50.0 * headroom);
+        launch_v = launch_v.clamp(-max_outward_v, max_outward_v);
+    }
+    launch_v
+}
+
 #[inline]
 fn corner_rubber_band() -> RubberBandSpec {
     RubberBandSpec::new(RubberBandSpec::APPLE.c, CORNER_SWIPE_RUBBER_BAND_DIM_PX)
@@ -96,7 +144,7 @@ impl CornerToastSwipePhysics {
     pub const fn new() -> Self {
         Self {
             offset_x: SpringState::settled(0.0),
-            return_spring: SpringSpec::from_raw(420.0, 41.0, 1.0),
+            return_spring: TOAST_RETURN_SPRING,
             drag_origin_raw: 0.0,
             dragging: false,
             animating: false,
@@ -175,29 +223,11 @@ impl CornerToastSwipePhysics {
             self.animating = false;
             return true;
         }
-        // Map raw pointer speed into instantaneous visual speed on the rubber-band curve
-        // (`f'(u) = c * (1 - |x0| / D)^2`). For k = 420, c = 41, m = 1 (roots -20, -21):
-        // - Clamping inward velocity toward 0 to `omega_0 * |x0|` guarantees zero overshoot.
-        // - Clamping outward reverse velocity to `min(900, 50 * (D - |x0|))` guarantees peak
-        //   excursion `<= |x0| + |v0| / (20 * e) < D` for every finite velocity.
         let x0 = self.offset_x.value;
         let dismiss_dir = if is_rtl { -1.0 } else { 1.0 };
-        let is_reverse = !is_compact && x0 * dismiss_dir < 0.0;
-        let mut launch_v = if is_reverse {
-            let ratio = (x0.abs() / CORNER_SWIPE_RUBBER_BAND_DIM_PX).clamp(0.0, 1.0);
-            let slope = RubberBandSpec::APPLE.c * (1.0 - ratio) * (1.0 - ratio);
-            (v * slope).clamp(-900.0, 900.0)
-        } else {
-            v.clamp(-1400.0, 1400.0)
-        };
-        if launch_v * x0 < 0.0 {
-            let max_return_v = self.return_spring.angular_frequency() * x0.abs();
-            launch_v = launch_v.clamp(-max_return_v, max_return_v);
-        } else if is_reverse && launch_v * x0 > 0.0 {
-            let headroom = (CORNER_SWIPE_RUBBER_BAND_DIM_PX - x0.abs()).max(0.0);
-            let max_outward_v = 900.0_f32.min(50.0 * headroom);
-            launch_v = launch_v.clamp(-max_outward_v, max_outward_v);
-        }
+        let reverse_band = (!is_compact && x0 * dismiss_dir < 0.0)
+            .then(|| (corner_rubber_band(), CORNER_SWIPE_RUBBER_BAND_DIM_PX));
+        let launch_v = bounded_toast_return_velocity(x0, v, reverse_band, 1400.0);
         self.start_spring_back(launch_v, animated && !reduced_motion);
         false
     }
@@ -213,7 +243,7 @@ impl CornerToastSwipePhysics {
 
     #[inline]
     fn start_spring_back(&mut self, velocity: f32, animate: bool) {
-        if !animate || self.offset_x.value.abs() <= 0.25 {
+        if !animate || self.offset_x.value.abs() <= TOAST_RETURN_SETTLE_PX {
             self.offset_x = SpringState::settled(0.0);
             self.animating = false;
         } else {

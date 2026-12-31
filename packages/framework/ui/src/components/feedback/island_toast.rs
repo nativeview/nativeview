@@ -194,10 +194,10 @@ pub fn IslandToastViewport(
     });
 
     let ensure_anim_loop = move || {
-        if untrack(|| use_trait::<HostToolkit>() == HostToolkit::Headless) {
-            return;
-        }
-        if anim_task.try_with(|t| t.is_some()).unwrap_or(false) {
+        if untrack(|| use_trait::<HostToolkit>() == HostToolkit::Headless)
+            || !physics.try_with_untracked(IslandToastPhysics::is_animating).unwrap_or(false)
+            || anim_task.try_with(|t| t.is_some()).unwrap_or(false)
+        {
             return;
         }
         let task = nativeview_reactive::spawn(async move {
@@ -258,6 +258,8 @@ pub fn IslandToastViewport(
         }
         if is_live && physics.with_untracked(IslandToastPhysics::is_animating) {
             ensure_anim_loop();
+        } else if let Some(t) = anim_task.try_write(Option::take).ok().flatten() {
+            t.cancel();
         }
     });
 
@@ -368,9 +370,10 @@ pub fn IslandToastViewport(
             let now_ms = nativeview_timer::now_ms().max(0.0) as u64;
             let cur_target =
                 display_item.with_untracked(|d| d.as_ref().map(|it| (it.id, it.revision)));
+            let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
             let abort_drag = || {
                 let _ = release_drag_pause();
-                physics.with_mut(IslandToastPhysics::cancel_drag);
+                physics.with_mut(|p| p.cancel_drag(is_live));
                 ensure_anim_loop();
             };
             match ev.phase {
@@ -390,15 +393,20 @@ pub fn IslandToastViewport(
                 PanPhase::End => {
                     let started = release_drag_pause();
                     if started.is_none() || started != cur_target {
-                        physics.with_mut(IslandToastPhysics::cancel_drag);
+                        physics.with_mut(|p| p.cancel_drag(is_live));
                         ensure_anim_loop();
                         return;
                     }
-                    let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
                     let dismissed = physics
                         .with_mut(|p| p.end_drag_with_velocity(ev.total_dy, ev.vy, is_live));
-                    if dismissed && let Some((id, rev)) = started {
-                        let _ = ctrl.dismiss_if_revision(id, rev);
+                    if dismissed
+                        && let Some((id, rev)) = started
+                        && !ctrl.dismiss_if_revision(id, rev)
+                        && let Some(active) = untrack(|| ctrl.items().last().cloned())
+                    {
+                        let geom = untrack(|| resolve_geom(Some(&active)));
+                        physics.with_mut(|p| p.present(active.id, geom, is_live));
+                        display_item.set(Some(active));
                     }
                     ensure_anim_loop();
                 }

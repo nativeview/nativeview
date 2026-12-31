@@ -157,12 +157,25 @@ pub fn ToastViewport(
                     };
 
                     // Synchronously settle any in-flight return spring when `ReducedMotion` turns
-                    // on, and cancel an active drag cleanly if `Locale` or `SizeClass` flips
-                    // mid-gesture so subsequent pointer samples never teleport or falsely dismiss.
+                    // on, and reset any active drag or in-flight spring whenever `Locale` or
+                    // `SizeClass` flips so axes and inverse rubber-band mapping never drift.
+                    let last_layout_axes = StoredValue::new(untrack(|| {
+                        (
+                            use_is_rtl(None),
+                            matches!(use_trait::<SizeClass>(), SizeClass::Compact),
+                        )
+                    }));
                     create_effect(move || {
                         let reduced = use_trait::<ReducedMotion>();
                         let is_rtl = use_is_rtl(None);
                         let is_compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
+                        let axes_changed = last_layout_axes
+                            .try_write(|prev| {
+                                let changed = *prev != (is_rtl, is_compact);
+                                *prev = (is_rtl, is_compact);
+                                changed
+                            })
+                            .unwrap_or(false);
                         if reduced {
                             let needs_reset = swipe
                                 .try_with_untracked(|s| {
@@ -174,18 +187,21 @@ pub fn ToastViewport(
                                 let _ = swipe.try_write(CornerToastSwipePhysics::reset);
                             }
                         }
-                        if let Some(started) = swipe_session.try_with(|s| *s).ok().flatten()
-                            && (started.is_rtl != is_rtl || started.is_compact != is_compact)
-                        {
+                        if axes_changed {
                             if let Some(taken) =
                                 swipe_session.try_write(Option::take).ok().flatten()
                             {
                                 ctrl.end_drag_pause(id, taken.rev);
                             }
-                            let is_live =
-                                untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
-                            let _ = swipe.try_write(|s| s.cancel_drag(is_live, reduced));
-                            start_spring_loop();
+                            let needs_reset = swipe
+                                .try_with_untracked(|s| {
+                                    s.is_dragging() || s.is_animating() || s.offset_x() != 0.0
+                                })
+                                .unwrap_or(false);
+                            if needs_reset {
+                                cancel_spring();
+                                let _ = swipe.try_write(CornerToastSwipePhysics::reset);
+                            }
                         }
                     });
 
@@ -445,8 +461,12 @@ pub fn ToastViewport(
                                         })
                                         .unwrap_or(false);
                                     if is_dismissed {
-                                        cancel_spring();
-                                        let _ = ctrl.dismiss_if_revision(id, rev);
+                                        if ctrl.dismiss_if_revision(id, rev) {
+                                            cancel_spring();
+                                        } else {
+                                            // Toast updated in `ctrl` before `For` flushed `item_sig`.
+                                            spring_back();
+                                        }
                                     } else {
                                         start_spring_loop();
                                     }
