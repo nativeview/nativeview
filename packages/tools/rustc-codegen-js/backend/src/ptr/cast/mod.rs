@@ -489,7 +489,11 @@ fn unscale<'tcx>(
     let shape = crate::alloc_support::shape(fx.cgu, to);
     let sought = sought(zero, shape, from == fx.tcx.types.u8);
     let mut args = vec![value, jsast::num(size as f64), sought];
-    args.extend(fx.cgu.elem_kind(to));
+    let (kind, leaves) = fx.cgu.address_layout(to);
+    if kind.is_some() || leaves.is_some() {
+        args.push(kind.unwrap_or_else(jsast::undefined));
+        args.extend(leaves);
+    }
     jsast::rt_call("unscale", args)
 }
 

@@ -73,17 +73,14 @@ fn points_to_str<'tcx>(
         .is_some_and(|pointee| matches!(crate::value::peel_pattern(pointee).kind(), ty::Str))
 }
 
-/// Whether `ty` is an `RcInner` / `ArcInner`-shaped struct (`strong` + `weak` refcount header),
-/// matching `runtime/heap.js`'s `box_new` / `rc_from_raw` detection.
-fn is_rc_inner<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+/// Whether `ty` is `alloc::rc::RcInner` or `alloc::sync::ArcInner` (checked by crate + item name,
+/// not field names alone, so user structs with `strong`/`weak` fields are never misclassified).
+pub(super) fn is_rc_inner<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
     let ty = crate::value::peel_pattern(crate::value::peel_transparent(tcx, ty));
     let ty::Adt(def, _) = ty.kind() else { return false };
-    if !def.is_struct() {
-        return false;
-    }
-    let fields = &def.non_enum_variant().fields;
-    let has = |target: &str| fields.iter().any(|f| f.name.as_str() == target);
-    has("strong") && has("weak")
+    def.is_struct()
+        && tcx.crate_name(def.did().krate).as_str() == "alloc"
+        && matches!(tcx.item_name(def.did()).as_str(), "RcInner" | "ArcInner")
 }
 
 /// The only value ever assigned to `place`, if that is a local.
@@ -106,7 +103,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// else is a slot naming the place the walk arrived at.
     pub(crate) fn codegen_ref(&self, place: Place<'tcx>, is_mut: bool) -> Expr {
         let place = borrowed_str(self.tcx, self.instance, self.mir, place);
-        let walk = self.walk_place(place, is_mut);
+        let walk = self.walk_place_pin(place, is_mut, Some(false));
         let expr = if let Some(identity) = walk.identity {
             identity
         } else if let JsPlace::Array(pointer, width) = &walk.place
@@ -116,7 +113,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
         } else if is_indirect(self.tcx, walk.ty) {
             self.read(&walk.place)
         } else {
-            self.slot_of(walk.place, walk.ty, walk.field_offset)
+            self.slot_of(walk.place, walk.ty, walk.field_offset, false)
         };
         if !is_mut && matches!(crate::value::peel_pattern(walk.ty).kind(), ty::Str) {
             return jsast::rt_call("as_str", vec![expr]);
@@ -141,7 +138,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// a slot naming it; a bare object with no container goes through `__rt.box`.
     pub(crate) fn codegen_raw_ptr(&self, place: Place<'tcx>) -> Expr {
         let place = borrowed_str(self.tcx, self.instance, self.mir, place);
-        let walk = self.walk_place(place, true);
+        let walk = self.walk_place_pin(place, true, Some(true));
         if let Some(identity) = walk.identity {
             return identity;
         }
@@ -166,20 +163,35 @@ impl<'tcx> FnCx<'_, 'tcx> {
         if !ptr::is_slot_pointee(self.tcx, walk.ty) {
             return self.read(&walk.place);
         }
-        self.slot_of(walk.place, walk.ty, walk.field_offset)
+        self.slot_of(walk.place, walk.ty, walk.field_offset, true)
     }
 
     /// The slot naming a place: the place walk, run backwards.
     ///
-    /// `A[B]` is `{ buf: A, off: B }` and `A.k` is `{ buf: A, off: "k", fo? }`, both evaluating the
-    /// key once, here, which is what makes a slot capture it by value. A place that is not a
-    /// projection out of something is a value with nowhere to point: an aggregate is boxed into a
-    /// slot by `__rt.box`, and a primitive local should have been boxed by the pre-pass, so
-    /// reaching this with one is a bug rather than a shape to lower.
-    fn slot_of(&self, place: JsPlace, ty: Ty<'tcx>, field_offset: Option<u64>) -> Expr {
+    /// `A[B]` is `{ buf: A, off: B }` and `A.k` is `{ buf: A, off: "k", fo }`, both evaluating the
+    /// key once, here, which is what makes a slot capture it by value. Raw field pointers also carry
+    /// the enclosing aggregate's size/leaves (`fs`/`fl`) for `container_of` recovery.
+    fn slot_of(
+        &self,
+        place: JsPlace,
+        ty: Ty<'tcx>,
+        field_offset: Option<(u64, Ty<'tcx>)>,
+        is_raw: bool,
+    ) -> Expr {
+        let owner_layout = |parent_ty: Ty<'tcx>| {
+            if !is_raw || is_rc_inner(self.tcx, parent_ty) {
+                return None;
+            }
+            let size = ptr::size_of(self.tcx, parent_ty)?;
+            let (_, leaves) = self.cgu.address_layout(parent_ty);
+            leaves.map(|fl| (size, fl))
+        };
         match place {
-            JsPlace::Var(Expr::Member(base, name)) if field_offset.is_some_and(|off| off > 0) => {
-                ptr::field_slot(*base, name, field_offset.unwrap_or(0))
+            JsPlace::Var(Expr::Member(base, name)) if let Some((off, parent_ty)) = field_offset => {
+                ptr::field_slot_key(*base, jsast::string(name), off, owner_layout(parent_ty))
+            }
+            JsPlace::Var(Expr::Index(base, key)) if let Some((off, parent_ty)) = field_offset => {
+                ptr::field_slot_key(*base, *key, off, owner_layout(parent_ty))
             }
             JsPlace::Var(value @ (Expr::Index(..) | Expr::Member(..))) => {
                 ptr::to_place(&value).unwrap_or_else(jsast::undefined)

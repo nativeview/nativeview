@@ -16,7 +16,7 @@ globalThis.__rt.offset = (p, count, size) => {
     const moved = globalThis.__rt._moved(p, count * size);
     return moved.off === 0 && p.to === null ? globalThis.__rt._slot_of(globalThis.__rt._storage(moved)) : moved;
   }
-  if (typeof p.off === "string") {
+  if (typeof p.off === "string" || p.fo !== undefined) {
     return count === 0 ? p : globalThis.__rt._byte_slot({ ...globalThis.__rt._storage(p, size), at: count * size }, null);
   }
   if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: (p.off + count * size) >>> 0 };
@@ -62,7 +62,7 @@ globalThis.__rt._run = (p, count, op) => {
     ({ buf, off } = globalThis.__rt._slot_of(of));
     n /= of.size;
   }
-  if (typeof off === "string" && n !== 1) {
+  if ((typeof off === "string" || p.fo !== undefined) && n !== 1) {
     throw new Error("rustc_codegen_js: `" + op + "` over " + n + " elements at field `" + off + "`");
   }
   if (globalThis.__rt._isBuf(buf) && off + n > buf.length) {
@@ -231,7 +231,8 @@ globalThis.__rt._run = (p, count, op) => {
     }
     const d = rt._run(dst, count, op);
     const s = rt._run(src, count, op);
-    if (clone === undefined && d.buf === s.buf && (Array.isArray(d.buf) || ArrayBuffer.isView(d.buf))) {
+    const hasView = rt._is_view(d) || rt._is_view(s);
+    if (clone === undefined && !hasView && d.buf === s.buf && (Array.isArray(d.buf) || ArrayBuffer.isView(d.buf))) {
       d.buf.copyWithin(d.off, s.off, s.off + s.n);
       return;
     }
@@ -240,6 +241,23 @@ globalThis.__rt._run = (p, count, op) => {
     if (typeof d.off !== "number" || typeof s.off !== "number") {
       put(d.buf, d.off, each(s.buf[s.off]));
       return;
+    }
+    if (hasView) {
+      const elemSize = sizeOf(kind);
+      const dp = rt._place(d, elemSize), sp = rt._place(s, elemSize);
+      if (dp.buf === sp.buf && dp.key === sp.key) {
+        const snap = (v) => {
+          if (v === null || typeof v !== "object" || ArrayBuffer.isView(v)) return v;
+          if (Array.isArray(v)) return Array.from(v, snap);
+          if ("buf" in v && "off" in v) return v;
+          const out = {};
+          for (const k of Object.keys(v)) out[k] = snap(v[k]);
+          return out;
+        };
+        const vals = Array.from({ length: s.n }, (_, i) => snap(each(s.buf[s.off + i])));
+        for (let i = 0; i < s.n; i++) put(d.buf, d.off + i, vals[i]);
+        return;
+      }
     }
     if (d.buf === s.buf && d.off > s.off) {
       for (let i = s.n - 1; i >= 0; i--) put(d.buf, d.off + i, each(s.buf[s.off + i]));
@@ -284,7 +302,10 @@ globalThis.__rt._run = (p, count, op) => {
     }
     const d = rt._run(dst, count, "write_bytes");
     const blk = rt._heap_block(d.buf);
-    if (blk !== undefined) blk.fresh = false;
+    if (blk !== undefined) {
+      blk.fresh = false;
+      if (blk.es === 1 && blk.kind === undefined && blk.leaves === undefined) blk.kind = "u8";
+    }
     if (typeof d.off === "string") {
       d.buf[d.off] = typeof value === "function" ? value() : value;
     } else if (rt._isBuf(d.buf) && typeof value !== "function") {
@@ -500,4 +521,67 @@ globalThis.__rt.write_array = (p, values) => {
     return;
   }
   for (let i = 0; i < values.length; i++) p.buf[p.off + i] = values[i];
+};
+
+// Array window and chunk views (shared by `as *const [E; N]`, `as_chunks`, and `as_flattened`).
+globalThis.__rt.unwindow_slice = (p, len, size, kind) => {
+  const { buf, off } = globalThis.__rt.unwindow(p, len, size, kind);
+  return { buf, off, len };
+};
+
+globalThis.__rt._chunk_view = (buf, start, width, size) => {
+  const rt = globalThis.__rt;
+  return rt._known(buf, `chunks:${start}:${width}:${size}`, () => {
+    const at = (i) => start + i * width;
+    const view = rt._indexed(
+      () => Math.max(0, Math.floor((buf.length - start) / width)),
+      (i) => rt._element_view(buf, at(i), width),
+      (i, row) => { for (let j = 0; j < width; j++) buf[at(i) + j] = row[j]; },
+      [],
+    );
+    rt._strided_of.set(view, { buf, base: start * size, unit: size, step: width * size, w: width });
+    return view;
+  });
+};
+
+globalThis.__rt.window = (p, width, kind) => {
+  if (typeof p === "number" && p > 0 && p < 4096) p = globalThis.__rt._dangling(p);
+  else if (typeof p === "number" || kind !== undefined) p = globalThis.__rt.lin_slot(p, kind ?? "u8");
+  if (p === null || typeof p !== "object" || p.buf === undefined) return p;
+  return { buf: p.buf, off: p.off | 0, w: width };
+};
+
+globalThis.__rt.chunk_slice = (p, len, width, size, kind) => {
+  const rt = globalThis.__rt;
+  if (rt._isBuf(p)) p = rt.box(p);
+  if (typeof p === "number" && p > 0 && p < 4096 && len === 0) p = rt._dangling(p);
+  else if (typeof p === "number" || kind !== undefined) p = rt.lin_slot(p, kind ?? "u8");
+  if (p === null || typeof p !== "object" || p.buf === undefined) {
+    throw new Error("rustc_codegen_js: `as_chunks` through a pointer that names no buffer");
+  }
+  if (rt.lin_addr(p) < 0 && p.w === undefined && (len === 0 || rt._isBuf(p.buf[p.off]))) {
+    return { buf: p.buf, off: p.off, len };
+  }
+  const rows = rt._is_recast(p) ? rt._storage(p) : undefined;
+  if (rows?.leaves?.[0][1].length === 0 && rows.leaves[0][3] === width && rows.at % rows.size === 0) {
+    return { ...rt._slot_of(rows), len };
+  }
+  if (width > 0) return { buf: rt._chunk_view(p.buf, p.off | 0, width, size), off: 0, len };
+  throw new Error(
+    "rustc_codegen_js: this buffer holds no [E; " + width +
+      "] elements, so it cannot be read at chunk granularity",
+  );
+};
+
+globalThis.__rt.unwindow = (p, n, size, kind) => {
+  const rt = globalThis.__rt;
+  if (typeof p === "number") return rt.lin_slot(p, kind ?? "u8");
+  if (p === null || typeof p !== "object") {
+    throw new Error("rustc_codegen_js: this pointer does not name an array");
+  }
+  if (rt._isBuf(p)) return { buf: p, off: 0 };
+  if (rt._strided_of.get(p.buf)?.w !== undefined) return rt._below(p);
+  if (kind !== undefined && rt.lin_addr(p) >= 0) return rt.lin_slot(p, kind);
+  if (p.w !== undefined) return { buf: p.buf, off: p.off };
+  return rt.run(p, n * size, kind ?? "#", size, [[0, [], kind ?? "#", n]]);
 };

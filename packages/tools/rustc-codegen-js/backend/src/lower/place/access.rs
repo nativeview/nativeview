@@ -8,10 +8,10 @@ use super::super::LowerCx;
 use super::super::mem::addr_offset;
 use super::super::operand::elem_type;
 use super::dual::{
-    dual_enum_read, dual_ptr_read, dual_scalar_read, dual_slot_read, dual_slot_write,
-    dual_typed_ptr, dual_write, js_array_len, typed_ptr,
+    dual_enum_read, dual_ptr_read, dual_scalar_read, dual_slot_pin_read, dual_slot_read,
+    dual_slot_write, dual_typed_ptr, dual_write, js_array_len, typed_ptr,
 };
-use super::{ResolvedPlace, resolve_place, resolve_pointer, resolve_target};
+use super::{ResolvedPlace, resolve_addr_target, resolve_place, resolve_pointer, resolve_target};
 
 /// The index of the `offset`-th element of the slice `slice` counted from its end, whose length
 /// only the slice itself knows. Binds the slice, because it is named twice.
@@ -62,8 +62,10 @@ pub(super) fn index_linear_seq(
     let base = if is_slice { jsast::rt_call("ptr_off", vec![addr]) } else { addr };
     let next = if let Some(ci) = const_idx {
         addr_offset(base, ci * stride)
+    } else if stride == 0 {
+        base
     } else {
-        let off = if stride <= 1 {
+        let off = if stride == 1 {
             idx_expr
         } else {
             jsast::binary(BinOp::Mul, idx_expr, jsast::num(stride as f64))
@@ -233,7 +235,14 @@ pub(in crate::lower) fn addr_of_place(
             return (parent_pre, crate::ptr::field_slot(parent_expr, name, u64::from(off)));
         }
     }
-    let (pre, resolved, _, last_field_offset) = resolve_target(cx, place);
+    let (pre, resolved, _, last_field) = resolve_addr_target(cx, place, is_raw);
+    let owner_layout = |parent_ty: TypeId| {
+        if !is_raw || is_rc_inner_ir(cx, parent_ty) {
+            return None;
+        }
+        let (_, leaves) = cx.address_layout(parent_ty);
+        leaves.map(|fl| (u64::from(cx.type_size(parent_ty)), fl))
+    };
     let ptr = match resolved {
         ResolvedPlace::Linear { addr, ty } => {
             if !is_raw && matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Str)) {
@@ -247,7 +256,7 @@ pub(in crate::lower) fn addr_of_place(
         | ResolvedPlace::DualEnumPtr { ptr, ty } => dual_typed_ptr(cx, ptr, ty, is_raw),
         ResolvedPlace::DualSlotPtr { ptr, ty } => {
             if !is_raw && !cx.is_zst(ty) && cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
-                dual_slot_read(cx, ptr, ty)
+                dual_slot_pin_read(cx, ptr, ty)
             } else {
                 ptr
             }
@@ -261,10 +270,19 @@ pub(in crate::lower) fn addr_of_place(
                 || cx.types.get(ty).is_some_and(|i| !i.is_sized)
             {
                 expr
-            } else if last_field_offset > 0
+            } else if let Some((off, parent_ty)) = last_field
                 && let Expr::Member(base, name) = expr
             {
-                crate::ptr::field_slot(*base, name, u64::from(last_field_offset))
+                crate::ptr::field_slot_key(
+                    *base,
+                    jsast::string(name),
+                    u64::from(off),
+                    owner_layout(parent_ty),
+                )
+            } else if let Some((off, parent_ty)) = last_field
+                && let Expr::Index(base, key) = expr
+            {
+                crate::ptr::field_slot_key(*base, *key, u64::from(off), owner_layout(parent_ty))
             } else {
                 crate::ptr::to_place(&expr).unwrap_or_else(|| jsast::rt_call("box", vec![expr]))
             }
@@ -273,11 +291,47 @@ pub(in crate::lower) fn addr_of_place(
     (pre, ptr)
 }
 
+/// Whether `ty` is `Cell<usize>` (`{ value: UnsafeCell<usize> }`) or `Atomic<usize>`
+/// (`{ v: UnsafeCell<usize> }`), matching `alloc::rc::RcInner` / `alloc::sync::ArcInner` headers.
+fn is_refcount_cell_ir(cx: &LowerCx<'_>, ty: TypeId, expected_outer_field: &str) -> bool {
+    use crate::ir::types::{Int, ScalarKind};
+    let Some(TypeKind::Struct { fields, transparent_field: Some(0), .. }) =
+        cx.types.get(ty).map(|i| &i.kind)
+    else {
+        return false;
+    };
+    let [outer] = fields.as_slice() else { return false };
+    if outer.name != expected_outer_field {
+        return false;
+    }
+    let Some(TypeKind::Struct { fields: inner_fields, transparent_field: Some(0), .. }) =
+        cx.types.get(outer.ty).map(|i| &i.kind)
+    else {
+        return false;
+    };
+    let [inner] = inner_fields.as_slice() else { return false };
+    inner.name == "value"
+        && matches!(
+            cx.types.get(inner.ty).map(|i| &i.kind),
+            Some(TypeKind::Scalar(ScalarKind::Int(Int { bits: 32, signed: false })))
+        )
+}
+
 fn is_rc_inner_ir(cx: &LowerCx<'_>, ty: TypeId) -> bool {
     let ty = super::super::cast::peel_transparent(cx.types, ty);
     let Some(TypeKind::Struct { fields, .. }) = cx.types.get(ty).map(|i| &i.kind) else {
         return false;
     };
-    let has = |target: &str| fields.iter().any(|f| f.name == target);
-    has("strong") && has("weak")
+    if fields.len() != 3 {
+        return false;
+    }
+    let find = |name: &str| fields.iter().find(|f| f.name == name);
+    let (Some(strong), Some(weak)) = (find("strong"), find("weak")) else {
+        return false;
+    };
+    if strong.ty != weak.ty {
+        return false;
+    }
+    (find("value").is_some() && is_refcount_cell_ir(cx, strong.ty, "value"))
+        || (find("data").is_some() && is_refcount_cell_ir(cx, strong.ty, "v"))
 }

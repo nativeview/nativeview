@@ -20,72 +20,6 @@ globalThis.__rt.dyn_bytes = (fat, size = fat.meta[1]) => {
   return size > 1 ? globalThis.__rt.scale(raw, size) : raw;
 };
 
-// unwindow_slice(p, len, size, kind): the fat slice a `&[E; N] -> &[E]` coercion of a *raw*
-// pointer produces.
-//
-// Where the elements live is a property of the record, not of the type, so it is
-// asked here for the same reason `unwindow` asks it: a plain slot holds the whole
-// array as its one element, a window slot already spans them, and a `Box<[E; N]>`
-// is a heap block keyed to `E`, which is the second shape.
-globalThis.__rt.unwindow_slice = (p, len, size, kind) => {
-  const { buf, off } = globalThis.__rt.unwindow(p, len, size, kind);
-  return { buf, off, len };
-};
-
-// _chunk_view(buf, start, width, size): the elements of `buf` from the one at `start` on, which have
-// `size` bytes, as arrays of `width`. Each is an `_element_view`, so that what is written into it is
-// written into `buf`.
-globalThis.__rt._chunk_view = (buf, start, width, size) => {
-  const rt = globalThis.__rt;
-  return rt._known(buf, `chunks:${start}:${width}:${size}`, () => {
-    const at = (i) => start + i * width;
-    const view = rt._indexed(
-      () => Math.max(0, Math.floor((buf.length - start) / width)),
-      (i) => rt._element_view(buf, at(i), width),
-      (i, row) => { for (let j = 0; j < width; j++) buf[at(i) + j] = row[j]; },
-      [],
-    );
-    rt._strided_of.set(view, { buf, base: start * size, unit: size, step: width * size, w: width });
-    return view;
-  });
-};
-
-globalThis.__rt.window = (p, width, kind) => {
-  if (typeof p === "number" && p > 0 && p < 4096) p = globalThis.__rt._dangling(p);
-  else if (typeof p === "number" || kind !== undefined) p = globalThis.__rt.lin_slot(p, kind ?? "u8");
-  if (p === null || typeof p !== "object" || p.buf === undefined) return p;
-  return { buf: p.buf, off: p.off | 0, w: width };
-};
-
-// chunk_slice(p, len, width, size, kind): `from_raw_parts` where the element of the slice is itself an
-// array, of `width` elements with `size` bytes each -- `as_chunks::<width>()`, `as_chunks_mut::<width>()`,
-// `as_rchunks`, `array_chunks`, and the tail of `align_to`.
-//
-// A plain slot into a buffer whose elements really are such arrays rebuilds into a slice over them, and
-// so does one into the elements of those in a row. Any other elements are shown as arrays.
-globalThis.__rt.chunk_slice = (p, len, width, size, kind) => {
-  const rt = globalThis.__rt;
-  // An erased pointer to an array is the array, and `box` knows where that is.
-  if (rt._isBuf(p)) p = rt.box(p);
-  if (typeof p === "number" && p > 0 && p < 4096 && len === 0) p = rt._dangling(p);
-  else if (typeof p === "number" || kind !== undefined) p = rt.lin_slot(p, kind ?? "u8");
-  if (p === null || typeof p !== "object" || p.buf === undefined) {
-    throw new Error("rustc_codegen_js: `as_chunks` through a pointer that names no buffer");
-  }
-  if (rt.lin_addr(p) < 0 && p.w === undefined && (len === 0 || rt._isBuf(p.buf[p.off]))) {
-    return { buf: p.buf, off: p.off, len };
-  }
-  const rows = rt._is_recast(p) ? rt._storage(p) : undefined;
-  if (rows?.leaves?.[0][1].length === 0 && rows.leaves[0][3] === width && rows.at % rows.size === 0) {
-    return { ...rt._slot_of(rows), len };
-  }
-  if (width > 0) return { buf: rt._chunk_view(p.buf, p.off | 0, width, size), off: 0, len };
-  throw new Error(
-    "rustc_codegen_js: this buffer holds no [E; " + width +
-      "] elements, so it cannot be read at chunk granularity",
-  );
-};
-
 // scale(p, size, kind, to, leaves): the byte pointer to a `size`-wide element, which is what
 // `as *const u8` produces: a `ByteSlot` (below), whose offset counts bytes. `kind`
 // says how the elements are encoded, and `to` what a byte is read as if not as a `u8`.
@@ -180,7 +114,7 @@ globalThis.__rt._fit = (slot, like, outward) => {
 // what a zero element of the target type looks like, so the cast hands over a
 // factory for one (`alloc_support::zero_factory`), or `null` when it cannot
 // spell one.
-globalThis.__rt.unscale = (p, size, mk, kind) => {
+globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
   // The way back for an address, which [`scale`] let through unchanged --
   // except for the one address that is not an address. See `_dangling`.
   if (typeof p === "number" && p > 0 && p < 4096) return globalThis.__rt._dangling(p);
@@ -200,9 +134,9 @@ globalThis.__rt.unscale = (p, size, mk, kind) => {
     // A block may be laid out by the byte since, and then only that says where anything is.
     const block = of.key === undefined ? rt._heap_block(of.buf) : undefined;
     const bytes = { buf: of.buf, off: of.at };
-    if (block?.hetero) return rt._retype(bytes, block, size, mk, kind);
+    if (block?.hetero) return rt._retype(bytes, block, size, mk, kind, leaves);
     if (kind !== undefined && (of.kind !== undefined || of.leaves !== undefined)) return rt._typed_slot(of, kind);
-    if (size !== of.size && rt._is_behind_header(bytes, block)) return rt._retype(bytes, block, size, mk, kind);
+    if (size !== of.size && rt._is_behind_header(bytes, block)) return rt._retype(bytes, block, size, mk, kind, leaves);
     const here = of.at % of.size === 0 ? rt._slot_of(of) : undefined;
     // The first field of an aggregate is at its first byte.
     const isField = of.at === 0 && of.key !== undefined && !rt._isBuf(of.buf);
@@ -217,7 +151,7 @@ globalThis.__rt.unscale = (p, size, mk, kind) => {
     );
   }
   const block = rt._heap_block(p.buf);
-  if (block !== undefined) return rt._retype(p, block, size, mk, kind);
+  if (block !== undefined) return rt._retype(p, block, size, mk, kind, leaves);
   // An uninitialized stack byte array (e.g. `AlignedStorage`'s `[MaybeUninit<u8>; N]` in
   // `core::slice::sort::stable`) has never been registered in `_blocks` and holds only
   // `undefined` holes. Retype it once in place just like a fresh heap block.
@@ -232,8 +166,8 @@ globalThis.__rt.unscale = (p, size, mk, kind) => {
     if (unwritten) {
       const bytes = p.buf.length;
       p.buf.length = Math.floor(bytes / size);
-      rt._blocks.set(p.buf, { bytes, es: size, kind, fresh: false, zeroed: false });
-      rt._retyped?.(p.buf, size, kind);
+      rt._blocks.set(p.buf, { bytes, es: size, kind, leaves, fresh: false, zeroed: false });
+      rt._retyped?.(p.buf, size, kind, leaves);
       return { buf: p.buf, off: 0 };
     }
   }
@@ -296,34 +230,6 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
     return made;
   });
   return { buf: view, off: (byteOff - base) / size };
-};
-
-// unwindow(p, n, size, kind): a pointer to `[E; n]`, as a pointer to its first element, which has
-// `size` bytes.
-//
-// The two forms a pointer to an array can have are told apart here, because
-// only the record knows which one it is. A window slot -- what an
-// `as *const [E; N]` cast produces -- already spans elements of the buffer, so
-// dropping `w` is the whole of it. A plain slot holds the array as its one
-// element, so the pointer has to step into it. Both come back naming the same
-// first element, which is what the cast owes.
-//
-// An array that has others next to it goes on into them, which is what
-// `[[E; N]]::as_flattened` is made of. One that is not written yet is made.
-globalThis.__rt.unwindow = (p, n, size, kind) => {
-  const rt = globalThis.__rt;
-  if (typeof p === "number") return rt.lin_slot(p, kind ?? "u8");
-  if (p === null || typeof p !== "object") {
-    throw new Error("rustc_codegen_js: this pointer does not name an array");
-  }
-  // A bare array is the *reference* form of `&[E; N]` being reinterpreted as a thin
-  // pointer (`Arguments::new`'s `&[u8; N] -> NonNull<u8>` transmute): the pointer to
-  // its first element is the array itself with index zero.
-  if (rt._isBuf(p)) return { buf: p, off: 0 };
-  if (rt._strided_of.get(p.buf)?.w !== undefined) return rt._below(p);
-  if (kind !== undefined && rt.lin_addr(p) >= 0) return rt.lin_slot(p, kind);
-  if (p.w !== undefined) return { buf: p.buf, off: p.off };
-  return rt.run(p, n * size, kind ?? "#", size, [[0, [], kind ?? "#", n]]);
 };
 
 // ---------------------------------------------------------------------------
@@ -396,9 +302,9 @@ globalThis.__rt.unwindow = (p, n, size, kind) => {
 
   // The values `p` points into, however it reads them: the buffer, the key when they are one place
   // rather than a run (a field), the kind, the size and the leaves of each, and the byte `p` is at.
-  const direct = ({ buf, off, fo }, size, kind, leaves) => {
-    const isField = typeof off === "string";
-    return { buf, key: isField ? off : undefined, fo, kind, size, leaves, at: isField ? 0 : off * size };
+  const direct = ({ buf, off, fo, fs, fl }, size, kind, leaves) => {
+    const isField = typeof off === "string" || fo !== undefined;
+    return { buf, key: isField ? off : undefined, fo, fs, fl, kind, size, leaves, at: isField ? 0 : off * size };
   };
 
   // _storage(p, size, kind): the same, below the recast that `p` may be. `size` and `kind` describe the
@@ -420,7 +326,7 @@ globalThis.__rt.unwindow = (p, n, size, kind) => {
       const units = rt._strided_of.get(of.buf);
       const { of: below, phase: base, step } = recasts.get(of.buf) ?? { of: units, phase: units?.base, step: units?.step };
       if (below === undefined) break;
-      of = { buf: below.buf, key: below.key, kind: below.kind, size: below.size ?? below.unit, leaves: below.leaves, at: base + (of.at / of.size) * step };
+      of = { buf: below.buf, key: below.key, fo: below.fo, fs: below.fs, fl: below.fl, kind: below.kind, size: below.size ?? below.unit, leaves: below.leaves, at: base + (of.at / of.size) * step };
     }
     return of;
   };
@@ -501,10 +407,10 @@ globalThis.__rt.unwindow = (p, n, size, kind) => {
   };
 
   // The view of the values `of` as a run of `to`s, which have `step` bytes, that starts at byte `phase`.
-  const viewOf = ({ buf, key, kind, size, leaves }, to, phase, step = rt.elem_codec(to).size) => {
+  const viewOf = ({ buf, key, fo, fs, fl, kind, size, leaves }, to, phase, step = rt.elem_codec(to).size) => {
     const name = ["as", key, nameOf(kind), size, layoutOf(leaves), nameOf(to), step, phase].join("|");
     return rt._known(buf, name, () => {
-      const of = { buf, key, kind, size, leaves, step };
+      const of = { buf, key, fo, fs, fl, kind, size, leaves, step };
       const length = () => Math.floor(((key === undefined ? buf.length : 1) * size - phase) / step);
       const at = (i) => i * step + phase;
       const view = rt._indexed(length, (i) => access(of, to, at(i), false), (i, v) => access(of, to, at(i), true, v));
@@ -527,7 +433,7 @@ globalThis.__rt.unwindow = (p, n, size, kind) => {
     let isRead = true;
     while (isView(p)) {
       const s = isRecast(p) ? undefined : rt._strided_of.get(p.buf);
-      if (s === undefined || s.leaves !== undefined || (s.base + p.off * s.step) % s.unit !== 0) {
+      if (s === undefined || (s.base + p.off * s.step) % s.unit !== 0) {
         const to = s === undefined ? (p instanceof ByteSlot ? p : recasts.get(p.buf)).to : undefined;
         const of = s === undefined ? storage(p) : { buf: s.buf, key: s.key, size: s.unit, leaves: s.leaves, at: s.base + p.off * s.step };
         const n = Math.floor(of.at / of.size);

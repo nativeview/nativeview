@@ -638,6 +638,6 @@
     lin_copy: linCopy, lin_write_bytes: linWriteBytes, lin_compare_bytes: linCompareBytes,
     lin_eq: linEq, ptr_off: ptrOff, sp_alloc: spAlloc, sp_restore: spRestore,
     handle_of: handleOf, object_handle: objectHandle, from_handle: fromHandle, to_linear: toLinear,
-    _on_views: onViews,
+    _move_field: moveField, _settle: settle, _on_views: onViews,
   });
 })();

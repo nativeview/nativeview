@@ -123,6 +123,19 @@ pub(in crate::lower) fn dual_slot_read(cx: &LowerCx<'_>, ptr: Expr, ty: TypeId) 
     )
 }
 
+/// [`dual_slot_read`] that pins a non-linear JS `{ buf, off }` slot's target in `__rt._homes`.
+pub(super) fn dual_slot_pin_read(cx: &LowerCx<'_>, ptr: Expr, ty: TypeId) -> Expr {
+    if js_array_len(cx, ty).is_some() {
+        return typed_ptr(cx, ptr, ty, false);
+    }
+    let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
+    jsast::cond(
+        is_num,
+        jsast::rt_call("lin_obj_get", vec![ptr.clone()]),
+        jsast::rt_call("_pin_slot", vec![ptr, jsast::num(f64::from(cx.type_size(ty)))]),
+    )
+}
+
 pub(super) fn dual_scalar_read(ptr: Expr, scalar: ScalarKind) -> Expr {
     match scalar {
         ScalarKind::Int(Int { bits: 64, signed: false }) => jsast::rt_call("read_u64", vec![ptr]),

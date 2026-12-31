@@ -22,7 +22,7 @@ use access::{constant_index_linear_seq, index_js_seq, index_linear_seq};
 pub(in crate::lower) use dual::{
     dual_enum_read, dual_slot_read, lower_set_discriminant, typed_ptr,
 };
-use dual::{dual_ptr_read, dual_scalar_read};
+use dual::{dual_ptr_read, dual_scalar_read, dual_slot_pin_read};
 
 /// A resolved place in either linear memory or the JS Object model.
 pub(in crate::lower) enum ResolvedPlace {
@@ -114,17 +114,97 @@ pub(in crate::lower) fn resolve_place(
     cx: &LowerCx<'_>,
     place: &IrPlace,
 ) -> (Vec<Stmt>, ResolvedPlace, bool) {
-    let (pre, resolved, is_direct, _) = walk(cx, place, false);
+    let (pre, resolved, is_direct, _) = walk(cx, place, false, None);
     (pre, resolved, is_direct)
 }
 
 /// [`resolve_place`] for somebody who is about to write there, or is given a pointer to do so: what is
 /// around the place has to be there.
-fn resolve_target(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, ResolvedPlace, bool, u32) {
-    walk(cx, place, true)
+fn resolve_target(
+    cx: &LowerCx<'_>,
+    place: &IrPlace,
+) -> (Vec<Stmt>, ResolvedPlace, bool, Option<(u32, TypeId)>) {
+    walk(cx, place, true, None)
 }
 
-fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, ResolvedPlace, bool, u32) {
+/// [`resolve_target`] with interior-aggregate pinning for `&` (`Some(false)`) and `&raw` (`Some(true)`).
+fn resolve_addr_target(
+    cx: &LowerCx<'_>,
+    place: &IrPlace,
+    is_raw: bool,
+) -> (Vec<Stmt>, ResolvedPlace, bool, Option<(u32, TypeId)>) {
+    walk(cx, place, true, Some(is_raw))
+}
+
+fn is_pinnable_ir(cx: &LowerCx<'_>, ty: TypeId) -> bool {
+    let ty = super::cast::peel_transparent(cx.types, ty);
+    cx.types.get(ty).is_some_and(|i| {
+        i.is_indirect_js
+            && i.is_sized
+            && matches!(
+                i.kind,
+                TypeKind::Struct { .. }
+                    | TypeKind::Union { .. }
+                    | TypeKind::Tuple { .. }
+                    | TypeKind::Array { .. }
+            )
+    })
+}
+
+fn pin_field(
+    cx: &LowerCx<'_>,
+    access: Expr,
+    (parent_ty, field_ty, off): (TypeId, TypeId, u32),
+    pin: Option<bool>,
+    has_more: bool,
+    may_be_unwritten: bool,
+) -> Expr {
+    let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
+        && !may_be_unwritten
+        && is_pinnable_ir(cx, field_ty);
+    if !should_pin {
+        return access;
+    }
+    let (base, key) = match access {
+        Expr::Member(b, name) => (*b, jsast::string(name)),
+        Expr::Index(b, k) => (*b, *k),
+        other => return other,
+    };
+    jsast::rt_call(
+        "_pin",
+        vec![base, key, jsast::num(f64::from(off)), jsast::num(f64::from(cx.type_size(parent_ty)))],
+    )
+}
+
+fn pin_indexed(
+    cx: &LowerCx<'_>,
+    indexed: Expr,
+    elem_ty: TypeId,
+    pin: Option<bool>,
+    has_more: bool,
+    may_be_unwritten: bool,
+) -> Expr {
+    let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
+        && !may_be_unwritten
+        && !cx.is_zst(elem_ty)
+        && is_pinnable_ir(cx, elem_ty);
+    if should_pin
+        && let Expr::Index(buf, key) = indexed
+    {
+        return jsast::rt_call(
+            "_pin",
+            vec![*buf, *key, jsast::undefined(), jsast::num(f64::from(cx.type_size(elem_ty)))],
+        );
+    }
+    indexed
+}
+
+fn walk(
+    cx: &LowerCx<'_>,
+    place: &IrPlace,
+    is_written: bool,
+    pin: Option<bool>,
+) -> (Vec<Stmt>, ResolvedPlace, bool, Option<(u32, TypeId)>) {
     let mut pre = Vec::new();
     let local_ty = cx.local_info(place.local).ty;
     let mut current = if cx.is_linear_local(place.local) {
@@ -141,9 +221,10 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
     let mut variant: Option<u32> = None;
     let mut is_direct_ref = cx.keeps_object(place.local);
     let mut may_be_unwritten = false;
-    let mut last_field_offset = 0u32;
+    let mut last_field: Option<(u32, TypeId)> = None;
 
-    for elem in &place.projections {
+    for (step, elem) in place.projections.iter().enumerate() {
+        let has_more = step + 1 < place.projections.len();
         match elem {
             IrPlaceElem::Deref => {
                 let (ptr_expr, ptr_ty) = match current {
@@ -162,7 +243,7 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                     cx, &mut pre, ptr_expr, pointee, !is_raw_ptr(cx.types, ptr_ty),
                 );
                 variant = None;
-                last_field_offset = 0;
+                last_field = None;
             }
             IrPlaceElem::Downcast { variant: v } => {
                 variant = Some(*v);
@@ -182,11 +263,11 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                 if cx.is_zst(*field_ty) && !matches!(current, ResolvedPlace::Linear { .. }) {
                     current = ResolvedPlace::JsVar { expr: jsast::undefined(), ty: *field_ty };
                     variant = None;
-                    last_field_offset = 0;
+                    last_field = None;
                     continue;
                 }
                 let idx = *index as usize;
-                let mut next_field_offset = 0u32;
+                let mut next_field: Option<(u32, TypeId)> = None;
                 current = match current {
                     ResolvedPlace::Linear { addr, ty } => {
                         let off = field_offset(cx.types, ty, variant, idx);
@@ -274,17 +355,31 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                     }
                     ResolvedPlace::DualSlotPtr { ptr, ty } => {
                         if is_transparent(cx.types, ty) {
-                            next_field_offset = last_field_offset;
+                            next_field = last_field;
                             ResolvedPlace::DualSlotPtr { ptr, ty: *field_ty }
                         } else {
                             let base = may_be_unwritten
                                 .then(|| made(cx, ptr.clone(), ty))
                                 .flatten()
-                                .unwrap_or_else(|| dual_slot_read(cx, ptr, ty));
-                            let next = field_js_access(cx.types, ty, variant, idx, base);
-                            if matches!(next, Expr::Member(..)) {
-                                next_field_offset = field_offset(cx.types, ty, variant, idx);
+                                .unwrap_or_else(|| match pin {
+                                    Some(_) if !may_be_unwritten => {
+                                        dual_slot_pin_read(cx, ptr, ty)
+                                    }
+                                    _ => dual_slot_read(cx, ptr, ty),
+                                });
+                            let off = field_offset(cx.types, ty, variant, idx);
+                            let access = field_js_access(cx.types, ty, variant, idx, base);
+                            if matches!(access, Expr::Member(..) | Expr::Index(..)) {
+                                next_field = Some((off, ty));
                             }
+                            let next = pin_field(
+                                cx,
+                                access,
+                                (ty, *field_ty, off),
+                                pin.filter(|_| variant.is_none()),
+                                has_more,
+                                may_be_unwritten,
+                            );
                             if is_linear_aggregate(cx.types, cx.byte_set, *field_ty) {
                                 ResolvedPlace::Linear { addr: next, ty: *field_ty }
                             } else {
@@ -294,15 +389,23 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
                         let next = if is_transparent(cx.types, ty) {
-                            next_field_offset = last_field_offset;
+                            next_field = last_field;
                             expr
                         } else {
                             let expr = container(cx, expr, ty, may_be_unwritten);
+                            let off = field_offset(cx.types, ty, variant, idx);
                             let access = field_js_access(cx.types, ty, variant, idx, expr);
-                            if matches!(access, Expr::Member(..)) {
-                                next_field_offset = field_offset(cx.types, ty, variant, idx);
+                            if matches!(access, Expr::Member(..) | Expr::Index(..)) {
+                                next_field = Some((off, ty));
                             }
-                            access
+                            pin_field(
+                                cx,
+                                access,
+                                (ty, *field_ty, off),
+                                pin.filter(|_| variant.is_none()),
+                                has_more,
+                                may_be_unwritten,
+                            )
                         };
                         if is_linear_aggregate(cx.types, cx.byte_set, *field_ty) {
                             ResolvedPlace::Linear { addr: next, ty: *field_ty }
@@ -312,7 +415,7 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                     }
                 };
                 variant = None;
-                last_field_offset = next_field_offset;
+                last_field = next_field;
             }
             IrPlaceElem::Index { local } => {
                 is_direct_ref = false;
@@ -337,7 +440,8 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                         } else {
                             let indexed =
                                 index_js_seq(cx, &mut pre, dual_slot_read(cx, ptr, ty), ty, idx_expr, false);
-                            ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
+                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_more, may_be_unwritten);
+                            ResolvedPlace::JsVar { expr, ty: elem_ty }
                         }
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
@@ -347,12 +451,13 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                         } else {
                             let expr = container(cx, expr, ty, may_be_unwritten);
                             let indexed = index_js_seq(cx, &mut pre, expr, ty, idx_expr, false);
-                            ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
+                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_more, may_be_unwritten);
+                            ResolvedPlace::JsVar { expr, ty: elem_ty }
                         }
                     }
                 };
                 variant = None;
-                last_field_offset = 0;
+                last_field = None;
             }
             IrPlaceElem::ConstantIndex { offset, from_end } => {
                 is_direct_ref = false;
@@ -385,7 +490,8 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                                 jsast::num(*offset as f64),
                                 *from_end,
                             );
-                            ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
+                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_more, may_be_unwritten);
+                            ResolvedPlace::JsVar { expr, ty: elem_ty }
                         }
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
@@ -402,12 +508,13 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                                 jsast::num(*offset as f64),
                                 *from_end,
                             );
-                            ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
+                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_more, may_be_unwritten);
+                            ResolvedPlace::JsVar { expr, ty: elem_ty }
                         }
                     }
                 };
                 variant = None;
-                last_field_offset = 0;
+                last_field = None;
             }
             IrPlaceElem::Subslice { from, to, from_end, ty: rest } => {
                 is_direct_ref = false;
@@ -455,9 +562,9 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                     }
                 };
                 variant = None;
-                last_field_offset = 0;
+                last_field = None;
             }
         }
     }
-    (pre, current, is_direct_ref, last_field_offset)
+    (pre, current, is_direct_ref, last_field)
 }

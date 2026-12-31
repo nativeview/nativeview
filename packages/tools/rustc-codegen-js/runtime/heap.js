@@ -52,7 +52,7 @@ globalThis.__rt._is_behind_header = ({ buf, off }, block) =>
 // Everything else is a block that holds more than one type, or is read as another:
 // values of a known kind are converted by a view, and the rest is laid out by the byte
 // (`_strided`). `p` points to bytes, so it counts them, whatever the block holds by now.
-globalThis.__rt._retype = (p, block, size, mk, kind) => {
+globalThis.__rt._retype = (p, block, size, mk, kind, leaves) => {
   const rt = globalThis.__rt;
   if (block.linear !== undefined) {
     return (block.linear + (p.off | 0)) >>> 0;
@@ -61,17 +61,23 @@ globalThis.__rt._retype = (p, block, size, mk, kind) => {
   const same = block.es === size;
   if (same && !block.fresh && (at === 0 || size === 1) &&
       (kind === undefined || block.kind === undefined || rt._same_kind(block.kind, kind))) {
+    if (block.leaves === undefined && leaves !== undefined) {
+      block.leaves = leaves;
+      rt._retyped?.(p.buf, size, block.kind, leaves);
+    }
     return p;
   }
   const isU64 = size === 8 && (kind === undefined || kind === "u64") && typeof mk === "function" && typeof mk() === "bigint";
   if (block.hetero) return rt._strided(p.buf, at, size, isU64);
-  if (block.fresh && (same || (at === 0 && block.bytes % size === 0))) {
+  if (block.fresh && (block.zeroed || p.buf.every((v) => v === undefined)) &&
+      (same || (at === 0 && block.bytes % size === 0))) {
     const length = block.bytes / size;
     p.buf.length = length;
     block.es = size;
     block.fresh = false;
     block.kind = kind;
-    rt._retyped?.(p.buf, size, kind);
+    block.leaves = leaves;
+    rt._retyped?.(p.buf, size, kind, leaves);
     // A zeroed block holds zero *bytes*, and a zero element is not always the
     // number 0: it is `false` for a `bool`, `{ TAG: "None" }` for a niched
     // `None`, `{ x: 0, y: 0 }` for a struct. Only the compiler knows which, so the cast
@@ -92,6 +98,7 @@ globalThis.__rt._retype = (p, block, size, mk, kind) => {
   const held = block.kind ?? (block.es === 1 ? "u8" : undefined);
   if (kind !== undefined && held !== undefined && !(isU64 && block.es === 1)) {
     block.fresh = false;
+    if (block.kind === undefined) block.kind = held;
     return rt._typed_slot({ buf: p.buf, key: undefined, kind: held, size: block.es, at }, kind);
   }
   if (same && at % size === 0) return { buf: p.buf, off: at / size };

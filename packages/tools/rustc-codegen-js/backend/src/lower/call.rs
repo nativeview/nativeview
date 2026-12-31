@@ -344,12 +344,16 @@ fn lower_intrinsic(
             let count = it.next()?;
             let stride = cx.type_size(ty);
             let expr = if cx.byte_set.contains(ty) {
-                let delta = if stride <= 1 {
-                    count
+                if stride == 0 {
+                    jsast::binary(BinOp::UShr, p, jsast::num(0))
                 } else {
-                    jsast::binary(BinOp::Mul, count, jsast::num(stride as f64))
-                };
-                jsast::binary(BinOp::UShr, jsast::binary(BinOp::Add, p, delta), jsast::num(0))
+                    let delta = if stride == 1 {
+                        count
+                    } else {
+                        jsast::binary(BinOp::Mul, count, jsast::num(stride as f64))
+                    };
+                    jsast::binary(BinOp::UShr, jsast::binary(BinOp::Add, p, delta), jsast::num(0))
+                }
             } else {
                 jsast::rt_call("offset", vec![p, count, jsast::num(stride as f64)])
             };

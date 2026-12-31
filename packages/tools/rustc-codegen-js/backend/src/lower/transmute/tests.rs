@@ -159,7 +159,7 @@ fn hybrid_zst_indexing_subslice_unsize_and_field_offsets() {
     let js = lower(&func(zst_ptr, &[("p", arr_raw)], &[], vec![const_idx]), &t, &ByteSet::default());
     assert!(js.contains("__rt._dangling(1)"), "expected dangling on ZST ConstantIndex: {js}");
 
-    // P1-2: Non-zero field raw pointer carries `fo` byte offset; offset 0 omits `fo`.
+    // P1-1 / P1-2: Field raw pointers always emit `fo` byte offset (including `fo:0`).
     let pair = t.record(8, &[("x", word, 0), ("y", word, 4)]);
     let pair_ref = t.ptr(pair, false);
     let word_ptr = t.ptr(word, true);
@@ -168,7 +168,7 @@ fn hybrid_zst_indexing_subslice_unsize_and_field_offsets() {
         place: at(1, &[IrPlaceElem::Deref, IrPlaceElem::Field { index: 0, ty: word }]),
     });
     let js_x = lower(&func(word_ptr, &[("s", pair_ref)], &[], vec![raw_x]), &t, &ByteSet::default());
-    assert!(!js_x.contains("fo:"), "offset 0 should omit fo: {js_x}");
+    assert!(js_x.contains("fo:0"), "offset 0 should emit fo:0: {js_x}");
     let raw_y = assign(at(0, &[]), IrRvalue::RawPtr {
         is_mut: false,
         place: at(1, &[IrPlaceElem::Deref, IrPlaceElem::Field { index: 1, ty: word }]),

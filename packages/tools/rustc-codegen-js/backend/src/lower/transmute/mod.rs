@@ -368,7 +368,8 @@ pub(super) fn transmute_address(
     };
     let word = unsigned(word);
     let pointer = if cx.byte_set.contains(pointee) {
-        word
+        let align = cx.type_align(pointee).max(1);
+        jsast::rt_call("lin_from_addr", vec![word, jsast::num(f64::from(align))])
     } else {
         let named = super::cast::from_addr(cx, jsast::rt_call("from_handle", vec![word]), pointee);
         let is_raw = is_raw_ptr(cx.types, to);

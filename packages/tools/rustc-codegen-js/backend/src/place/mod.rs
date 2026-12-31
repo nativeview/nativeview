@@ -76,6 +76,20 @@ struct Tail {
     meta: Expr,
 }
 
+/// Whether `ty` is an indirect struct/union/tuple/array that can hold interior fields/elements
+/// whose raw addresses must share their enclosing allocation (excluding enums/closures).
+fn is_pinnable_aggregate<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+    if !is_indirect(tcx, ty) {
+        return false;
+    }
+    let peeled = crate::value::peel_pattern(crate::value::peel_transparent(tcx, ty));
+    match peeled.kind() {
+        ty::Adt(def, _) => def.is_struct() || def.is_union(),
+        ty::Tuple(_) | ty::Array(..) => true,
+        _ => false,
+    }
+}
+
 /// The result of walking a place: where it is and what type it has.
 struct Walk<'tcx> {
     place: JsPlace,
@@ -83,8 +97,8 @@ struct Walk<'tcx> {
     /// The pointer a `&`-of-this-place is, when the place is the pointee of a fat pointer. `&*p`
     /// on an unsized pointee is `p` itself, metadata included.
     identity: Option<Expr>,
-    /// Byte offset of the final named field within its enclosing object, when known.
-    field_offset: Option<u64>,
+    /// Byte offset of the final struct/tuple field and its enclosing aggregate type, when known.
+    field_offset: Option<(u64, Ty<'tcx>)>,
 }
 
 impl<'tcx> FnCx<'_, 'tcx> {
@@ -97,6 +111,11 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// The place walk. `is_written` says that somebody is about to write there, or is given a pointer to
     /// do so, and so what is around the place has to be there.
     fn walk_place(&self, place: Place<'tcx>, is_written: bool) -> Walk<'tcx> {
+        self.walk_place_pin(place, is_written, None)
+    }
+
+    /// Place walk with optional interior-aggregate pinning for `&` (`Some(false)`) and `&raw` (`Some(true)`).
+    fn walk_place_pin(&self, place: Place<'tcx>, is_written: bool, pin: Option<bool>) -> Walk<'tcx> {
         let mut ty = self.monomorphize(self.mir.local_decls[place.local].ty);
         let mut current = if self.keeps_object(place.local) {
             JsPlace::Deref(self.local_expr(place.local))
@@ -105,7 +124,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
         };
         let mut variant: Option<VariantIdx> = None;
         let mut identity = None;
-        let mut field_offset = None;
+        let mut field_offset: Option<(u64, Ty<'tcx>)> = None;
         // Whether nothing may have been written yet where the walk stands. That is so behind a pointer
         // to write through, and in a union (`MaybeUninit`). One that a `Box` is taken apart for is not
         // such a pointer: it is `*const`, which nobody can write through.
@@ -205,7 +224,18 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         // projections that follow are unaffected: reading a `Deref` is the object,
                         // exactly as reading a `Var` was.
                         _ if ptr::is_slot(self.tcx, ty) && is_indirect(self.tcx, pointee) => {
-                            JsPlace::Deref(ptr::slot_element(value))
+                            let has_more = step + 1 < projection.len();
+                            let elem = if pin.is_some()
+                                && !crate::value::is_zst(self.tcx, pointee)
+                                && !refs::is_rc_inner(self.tcx, pointee)
+                                && (!has_more || !may_be_unwritten)
+                                && let Some(size) = ptr::size_of(self.tcx, pointee)
+                            {
+                                jsast::rt_call("_pin_slot", vec![value, jsast::num(size as f64)])
+                            } else {
+                                ptr::slot_element(value)
+                            };
+                            JsPlace::Deref(elem)
                         }
                         // A slot to a primitive: `p.buf[p.off]` is the place, and it is assignable,
                         // so the projections that follow and a write both work without a special
@@ -250,10 +280,33 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         current = JsPlace::Var(jsast::undefined());
                         field_offset = None;
                     } else {
-                        field_offset = matches!(key, FieldKey::Name(_))
+                        let off = matches!(key, FieldKey::Name(_) | FieldKey::Index(_))
                             .then(|| field_byte_offset(self.tcx, ty, variant, field));
+                        field_offset = off.map(|o| (o, ty));
                         let base = self.container(&current, ty, may_be_unwritten);
-                        current = JsPlace::Var(field_expr(base, key));
+                        let has_more = step + 1 < projection.len();
+                        let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
+                            && variant.is_none()
+                            && !may_be_unwritten
+                            && is_pinnable_aggregate(self.tcx, field_ty)
+                            && field_ty.is_sized(self.tcx, crate::value::typing_env());
+                        let expr = if should_pin
+                            && let Some(o) = off
+                            && let Some(parent_sz) = ptr::size_of(self.tcx, ty)
+                        {
+                            let key_expr = match key {
+                                FieldKey::Name(name) => jsast::string(name),
+                                FieldKey::Index(i) => jsast::num(i as f64),
+                                FieldKey::Transparent => jsast::undefined(),
+                            };
+                            jsast::rt_call(
+                                "_pin",
+                                vec![base, key_expr, jsast::num(o as f64), jsast::num(parent_sz as f64)],
+                            )
+                        } else {
+                            field_expr(base, key)
+                        };
+                        current = JsPlace::Var(expr);
                     }
                     ty = field_ty;
                     variant = None;
@@ -266,7 +319,10 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     } else {
                         let base = self.container(&current, ty, may_be_unwritten);
                         let index = self.local_expr(index);
-                        current = JsPlace::Var(self.element_expr(ty, base, index));
+                        let indexed = self.element_expr(ty, base, index);
+                        let has_more = step + 1 < projection.len();
+                        let expr = self.maybe_pin_elem(indexed, elem, pin, has_more, may_be_unwritten);
+                        current = JsPlace::Var(expr);
                     }
                     ty = elem;
                     variant = None;
@@ -279,9 +335,10 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     } else {
                         let base = self.container(&current, ty, may_be_unwritten);
                         let index = self.constant_index(ty, base.clone(), offset, from_end);
-                        // Constant either way, so nothing to hoist: `len` cannot change under a
-                        // reference that borrows the slice it was read from.
-                        current = JsPlace::Var(self.element_expr(ty, base, index));
+                        let indexed = self.element_expr(ty, base, index);
+                        let has_more = step + 1 < projection.len();
+                        let expr = self.maybe_pin_elem(indexed, elem, pin, has_more, may_be_unwritten);
+                        current = JsPlace::Var(expr);
                     }
                     ty = elem;
                     variant = None;
@@ -318,6 +375,31 @@ impl<'tcx> FnCx<'_, 'tcx> {
         }
 
         Walk { place: current, ty, identity, field_offset }
+    }
+
+    /// Wraps an indexed indirect aggregate element (`buf[key]`) in `__rt._pin` during ref/raw-ptr walks.
+    fn maybe_pin_elem(
+        &self,
+        indexed: Expr,
+        elem: Ty<'tcx>,
+        pin: Option<bool>,
+        has_more: bool,
+        may_be_unwritten: bool,
+    ) -> Expr {
+        let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
+            && !may_be_unwritten
+            && is_pinnable_aggregate(self.tcx, elem)
+            && elem.is_sized(self.tcx, crate::value::typing_env());
+        if should_pin
+            && let Some(elem_sz) = ptr::size_of(self.tcx, elem)
+            && let Expr::Index(buf, key) = indexed
+        {
+            return jsast::rt_call(
+                "_pin",
+                vec![*buf, *key, jsast::undefined(), jsast::num(elem_sz as f64)],
+            );
+        }
+        indexed
     }
 
     /// The aggregate at `place`, a `ty` of which a part is about to be named. If it `may_be_unwritten`, it

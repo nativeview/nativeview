@@ -153,12 +153,17 @@ fn lower_binop(
 ) -> (Vec<Stmt>, Expr) {
     let expr = match (cx.types.get(lhs_ty).map(|i| &i.kind), op) {
         (Some(TypeKind::Ptr { pointee, .. }), IrBinOp::Offset) => {
-            let stride = f64::from(cx.type_size(*pointee));
+            let stride = cx.type_size(*pointee);
             if !cx.byte_set.contains(*pointee) {
-                jsast::rt_call("offset", vec![l, r, jsast::num(stride)])
+                jsast::rt_call("offset", vec![l, r, jsast::num(f64::from(stride))])
+            } else if stride == 0 {
+                jsast::u32_wrap(l)
             } else {
-                let delta =
-                    if stride <= 1.0 { r } else { jsast::binary(BinOp::Mul, r, jsast::num(stride)) };
+                let delta = if stride == 1 {
+                    r
+                } else {
+                    jsast::binary(BinOp::Mul, r, jsast::num(f64::from(stride)))
+                };
                 jsast::u32_wrap(jsast::binary(BinOp::Add, l, delta))
             }
         }

@@ -81,8 +81,12 @@ pub(crate) use text::*;
 pub(crate) const BUF: &str = "buf";
 /// The offset half of a slot, counted in units of the pointee type.
 pub(crate) const OFF: &str = "off";
-/// The byte offset of an interior struct field within its enclosing aggregate, omitted when zero.
+/// The byte offset of an interior struct or tuple field within its enclosing aggregate.
 pub(crate) const FIELD_OFF: &str = "fo";
+/// The enclosing aggregate byte size carried on raw field pointers for `container_of`.
+pub(crate) const FIELD_SIZE: &str = "fs";
+/// The enclosing aggregate leaf layout carried on raw field pointers for `container_of`.
+pub(crate) const FIELD_LEAVES: &str = "fl";
 /// The element count a window slot spans.
 pub(crate) const WINDOW: &str = "w";
 /// The length of a fat slice pointer.
@@ -101,11 +105,22 @@ pub(crate) fn slot(buf: Expr, off: Expr) -> Expr {
     jsast::object_of(vec![(BUF, buf), (OFF, off)])
 }
 
-/// `{ buf, off, fo? }`: a pointer to the named field `name` at byte `offset` of `buf`.
+/// `{ buf, off, fo }`: a pointer to the named field `name` at byte `offset` of `buf`.
 pub(crate) fn field_slot(buf: Expr, name: String, offset: u64) -> Expr {
-    let mut entries = vec![(BUF, buf), (OFF, jsast::string(name))];
-    if offset > 0 {
-        entries.push((FIELD_OFF, jsast::num(offset as f64)));
+    field_slot_key(buf, jsast::string(name), offset, None)
+}
+
+/// `{ buf, off, fo, fs?, fl? }`: a pointer to a struct or tuple field at byte `offset` of `buf`.
+pub(crate) fn field_slot_key(
+    buf: Expr,
+    key: Expr,
+    offset: u64,
+    owner: Option<(u64, Expr)>,
+) -> Expr {
+    let mut entries = vec![(BUF, buf), (OFF, key), (FIELD_OFF, jsast::num(offset as f64))];
+    if let Some((size, leaves)) = owner {
+        entries.push((FIELD_SIZE, jsast::num(size as f64)));
+        entries.push((FIELD_LEAVES, leaves));
     }
     jsast::object_of(entries)
 }

@@ -245,25 +245,65 @@ impl<'tcx> Collector<'tcx> {
     /// Finds the locals that [`Uses::keeps_object`] is about. An assignment to one is a write into it, so the
     /// object has to be there before the first.
     fn find_kept_objects(&mut self, mir: &Body<'tcx>) {
-        // `&mut v as *mut V` is a reference first.
-        let mut references = Vec::new();
-        for statement in mir.basic_blocks.iter().flat_map(|block| &block.statements) {
-            let StatementKind::Assign(assign) = &statement.kind else { continue };
-            let is_inside = |place: &Place<'tcx>| !place.is_indirect_first_projection();
-            match &assign.1 {
-                Rvalue::Ref(_, _, place) if is_inside(place) => {
-                    references.extend(assign.0.as_local().map(|reference| (reference, place.local)));
-                }
-                Rvalue::RawPtr(_, place) if is_inside(place) => {
-                    self.locals[place.local.as_usize()].raw_borrowed = true;
-                }
-                Rvalue::RawPtr(_, place) => {
-                    for (_, local) in references.iter().filter(|(reference, _)| *reference == place.local) {
-                        self.locals[local.as_usize()].raw_borrowed = true;
+        // `&mut v as *mut V`, `v.as_mut_ptr()`, and `ptr::from_ref(&v)` all pass through a reference first.
+        let mut references: Vec<(Local, Local)> = Vec::new();
+        let is_inside = |place: &Place<'tcx>| !place.is_indirect_first_projection();
+        let mut changed = true;
+        while changed {
+            let before = references.len();
+            for block in mir.basic_blocks.iter() {
+                for statement in &block.statements {
+                    let StatementKind::Assign(assign) = &statement.kind else { continue };
+                    match &assign.1 {
+                        Rvalue::Ref(_, _, place) if is_inside(place) => {
+                            if let Some(dst) = assign.0.as_local()
+                                && !references.contains(&(dst, place.local))
+                            {
+                                references.push((dst, place.local));
+                            }
+                        }
+                        Rvalue::Use(op, _) | Rvalue::Cast(_, op, _) => {
+                            if let Some(dst) = assign.0.as_local()
+                                && let Some(src) = op.place().and_then(|p| p.as_local())
+                            {
+                                let origins: Vec<Local> = references
+                                    .iter()
+                                    .filter(|(r, _)| *r == src)
+                                    .map(|(_, o)| *o)
+                                    .collect();
+                                for origin in origins {
+                                    if !references.contains(&(dst, origin)) {
+                                        references.push((dst, origin));
+                                    }
+                                }
+                            }
+                        }
+                        Rvalue::RawPtr(_, place) if is_inside(place) => {
+                            self.locals[place.local.as_usize()].raw_borrowed = true;
+                        }
+                        Rvalue::RawPtr(_, place) => {
+                            for (_, local) in references.iter().filter(|(r, _)| *r == place.local) {
+                                self.locals[local.as_usize()].raw_borrowed = true;
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                _ => {}
+                if let TerminatorKind::Call { args, destination, .. } = &block.terminator.kind {
+                    let dest_ty = self.monomorphize(destination.ty(&mir.local_decls, self.tcx).ty);
+                    let returns_raw = matches!(dest_ty.kind(), ty::RawPtr(..));
+                    if returns_raw {
+                        for arg in args {
+                            if let Some(src) = arg.node.place().and_then(|p| p.as_local()) {
+                                for (_, local) in references.iter().filter(|(r, _)| *r == src) {
+                                    self.locals[local.as_usize()].raw_borrowed = true;
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            changed = references.len() != before;
         }
         for local in mir.local_decls.indices() {
             let slot = &mut self.locals[local.as_usize()];

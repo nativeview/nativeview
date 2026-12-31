@@ -139,8 +139,16 @@ pub(super) fn lower_cast(
             let from = peel_scalar_kind(cx.types, from_ty).and_then(ScalarKind::int);
             let u = numeric::resize(from.unwrap_or(Int::U32), Int::U32, val);
             let to_p = ptr_pointee(cx.types, to_ty);
-            if let Some(pointee) = to_p.filter(|p| !cx.byte_set.contains(*p)) {
-                (Vec::new(), from_addr(cx, u, pointee))
+            if let Some(pointee) = to_p {
+                if cx.byte_set.contains(pointee) {
+                    let align = cx.type_align(pointee).max(1);
+                    (
+                        Vec::new(),
+                        jsast::rt_call("lin_from_addr", vec![u, jsast::num(f64::from(align))]),
+                    )
+                } else {
+                    (Vec::new(), from_addr(cx, u, pointee))
+                }
             } else {
                 (Vec::new(), u)
             }
@@ -480,7 +488,11 @@ fn unscale(cx: &LowerCx<'_>, bytes: Expr, from: TypeId, to: TypeId) -> Expr {
     let is_byte = cx.elem_kind(from) == Some(jsast::string("u8"));
     let sought = crate::ptr::sought(zero_factory(cx.types, to), shape(cx.types, to), is_byte);
     let mut args = vec![bytes, jsast::num(f64::from(cx.type_size(to))), sought];
-    args.extend(cx.elem_kind(to));
+    let (kind, leaves) = cx.address_layout(to);
+    if kind.is_some() || leaves.is_some() {
+        args.push(kind.unwrap_or_else(jsast::undefined));
+        args.extend(leaves);
+    }
     jsast::rt_call("unscale", args)
 }
 

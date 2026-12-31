@@ -867,25 +867,32 @@ string are never freed, so an address does not keep those: they stay while the c
 is running, and longer if something else has them. `__rt.expose` also records the layout of what
 was named: the element size, the [kind](#element-kinds) of a scalar, or [what an aggregate consists
 of](#a-struct-as-what-it-consists-of) (skipping fresh heap blocks until `__rt._retype` fixes their
-element layout). `__rt.from_addr(addr, size, kind, targetLeaves)` then finds the slot at that byte:
-a field of a `#[repr(C)]` struct, an interior field pointer (preserving its byte offset within the
-enclosing object and its key for `Rc::into_raw`), the next element of a `Vec` or a `Box`, a nested
-or single-field struct, an array or non-zero sub-array, a straddling struct, or another
-layout-compatible struct, tuple, or fixed array (for both reads and writes via a live target-shaped
-view). A boxed stack array shares its element buffer's address range so
-`(&raw const arr) as usize == arr.as_ptr() as usize`, and a non-zero array window scales by element
-size. That holds in linear memory for every byte, and in the object model for every byte covered by
-the recorded layout (padding has no value; types with more than 64 leaves are not described, and
-unaligned scalar reads go through a recast view). A buffer that grows past its range is given a new
-one. `examples/core-tests/ownership/100_address_ranges.rs`,
-`examples/core-tests/ownership/101_struct_addresses.rs`, and
-`examples/core-tests/ownership/103_address_edge_cases.rs` are the fixtures.
+element layout and leaves, and respecting already-retyped block metadata after `realloc` or `*mut u8`
+re-expose). Struct and tuple field pointers always record their byte offset (`fo`, including `0`),
+raw field pointers carry the enclosing layout (`fs`/`fl`) for `container_of`, and interior aggregate
+projections pin their owner (`__rt._homes`) so nested structs, arrays, and `Vec` elements share their
+root allocation's address range. `__rt.from_addr(addr, size, kind, targetLeaves)` then finds the slot
+at that byte: a field of a `#[repr(C)]` struct or heterogeneous tuple, an interior field pointer
+(preserving its byte offset within the enclosing object and its key for `Rc::into_raw`), the next
+element of a `Vec` or a `Box`, a nested or single-field struct, an array or non-zero sub-array
+(including payload and niche enums), a straddling struct, or another layout-compatible struct, tuple,
+or fixed array (for both reads and writes via a live target-shaped view). When a hybrid function
+recovers a `ByteSet` pointee from an exposed object-model address, `__rt.lin_from_addr` promotes the
+target into coherent live linear memory on demand. A boxed stack array shares its element buffer's
+address range so `(&raw const arr) as usize == arr.as_ptr() as usize`, and a non-zero array window
+scales by element size. That holds in linear memory for every byte, and in the object model for every
+byte covered by the recorded layout (padding has no value; types with more than 64 leaves are not
+described, and unaligned scalar reads go through a recast view). A buffer that grows past its range is
+given a new one. `examples/core-tests/ownership/100_address_ranges.rs`,
+`examples/core-tests/ownership/101_struct_addresses.rs`,
+`examples/core-tests/ownership/103_address_edge_cases.rs`, and
+`examples/core-tests/ownership/104_address_pass7.rs` are the fixtures.
 
 A pointer, slice, subslice, or struct-field pointer to a zero sized place is a dangling pointer of
-that type's alignment (`__rt._dangling`, except `RcInner`/`ArcInner` payload fields used by
-`Rc::into_raw`/`Arc::into_raw`): not null, aligned, `start == end` for a slice of them, and
-round-tripping through `usize` with `ptr::eq`. `examples/core-tests/ownership/102_zst_pointers.rs`
-is the fixture.
+that type's alignment (`__rt._dangling`, except genuine `alloc::rc::RcInner` / `alloc::sync::ArcInner`
+payload fields used by `Rc::into_raw`/`Arc::into_raw`): not null, aligned, `start == end` for a
+slice of them, stride `0` when indexed or offset in either model, and round-tripping through `usize`
+with `ptr::eq`. `examples/core-tests/ownership/102_zst_pointers.rs` is the fixture.
 
 The scheme is chosen for four guarantees, not for convenience:
 

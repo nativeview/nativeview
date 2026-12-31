@@ -22,6 +22,21 @@ globalThis.__rt._boxes = new WeakMap();
 // The buffers this made, so that `_put` can tell the one place that stands for a
 // local from an element of a real buffer. See `_put`.
 globalThis.__rt._boxed = new WeakSet();
+// Interior aggregate owners recorded during pointer/reference projections (separate from `_boxes` so
+// `_put`/`swap`/`dealloc`/`tail_rec`/`offset_from` semantics stay untouched).
+globalThis.__rt._homes = new WeakMap();
+globalThis.__rt._pin = (buf, off, fo, fs, fl) => {
+  const rt = globalThis.__rt;
+  const val = buf?.[off];
+  if (val !== null && typeof val === "object" && val !== buf && !rt._struct_views.has(val) && !rt._boxed.has(buf)) {
+    rt._homes.set(val, fo === undefined ? { buf, off, es: fs, fs, fl } : { buf, off, fo, fs, fl });
+  }
+  return val;
+};
+globalThis.__rt._pin_slot = (p, fs, fl) => {
+  if (p === null || typeof p !== "object" || p.buf === undefined) return p;
+  return globalThis.__rt._pin(p.buf, p.off, p.fo, fs, fl);
+};
 globalThis.__rt.box = (value) => {
   if (value === null || (typeof value !== "object" && typeof value !== "function")) {
     const slot = { buf: [value], off: 0 };
@@ -148,11 +163,15 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
 globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
-    const { _home, _is_byte_slot, _is_view } = globalThis.__rt;
+    const { _boxes, _home, _is_byte_slot, _is_view, _struct_views } = globalThis.__rt;
     if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined) return a.off === b.off;
-    if (_is_view(a) || _is_view(b)) {
-      const [x, y] = [_home(a), _home(b)];
+    const pa = a.buf === undefined && _struct_views.has(a) ? (_boxes.get(a) ?? a) : a;
+    const pb = b.buf === undefined && _struct_views.has(b) ? (_boxes.get(b) ?? b) : b;
+    if (_is_view(pa) || _is_view(pb)) {
+      const [x, y] = [_home(pa), _home(pb)];
       if (x.buf === y.buf && x.buf !== undefined && x.off === y.off && x.rest === y.rest) return true;
+      if (pa !== a && pb === b && b.buf === undefined && x.rest === 0 && x.buf?.[x.off] === b) return true;
+      if (pb !== b && pa === a && a.buf === undefined && y.rest === 0 && y.buf?.[y.off] === a) return true;
     }
   }
   const x = globalThis.__rt.lin_addr(a);
@@ -176,7 +195,8 @@ globalThis.__rt.ptr_eq = (a, b) => {
 globalThis.__rt.ptr_cmp = (a, b, size) => {
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object"
       && !globalThis.__rt._is_byte_slot(a) && !globalThis.__rt._is_byte_slot(b)
-      && a.buf === b.buf && typeof a.off === "number" && typeof b.off === "number") {
+      && a.buf === b.buf && typeof a.off === "number" && typeof b.off === "number"
+      && a.fo === undefined && b.fo === undefined) {
     globalThis.__rt._named(a, "ptr_cmp");
     return a.off < b.off ? -1 : a.off > b.off ? 1 : 0;
   }

@@ -109,7 +109,11 @@ pub(crate) fn offset_from<'tcx>(
         return jsast::binary(JsBinOp::Sub, lhs, rhs);
     }
     if size == Some(1) || is_indirect(fx.tcx, pointee) {
-        return jsast::rt_call("offset_from", vec![lhs, rhs]);
+        let mut args = vec![lhs, rhs];
+        if let Some(sz) = size.filter(|&s| s > 1) {
+            args.push(jsast::num(sz as f64));
+        }
+        return jsast::rt_call("offset_from", args);
     }
     jsast::binary(JsBinOp::Sub, slot_off(lhs), slot_off(rhs))
 }

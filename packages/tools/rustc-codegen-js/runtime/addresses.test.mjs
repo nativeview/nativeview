@@ -450,6 +450,143 @@ test("P1-4, P2-1, P2-2: ZST subslice alignment, recast kind check, and boxed sta
   assert.equal(elem1.buf[elem1.off], 20);
 });
 
+const ENUM_ARR2 = [[0, [0], "", 8], [8, [1], "", 8]];
+const HAS_ENUM_A = [[0, ["e"], "", 8], [8, ["z"], "u32"]];
+const HAS_ENUM_B = [[0, ["val"], "", 8], [8, ["w"], "u32"]];
+const ENUM_ONE = [[0, [], "", 8]];
+const TUP_U32_U8 = [[0, [0], "u32"], [4, [1], "u8"]];
+const TUP_U32_S = [[0, [0], "u32"], [4, [1, "x"], "u32"], [8, [1, "y"], "u32"]];
+
+test("Pass 7 P0-1 & P0-2: opaque enum leaves and fresh/retyped heap edge cases", () => {
+  const rt = loadRuntime();
+  // P0-1: stack enum array round-trip & struct recast containing opaque enum leaf
+  const earr = [{ $: 0, _0: 11 }, { $: 1, _0: 22 }];
+  const ea = rt.expose(rt.box(earr), 16, undefined, ENUM_ARR2);
+  const backArr = rt.from_addr(ea, 16, undefined, ENUM_ARR2);
+  assert.deepEqual(rt.read_array(backArr, 2).map((e) => e._0), [11, 22]);
+  const he = { e: { $: 0, _0: 33 }, z: 44 };
+  const ha = rt.expose(rt.box(he), 12, undefined, HAS_ENUM_A);
+  const asB = rt.from_addr(ha, 12, undefined, HAS_ENUM_B);
+  assert.deepEqual([asB.buf[asB.off].val._0, asB.buf[asB.off].w], [33, 44]);
+  rt._put(asB.buf, asB.off, { val: { $: 1, _0: 55 }, w: 66 });
+  assert.deepEqual([he.e._0, he.z], [55, 66]);
+  const asEnum = rt.from_addr(ha, 8, undefined, ENUM_ONE);
+  assert.equal(asEnum.buf[asEnum.off]._0, 55);
+
+  // P0-2 sub-case 1: write_bytes clears fresh with es=1, kind=undefined -> must read u32 properly
+  const wb = rt.alloc(16, 4);
+  const wba = rt.expose(wb, 1, "u8");
+  rt.write_bytes(wb, 0xab, 8);
+  const wbu = rt.from_addr(wba, 4, "u32");
+  assert.equal(wbu.buf[wbu.off], 0xabababab);
+
+  // P0-2 sub-case 2: fresh byte-written/zeroed read as 1-byte i8/bool and aggregate S
+  const fr = rt.alloc(16, 4);
+  const fra = rt.expose(fr, 1, "u8");
+  fr.buf[0] = 0xef;
+  const fi8 = rt.from_addr(fra, 1, "i8");
+  assert.equal(fi8.buf[fi8.off], -17);
+  const zf = rt.alloc_zeroed(16, 4);
+  const zfa = rt.expose(zf, 1, "u8");
+  const zbool = rt.from_addr(zfa, 1, "bool");
+  assert.equal(zbool.buf[zbool.off], false);
+  const zs = rt.from_addr(zfa, 8, undefined, S);
+  assert.deepEqual([zs.buf[zs.off].x, zs.buf[zs.off].y], [0, 0]);
+
+  // P0-2 sub-case 3: realloc past SMALLEST=256 + expose via *mut u8 preserves retyped layout
+  const rr = rt.alloc(16, 4);
+  const rp = rt.unscale(rr, 4, () => 0, "u32");
+  rp.buf[0] = 0x11223344;
+  rp.buf[1] = 0x55667788;
+  const grown = rt.realloc(rr, 16, 4, 512);
+  const ga = rt.expose(grown, 1, "u8");
+  const gr1 = rt.from_addr(ga + 4, 4, "u32");
+  assert.equal(gr1.buf[gr1.off], 0x55667788);
+
+  // P0-2 sub-case 4: fresh alloc retyped to struct S carries leaves for u32 & B recovery
+  const sr = rt.alloc(16, 4);
+  const sra = rt.expose(sr, 1, "u8");
+  const sp = rt.unscale(sr, 8, () => ({ x: 0, y: 0 }), undefined, S);
+  sp.buf[0] = { x: 11, y: 22 };
+  const sru = rt.from_addr(sra + 4, 4, "u32");
+  assert.equal(sru.buf[sru.off], 22);
+  const srb = rt.from_addr(sra, 8, undefined, B_LEAVES);
+  assert.deepEqual([srb.buf[srb.off].a, srb.buf[srb.off].b], [11, 22]);
+});
+
+test("Pass 7 P1-1..P1-8: field offsets, views, copy, ptr_eq, lin_from_addr, tuples", () => {
+  const rt = loadRuntime();
+  // P1-1: addressing s.y (fo:4) before s.x (fo:0) keeps s.x at +0 and ptr_cmp ordered
+  const s = { x: 11, y: 22 };
+  const py = rt.expose({ buf: s, off: "y", fo: 4, fs: 8, fl: S }, 4, "u32");
+  const px = rt.expose({ buf: s, off: "x", fo: 0, fs: 8, fl: S }, 4, "u32");
+  assert.equal(py - px, 4);
+  assert.equal(rt.ptr_cmp({ buf: s, off: "x", fo: 0 }, { buf: s, off: "y", fo: 4 }, 4), -1);
+
+  // P1-2: recast view preserves fo; container_of from s.y recovers s and s.x
+  const s2 = { x: 71, y: 82 };
+  const p2y = rt.expose(rt.recast({ buf: s2, off: "y", fo: 4, fs: 8, fl: S }, "u32", "i32"), 4, "i32");
+  const p2s = rt.addr(rt.box(s2), 8);
+  assert.equal(p2y - p2s, 4);
+  assert.equal(rt.from_addr(p2y - 4, 4, "u32").buf[rt.from_addr(p2y - 4, 4, "u32").off], 71);
+  assert.equal(rt.from_addr(p2y - 4, 8, undefined, S).buf[0].x, 71);
+
+  // P1-3: overlapping ptr::copy upward and straddling across aggregateViews
+  const arr = [{ x: 1, y: 2 }, { x: 3, y: 4 }, { x: 5, y: 6 }];
+  const base = rt.expose({ buf: arr, off: 0 }, 8, undefined, S);
+  rt.copy(rt.from_addr(base + 8, 8, undefined, B_LEAVES), rt.from_addr(base, 8, undefined, B_LEAVES), 2, undefined, 8);
+  assert.deepEqual(arr.flatMap((e) => [e.x, e.y]), [1, 2, 1, 2, 3, 4]);
+  arr[0] = { x: 1, y: 2 }; arr[1] = { x: 3, y: 4 }; arr[2] = { x: 5, y: 6 };
+  rt.copy(rt.from_addr(base + 4, 8, undefined, B_LEAVES), rt.from_addr(base, 8, undefined, B_LEAVES), 2, undefined, 8);
+  assert.deepEqual(arr.flatMap((e) => [e.x, e.y]), [1, 1, 2, 3, 4, 6]);
+
+  // P1-4: ptr_eq between restruct & aggregateView (and erased objects), sub-array _strided_of, b1_ref.b
+  const bSpec = { from: "S", to: "B", size: 8, step: 8, fields: { a: [["x"]], b: [["y"]] } };
+  const rView = rt.restruct({ buf: arr, off: 0 }, bSpec);
+  const aView = rt.from_addr(base, 8, undefined, B_LEAVES);
+  assert.ok(rt.ptr_eq(rView, aView));
+  assert.ok(rt.ptr_eq(rView.buf[0], aView.buf[0]));
+  assert.equal(rt.offset_from({ buf: aView.buf, off: 2 }, aView, 8), 2);
+  const subRef = rt.from_addr(base + 8, 16, undefined, ARR_S2).buf[0];
+  assert.equal(rt.addr({ buf: subRef, off: 0 }, 8), base + 8);
+  assert.equal(rt.addr(rt.box(subRef[1]), 8), base + 16);
+  const b1Ref = aView.buf[1];
+  assert.equal(rt.addr({ buf: b1Ref, off: "b", fo: 4 }, 4), base + 12);
+
+  // P1-5: [Nest; 2] -> *const S supports re-expose and .add(1)
+  const narr = [{ inner: { x: 1, y: 2 }, z: 3 }, { inner: { x: 4, y: 5 }, z: 6 }];
+  const na = rt.expose({ buf: narr, off: 0 }, 12, undefined, NEST);
+  const pa = rt.from_addr(na, 8, undefined, S);
+  assert.equal(rt.addr(pa, 8), na);
+  assert.deepEqual([pa.buf[pa.off + 1].x, pa.buf[pa.off + 1].y], [3, 4]);
+
+  // P1-6: window over recast view preserves underlying u32 layout
+  const x = [0x11223344];
+  const xa = rt.expose({ buf: rt.recast({ buf: x, off: 0 }, "u32", "u8").buf, off: 0, w: 4 }, 4, undefined, [[0, [], "u8", 4]]);
+  const xr = rt.from_addr(xa, 4, "u32");
+  assert.equal(xr.buf[xr.off], 0x11223344);
+
+  // P1-7: lin_from_addr promotes exposed object-model array to live coherent linear memory
+  const la = [10, 20];
+  const laddr = rt.expose({ buf: la, off: 0 }, 4, "i32");
+  const lin = rt.lin_from_addr(laddr, 4);
+  assert.ok(lin >= 4096 && lin < rt._ADDR_BASE);
+  assert.deepEqual([rt.DV.getInt32(lin, true), rt.DV.getInt32(lin + 4, true)], [10, 20]);
+  rt.DV.setInt32(lin, 99, true);
+  assert.equal(la[0], 99);
+
+  // P1-8: heterogeneous tuple field pointers preserve fo and do not poison tuple layout
+  const tup = [0x11223344, 0xab];
+  const tp1 = rt.expose({ buf: tup, off: 1, fo: 4, fs: 8, fl: TUP_U32_U8 }, 1, "u8");
+  const tp0 = rt.expose(rt.box(tup), 8, undefined, TUP_U32_U8);
+  assert.equal(tp1 - tp0, 4);
+  assert.equal(rt.from_addr(tp1, 1, "u8").buf[rt.from_addr(tp1, 1, "u8").off], 0xab);
+  const tup2 = [7, { x: 8, y: 9 }];
+  const t2p0 = rt.expose({ buf: tup2, off: 0, fo: 0, fs: 12, fl: TUP_U32_S }, 4, "u32");
+  const t2s = rt.from_addr(t2p0 + 4, 8, undefined, S);
+  assert.deepEqual([t2s.buf[t2s.off].x, t2s.buf[t2s.off].y], [8, 9]);
+});
+
 test("the elements of a slice are what an import gets, whatever they are kept in", () => {
   const rt = loadBindgen().__rt, w = rt._wbg, { T } = w;
   const slice = (tag, elem) => ({ tag, inner: { tag: T.SLICE, inner: { tag: elem } } });
