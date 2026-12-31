@@ -48,8 +48,7 @@ final class MenuCustomizationHelper {
         applyIconTint(menuItem, resolveDrawable(context, item.icon), item.iconColor, item.isDestructive(), destructiveArgb);
     }
 
-    static void applyIconTint(MenuItem menuItem, Drawable icon, Integer iconColorRgba, boolean destructive,
-            int destructiveArgb) {
+    static void applyIconTint(MenuItem menuItem, Drawable icon, Integer iconColorRgba, boolean destructive, int destructiveArgb) {
         if (menuItem == null) return;
         Integer tintArgb = resolveIconTintArgb(iconColorRgba, destructive, destructiveArgb);
         if (icon != null) {
@@ -82,7 +81,6 @@ final class MenuCustomizationHelper {
         if (skip) return;
         target.animate().alpha(1f).scaleX(1f).scaleY(1f).translationX(0f).translationY(0f)
                 .setStartDelay(Math.max(0L, Math.min(acc.transitionDelayMs, MAX_TRANSITION_DELAY_MS)))
-                .setDuration(acc.transition == ACCESSORY_TRANSITION_FADE ? FADE_DURATION_MS : MOTION_DURATION_MS)
-                .setInterpolator(new DecelerateInterpolator()).start();
+                .setDuration(acc.transition == ACCESSORY_TRANSITION_FADE ? FADE_DURATION_MS : MOTION_DURATION_MS).setInterpolator(new DecelerateInterpolator()).start();
     }
 }

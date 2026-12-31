@@ -6,7 +6,6 @@ import static io.github.nativeview.modules.context_menu.ContextMenuModel.*;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.Build;
-import android.util.DisplayMetrics;
 import android.view.*;
 import android.widget.*;
 
@@ -75,13 +74,13 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         st.lastDismissRevision = model.dismissRevision();
 
         int specRes = model.specResourceId(), defRes = model.deferredResourceId();
-        boolean specChanged = !st.specLoaded || specRes != st.lastSpecRes || specRes != 0 && scene.isResourceDirty(specRes);
+        boolean specChanged = resDirty(st.specLoaded, specRes, st.lastSpecRes, scene);
         if (specChanged) {
             st.lastSpecRes = specRes;
             st.specLoaded = true;
             st.spec = loadResource(host, specRes, ContextMenu.SPEC_RESOURCE_KIND, ContextMenuModel::decodeSpec, Spec.EMPTY);
         }
-        boolean deferredChanged = !st.defLoaded || defRes != st.lastDefRes || defRes != 0 && scene.isResourceDirty(defRes);
+        boolean deferredChanged = resDirty(st.defLoaded, defRes, st.lastDefRes, scene);
         if (deferredChanged) {
             st.lastDefRes = defRes;
             st.defLoaded = true;
@@ -127,20 +126,20 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         return st != null && st.contents != null;
     }
 
+    private static boolean resDirty(boolean loaded, int id, int last, SceneReader scene) { return !loaded || id != last || id != 0 && scene.isResourceDirty(id); }
+
     private static <T> T loadResource(FrameHost host, int id, Key64 kind, Function<ByteBuffer, T> dec, T empty) {
         T val = host == null || id == 0 ? null : host.resource(id, kind, dec);
         return val != null ? val : empty;
     }
 
     private static NvAndroidViewSurface surfaceOf(View view) {
-        for (ViewParent p = view.getParent(); p != null; p = p.getParent())
-            if (p instanceof NvAndroidViewSurface) return (NvAndroidViewSurface) p;
+        for (ViewParent p = view.getParent(); p != null; p = p.getParent()) if (p instanceof NvAndroidViewSurface) return (NvAndroidViewSurface) p;
         return null;
     }
 
     private static boolean isAncestorOf(View candidate, View descendant) {
-        for (ViewParent p = descendant.getParent(); p != null; p = p.getParent())
-            if (p == candidate) return true;
+        for (ViewParent p = descendant.getParent(); p != null; p = p.getParent()) if (p == candidate) return true;
         return false;
     }
 
@@ -172,10 +171,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         AccessoryPlacement.Rect menuRect = new AccessoryPlacement.Rect(loc[0], loc[1] + anchorH, minWidthDp() * d, estimateMenuHeightDp(st.spec.items, st.spec.title) * d);
         Rect frame = new Rect();
         st.view.getWindowVisibleDisplayFrame(frame);
-        if (frame.isEmpty()) {
-            DisplayMetrics dm = st.view.getResources().getDisplayMetrics();
-            frame.set(0, 0, dm.widthPixels, dm.heightPixels);
-        }
+        if (frame.isEmpty()) frame.set(0, 0, st.view.getResources().getDisplayMetrics().widthPixels, st.view.getResources().getDisplayMetrics().heightPixels);
         AccessoryPlacement.Rect vp = new AccessoryPlacement.Rect(frame.left, frame.top, frame.width(), frame.height());
         float margin = viewportMarginDp();
         List<AccessoryPlacement.Rect> rects = place(valid, sizes, previewRect, menuRect, vp, margin, st.view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL, d);
@@ -232,9 +228,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             st.view.post(() -> { if (st.contents != null && st.sessionId == session) presentPopup(st, opening); });
             return;
         }
-        final Context context = NvControlViews.materialContext(st.view.getContext(), st.dark);
         if (opening) prepareAccessories(st);
-        st.scrub.popup = new PopupLists(context, st.anchor);
+        st.scrub.popup = new PopupLists(NvControlViews.materialContext(st.view.getContext(), st.dark), st.anchor);
         final PopupMenu popup = new PopupMenu(st.scrub.popup, st.anchor);
         st.scrub.popup.setGravity(popup.getGravity());
         st.activePopup = popup;
@@ -267,11 +262,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         contents.flushing = true;
         try {
             if (opening) dispatchEvent(st, ContextMenu.Event.DID_OPEN, 0);
-            while (st.contents == contents && !st.closing && st.activePopup != null) {
-                Integer id = contents.nextRequest();
-                if (id == null) break;
+            for (Integer id; st.contents == contents && !st.closing && st.activePopup != null && (id = contents.nextRequest()) != null; )
                 dispatchEvent(st, ContextMenu.Event.DEFERRED_REQUEST, id);
-            }
         } finally { contents.flushing = false; }
     }
 
@@ -305,10 +297,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         }
 
         @Override public int count() { return activeAccessories.size(); }
-        @Override public View root(int index) {
-            MountedAccessory m = activeAccessories.get(index);
-            return m.window.isTouchable() ? m.slotContainer : null;
-        }
+        @Override public View root(int index) { return activeAccessories.get(index).window.isTouchable() ? activeAccessories.get(index).slotContainer : null; }
         @Override public int nodeIdOf(View child) {
             NvAndroidViewSurface surface = surfaceOf(view);
             return surface == null ? 0 : surface.nodeIdForNativeView(child);
@@ -333,10 +322,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
         // On phones each submenu replaces its parent's window and takes over dismissal.
         private static void closeMenus(Menu menu) {
-            for (int i = 0; i < menu.size(); i++) {
-                SubMenu child = menu.getItem(i).getSubMenu();
-                if (child != null) closeMenus(child);
-            }
+            for (int i = 0; i < menu.size(); i++) if (menu.getItem(i).hasSubMenu()) closeMenus(menu.getItem(i).getSubMenu());
             menu.close();
         }
 

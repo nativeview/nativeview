@@ -25,9 +25,10 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
     int x = Integer.MIN_VALUE, y, rootSX = Integer.MIN_VALUE, rootSY;
     private View appWindow, fbHost;
     private IBinder token;
-    private int type, fbGravity;
-    private long key, fbLoc, fbLp, fbSize;
-    private boolean failed, detached, hadParent, fbSelfMove;
+    private int type, fbGravity, fbPendCount;
+    private long key, fbLoc, fbLp, fbCommLp, fbSize;
+    private final long[] fbPend = new long[8];
+    private boolean failed, detached, hadParent, fbGravPend;
 
     OriginProbe(PopupLists owner, WindowManager manager) {
         this.owner = owner;
@@ -54,21 +55,33 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
         return loc[0] != bx || loc[1] != by;
     }
 
+    private void clearFallbackHost() {
+        fbHost = null;
+        fbPendCount = 0;
+        fbGravPend = false;
+    }
+
+    private void resetFallbackLp(long lp) {
+        fbCommLp = lp;
+        fbPendCount = 0;
+    }
+
     void reset() {
         x = rootSX = Integer.MIN_VALUE;
-        fromApp = fbSelfMove = false;
-        appWindow = fbHost = null;
+        fromApp = false;
+        appWindow = null;
+        clearFallbackHost();
         remove();
     }
 
-    boolean pollHostMove(View anchor, View rootList, boolean rootPending, int[] loc, int[] aux) {
+    boolean pollHostMove(View anchor, View rootList, PopupLists.Track rt, int[] loc, int[] aux) {
         if (isDead()) return true;
         View ref = fromApp ? (appWindow != null && appWindow.isAttachedToWindow() ? appWindow : null) : (isReady() ? view : null);
         if (ref != null) return moved(ref, loc, x, y);
         if (fromApp || view != null || rootList == null || !rootList.isAttachedToWindow()) return false;
         View rw = rootList.getRootView();
         if (syncFallbackHost(anchor, rw, aux, true)) return true;
-        return fbHost == null && !rootPending && rootSX != Integer.MIN_VALUE && moved(rw, loc, rootSX, rootSY);
+        return fbHost == null && (rt == null || rt.pendingCount == 0) && rootSX != Integer.MIN_VALUE && ((rt != null && rt.recheck == 2) || moved(rw, loc, rootSX, rootSY));
     }
 
     boolean pollAfterApply(int[] loc) {
@@ -87,24 +100,26 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
         else ensure(anchor, rootWindow, rootLp);
         View ref = app != null ? app : isReady() ? view : null;
         if (ref != null) {
-            fbHost = null;
-            fbSelfMove = false;
+            clearFallbackHost();
+            rt.recheck = 0;
             ref.getLocationOnScreen(loc);
             setOrigin(loc[0], loc[1]);
-        } else {
-            boolean fb = x != Integer.MIN_VALUE && !wasFromApp && view == null;
-            if (fb) syncFallbackHost(anchor, rootWindow, aux, true);
+        } else if (x != Integer.MIN_VALUE && !wasFromApp && view == null) {
+            syncFallbackHost(anchor, rootWindow, aux, true);
             rootWindow.getLocationOnScreen(loc);
-            if (fb) {
-                boolean hadPending = rt.pendingCount > 0;
-                PopupLists.settlePending(rt, loc[0] - x, loc[1] - y);
-                if (fbHost == null && !hadPending && (rootSX == Integer.MIN_VALUE || loc[0] != rootSX || loc[1] != rootSY))
-                    setOrigin(loc[0] - rt.sentX, loc[1] - rt.sentY);
-            } else {
-                boolean init = x == Integer.MIN_VALUE && !wasFromApp;
-                if (init || wasFromApp) setOrigin(loc[0] - (init ? rt.initX : rt.sentX), loc[1] - (init ? rt.initY : rt.sentY));
-                if (view == null) syncFallbackHost(anchor, rootWindow, aux, false);
-            }
+            boolean hadPending = rt.pendingCount > 0, retry = !hadPending && rt.recheck == 2;
+            if (rt.recheck != 1) rt.recheck = 0;
+            PopupLists.settlePending(rt, loc[0] - x, loc[1] - y);
+            if (rt.recheck == 1) rt.recheck = 2;
+            else if (fbHost == null && !hadPending && (retry || rootSX == Integer.MIN_VALUE || loc[0] != rootSX || loc[1] != rootSY))
+                setOrigin(loc[0] - rt.sentX, loc[1] - rt.sentY);
+        } else {
+            if (view != null) clearFallbackHost();
+            rt.recheck = 0;
+            rootWindow.getLocationOnScreen(loc);
+            boolean init = x == Integer.MIN_VALUE && !wasFromApp;
+            if (init || wasFromApp) setOrigin(loc[0] - (init ? rt.initX : rt.sentX), loc[1] - (init ? rt.initY : rt.sentY));
+            if (view == null) syncFallbackHost(anchor, rootWindow, aux, false);
         }
         return x != prevX || y != prevY;
     }
@@ -171,32 +186,64 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
         try { manager.removeViewImmediate(probe); } catch (IllegalArgumentException ignored) {}
     }
 
+    private static boolean matchesDelta(int dx, int dy, long target, long base, int grav) {
+        int sdx = (int) (target >> 32) - (int) (base >> 32), sdy = (int) target - (int) base;
+        return (dx == sdx || ((grav & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT && dx == -sdx))
+                && (dy == sdy || ((grav & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM && dy == -sdy));
+    }
+
     private boolean syncFallbackHost(View anchor, View rootWindow, int[] loc, boolean apply) {
         View hr = anchor != null && anchor.isAttachedToWindow() ? anchor.getRootView() : null;
         ViewGroup.LayoutParams raw = hr != null && hr != rootWindow ? hr.getLayoutParams() : null;
         if (!(raw instanceof WindowManager.LayoutParams)) {
-            fbHost = null;
-            fbSelfMove = false;
+            clearFallbackHost();
             return false;
         }
         WindowManager.LayoutParams hlp = (WindowManager.LayoutParams) raw;
         hr.getLocationOnScreen(loc);
         long lp = PopupLists.pack(hlp.x, hlp.y), sz = PopupLists.pack(hr.getWidth(), hr.getHeight());
+        int grav = Gravity.getAbsoluteGravity(hlp.gravity, hr.getLayoutDirection());
         int dx = loc[0] - (int) (fbLoc >> 32), dy = loc[1] - (int) fbLoc;
         boolean locChanged = dx != 0 || dy != 0, moved = false;
-        if (hr != fbHost) fbSelfMove = false;
-        else if (lp != fbLp || sz != fbSize || hlp.gravity != fbGravity) fbSelfMove = !locChanged;
-        else if (fbSelfMove) {
-            if (locChanged) fbSelfMove = false;
-        } else if (apply && locChanged) {
-            setOrigin(x + dx, y + dy);
-            moved = true;
+        if (hr != fbHost || grav != fbGravity) {
+            resetFallbackLp(lp);
+            fbGravPend = hr == fbHost && !locChanged;
+        } else if (fbGravPend) {
+            if (locChanged) resetFallbackLp(lp);
+            fbGravPend = !locChanged;
+        } else {
+            boolean szChanged = sz != fbSize, lpChanged = lp != fbLp;
+            if (locChanged && !szChanged) {
+                int hit = -1;
+                for (int k = 0; k < fbPendCount; k++) if (matchesDelta(dx, dy, fbPend[k], fbCommLp, grav)) {
+                    hit = k;
+                    break;
+                }
+                if (hit >= 0) {
+                    fbCommLp = fbPend[hit];
+                    fbPendCount -= hit + 1;
+                    if (fbPendCount > 0) System.arraycopy(fbPend, hit + 1, fbPend, 0, fbPendCount);
+                } else if (lpChanged && matchesDelta(dx, dy, lp, fbCommLp, grav)) {
+                    resetFallbackLp(lp);
+                    lpChanged = false;
+                } else if (apply) {
+                    setOrigin(x + dx, y + dy);
+                    moved = true;
+                }
+            } else if (szChanged && locChanged) {
+                resetFallbackLp(lp);
+                lpChanged = false;
+            }
+            if (lpChanged) {
+                if (fbPendCount == fbPend.length) System.arraycopy(fbPend, 1, fbPend, 0, --fbPendCount);
+                fbPend[fbPendCount++] = lp;
+            }
         }
         fbHost = hr;
         fbLoc = PopupLists.pack(loc[0], loc[1]);
         fbLp = lp;
         fbSize = sz;
-        fbGravity = hlp.gravity;
+        fbGravity = grav;
         return moved;
     }
 
@@ -206,15 +253,13 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
         ViewGroup.LayoutParams raw = root.getLayoutParams();
         int t = raw instanceof WindowManager.LayoutParams ? ((WindowManager.LayoutParams) raw).type : defaultType;
         if (t < FIRST_SUB_WINDOW || t > LAST_SUB_WINDOW) return root;
-        IBinder tok = host.getApplicationWindowToken();
-        if (tok == null) tok = fallbackToken;
+        IBinder tok = host.getApplicationWindowToken() != null ? host.getApplicationWindowToken() : fallbackToken;
         if (tok == null) return null;
         if (Build.VERSION.SDK_INT >= 29) {
             for (View w : WindowInspector.getGlobalWindowViews()) if (w.getWindowToken() == tok) return w;
         } else for (Context c = host.getContext(); c instanceof ContextWrapper; c = ((ContextWrapper) c).getBaseContext()) {
             if (!(c instanceof Activity)) continue;
-            Window w = ((Activity) c).getWindow();
-            View decor = w != null ? w.getDecorView() : null;
+            View decor = ((Activity) c).getWindow() != null ? ((Activity) c).getWindow().getDecorView() : null;
             return decor != null && decor.getWindowToken() == tok ? decor : null;
         }
         return null;

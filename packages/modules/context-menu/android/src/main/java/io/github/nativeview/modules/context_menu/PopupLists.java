@@ -35,7 +35,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
 
     static final class Track {
         long[] pending = new long[8];
-        int pendingCount, lastRelX, lastRelY, initX, initY, sentX, sentY, sentWidth, ownerRowH, lastH, lastRowIdx = -1;
+        int pendingCount, lastRelX, lastRelY, initX, initY, sentX, sentY, sentWidth, ownerRowH, lastH, lastRowIdx = -1, recheck;
         Object ownerKey;
         Boolean flipAbove;
 
@@ -80,7 +80,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     @Override public boolean onPreDraw() {
         if (probe.x == Integer.MIN_VALUE) return true;
         Track rt = rootList != null ? tracks.get(rootList) : null;
-        if (probe.pollHostMove(anchor, rootList, rt != null && rt.pendingCount > 0, tmpLoc, rowLoc)) {
+        if (probe.pollHostMove(anchor, rootList, rt, tmpLoc, rowLoc)) {
             fixes = 0;
             reconcile(null);
             return true;
@@ -96,10 +96,8 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             Track t = tracks.get(list);
             int rx = tmpLoc[0] - probe.x, ry = tmpLoc[1] - probe.y;
             settlePending(t, rx, ry);
-            boolean atTarget = rx == lp.x && ry == lp.y;
-            boolean childDrift = i > 0 && list.isLaidOut() && lists.get(i - 1).isLaidOut() && !isExiting(lists.get(i - 1))
-                    && !frame.isEmpty() && alignedY(i, window, tmpLoc, parentShift, false) != lp.y;
-            if (((t == null || t.pendingCount == 0) && !atTarget && fixes < 8) || childDrift) {
+            boolean childDrift = i > 0 && list.isLaidOut() && lists.get(i - 1).isLaidOut() && !isExiting(lists.get(i - 1)) && !frame.isEmpty() && alignedY(i, window, tmpLoc, parentShift, false) != lp.y;
+            if (((t == null || t.pendingCount == 0) && (rx != lp.x || ry != lp.y) && fixes < 8) || childDrift) {
                 reconcile(null);
                 break;
             }
@@ -179,10 +177,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     }
 
     @Override public void onViewDetachedFromWindow(View view) {
-        lists.remove(view);
-        tracks.remove(view);
-        if (view == rootList) rootList = null;
-        if (!hasLiveTrack()) resetSessionOrigin();
+        dropTrack((ListView) view);
         view.getViewTreeObserver().removeOnGlobalLayoutListener(this);
         view.getRootView().getViewTreeObserver().removeOnPreDrawListener(this);
         onGlobalLayout();
@@ -256,8 +251,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         // Keep the side Android chose, shifting the chain together at either edge.
         frame.offset(-probe.x, 0);
         boolean left = widths.length > 1 && params(lists.get(1)).x < rt.sentX;
-        boolean alignRight = (Gravity.getAbsoluteGravity(isSubMenu(first) ? Gravity.START : gravity, host.getLayoutDirection())
-                & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT;
+        boolean alignRight = (Gravity.getAbsoluteGravity(isSubMenu(first) ? Gravity.START : gravity, host.getLayoutDirection()) & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT;
         int x = naturalX + (alignRight ? naturalWidth - widths[0] : 0) - (left ? total - widths[0] : 0);
         x = Math.max(frame.left, Math.min(x, frame.right - total));
         int cursor = left ? x + total : x, parentShift = 0;
@@ -350,14 +344,10 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
                 int top = cached < 0 ? ownerTop : row == null ? maxTop : Math.max(ownerTop, Math.min(rowLoc[1] + parentShift, maxTop));
                 int bot = cached < 0 ? minBot : row == null ? ownerBot : Math.max(minBot, Math.min(rowLoc[1] + parentShift + rowH, ownerBot));
                 boolean reset = t != null && ((h > 0 && t.lastH > 0 && t.lastH != h) || (t.lastRowIdx >= 0 && t.lastRowIdx != rowIdx));
-                boolean flip = t != null && t.flipAbove != null && !reset ? t.flipAbove
-                        : !(top + h <= frame.bottom || (bot - h < frame.top && frame.bottom - top >= bot - frame.top));
+                boolean flip = t != null && t.flipAbove != null && !reset ? t.flipAbove : !(top + h <= frame.bottom || (bot - h < frame.top && frame.bottom - top >= bot - frame.top));
                 if (latch && t != null && h > 0) {
                     t.flipAbove = flip;
-                    if (reset) for (int j = i + 1; j < lists.size(); j++) {
-                        Track dt = tracks.get(lists.get(j));
-                        if (dt != null) dt.flipAbove = null;
-                    }
+                    if (reset) for (int j = i + 1; j < lists.size(); j++) if (tracks.containsKey(lists.get(j))) tracks.get(lists.get(j)).flipAbove = null;
                     t.lastH = h;
                     t.lastRowIdx = rowIdx;
                 }
@@ -371,8 +361,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     private int resolveOwnerRow(ListView list, ListView owner, Track t, int h, int[] loc, boolean latch) {
         Object key = t != null ? t.ownerKey : null;
         ListAdapter oa = owner.getAdapter();
-        if (key instanceof MenuItem && oa != null) for (int r = owner.getHeaderViewsCount(), n = oa.getCount(); r < n; r++)
-            if (oa.getItem(r) == key) return r;
+        if (key instanceof MenuItem && oa != null) for (int r = owner.getHeaderViewsCount(), n = oa.getCount(); r < n; r++) if (oa.getItem(r) == key) return r;
         if (key instanceof Integer) return (Integer) key;
         ListAdapter la = list.getAdapter();
         int childStart = list.getHeaderViewsCount();
@@ -409,8 +398,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         probe.reset();
     }
 
-    private void pruneProbe(View removed) {
-        ListView list = listForWindow(removed);
+    private void dropTrack(ListView list) {
         if (list != null) {
             lists.remove(list);
             tracks.remove(list);
@@ -419,8 +407,11 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         if (!hasLiveTrack()) resetSessionOrigin();
     }
 
+    private void pruneProbe(View removed) { dropTrack(listForWindow(removed)); }
+
     static void settlePending(Track t, int relX, int relY) {
         if (t == null || t.pendingCount == 0 || (relX == t.lastRelX && relY == t.lastRelY)) return;
+        boolean atSent = t.lastRelX == t.sentX && t.lastRelY == t.sentY;
         t.lastRelX = relX;
         t.lastRelY = relY;
         long key = pack(relX, relY);
@@ -430,16 +421,16 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             return;
         }
         t.pendingCount = 0;
+        if (atSent) t.recheck = 1;
     }
 
     static long pack(int x, int y) { return ((long) x << 32) | (y & 0xFFFFFFFFL); }
     private static WindowManager.LayoutParams params(View list) { return (WindowManager.LayoutParams) list.getRootView().getLayoutParams(); }
-    private static boolean isExiting(ListView list) {
-        return !list.isAttachedToWindow() || (params(list).flags & FLAG_NOT_TOUCHABLE) != 0;
-    }
+    private static boolean isExiting(ListView list) { return !list.isAttachedToWindow() || (params(list).flags & FLAG_NOT_TOUCHABLE) != 0; }
 
     private void bindRoot(ListView list, WindowManager.LayoutParams lp) {
         rootList = list;
+        probe.rootSX = Integer.MIN_VALUE;
         naturalX = lp.x;
         naturalY = lp.y;
         naturalWidth = lp.width;
@@ -460,6 +451,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         manager.updateViewLayout(window, lp);
         boolean shifted = probe.pollAfterApply(tmpLoc);
         if (t != null && movedCoords && probe.x != Integer.MIN_VALUE && !probe.fromApp) {
+            t.recheck = 0;
             window.getLocationOnScreen(tmpLoc);
             int relX = tmpLoc[0] - probe.x, relY = tmpLoc[1] - probe.y;
             if (t.pendingCount > 0 || relX != lp.x || relY != lp.y) {

@@ -191,23 +191,18 @@ public final class ContextMenuModel {
     public static Spec decodeSpec(ByteBuffer raw) {
         if (raw == null || raw.remaining() < (SPEC_HEADER_WORDS + 2) * 4 || (raw.remaining() % 4) != 0) return null;
         ByteBuffer buf = raw.slice().order(ByteOrder.LITTLE_ENDIAN);
-        int totalWords = buf.remaining() / 4, flags = buf.getInt(4);
-        int allFlags = SPEC_FLAG_HAS_PREVIEW | SPEC_FLAG_HAS_ACCESSORIES | SPEC_FLAG_HAS_PREVIEW_BG_COLOR;
+        int totalWords = buf.remaining() / 4, flags = buf.getInt(4), allFlags = SPEC_FLAG_HAS_PREVIEW | SPEC_FLAG_HAS_ACCESSORIES | SPEC_FLAG_HAS_PREVIEW_BG_COLOR;
         if (buf.getInt(0) != WIRE_VERSION || (flags & ~allFlags) != 0) return null;
-        boolean hasPreview = (flags & SPEC_FLAG_HAS_PREVIEW) != 0, hasAcc = (flags & SPEC_FLAG_HAS_ACCESSORIES) != 0;
-        boolean hasPvBg = (flags & SPEC_FLAG_HAS_PREVIEW_BG_COLOR) != 0;
+        boolean hasPreview = (flags & SPEC_FLAG_HAS_PREVIEW) != 0, hasAcc = (flags & SPEC_FLAG_HAS_ACCESSORIES) != 0, hasPvBg = (flags & SPEC_FLAG_HAS_PREVIEW_BG_COLOR) != 0;
         if (hasPvBg && !hasPreview) return null;
         int accCount = buf.getInt(8), elemSize = buf.getInt(12);
-        if (accCount < 0 || accCount > MAX_ACCESSORIES || hasAcc == (accCount == 0)
-                || elemSize < 0 || elemSize > ELEMENT_SIZE_LARGE) return null;
+        if (accCount < 0 || accCount > MAX_ACCESSORIES || hasAcc == (accCount == 0) || elemSize < 0 || elemSize > ELEMENT_SIZE_LARGE) return null;
         final int pvNode = buf.getInt(16), pvTarget = buf.getInt(20), pvBg = buf.getInt(36), pvMeta = buf.getInt(40);
-        final float pvW = Float.intBitsToFloat(buf.getInt(24)), pvH = Float.intBitsToFloat(buf.getInt(28));
-        final float pvR = Float.intBitsToFloat(buf.getInt(32));
+        final float pvW = Float.intBitsToFloat(buf.getInt(24)), pvH = Float.intBitsToFloat(buf.getInt(28)), pvR = Float.intBitsToFloat(buf.getInt(32));
         final int commit = pvMeta & 0xFF, pvSize = (pvMeta >>> 8) & 0xFF;
         if (!Float.isFinite(pvW) || pvW < 0f || !Float.isFinite(pvH) || pvH < 0f || !Float.isFinite(pvR)
                 || commit > PREVIEW_COMMIT_POP || pvSize > PREVIEW_SIZE_STRETCH || (pvMeta >>> 16) != 0) return null;
-        final PreviewConfig preview = hasPreview
-                ? new PreviewConfig(pvNode, pvTarget, pvW, pvH, pvR, hasPvBg ? pvBg : null, commit, pvSize) : null;
+        final PreviewConfig preview = hasPreview ? new PreviewConfig(pvNode, pvTarget, pvW, pvH, pvR, hasPvBg ? pvBg : null, commit, pvSize) : null;
         final int[] pos = new int[] {SPEC_HEADER_WORDS};
         if (pos[0] + accCount * ACCESSORY_WORDS + 2 > totalWords) return null;
         final List<MenuAccessory> accessories = new ArrayList<>(accCount);
@@ -295,9 +290,8 @@ public final class ContextMenuModel {
             ByteBuffer bytes = buf.duplicate();
             bytes.position(start);
             bytes.limit(start + byteLen);
-            String decoded = StandardCharsets.UTF_8.newDecoder().decode(bytes).toString();
             pos[0] += strWords;
-            return decoded;
+            return StandardCharsets.UTF_8.newDecoder().decode(bytes).toString();
         } catch (CharacterCodingException e) { return null; }
     }
 

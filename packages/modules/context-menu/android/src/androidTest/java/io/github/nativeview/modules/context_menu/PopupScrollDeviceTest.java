@@ -537,8 +537,8 @@ public final class PopupScrollDeviceTest extends PopupDeviceHarness {
                 now, now, android.view.MotionEvent.ACTION_DOWN, tapPt[0] + 1f, tapPt[1] + 1f, 0);
         android.view.MotionEvent up = android.view.MotionEvent.obtain(
                 now, now + 30, android.view.MotionEvent.ACTION_UP, tapPt[0] + 1f, tapPt[1] + 1f, 0);
-        instrumentation.getUiAutomation().injectInputEvent(down, true);
-        instrumentation.getUiAutomation().injectInputEvent(up, true);
+        instrumentation.sendPointerSync(down);
+        instrumentation.sendPointerSync(up);
         down.recycle();
         up.recycle();
         settle();

@@ -47,11 +47,8 @@ final class PopupContents {
         groupId = 1;
         int end = populate(menu, items, depth, 0);
         if (end < 0) return false;
-        while (menu.size() > end) {
-            MenuItem tail = menu.getItem(menu.size() - 1);
-            if (tail.hasSubMenu()) return false;
-            menu.removeItem(tail.getItemId());
-        }
+        for (MenuItem tail; menu.size() > end; menu.removeItem(tail.getItemId()))
+            if ((tail = menu.getItem(menu.size() - 1)).hasSubMenu()) return false;
         return true;
     }
 

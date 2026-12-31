@@ -35,8 +35,7 @@ public final class AccessoryPlacement {
             if (this == o) return true;
             if (!(o instanceof Rect)) return false;
             Rect r = (Rect) o;
-            return Float.compare(r.x, x) == 0 && Float.compare(r.y, y) == 0
-                    && Float.compare(r.width, width) == 0 && Float.compare(r.height, height) == 0;
+            return Float.compare(r.x, x) == 0 && Float.compare(r.y, y) == 0 && Float.compare(r.width, width) == 0 && Float.compare(r.height, height) == 0;
         }
 
         @Override public int hashCode() { return Objects.hash(x, y, width, height); }
@@ -76,11 +75,8 @@ public final class AccessoryPlacement {
             float avail = Math.max(0f, vpLen - 2f * margin);
             return new float[] {vpStart + margin + offset, avail > 0f ? avail : itemLen};
         }
-        int eff = !flip ? align : align == ACCESSORY_ALIGNMENT_START ? ACCESSORY_ALIGNMENT_END
-                : align == ACCESSORY_ALIGNMENT_END ? ACCESSORY_ALIGNMENT_START : align;
-        float pos = eff == ACCESSORY_ALIGNMENT_START ? targetStart
-                : eff == ACCESSORY_ALIGNMENT_END ? targetStart + targetLen - itemLen
-                : targetStart + (targetLen - itemLen) * 0.5f;
+        int eff = !flip ? align : align == ACCESSORY_ALIGNMENT_START ? ACCESSORY_ALIGNMENT_END : align == ACCESSORY_ALIGNMENT_END ? ACCESSORY_ALIGNMENT_START : align;
+        float pos = eff == ACCESSORY_ALIGNMENT_START ? targetStart : eff == ACCESSORY_ALIGNMENT_END ? targetStart + targetLen - itemLen : targetStart + (targetLen - itemLen) * 0.5f;
         return new float[] {pos + offset, itemLen};
     }
 

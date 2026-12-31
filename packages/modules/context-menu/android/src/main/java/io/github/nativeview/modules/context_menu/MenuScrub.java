@@ -59,9 +59,7 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
             final int tool = ev.getToolType(0);
             pointerType = tool == MotionEvent.TOOL_TYPE_MOUSE ? NvAbi.POINTER_TYPE_MOUSE
                     : tool == MotionEvent.TOOL_TYPE_STYLUS ? NvAbi.POINTER_TYPE_PEN : NvAbi.POINTER_TYPE_TOUCH;
-        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
-            scrub.secondPointer(ev.getPointerId(ev.getActionIndex()), now(ev));
-        }
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN) scrub.secondPointer(ev.getPointerId(ev.getActionIndex()), now(ev));
         final int index = ev.findPointerIndex(pointerId);
         if (index < 0) return false;
         v.getLocationOnScreen(loc);
@@ -96,12 +94,9 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
     /** The node of the deepest enabled clickable view under the point (0: none). */
     private int controlAt(View v, float px, float py) {
         if (v.getVisibility() != View.VISIBLE || !v.isEnabled() || !contains(v, px, py)) return 0;
-        if (v instanceof ViewGroup) {
-            final ViewGroup group = (ViewGroup) v;
-            for (int i = group.getChildCount() - 1; i >= 0; i--) {
-                final int node = controlAt(group.getChildAt(i), px, py);
-                if (node != 0) return node;
-            }
+        if (v instanceof ViewGroup) for (int i = ((ViewGroup) v).getChildCount() - 1; i >= 0; i--) {
+            final int node = controlAt(((ViewGroup) v).getChildAt(i), px, py);
+            if (node != 0) return node;
         }
         return v.isClickable() ? accessories.nodeIdOf(v) : 0;
     }
@@ -146,9 +141,9 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
     /** Moves the list's mouse highlight to the middle of {@code position} (negative: off it). */
     private static void hover(ListView list, int action, int position) {
         final View row = position < 0 ? null : rowView(list, position);
-        final float x = row == null ? -1f : row.getLeft() + row.getWidth() * 0.5f, y = row == null ? -1f : row.getTop() + row.getHeight() * 0.5f;
         final long t = android.os.SystemClock.uptimeMillis();
-        final MotionEvent ev = MotionEvent.obtain(t, t, action, x, y, 0);
+        final MotionEvent ev = MotionEvent.obtain(t, t, action,
+                row == null ? -1f : row.getLeft() + row.getWidth() * 0.5f, row == null ? -1f : row.getTop() + row.getHeight() * 0.5f, 0);
         ev.setSource(InputDevice.SOURCE_MOUSE);
         list.dispatchGenericMotionEvent(ev);
         ev.recycle();
