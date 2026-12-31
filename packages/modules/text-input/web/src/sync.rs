@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nativeview_abi::hash::HashMap;
+use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_text_input::{
     ControlledText, TextInputEvent, TextInputEventBufExt, TextRectQuery, TextSelection,
@@ -110,6 +110,7 @@ pub struct InputSyncTracker {
     pending_rect_queries: Vec<(NodeId, TextRectQuery, u32)>,
     last_emitted_rects: HashMap<NodeId, TextSelectionRect>,
     field_metrics: HashMap<NodeId, PlainFieldMetrics>,
+    blur_on_submit_nodes: HashSet<NodeId>,
     live_content_rev: u64,
 }
 
@@ -490,8 +491,19 @@ impl InputSyncTracker {
         self.pending_rect_queries.retain(|(id, _, _)| *id != node_id);
         self.last_emitted_rects.remove(&node_id);
         self.field_metrics.remove(&node_id);
+        self.blur_on_submit_nodes.remove(&node_id);
         self.bump_content_rev();
     }
+
+    /// Records whether a single-line control should blur after `Enter` submit.
+    #[inline]
+    pub fn set_blur_on_submit(&mut self, node_id: NodeId, enabled: bool) {
+        if enabled { self.blur_on_submit_nodes.insert(node_id); } else { self.blur_on_submit_nodes.remove(&node_id); }
+    }
+
+    /// Returns whether `node_id` currently requests `blur_on_submit` on single-line `Enter`.
+    #[inline]
+    pub fn blur_on_submit(&self, node_id: NodeId) -> bool { self.blur_on_submit_nodes.contains(&node_id) }
 
     #[inline]
     pub fn clear(&mut self) {
@@ -503,6 +515,7 @@ impl InputSyncTracker {
         self.pending_rect_queries.clear();
         self.last_emitted_rects.clear();
         self.field_metrics.clear();
+        self.blur_on_submit_nodes.clear();
         self.bump_content_rev();
     }
 }

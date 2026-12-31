@@ -69,6 +69,7 @@ struct TextInputSnapshot {
   bool secure = false;  // raw `secure` flag (use `effective_secure()` for password detection)
   bool read_only = false;
   bool required = false;
+  bool blur_on_submit = false;
   uint8_t input_kind = NV_INPUT_KIND_TEXT;
   uint8_t input_mode = NV_INPUT_MODE_TEXT;
   std::optional<uint8_t> autofill;
@@ -126,6 +127,7 @@ struct TextInputSnapshot {
   out.secure = r.boolean(NV_TABLE_TEXT_INPUT_SECURE);
   out.read_only = r.boolean(NV_TABLE_TEXT_INPUT_READ_ONLY);
   out.required = r.boolean(NV_TABLE_TEXT_INPUT_REQUIRED);
+  out.blur_on_submit = r.boolean(NV_TABLE_TEXT_INPUT_BLUR_ON_SUBMIT);
   out.input_kind = static_cast<uint8_t>(r.bits(NV_TABLE_TEXT_INPUT_INPUT_KIND));
   out.input_mode = static_cast<uint8_t>(r.bits(NV_TABLE_TEXT_INPUT_INPUT_MODE));
   const std::optional<uint32_t> af = r.opt_bits(NV_TABLE_TEXT_INPUT_AUTOFILL);

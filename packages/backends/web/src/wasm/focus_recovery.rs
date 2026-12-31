@@ -124,7 +124,7 @@ fn dom_node_id(el: &web_sys::Element) -> Option<NodeId> {
     el.get_attribute("data-nv-id").and_then(|raw| parse_dom_node_id(&raw))
 }
 
-fn active_node_in_surface(
+pub(super) fn active_node_in_surface(
     doc: &web_sys::Document,
     mount_root: &web_sys::Element,
 ) -> Option<(NodeId, web_sys::Element, web_sys::Element)> {

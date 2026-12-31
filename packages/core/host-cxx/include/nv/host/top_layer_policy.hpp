@@ -275,6 +275,7 @@ struct FocusMove {
   uint32_t moves = 0u;
   uint32_t epoch = 0u;
   [[nodiscard]] constexpr bool asked() const noexcept { return (moves & 1u) != 0u; }
+  [[nodiscard]] constexpr bool blur_requested() const noexcept { return (moves & NV_FOCUS_MOVES_BLUR) != 0u; }
 };
 
 /// Top-layer focus bookkeeping: remembers the element focused when each overlay opened (its
@@ -344,12 +345,16 @@ class OverlayFocusRestore {
     const bool lost = held != nullptr || before == 0u || !tree.is_live(before);
     // Focus gone with nothing holding it: the backmost closed overlay's opener.
     const uint32_t opener = held != nullptr ? resolve(held->opener) : closed_.empty() ? 0u : resolve(closed_.back().opener);
-    const bool moved = std::exchange(moves_, move.moves) != move.moves && takes(move.node);
+    const bool moves_changed = std::exchange(moves_, move.moves) != move.moves;
+    const bool blur_asked = moves_changed && move.blur_requested();
+    const bool moved = moves_changed && !move.blur_requested() && takes(move.node);
     const uint32_t modal = policy.topmost_modal();
     const bool modal_opened = std::exchange(modal_, modal) != modal;
     OverlayFocusStep step;
     if (moved && move.asked()) {
       step = {OverlayFocusAction::Restore, move.node};
+    } else if (blur_asked) {
+      if (move.node != 0u && focused == move.node) step = {OverlayFocusAction::Blur, 0u};
     } else if (!closed_.empty() && lost && takes(opener)) {
       step = {OverlayFocusAction::Restore, opener};
     } else if (moved && !takes(focused)) {

@@ -35,7 +35,7 @@ struct AppleTextInputNodeState {
   __weak NvAppleComponentHost *_Nullable host = nil;
   nv::text_input::ControlledText controlled;
   bool composing = false, focused = false;
-  bool read_only = false, disabled = false, secure = false;
+  bool read_only = false, disabled = false, secure = false, multiline = false, blur_on_submit = false;
   bool base_style_synced = false;
   bool listens_selection_change = false, listens_selection_rect = false;
   /// A synchronous `Change` dispatch is in flight: controlled `selection_gen` updates published

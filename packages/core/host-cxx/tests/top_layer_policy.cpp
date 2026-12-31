@@ -519,6 +519,12 @@ void test_modal_focus_restore() {
   // A removed focused node with no modal is blurred.
   m.clear();
   CHECK(sync(m, {}, 5u, 5u, FocusTree{5u}) == blur);
+  // Programmatic blur (`NV_FOCUS_MOVES_BLUR`) blurs only when the host still focuses `move.node`.
+  m.clear();
+  CHECK(m.settle(policy({}), 5u, FocusTree{}, FocusMove{5u, 3u | NV_FOCUS_MOVES_BLUR, 1u}) == blur);
+  CHECK(m.settle(policy({}), 5u, FocusTree{}, FocusMove{5u, 3u | NV_FOCUS_MOVES_BLUR, 1u}) == keep);
+  CHECK(m.settle(policy({}), 6u, FocusTree{}, FocusMove{5u, 5u | NV_FOCUS_MOVES_BLUR, 1u}) == keep);
+  CHECK(m.settle(policy({}), 0u, FocusTree{}, FocusMove{5u, 7u | NV_FOCUS_MOVES_BLUR, 1u}) == keep);
 }
 
 void test_same_overlay_compares_every_field() {

@@ -32,6 +32,13 @@ impl EditHandler for TextInputEditController {
         is_text_input_node(store, node)
     }
 
+    #[inline]
+    fn should_blur_after_submit(&self, store: &NodeStore, node: NodeId) -> bool {
+        store
+            .try_row::<TextInput>(node)
+            .is_some_and(|row| row.blur_on_submit() && !crate::effective_multiline(row))
+    }
+
     fn on_focus_changed(&self, store: &NodeStore, prev: Option<NodeId>, next: Option<NodeId>) {
         if prev == next {
             return;

@@ -469,6 +469,16 @@ impl<S> RetainedTableRegistry<S> {
             .handle_a11y_edit(ctx, node, op)
     }
 
+    /// Returns `true` when the [`EditHandler`] owning `node` requests blurring after submit.
+    #[inline]
+    pub fn should_blur_after_submit(&self, store: &NodeStore, node: NodeId) -> bool
+    where
+        S: CompositorTableSystem,
+    {
+        self.edit_handler_for(store, node)
+            .is_some_and(|h| h.should_blur_after_submit(store, node))
+    }
+
     /// Synchronizes plugin commit hooks (`remove_node`, `prepare_batch`, watcher invalidation,
     /// resource-change invalidation, and `invalidates_on_children`), bumping per-node plugin
     /// epochs and appending invalidated nodes into `plugin_dirty`.

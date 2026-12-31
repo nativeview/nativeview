@@ -5,10 +5,11 @@
 use std::borrow::Cow;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
-use nativeview_reactive::{Callback, CopyProp};
+use nativeview_reactive::{Callback, CopyProp, LocalSignal, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
-    AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, CursorKind, Display, Interaction,
+    AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, CursorKind, Display, FocusRequestToken,
+    Interaction,
 };
 pub use nativeview_text_input::{
     AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
@@ -56,6 +57,14 @@ pub fn NativeTextInput(
     #[prop(default)] autocomplete: OptProp<AutofillHint>,
     #[prop(default)] min_length: OptProp<u16>,
     #[prop(default)] max_length: OptProp<u16>,
+    /// Whether pressing Return / IME submit on an effective single-line field blurs it (dismissing
+    /// the on-screen keyboard on mobile). Defaults to `true` for `InputKind::Search` and `false`
+    /// for all other kinds when omitted.
+    #[prop(default)]
+    blur_on_submit: OptProp<bool>,
+    /// Monotonic blur-request generation (incrementing clears focus if this input holds focus).
+    #[prop(default = 0)]
+    blur_request_gen: Prop<u32>,
     #[prop(default = false)] autofocus: Prop<bool>,
     #[prop(default)] tab_index: OptProp<i16>,
     #[prop(default)] id: OptTextProp,
@@ -117,6 +126,8 @@ pub fn NativeTextInput(
     let autocomplete_copy = autocomplete.into_copy();
     let min_length_copy = min_length.into_copy();
     let max_length_copy = max_length.into_copy();
+    let blur_on_submit_copy = blur_on_submit.into_copy();
+    let blur_request_copy = blur_request_gen.into_copy();
     let autofocus_copy = autofocus.into_copy();
     let tab_index_copy = tab_index.into_copy();
     let a11y_role_copy = accessibility_role.into_copy();
@@ -177,6 +188,9 @@ pub fn NativeTextInput(
                 .to_table_bounds()
                 .1,
             rect_query_gen: rect_query_gen_copy.get(),
+            blur_on_submit: blur_on_submit_copy
+                .get()
+                .unwrap_or(kind == InputKind::Search),
         }
     }));
 
@@ -247,6 +261,24 @@ pub fn NativeTextInput(
             }
         })
         .with(with);
+
+    if blur_request_copy.is_reactive() {
+        let last_blur_gen = LocalSignal::new(untrack(|| blur_request_copy.get()));
+        node = node.with(nativeview_view::table_effect(
+            Prop::Derived(Box::new(move || blur_request_copy.get())),
+            move |tx, id, &blur_gen: &u32| {
+                if blur_gen == untrack(|| last_blur_gen.get()) || blur_gen == 0 {
+                    return;
+                }
+                last_blur_gen.set(blur_gen);
+                let prev = tx
+                    .store()
+                    .try_row::<Interaction>(id)
+                    .map_or(FocusRequestToken::None, |i| i.blur_request());
+                tx.edit::<Interaction>(id).blur_request(prev.next());
+            },
+        ));
+    }
 
     if on_change.is_some() || on_change_with_selection.is_some() || on_selection_change.is_some() {
         node = node.on_event::<TextInputTable>(TextInputEvent::Change, move |cx| {

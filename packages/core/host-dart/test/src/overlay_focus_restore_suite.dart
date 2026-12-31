@@ -186,4 +186,9 @@ void runOverlayFocusRestore(Check c) {
   c.eq(sync(const [a], 0, 5, move: (0, 2)), OverlayFocusStep.trap, 'a focus outside of the modal is not');
   m.clear();
   c.eq(sync(const [], 5, 5, move: (1, 3)), to(1), 'a new surface counts again');
+  // Programmatic blur (`nvFocusMovesBlur`) clears focus only when the host still focuses the requested node.
+  c.eq(sync(const [], 5, 5, move: (5, 5 | nvFocusMovesBlur)), OverlayFocusStep.blur, 'programmatic blur matching node');
+  c.eq(sync(const [], 5, 5, move: (5, 5 | nvFocusMovesBlur)), OverlayFocusStep.keep, 'programmatic blur fires once');
+  c.eq(sync(const [], 5, 1, move: (5, 7 | nvFocusMovesBlur)), OverlayFocusStep.keep, 'programmatic blur ignores moved focus');
+  c.eq(sync(const [], 0, 0, move: (5, 9 | nvFocusMovesBlur)), OverlayFocusStep.keep, 'programmatic blur ignores unfocused');
 }

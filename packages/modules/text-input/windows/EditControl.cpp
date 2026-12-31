@@ -555,6 +555,7 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
         if (wparam == VK_TAB && no_cmd && !composing && self->on_tab_ != nullptr) { self->on_tab_(self->window_user_, (flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u); return 0; }
         if (wparam == VK_RETURN && single_line && !composing) {
           (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_SUBMIT, read_control_text_win32(hwnd));
+          if (node_alive()) if (const auto cur = self->fields_.find(id); cur != self->fields_.end() && cur->second.snap.blur_on_submit && ::GetFocus() == hwnd) ::SetFocus(self->parent_ != nullptr ? self->parent_ : ::GetParent(hwnd));
           return 0;
         }
       }

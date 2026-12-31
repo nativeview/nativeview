@@ -544,4 +544,41 @@ class NvTextInputComposeComponentTest {
         compose.waitForIdle()
         compose.onNodeWithTag("field").assertTextEquals("base")
     }
+
+    @Test
+    fun blurOnSubmitClearsFocusOnSingleLineImeSubmitOnly() {
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 300f, 200f)
+            .node(3, 2, 0f, 0f, 200f, 40f)
+            .node(4, 2, 0f, 50f, 200f, 40f)
+        val inp = s.table(TextInput.KEY, TextInput.WORDS)
+        s.set(inp, 3, TextInput.VALUE, "find").set(inp, 3, TextInput.BLUR_ON_SUBMIT, 1)
+            .set(inp, 4, TextInput.VALUE, "keep").set(inp, 4, TextInput.BLUR_ON_SUBMIT, 0)
+        val dbg = s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+        s.set(dbg, 3, NvTables.DebugId.TEST_ID, "blur-search")
+            .set(dbg, 4, NvTables.DebugId.TEST_ID, "keep-input")
+
+        val host = FakeRuntimeHost(s)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.Paired("ws://pair.example.test:9000/nativeview-wire"))
+        compose.setContent { NvSurface(controller, Modifier.size(300.dp, 200.dp)) }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("blur-search").requestFocus()
+        compose.waitForIdle()
+        assertEquals(s.id(3), controller.activeTextInputNodeId)
+        host.rings.clear()
+
+        compose.onNodeWithTag("blur-search").performImeAction()
+        compose.waitForIdle()
+        assertEquals("find", host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.SUBMIT) }.text(0))
+        assertEquals("blur_on_submit=true clears focus", 0, controller.activeTextInputNodeId)
+
+        compose.onNodeWithTag("keep-input").requestFocus()
+        compose.waitForIdle()
+        assertEquals(s.id(4), controller.activeTextInputNodeId)
+        compose.onNodeWithTag("keep-input").performImeAction()
+        compose.waitForIdle()
+        assertEquals("blur_on_submit=false keeps focus", s.id(4), controller.activeTextInputNodeId)
+    }
 }

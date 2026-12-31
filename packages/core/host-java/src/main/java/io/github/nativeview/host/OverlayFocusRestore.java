@@ -338,7 +338,9 @@ public final class OverlayFocusRestore {
                 ? resolveOpener(closedOpeners[heldIdx], tree)
                 : (closedCount == 0 ? 0 : resolveOpener(closedOpeners[closedCount - 1], tree));
 
-        final boolean moved = moves != focusMoves && takesFocus(movedTo, overlays, tree);
+        final boolean movesChanged = moves != focusMoves;
+        final boolean isBlurMove = (moves & io.github.nativeview.host.generated.NvRuntimeAbi.FOCUS_MOVES_BLUR) != 0;
+        final boolean moved = movesChanged && !isBlurMove && takesFocus(movedTo, overlays, tree);
         focusMoves = moves;
         final boolean modalOpened = topmostModal != focusModal;
         focusModal = topmostModal;
@@ -346,6 +348,8 @@ public final class OverlayFocusRestore {
         long result = step(ACTION_KEEP, 0);
         if (moved && (moves & 1) != 0) {
             result = step(ACTION_RESTORE, movedTo);
+        } else if (movesChanged && isBlurMove) {
+            if (movedTo != 0 && focused == movedTo) result = step(ACTION_BLUR, 0);
         } else if (closedCount > 0 && lost && takesFocus(targetOpener, overlays, tree)) {
             result = step(ACTION_RESTORE, targetOpener);
         } else if (moved && !takesFocus(focused, overlays, tree)) {

@@ -214,9 +214,19 @@ void NvQtQuickTextInputItem::keyPressEvent(QKeyEvent* event) {
         if (sel_lo != sel_hi) text.remove(sel_lo, sel_hi - sel_lo);
         text.insert(sel_lo, QChar(u'\n'));
         apply_edit(text, sel_lo + 1);
-      } else if (host_ != nullptr) {
-        (void)host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id_, NV_TEXT_INPUT_EVENT_SUBMIT,
-                                               text.toStdString());
+      } else if (host_ != nullptr && owner_ != nullptr) {
+        const uint32_t id = id_;
+        nv::qt::QtHost* host = host_;
+        QtQuickTextInputComponent* owner = owner_;
+        const auto alive = host->alive_token();
+        (void)host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_SUBMIT,
+                                              text.toStdString());
+        if (alive->load(std::memory_order_acquire)) {
+          if (NvQtQuickTextInputItem* cur = find_quick_item(*owner, id);
+              cur != nullptr && !cur->multiline_ && cur->blur_on_submit_ && (cur->focused_ || cur->hasActiveFocus())) {
+            cur->setFocus(false);
+          }
+        }
       }
       event->accept();
       return;

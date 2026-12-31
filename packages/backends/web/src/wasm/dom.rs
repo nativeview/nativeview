@@ -127,7 +127,7 @@ impl WebBackend {
     }
 
     fn clear_focus_state(&mut self) {
-        self.pending_autofocus.clear(); self.last_focus_request.clear(); self.pending_focus_request.clear();
+        self.pending_autofocus.clear(); self.last_focus_request.clear(); self.pending_focus_request.clear(); self.pending_blur_request.clear();
         self.pending_roving_focus.clear(); self.focus_anchor.clear(); self.focus_dfs_scratch.clear();
     }
 
@@ -559,7 +559,8 @@ impl WebBackend {
             }
         }
         self.pending_focus_request.retain(|&id| !autofocused.is_some_and(|auto| nativeview_engine::is_within_subtree(store, auto, id)));
-        let autofocus_moved = self.flush_pending_focus_requests(&doc, store) || autofocused.is_some();
+        let focus_moved = self.flush_pending_focus_requests(&doc, store) || autofocused.is_some();
+        let autofocus_moved = focus_moved || self.flush_pending_blur_requests(&doc, &mount_root, store, focus_moved);
         self.post_commit_focus_recovery(&doc, &mount_root, store, deferred_focus_recovery, autofocus_moved);
         let pending_scroll = std::mem::take(&mut self.pending_scroll_sync);
         for id in pending_scroll {

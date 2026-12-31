@@ -605,4 +605,32 @@ class NvTextInputAndroidComponentTest {
         ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
         assertEquals(kdBeforeDisabled, host.rings.count { it.isEvent(NvTables.Interaction.KEY, NvAbi.INTERACTION_EVENT_KEY_DOWN) })
     }
+
+    @Test
+    fun blurOnSubmitClearsFocusForSingleLineOnly() {
+        val s1 = scene(1, value = "query").apply {
+            set(table(TextInput.KEY, TextInput.WORDS), 4, TextInput.BLUR_ON_SUBMIT, 1)
+        }
+        apply(s1)
+        val edit = edit(s1)
+        edit.isFocusableInTouchMode = true
+        assertTrue(edit.requestFocus())
+        assertTrue(edit.hasFocus())
+        host.rings.clear()
+
+        edit.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+        assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SUBMIT) })
+        assertFalse("blur_on_submit=true clears focus on single-line submit", edit.hasFocus())
+
+        // With blur_on_submit=false, focus remains on the field after submit.
+        val s2 = scene(2, value = "query").apply {
+            set(table(TextInput.KEY, TextInput.WORDS), 4, TextInput.BLUR_ON_SUBMIT, 0)
+            dirty = intArrayOf(4)
+        }
+        apply(s2)
+        assertTrue(edit.requestFocus())
+        assertTrue(edit.hasFocus())
+        edit.onEditorAction(EditorInfo.IME_ACTION_DONE)
+        assertTrue("blur_on_submit=false keeps focus after submit", edit.hasFocus())
+    }
 }

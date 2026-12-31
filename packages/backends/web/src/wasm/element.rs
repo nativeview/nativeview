@@ -6,6 +6,7 @@ use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
     DebugId, DragDrop, Interaction, InteractionRef, Layout, Overlay, PointerCaptureMode,
 };
+use wasm_bindgen::JsCast;
 
 use crate::css::write_compositor_css;
 use crate::table_system::shadow::{plugin_owns, AttrWrite, CoreAttr, DomShadow};
@@ -364,6 +365,7 @@ impl WebBackend {
         );
         let mut autofocus_added = false;
         let mut focus_requested = false;
+        let mut blur_requested = false;
         if let Some(inter) = &inter {
             attrs.set(CoreAttr::Disabled, flag(disabled));
             attrs.set(CoreAttr::AriaDisabled, disabled.then_some("true"));
@@ -375,7 +377,8 @@ impl WebBackend {
             autofocus_added = want_autofocus && attrs.shadow.attr_is(id, CoreAttr::Autofocus, None);
             attrs.set(CoreAttr::Autofocus, flag(want_autofocus));
             let tok = inter.focus_request();
-            let raw = tok as u8;
+            let blur_tok = inter.blur_request();
+            let raw = (tok as u8) | ((blur_tok as u8) << 2);
             let idx = id.index() as usize;
             let prev = self
                 .last_focus_request
@@ -388,7 +391,8 @@ impl WebBackend {
                     self.last_focus_request.resize(idx + 1, (NodeId::NULL, 0));
                 }
                 self.last_focus_request[idx] = (id, raw);
-                focus_requested = tok.is_some() && !disabled;
+                focus_requested = tok.is_some() && tok as u8 != (prev & 0x03) && !disabled;
+                blur_requested = blur_tok.is_some() && blur_tok as u8 != ((prev >> 2) & 0x03);
             }
         } else {
             let idx = id.index() as usize;
@@ -419,6 +423,9 @@ impl WebBackend {
         }
         if focus_requested {
             self.pending_focus_request.push(id);
+        }
+        if blur_requested {
+            self.pending_blur_request.push(id);
         }
         let defer_tabindex = defer_anchor_tabindex && tag.eq_ignore_ascii_case("a");
         if let Some(inter) = inter
@@ -567,4 +574,36 @@ export function nv_create_element(doc, tag, ns, id) {
 "#)]
 extern "C" {
     fn nv_create_element(doc: &web_sys::Document, tag: &str, ns: Option<&str>, id: u32) -> web_sys::Element;
+}
+
+impl WebBackend {
+    /// Drains pending `Interaction::blur_request` candidates: blurs `activeElement` iff it sits
+    /// inside a requested node and no focus move ran on the same commit, clearing `focus_anchor`.
+    pub(crate) fn flush_pending_blur_requests(
+        &mut self,
+        doc: &web_sys::Document,
+        mount_root: &web_sys::Element,
+        store: &NodeStore,
+        focus_moved: bool,
+    ) -> bool {
+        if self.pending_blur_request.is_empty() {
+            return false;
+        }
+        let targets: Vec<NodeId> = self.pending_blur_request.drain(..).collect();
+        if focus_moved {
+            return false;
+        }
+        let Some((active_id, _, active_el)) = super::focus_recovery::active_node_in_surface(doc, mount_root) else {
+            return false;
+        };
+        if !targets.into_iter().any(|id| store.is_live(id) && nativeview_engine::is_within_subtree(store, active_id, id)) {
+            return false;
+        }
+        if let Some(html) = active_el.dyn_ref::<web_sys::HtmlElement>() {
+            let _ = html.blur();
+            self.focus_anchor.focused = None;
+            return true;
+        }
+        false
+    }
 }

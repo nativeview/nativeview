@@ -303,7 +303,7 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) last_focus_request: Vec<(NodeId, u8)>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) pending_focus_request: Vec<NodeId>,
+    pub(crate) pending_focus_request: Vec<NodeId>, #[cfg(target_arch = "wasm32")] pub(crate) pending_blur_request: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_roving_focus: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
@@ -389,7 +389,7 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")] maintain_scroll: None,
             #[cfg(target_arch = "wasm32")] pending_autofocus: Vec::new(),
             #[cfg(target_arch = "wasm32")] last_focus_request: Vec::new(),
-            #[cfg(target_arch = "wasm32")] pending_focus_request: Vec::new(),
+            #[cfg(target_arch = "wasm32")] pending_focus_request: Vec::new(), #[cfg(target_arch = "wasm32")] pending_blur_request: Vec::new(),
             #[cfg(target_arch = "wasm32")] pending_roving_focus: Vec::new(),
             #[cfg(target_arch = "wasm32")] focus_anchor: nativeview_engine::FocusAnchor::default(),
             #[cfg(target_arch = "wasm32")] focus_dfs_scratch: Vec::new(),

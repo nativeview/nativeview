@@ -37,6 +37,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -77,6 +79,7 @@ data class NvTextInputSnapshot(
     val secure: Boolean = false,
     val multiline: Boolean = false,
     val readOnly: Boolean = false,
+    val blurOnSubmit: Boolean = false,
     val inputKind: Int = 0,
     val inputMode: Int = InputMode.TEXT,
     val autofill: Int? = null,
@@ -198,6 +201,7 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             secure = secure,
             multiline = table.bool(row, TextInput.MULTILINE),
             readOnly = table.bool(row, TextInput.READ_ONLY),
+            blurOnSubmit = table.bool(row, TextInput.BLUR_ON_SUBMIT),
             inputKind = inputKind,
             inputMode = table.u32(row, TextInput.INPUT_MODE),
             autofill = if (table.isPresent(row, TextInput.AUTOFILL)) table.u32(row, TextInput.AUTOFILL) else null,
@@ -312,6 +316,8 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
         var focused by remember(node.id) { mutableStateOf(false) }
         val style = node.textStyle.toCompose(LocalDensity.current)
         val autofillManager = LocalAutofillManager.current
+        val focusManager = LocalFocusManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
 
         fun emitCompositionIfSubscribed(eventId: Int, bit: Int, text: String) {
             if ((input.listeners and bit) != 0) {
@@ -519,6 +525,12 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             val finalText = applyIncoming(fieldValue.copy(composition = null))
             autofillManager?.commit()
             controller.sendTableEventText(TextInput.KEY, TextInput.Event.SUBMIT, node.id, finalText)
+            val live = controller.scene[node.id]?.component as? NvTextInputSnapshot ?: input
+            val liveSingleLine = !NvTextInputHints.effectiveMultiline(live.multiline, live.secure, live.inputKind)
+            if (liveSingleLine && live.blurOnSubmit && focused && controller.activeTextInputNodeId == node.id) {
+                focusManager.clearFocus(force = false)
+                keyboardController?.hide()
+            }
         }
         val currentSubmit by rememberUpdatedState(submitAction)
         val keyboardActions = remember(node.id) {

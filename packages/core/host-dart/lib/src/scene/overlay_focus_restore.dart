@@ -4,6 +4,7 @@
 /// follows the focus moves of the engine.
 library;
 
+import '../generated/nv_abi_const.generated.dart' show nvFocusMovesBlur;
 import 'focus_press.dart';
 import 'reader.dart';
 
@@ -178,14 +179,18 @@ final class OverlayFocusRestore {
     final lost = held != null || before == 0 || !tree.isLive(before);
     final targetOpener = held != null ? resolve(held.opener) : (_closed.isEmpty ? 0 : resolve(_closed.last.opener));
 
-    final moved = moves != _moves && takes(movedTo);
+    final movesChanged = moves != _moves;
     _moves = moves;
+    final blurAsked = movesChanged && (moves & nvFocusMovesBlur) != 0;
+    final moved = movesChanged && (moves & nvFocusMovesBlur) == 0 && takes(movedTo);
     final modalOpened = topmostModal != _modal;
     _modal = topmostModal;
 
     var step = OverlayFocusStep.keep;
     if (moved && moves.isOdd) {
       step = OverlayFocusStep(OverlayFocusAction.restore, movedTo);
+    } else if (blurAsked) {
+      if (movedTo != 0 && focused == movedTo) step = OverlayFocusStep.blur;
     } else if (_closed.isNotEmpty && lost && takes(targetOpener)) {
       step = OverlayFocusStep(OverlayFocusAction.restore, targetOpener);
     } else if (moved && !takes(focused)) {

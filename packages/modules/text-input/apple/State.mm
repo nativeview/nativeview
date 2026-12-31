@@ -531,6 +531,16 @@ BOOL TextInputPluginState::handle_submit(uint32_t node_id, NSString *text, BOOL 
   batch.commit(it->second, text, selection);
   batch.push(NV_TEXT_INPUT_EVENT_SUBMIT, batch.text);
   batch.dispatch();
+  if (auto after = nodes.find(node_id);
+      after != nodes.end() && !after->second.multiline && after->second.blur_on_submit && after->second.focused) {
+    if (NvPlatformView *view = after->second.view) {
+#if TARGET_OS_OSX
+      if (NSWindow *window = view.window) [window makeFirstResponder:nil];
+#else
+      [view resignFirstResponder];
+#endif
+    }
+  }
   return YES;
 }
 

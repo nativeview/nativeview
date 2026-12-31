@@ -111,6 +111,12 @@ pub trait EditHandler: Send + Sync + 'static {
     /// Returns `true` when `node` is an editable control owned by this handler.
     fn handles_node(&self, store: &NodeStore, node: NodeId) -> bool;
 
+    /// Returns `true` when the host should clear focus from `node` after a single-line submit if
+    /// the submit handler left focus on `node` (e.g. `TextInput::blur_on_submit`).
+    fn should_blur_after_submit(&self, _store: &NodeStore, _node: NodeId) -> bool {
+        false
+    }
+
     /// Synchronizes internal focus state when focus moves from `prev` to `next`.
     fn on_focus_changed(&self, store: &NodeStore, prev: Option<NodeId>, next: Option<NodeId>);
 

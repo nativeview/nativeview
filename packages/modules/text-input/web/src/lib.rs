@@ -532,6 +532,7 @@ impl WebTableSystem for TextInputWebSystem {
             #[cfg(not(target_arch = "wasm32"))]
             if write_value || write_sel { tracker.bump_content_rev(); }
             if !ti.listeners().contains(TextInputEvent::SelectionRect) { tracker.on_selection_rect_unsubscribed(node); }
+            tracker.set_blur_on_submit(node, ti.blur_on_submit() && !effective_multiline(ti));
             let _ = tracker.update_field_metrics(node, |dst| attrs::update_plain_metrics(store, node, ti, dst));
             let _ = tracker.on_backend_rect_query_commit_with_bounds(node, query, ti.rect_query_gen());
         }
@@ -643,6 +644,6 @@ impl WebTableSystem for TextInputWebSystem {
         &self,
         ctx: &mut nativeview_backend_web::WebKeyBeforeAppCtx<'_>,
     ) -> bool {
-        events::handle_key_after_app(ctx, &self.rich_fields)
+        events::handle_key_after_app(ctx, &self.rich_fields, &self.sync_tracker)
     }
 }

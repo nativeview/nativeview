@@ -105,6 +105,8 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
     st.host = ctx.host;
     st.read_only = props.read_only;
     st.disabled = props.disabled;
+    st.multiline = eff.multiline;
+    st.blur_on_submit = row.boolean(NV_TABLE_TEXT_INPUT_BLUR_ON_SUBMIT);
     st.max_length = props.max_length;
     st.listens_selection_change =
         (row.events(NV_TABLE_TEXT_INPUT_EVENTS_WORD) & NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE) != 0u;

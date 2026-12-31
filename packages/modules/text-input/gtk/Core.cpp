@@ -48,6 +48,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     bool secure = false;
     bool disabled = false;
     bool read_only = false;
+    bool blur_on_submit = false;
     bool listens_selection_change = false;
     bool listens_selection_rect = false;
     uint32_t spans_res = 0u;
@@ -172,6 +173,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       }
       f.disabled = disabled;
       f.read_only = snap.read_only;
+      f.blur_on_submit = snap.blur_on_submit;
       f.secure = snap.effective_secure();
       f.listens_selection_change = snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
       const bool wants_rect = snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_RECT);
@@ -501,7 +503,14 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
   }
 
   void handle_activate(Field& f) {
-    if (f.host != nullptr) (void)f.host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, f.id, NV_TEXT_INPUT_EVENT_SUBMIT, read_widget_text(f.widget, f.multiline));
+    if (f.host == nullptr) return;
+    const uint32_t id = f.id;
+    const auto alive = f.host->alive_token(), comp = comp_alive_;
+    (void)f.host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_SUBMIT, read_widget_text(f.widget, f.multiline));
+    if (!alive->load(std::memory_order_acquire) || !comp->load(std::memory_order_acquire)) return;
+    if (Field* cur = find_by_id(id); cur != nullptr && !cur->multiline && cur->blur_on_submit && cur->widget != nullptr && gtk_widget_has_focus(cur->widget)) {
+      if (GtkRoot* root = gtk_widget_get_root(cur->widget); root != nullptr && GTK_IS_WINDOW(root)) gtk_window_set_focus(GTK_WINDOW(root), nullptr);
+    }
   }
 
   void handle_im_preedit_start(Field& f) {

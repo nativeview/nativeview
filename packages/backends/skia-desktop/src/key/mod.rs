@@ -592,14 +592,21 @@ impl<A: DesktopApp> DesktopSession<A> {
                 if visual_changed { self.mark_a11y_dirty(focused); }
                 let dirty = self.dispatch_app_events(edit_events.as_validated());
                 self.event_batch_scratch = edit_events;
-                if dirty {
+                let mut handled = if dirty {
                     self.render_and_rasterize()?;
-                    return Ok(Some(true));
-                }
-                let handled = !app_saw_key && {
+                    true
+                } else if !app_saw_key {
                     let fb = if code.is_empty() { fallback_key } else { code };
                     self.handle_keydown_ex(fallback_key, fb, meta, ctrl, shift, alt, is_repeat, false, true)?
+                } else {
+                    false
                 };
+                if fallback_key == "Enter"
+                    && self.replica.backend().focused_node() == Some(focused)
+                    && self.replica.backend().should_blur_after_submit(self.replica.store(), focused)
+                {
+                    handled |= self.focus_node_with_modality(None, FocusModality::Programmatic)?;
+                }
                 if !handled && visual_changed { self.rasterize_current(); }
                 Ok(Some(handled || visual_changed))
             }

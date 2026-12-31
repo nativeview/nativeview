@@ -443,3 +443,58 @@ fn focus_moves_allocate_nothing() {
     });
     assert_eq!(allocs, 0);
 }
+
+#[test]
+fn programmatic_blur_request_clears_focus_and_publishes_blur_bit() {
+    use nativeview_abi::NV_FOCUS_MOVES_BLUR;
+
+    let (mut page, [a, b, _]) = Page::new();
+    page.press(a);
+    assert_eq!(page.focused(), Some(a));
+
+    // Blurring an unfocused sibling does not disturb focus on `a`.
+    page.commit(|tx| {
+        tx.edit::<Interaction>(b).blur_request(FocusRequestToken::A);
+    });
+    assert_eq!(page.focused(), Some(a));
+    assert_eq!(page.scene.focus_move(), (None, 0));
+
+    // Advancing `blur_request` on the focused node clears focus and sets NV_FOCUS_MOVES_BLUR
+    // with `focus_target == Some(a)` so native hosts only blur if they still focus `a`.
+    page.commit(|tx| {
+        tx.edit::<Interaction>(a).blur_request(FocusRequestToken::A);
+    });
+    assert_eq!(page.focused(), None);
+    let (target, moves1) = page.scene.focus_move();
+    assert_eq!(target, Some(a));
+    assert_ne!(moves1 & NV_FOCUS_MOVES_BLUR, 0);
+    assert_ne!(moves1 & 1, 0);
+
+    // Once the user moves focus to `b`, the stale blur target drops to `None`.
+    page.press(b);
+    assert_eq!(page.focused(), Some(b));
+    assert_eq!(page.scene.focus_move(), (None, moves1));
+
+    // Re-focusing `a` and advancing `blur_request` (`A -> B`) blurs again with a fresh counter.
+    page.press(a);
+    page.commit(|tx| {
+        tx.edit::<Interaction>(a).blur_request(FocusRequestToken::B);
+    });
+    assert_eq!(page.focused(), None);
+    let (target2, moves2) = page.scene.focus_move();
+    assert_eq!(target2, Some(a));
+    assert_ne!(moves2, moves1);
+    assert_ne!(moves2 & NV_FOCUS_MOVES_BLUR, 0);
+
+    // A simultaneous `focus_request` on `b` wins over `blur_request` on `a`.
+    page.press(a);
+    page.commit(|tx| {
+        tx.edit::<Interaction>(a).blur_request(FocusRequestToken::C);
+        tx.edit::<Interaction>(b).focus_request(FocusRequestToken::A);
+    });
+    assert_eq!(page.focused(), Some(b));
+    let (target3, moves3) = page.scene.focus_move();
+    assert_eq!(target3, Some(b));
+    assert_eq!(moves3 & NV_FOCUS_MOVES_BLUR, 0);
+    assert_ne!(moves3 & 1, 0);
+}

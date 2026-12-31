@@ -394,6 +394,15 @@ pub trait RetainedEditHost: EditHostBackend {
             .any_edit_handler(|h| h.is_dragging_selection())
     }
 
+    /// Returns `true` when the focused editable control `node_id` requests blurring after submit.
+    #[inline]
+    fn should_blur_after_submit(&self, store: &NodeStore, node_id: NodeId) -> bool {
+        store.is_live(node_id)
+            && self
+                .edit_table_registry()
+                .should_blur_after_submit(store, node_id)
+    }
+
     /// Routes an accessibility edit action to the owning [`EditHandler`], if any.
     fn handle_a11y_edit(
         &mut self,

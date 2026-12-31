@@ -84,6 +84,14 @@ pub fn Input(
     /// rejected form submit).
     #[prop(default = 0)]
     focus_request_gen: Prop<u32>,
+    /// Whether pressing Return / IME submit on a single-line input blurs it (dismissing the
+    /// on-screen keyboard on mobile). Defaults to `true` for search inputs (`input_type: "search"`)
+    /// and `false` otherwise when omitted.
+    #[prop(default)]
+    blur_on_submit: OptProp<bool>,
+    /// Monotonic blur-request generation (incrementing clears focus if this input holds focus).
+    #[prop(default = 0)]
+    blur_request_gen: Prop<u32>,
     #[prop(default)] id: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
@@ -250,6 +258,8 @@ pub fn Input(
             }
         })))
         .autofocus(move || !disabled_copy.get() && autofocus_copy.get())
+        .blur_on_submit(blur_on_submit)
+        .blur_request_gen(blur_request_gen)
         .tab_index(move || Some(if disabled_copy.get() { -1i16 } else { 0i16 }))
         .accessibility_role(accessibility_role)
         .accessibility_label(field.name())

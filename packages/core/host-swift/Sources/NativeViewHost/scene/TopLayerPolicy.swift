@@ -260,6 +260,7 @@ public struct FocusMove: Equatable, Sendable {
     }
 
     public var asked: Bool { moves & 1 != 0 }
+    public var blurRequested: Bool { moves & nvFocusMovesBlur != 0 }
 }
 
 /// Top-layer focus bookkeeping: remembers the element focused when each overlay opened (its opener)
@@ -347,14 +348,18 @@ public struct OverlayFocusRestore: Sendable {
         let held = closedHolding(before)
         let lost = held != nil || before.isNull || !tree.isLive(before)
         let opener = held.map { resolve($0.opener) } ?? closed.last.map { resolve($0.opener) } ?? .null
-        let moved = moves != move.moves && takes(move.node)
+        let movesChanged = moves != move.moves
         moves = move.moves
+        let blurAsked = movesChanged && move.blurRequested
+        let moved = movesChanged && !move.blurRequested && takes(move.node)
         let topmostModal = policy.topmostModal ?? .null
         let modalOpened = topmostModal != modal
         modal = topmostModal
         var step = OverlayFocusStep.keep
         if moved && move.asked {
             step = OverlayFocusStep(action: .restore, node: move.node)
+        } else if blurAsked {
+            if !move.node.isNull && focused == move.node { step = .blur }
         } else if !closed.isEmpty && lost && takes(opener) {
             step = OverlayFocusStep(action: .restore, node: opener)
         } else if moved && !takes(focused) {

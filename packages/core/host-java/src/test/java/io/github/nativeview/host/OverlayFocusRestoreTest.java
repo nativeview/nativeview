@@ -127,6 +127,13 @@ final class OverlayFocusRestoreTest {
                 OverlayFocusRestore.step(OverlayFocusRestore.ACTION_TRAP, 0), "a focus outside of the modal is not");
         m.clear();
         c.eq(moved(m, none, OPENER, OPENER, 0, C_BTN, 3), restore(C_BTN), "a new surface counts again");
+        // Programmatic blur (`FOCUS_MOVES_BLUR`) clears focus only when the host still focuses the requested node.
+        final int blurBit = NvRuntimeAbi.FOCUS_MOVES_BLUR;
+        c.eq(moved(m, none, OPENER, OPENER, 0, OPENER, 5 | blurBit),
+                OverlayFocusRestore.step(OverlayFocusRestore.ACTION_BLUR, 0), "blur request clears matching focus");
+        c.eq(moved(m, none, OPENER, OPENER, 0, OPENER, 5 | blurBit), keep, "blur request fires once");
+        c.eq(moved(m, none, OPENER, C_BTN, 0, OPENER, 7 | blurBit), keep, "blur request ignores moved focus");
+        c.eq(moved(m, none, 0, 0, 0, OPENER, 9 | blurBit), keep, "blur request is no-op when unfocused");
         nestedFramesKeepTheirMove(c);
         nestedFramesTakeBackWhatIsOver(c);
         aBusyRuntimeTakesNoFocusAway(c);

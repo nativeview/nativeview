@@ -1,5 +1,6 @@
 //! Post-commit deterministic focus recovery and `:focus-visible` reconciliation on [`LaidOutScene`].
 
+use nativeview_abi::NV_FOCUS_MOVES_BLUR;
 use nativeview_engine::{
     FocusRecoveryResult, autofocus_in_subtree, is_focusable_node, is_text_entry_node,
     is_within_subtree, resolve_focus_recovery, snapshot_focus_anchor, topmost_open_modal,
@@ -12,10 +13,15 @@ use crate::StoreLayoutEngine;
 use super::style_cascade::state_rules_touch_layout;
 use super::{LaidOutScene, cascade_of};
 
-/// The bits beside a [`FocusRequestToken`] in `last_focus_request`: `Interaction::autofocus` of an enabled element, and an
-/// open overlay.
+/// Bit layout in `last_focus_request`: bits 0..=1 = `focus_request`, bits 2..=3 = `blur_request`,
+/// bit 6 = open overlay, bit 7 = enabled `autofocus`.
+const FOCUS_MASK: u8 = 0x03;
+const BLUR_SHIFT: u8 = 2;
+const BLUR_MASK: u8 = 0x03 << BLUR_SHIFT;
 const AUTOFOCUS: u8 = 1 << 7;
 const OPEN: u8 = 1 << 6;
+/// Counter bitmask in `focus_moves` below `NV_FOCUS_MOVES_BLUR` and above bit 0 (`asked`).
+const MOVE_SEQ_MASK: u32 = NV_FOCUS_MOVES_BLUR - 2;
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Records the most recent user-initiated input modality (`Pointer` or `Keyboard`),
@@ -32,13 +38,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.last_focus_transition.take()
     }
 
-    /// The element that a commit gave the focus to, while it still has it, and a number that every such move changes. An odd
-    /// number: the app asked for it (`Interaction::focus_request`, `Interaction::autofocus`, a step in a group with a roving
-    /// `tab_index`). A host that has a focus of its own follows when the number is another one.
+    /// The element that a commit gave the focus to, while it still has it (or, when
+    /// [`NV_FOCUS_MOVES_BLUR`] is set, the element that requested programmatic blur while focus
+    /// stays cleared), and a number that every such move changes. Bit 0 is set when the app asked
+    /// for it (`Interaction::focus_request`, `Interaction::autofocus`, roving `tab_index`, or
+    /// `Interaction::blur_request`). A host with its own focus follows whenever the number changes.
     #[inline]
     pub fn focus_move(&self) -> (Option<NodeId>, u32) {
         let (target, moves) = self.last_focus_move;
-        (target.filter(|_| self.interaction.focused() == target), moves)
+        let active = if (moves & NV_FOCUS_MOVES_BLUR) != 0 {
+            self.interaction.focused().is_none()
+        } else {
+            self.interaction.focused() == target
+        };
+        (target.filter(|_| active), moves)
     }
 
     /// Joins what a relayout for the focus has changed (`ran`) with the rects `before` it in the same commit.
@@ -103,6 +116,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut anchor = core::mem::take(self.interaction.focus_anchor_mut());
         let roving_group = anchor.was_roving_active.then_some(anchor.composite_group).flatten();
         let mut asked = false;
+        let mut blur_asked = false;
         let mut outcome = resolve_focus_recovery(
             store,
             &cascade_of(&self.layout, &self.interaction),
@@ -112,8 +126,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             None,
             &mut self.focus_dfs_scratch,
         );
-        // Honor edge-triggered `Interaction::focus_request` / `autofocus` transitions on changed Interaction rows, and the
-        // `autofocus` in an overlay that opens (zero work in steady state when neither changed).
+        // Honor edge-triggered `Interaction::focus_request` / `blur_request` / `autofocus`
+        // transitions on changed Interaction rows, and `autofocus` in an overlay that opens (zero
+        // work in steady state when neither changed).
         let rows = changes.table(Interaction::slot());
         let overlays = changes.table(Overlay::slot());
         if rows.is_some() || overlays.is_some() {
@@ -122,6 +137,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 .unwrap_or(NodeId::ROOT);
             let seen = &mut self.last_focus_request;
             let (mut requested, mut autofocused): (Option<NodeId>, Option<NodeId>) = (None, None);
+            let mut blur_requested = false;
             for &id in rows.map_or(&[][..], |rows| &rows.detached) {
                 let _ = exchange_focus_bits(seen, id, !OPEN, 0);
             }
@@ -134,10 +150,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
                 let row = store.try_row::<Interaction>(id);
                 let tok = row.map_or(FocusRequestToken::None, |i| i.focus_request());
+                let blur_tok = row.map_or(FocusRequestToken::None, |i| i.blur_request());
                 let autofocus = row.is_some_and(|i| i.autofocus() && !i.disabled());
-                let now = tok as u8 | if autofocus { AUTOFOCUS } else { 0 };
+                let now = (tok as u8)
+                    | ((blur_tok as u8) << BLUR_SHIFT)
+                    | if autofocus { AUTOFOCUS } else { 0 };
                 let before = exchange_focus_bits(seen, id, !OPEN, now);
-                let is_request = tok.is_some() && tok as u8 != before & !AUTOFOCUS;
+                let is_request = tok.is_some() && tok as u8 != before & FOCUS_MASK;
+                let is_blur_request =
+                    blur_tok.is_some() && blur_tok as u8 != (before & BLUR_MASK) >> BLUR_SHIFT;
+                if is_blur_request
+                    && current_focused.is_some_and(|f| is_within_subtree(store, f, id))
+                {
+                    blur_requested = true;
+                }
                 // An element with `autofocus` wins over the one around it (a field in a dialog).
                 let has_closer = !is_request && autofocused.is_some_and(|auto| is_within_subtree(store, auto, id));
                 if (is_request || (autofocus && before & AUTOFOCUS == 0))
@@ -185,6 +211,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     };
                     asked = true;
                 }
+            } else if blur_requested
+                && let Some(prev) = current_focused
+            {
+                snapshot_focus_anchor(
+                    store,
+                    &oracle,
+                    &mut anchor,
+                    None,
+                    FocusModality::Programmatic,
+                    &mut self.focus_dfs_scratch,
+                );
+                outcome = FocusRecoveryResult::Cleared { previous: prev };
+                blur_asked = true;
             }
         }
         *self.interaction.focus_anchor_mut() = anchor;
@@ -280,6 +319,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     .last_focus_transition
                     .map_or(Some(previous), |(orig_prev, _, _)| orig_prev);
                 self.last_focus_transition = Some((prev, None, false));
+                if blur_asked {
+                    self.last_focus_move = (
+                        Some(previous),
+                        next_move(self.last_focus_move.1, true) | NV_FOCUS_MOVES_BLUR,
+                    );
+                }
                 (outcome, layout_rerun)
             }
         }
@@ -288,7 +333,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
 /// The number of the focus move after the one with the number `moves`: odd if an element `asked` for it, and never 0.
 fn next_move(moves: u32, asked: bool) -> u32 {
-    (moves & !1).wrapping_add(2).max(2) | u32::from(asked)
+    ((moves & MOVE_SEQ_MASK).wrapping_add(2) & MOVE_SEQ_MASK).max(2) | u32::from(asked)
 }
 
 /// Sets the bits `mask` of what is remembered for `id`, and returns what they were.

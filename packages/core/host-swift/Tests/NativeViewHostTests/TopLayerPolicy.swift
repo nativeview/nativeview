@@ -270,5 +270,11 @@ final class TopLayerPolicyTests: XCTestCase {
         m.clear()
         XCTAssertEqual(sync(&m, [a], before: 5, after: 11, move: (0, 0), epoch: 7), .keep)
         XCTAssertEqual(m.opener, id(5))
+        // Programmatic blur (`nvFocusMovesBlur`) clears focus only when the host still focuses the requested node.
+        m.clear()
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (5, 3 | nvFocusMovesBlur)), .blur)
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5, move: (5, 3 | nvFocusMovesBlur)), .keep)
+        XCTAssertEqual(sync(&m, [], before: 5, after: 1, move: (5, 5 | nvFocusMovesBlur)), .keep)
+        XCTAssertEqual(sync(&m, [], before: 0, after: 0, move: (5, 7 | nvFocusMovesBlur)), .keep)
     }
 }

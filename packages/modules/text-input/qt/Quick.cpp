@@ -64,6 +64,7 @@ void NvQtQuickTextInputItem::sync_from_snapshot(const TextInputSnapshot& snap, c
     dirty = true;
   }
   listens_selection_change_ = snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
+  blur_on_submit_ = snap.blur_on_submit;
   const bool wants_rect = snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_RECT);
   if (!wants_rect && listens_selection_rect_) {
     selection_rect_.on_unsubscribed();

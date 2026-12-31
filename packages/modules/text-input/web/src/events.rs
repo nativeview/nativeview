@@ -607,33 +607,40 @@ pub(crate) fn flush_after_live_commit(
 pub(crate) fn handle_key_after_app(
     ctx: &mut nativeview_backend_web::WebKeyBeforeAppCtx<'_>,
     fields: &Mutex<RichFields>,
+    sync_tracker: &Mutex<InputSyncTracker>,
 ) -> bool {
     let flags = ctx.down.flags();
-    let modified = flags.meta() || flags.ctrl() || flags.alt() || flags.shift();
-    if ctx.down.key != "Enter" || modified || ctx.down.is_composing {
+    if ctx.down.key != "Enter" || ctx.down.is_composing || flags.meta() || flags.ctrl() || flags.alt() || flags.shift() {
         return false;
     }
-    let Some(target_el) = ctx.target else {
-        return false;
-    };
+    let Some(target_el) = ctx.target else { return false; };
     // The app answers inside `emit` and writes the field, so nothing may be locked by then.
     let rich_line = lock(fields).line_of(target_el);
     if rich_line.is_none() && target_el.dyn_ref::<web_sys::HtmlInputElement>().is_none() {
         return false;
     }
-    let slot = TextInput::slot();
-    let submit_ev = TextInputEvent::Submit.event_id();
-    let listens = ctx
-        .sinks
-        .find(ctx.chain, |st, id| st.listens_slot(slot, id, submit_ev));
-    let Some(&(submit_id, _)) = listens else {
-        return false;
+    let (slot, submit_ev) = (TextInput::slot(), TextInputEvent::Submit.event_id());
+    let blur_id = {
+        let tracker = sync_tracker.lock().unwrap_or_else(|e| e.into_inner());
+        ctx.chain.iter().find_map(|&(id, _)| tracker.blur_on_submit(id).then_some(id))
     };
+    let listens = ctx.sinks.find(ctx.chain, |st, id| st.listens_slot(slot, id, submit_ev));
+    if listens.is_none() && blur_id.is_none() {
+        return false;
+    }
     ctx.ev.prevent_default();
-    let value = rich_line
-        .or_else(|| read_dom_control_value(target_el))
-        .unwrap_or_default();
-    ctx.sinks
-        .emit(|q, sid, ts| q.push_submit(sid, submit_id, ts, &value));
+    if let Some(&(submit_id, _)) = listens {
+        let value = rich_line.or_else(|| read_dom_control_value(target_el)).unwrap_or_default();
+        ctx.sinks.emit(|q, sid, ts| q.push_submit(sid, submit_id, ts, &value));
+    }
+    // Blur after submit only if the field still wants blur_on_submit and still holds DOM focus.
+    if let Some(bid) = blur_id
+        && sync_tracker.lock().unwrap_or_else(|e| e.into_inner()).blur_on_submit(bid)
+        && target_el.is_connected()
+        && target_el.owner_document().and_then(|d| d.active_element()).is_some_and(|a| a.is_same_node(Some(target_el)))
+        && let Some(html) = target_el.dyn_ref::<web_sys::HtmlElement>()
+    {
+        let _ = html.blur();
+    }
     true
 }

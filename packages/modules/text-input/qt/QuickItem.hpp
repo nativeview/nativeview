@@ -103,6 +103,7 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
   bool secure_ = false;
   bool read_only_ = false;
   bool disabled_ = false;
+  bool blur_on_submit_ = false;
   bool focused_ = false;
   bool listens_selection_change_ = false;
   bool listens_selection_rect_ = false;

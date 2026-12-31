@@ -128,6 +128,9 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             state.host.send(r -> r.tableEventText(
                     TextInput.KEY, TextInput.Event.SUBMIT, nodeId, nowUs(), 0, 0, 0, 0, 0, 0, 0, text));
             commitAutofill(context);
+            if (states.get(nodeId) == state && !state.effMulti && state.blurOnSubmit && edit.hasFocus()) {
+                edit.clearFocus();
+            }
             return true;
         });
         edit.setOnFocusChangeListener((v, focused) -> {
@@ -271,6 +274,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         // glyphs or defeats Gravity.CENTER_VERTICAL (re-evaluated on layout-only resizes too).
         SceneSemantics.contentInsets(scene, tables, nodeIndex, insets);
         st.effMulti = effMulti;
+        st.blurOnSubmit = table.bool(row, TextInput.BLUR_ON_SUBMIT);
         st.padL = Math.round(insets[0] * density); st.padT = Math.round(insets[1] * density);
         st.padR = Math.round(insets[2] * density); st.padB = Math.round(insets[3] * density);
         applyClampedPadding(edit, st, Math.round(Math.max(0f, SceneSemantics.finite(scene.height(nodeIndex), 0f)) * density));
@@ -575,7 +579,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         int autofillHint = Integer.MIN_VALUE;
         int maxLength = -1;
         int hintColorArgb, padL, padT, padR, padB;
-        boolean hintColorSet, effMulti;
+        boolean hintColorSet, effMulti, blurOnSubmit;
         boolean readOnly;
         boolean awaitingVerdict;
         boolean effectiveSecure;

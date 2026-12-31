@@ -30,45 +30,21 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
     required this.value,
     required this.placeholder,
     this.placeholderColorRgba,
-    required this.secure,
-    required this.multiline,
-    required this.readOnly,
-    required this.inputKind,
-    required this.inputMode,
-    required this.autofill,
-    required this.maxLength,
-    required this.valueGen,
-    required this.listeners,
-    required this.innerPadding,
-    this.spans,
-    this.selectionStart = 0,
-    this.selectionEnd = 0,
-    this.selectionGen = 0,
+    required this.secure, required this.multiline, required this.readOnly, this.blurOnSubmit = false,
+    required this.inputKind, required this.inputMode, required this.autofill, required this.maxLength,
+    required this.valueGen, required this.listeners, required this.innerPadding,
+    this.spans, this.selectionStart = 0, this.selectionEnd = 0, this.selectionGen = 0,
     this.rectQueryStart = NvTextInputSelectionPolicy.textInputRectQueryLive,
-    this.rectQueryEnd = NvTextInputSelectionPolicy.textInputRectQueryLive,
-    this.rectQueryGen = 0,
+    this.rectQueryEnd = NvTextInputSelectionPolicy.textInputRectQueryLive, this.rectQueryGen = 0,
   });
 
-  final String value;
-  final String placeholder;
-  final int? placeholderColorRgba;
-  final bool secure;
-  final bool multiline;
-  final bool readOnly;
-  final int inputKind;
-  final int inputMode;
-  final int? autofill;
-  final int maxLength;
-  final int valueGen;
-  final int listeners;
+  final String value, placeholder;
+  final int? placeholderColorRgba, autofill;
+  final bool secure, multiline, readOnly, blurOnSubmit;
+  final int inputKind, inputMode, maxLength, valueGen, listeners;
   final EdgeInsets innerPadding;
   final NvTextInputSpans? spans;
-  final int selectionStart;
-  final int selectionEnd;
-  final int selectionGen;
-  final int rectQueryStart;
-  final int rectQueryEnd;
-  final int rectQueryGen;
+  final int selectionStart, selectionEnd, selectionGen, rectQueryStart, rectQueryEnd, rectQueryGen;
 
   @override
   bool operator ==(Object other) =>
@@ -78,9 +54,9 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.clipRect == clipRect && other.transform == transform && other.value == value &&
       other.placeholder == placeholder && other.placeholderColorRgba == placeholderColorRgba &&
       other.secure == secure && other.multiline == multiline && other.readOnly == readOnly &&
-      other.inputKind == inputKind && other.inputMode == inputMode && other.autofill == autofill &&
-      other.maxLength == maxLength && other.valueGen == valueGen && other.listeners == listeners &&
-      other.innerPadding == innerPadding && other.spans == spans &&
+      other.blurOnSubmit == blurOnSubmit && other.inputKind == inputKind && other.inputMode == inputMode &&
+      other.autofill == autofill && other.maxLength == maxLength && other.valueGen == valueGen &&
+      other.listeners == listeners && other.innerPadding == innerPadding && other.spans == spans &&
       other.selectionStart == selectionStart && other.selectionEnd == selectionEnd &&
       other.selectionGen == selectionGen && other.rectQueryStart == rectQueryStart &&
       other.rectQueryEnd == rectQueryEnd && other.rectQueryGen == rectQueryGen;
@@ -88,8 +64,8 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
   @override
   int get hashCode => Object.hashAll(<Object?>[
         nodeId, rect, textStyle, visible, disabled, zOrder, clipRect, transform, value, placeholder,
-        placeholderColorRgba, secure, multiline, readOnly, inputKind, inputMode, autofill, maxLength,
-        valueGen, listeners, innerPadding, spans, selectionStart, selectionEnd, selectionGen,
+        placeholderColorRgba, secure, multiline, readOnly, blurOnSubmit, inputKind, inputMode, autofill,
+        maxLength, valueGen, listeners, innerPadding, spans, selectionStart, selectionEnd, selectionGen,
         rectQueryStart, rectQueryEnd, rectQueryGen,
       ]);
 }
@@ -149,6 +125,7 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
       placeholderColorRgba: table.optU32(row, TextInputTable.placeholderColor),
       secure: secure, multiline: table.boolean(row, TextInputTable.multiline),
       readOnly: table.boolean(row, TextInputTable.readOnly),
+      blurOnSubmit: table.boolean(row, TextInputTable.blurOnSubmit),
       inputKind: inputKind, inputMode: table.enumValue(row, TextInputTable.inputMode),
       autofill: table.optEnumValue(row, TextInputTable.autofill),
       maxLength: table.optU32(row, TextInputTable.maxLength) ?? 0,
@@ -569,6 +546,12 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     final finalText = _reconcileEditingValue(_textController.value, forceEndComposition: true);
     _emitTableText(TextInputTable.eventSubmit, finalText);
     TextInput.finishAutofillContext();
+    if (!mounted || widget.controller.isDisposed) return;
+    final snap = widget.snapshot;
+    final singleLine = !(snap.multiline && !isSecureInput(snap.secure, snap.inputKind));
+    if (singleLine && snap.blurOnSubmit && _focusNode.hasFocus && widget.controller.focusedNodeId == snap.nodeId) {
+      _focusNode.unfocus();
+    }
   }
 
   void _onFocusChanged() {

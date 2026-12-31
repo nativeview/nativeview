@@ -65,6 +65,7 @@ struct WidgetField {
   NvTextInputSpanHighlighter* highlighter = nullptr;
   bool multiline = false;
   bool secure = false;
+  bool blur_on_submit = false;
   bool listens_selection_change = false;
   bool listens_selection_rect = false;
   uint32_t spans_res = 0u;
@@ -220,6 +221,7 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
       const QString placeholder = nv::qt::scene_string(snap.placeholder);
       const bool secure = snap.effective_secure();
       f->secure = secure;
+      f->blur_on_submit = snap.blur_on_submit;
       f->listens_selection_change = snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
       f->spans_res = snap.spans_res;
       const Qt::InputMethodHints im_hints =
@@ -411,8 +413,15 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
 
   void on_submit(WidgetField& f) {
     if (f.host == nullptr) return;
-    (void)f.host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, f.id, NV_TEXT_INPUT_EVENT_SUBMIT,
+    const uint32_t id = f.id;
+    const QPointer<QWidget> guard(f.widget);
+    const auto comp_alive = comp_alive_, host_alive = f.host->alive_token();
+    (void)f.host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_SUBMIT,
                                             read_field_text(f));
+    if (!comp_alive->load(std::memory_order_acquire) || !host_alive->load(std::memory_order_acquire) || guard.isNull()) return;
+    if (WidgetField* cur = find_by_id(id); cur != nullptr && !cur->multiline && cur->blur_on_submit && cur->widget != nullptr && cur->widget->hasFocus()) {
+      cur->widget->clearFocus();
+    }
   }
 
   void dispatch_composition(WidgetField& f, NvTextInputEvent kind, std::string_view text) {
