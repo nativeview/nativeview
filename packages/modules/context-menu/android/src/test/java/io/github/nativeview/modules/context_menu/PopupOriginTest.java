@@ -36,7 +36,7 @@ import java.util.Map;
 /** Robolectric unit tests for PopupLists pre-API 29 async WMS origin tracking and RTL relayouts. */
 @RunWith(RobolectricTestRunner.class)
 public final class PopupOriginTest {
-    private static final class AsyncWmHarness {
+    static final class AsyncWmHarness {
         final Context ctx;
         final WindowManager realWm;
         final FrameLayout panelRoot;

@@ -233,4 +233,110 @@ public final class PopupRtlDeviceTest extends PopupDeviceHarness {
             settle();
         }
     }
+
+    @Test public void phoneRtlDefaultAndLtrEndSubmenuWideningMatchFresh() throws Exception {
+        mount(false, false);
+        // Phone RTL default PopupMenu (NO_GRAVITY): L0 is left-aligned, but StandardMenuPopup submenu uses Gravity.START (RIGHT).
+        // Phone LTR Gravity.END PopupMenu: L0 is right-aligned, but StandardMenuPopup submenu uses Gravity.START (LEFT).
+        int[][] cases = {
+                {1, Gravity.NO_GRAVITY, 900, 260, 48},
+                {0, Gravity.END, 180, 260, 48},
+        };
+        for (int[] c : cases) {
+            boolean rtl = c[0] == 1;
+            int gravity = c[1], left = c[2], top = c[3], w = c[4];
+            setAnchorBox(left, top, w, 48, rtl);
+            instrumentation.runOnMainSync(() -> {
+                windows = new PopupLists(anchor.getContext(), anchor, gravity);
+                popup = new PopupMenu(windows, anchor, gravity);
+                android.view.SubMenu sub = popup.getMenu().addSubMenu(0, 1, 0, "More");
+                row = sub.add("Loading…");
+                popup.getMenu().add("Short");
+                popup.show();
+            });
+            settle();
+            replaceWindow(0, () -> assertTrue(popup.getMenu().performIdentifierAction(1, 0)));
+            Rect narrowSub = bounds(0);
+            answer("a".repeat(60));
+            Rect liveWideSub = bounds(0);
+            instrumentation.runOnMainSync(() -> {
+                popup.getMenu().getItem(0).getSubMenu().close();
+                popup.dismiss();
+            });
+            settle();
+            instrumentation.runOnMainSync(() -> {
+                windows = new PopupLists(anchor.getContext(), anchor, gravity);
+                popup = new PopupMenu(windows, anchor, gravity);
+                android.view.SubMenu sub = popup.getMenu().addSubMenu(0, 1, 0, "More");
+                sub.add("a".repeat(60));
+                popup.getMenu().add("Short");
+                popup.show();
+            });
+            settle();
+            replaceWindow(0, () -> assertTrue(popup.getMenu().performIdentifierAction(1, 0)));
+            Rect freshWideSub = bounds(0);
+            String msg = "rtl=" + rtl + " gravity=" + gravity + " narrow=" + narrowSub
+                    + " live=" + liveWideSub + " fresh=" + freshWideSub;
+            assertTrue("submenu must widen " + msg, liveWideSub.width() > narrowSub.width());
+            assertTrue(msg, frame.contains(liveWideSub));
+            assertEquals("phone submenu widening must match fresh StandardMenuPopup " + msg, freshWideSub, liveWideSub);
+            if (rtl) {
+                assertEquals("phone RTL submenu must keep right edge fixed via Gravity.START " + msg,
+                        narrowSub.right, liveWideSub.right);
+            } else {
+                assertEquals("phone LTR submenu must keep left edge fixed via Gravity.START " + msg,
+                        narrowSub.left, liveWideSub.left);
+            }
+            instrumentation.runOnMainSync(() -> {
+                popup.getMenu().getItem(0).getSubMenu().close();
+                popup.dismiss();
+            });
+            settle();
+        }
+    }
+
+    @Test public void phoneAndTabletFullGravityMatrixMatchesFresh() throws Exception {
+        int[] gravities = {
+                Gravity.NO_GRAVITY, Gravity.START, Gravity.END,
+                Gravity.LEFT, Gravity.RIGHT, Gravity.CENTER_HORIZONTAL
+        };
+        for (boolean tablet : new boolean[]{true, false}) {
+            mount(tablet ? 1280 : 0, 800, false);
+            int anchorX = tablet ? 460 : 220;
+            setAnchorBox(anchorX, 200, 48, 48, false);
+            showGravity("Loading…", LONG_LABEL, Gravity.NO_GRAVITY);
+            int narrowW = bounds(0).width();
+            instrumentation.runOnMainSync(() -> popup.dismiss());
+            settle();
+            int[] anchorWidths = {48, narrowW, narrowW + 180};
+            for (boolean rtl : new boolean[]{false, true}) {
+                for (int gravity : gravities) {
+                    for (int aw : anchorWidths) {
+                        setAnchorBox(anchorX, 200, aw, 48, rtl);
+                        showGravity("Loading…", LONG_LABEL, gravity);
+                        answer("a".repeat(55));
+                        Rect live = bounds(0);
+                        instrumentation.runOnMainSync(() -> popup.dismiss());
+                        settle();
+                        showGravity("a".repeat(55), LONG_LABEL, gravity);
+                        Rect fresh = bounds(0);
+                        String msg = "tablet=" + tablet + " rtl=" + rtl + " g=" + gravity
+                                + " aw=" + aw + " live=" + live + " fresh=" + fresh;
+                        assertTrue(msg, frame.contains(live));
+                        assertEquals(msg, fresh, live);
+                        boolean rightAligned = (Gravity.getAbsoluteGravity(gravity,
+                                rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR)
+                                & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT;
+                        int expectedLeft = rightAligned
+                                ? Math.max(frame.left, Math.min(anchorX + aw - live.width(), frame.right - live.width()))
+                                : Math.max(frame.left, Math.min(anchorX, frame.right - live.width()));
+                        assertEquals("anchor edge " + msg, expectedLeft, live.left);
+                        instrumentation.runOnMainSync(() -> popup.dismiss());
+                        settle();
+                    }
+                }
+            }
+            close();
+        }
+    }
 }

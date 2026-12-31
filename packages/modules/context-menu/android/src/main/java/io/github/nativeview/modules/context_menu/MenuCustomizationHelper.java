@@ -27,10 +27,8 @@ final class MenuCustomizationHelper {
     private MenuCustomizationHelper() {}
 
     static Integer resolveIconTintArgb(Integer iconColorRgba, boolean destructive, int destructiveArgb) {
-        if (iconColorRgba != null) {
-            return Rgba.toArgb(iconColorRgba);
-        }
-        return destructive ? destructiveArgb : null;
+        return iconColorRgba != null
+                ? Integer.valueOf(Rgba.toArgb(iconColorRgba)) : (destructive ? destructiveArgb : null);
     }
 
     static Drawable resolveDrawable(Context context, String iconName) {

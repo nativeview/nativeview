@@ -75,6 +75,42 @@ public final class PopupSessionTest extends PopupSessionFixture {
         checkAnswerWidth(true);
     }
 
+    @Test @Config(sdk = {28, 29, 34, 35}, qualifiers = "w512dp-h900dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void liveAnswerInsideOpenPhoneRtlSubmenuMatchesFreshX() {
+        mount(1, false);
+        root.getContext().getApplicationInfo().flags |= android.content.pm.ApplicationInfo.FLAG_SUPPORTS_RTL;
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        container.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        container.setPadding(200, 0, 0, 0);
+        root.measure(View.MeasureSpec.makeMeasureSpec(512, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 512, 900);
+        anchor().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        assertEquals(View.LAYOUT_DIRECTION_RTL, anchor().getLayoutDirection());
+        replaceSpec(1, 8, 7);
+        apply(false);
+        anchor().performLongClick();
+        openSubmenus(1);
+        String title = "Move to shared workspace";
+        host.getResources().put(7, ContextMenuModelTest.resolvedAction(8, title));
+        host.getResourceKinds().put(7, ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND);
+        menu.set(2, ContextMenu.DEFERRED_RESOLUTION, 7);
+        apply(false);
+        WindowManager.LayoutParams liveLp = (WindowManager.LayoutParams)
+                ((View) row(title).getParent()).getRootView().getLayoutParams();
+        int liveX = liveLp.x, liveW = liveLp.width;
+        dismiss();
+        anchor().performLongClick();
+        openSubmenus(1);
+        WindowManager.LayoutParams freshLp = (WindowManager.LayoutParams)
+                ((View) row(title).getParent()).getRootView().getLayoutParams();
+        assertEquals("RTL phone submenu width", freshLp.width, liveW);
+        assertEquals("RTL phone submenu must right-align via Gravity.START like fresh StandardMenuPopup",
+                freshLp.x, liveX);
+        dismiss();
+    }
+
     private void checkAnswerWidth(boolean inside) {
         mount(1, false);
         if (inside) {
