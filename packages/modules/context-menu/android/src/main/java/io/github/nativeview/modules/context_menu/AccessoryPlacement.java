@@ -2,8 +2,7 @@ package io.github.nativeview.modules.context_menu;
 
 import static io.github.nativeview.modules.context_menu.ContextMenuModel.*;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.*;
 
 /**
  * Pure-Java accessory placement solver shared by Android Views and Jetpack Compose context-menu
@@ -40,12 +39,7 @@ public final class AccessoryPlacement {
                     && Float.compare(r.width, width) == 0 && Float.compare(r.height, height) == 0;
         }
 
-        @Override public int hashCode() {
-            int h = Float.floatToIntBits(x);
-            h = 31 * h + Float.floatToIntBits(y);
-            h = 31 * h + Float.floatToIntBits(width);
-            return 31 * h + Float.floatToIntBits(height);
-        }
+        @Override public int hashCode() { return Objects.hash(x, y, width, height); }
 
         @Override public String toString() { return "Rect(" + x + ", " + y + ", " + width + ", " + height + ")"; }
     }
@@ -62,14 +56,15 @@ public final class AccessoryPlacement {
     private static int resolveAutoEdge(int edge, Rect target, Rect viewport, float margin) {
         if (edge != ACCESSORY_EDGE_AUTO) return edge;
         if (viewport == null || viewport.isEmpty()) return ACCESSORY_EDGE_TOP;
-        return (viewport.bottom() - margin) - target.bottom() > target.y - (viewport.y + margin)
-                ? ACCESSORY_EDGE_BOTTOM : ACCESSORY_EDGE_TOP;
+        return (viewport.bottom() - margin) - target.bottom() > target.y - (viewport.y + margin) ? ACCESSORY_EDGE_BOTTOM : ACCESSORY_EDGE_TOP;
     }
+
+    private static float scaleOf(float scale) { return Float.isFinite(scale) && scale > 0f ? scale : 1f; }
+    private static float marginOf(float dp, float scale) { return Math.max(0f, Float.isFinite(dp) ? dp : 0f) * scale; }
 
     /** Resolves {@code ACCESSORY_EDGE_AUTO} into {@code TOP} or {@code BOTTOM} using viewport space. */
     public static int resolveEdge(int edge, Rect target, Rect viewport, float viewportMarginDp, float scale) {
-        float s = Float.isFinite(scale) && scale > 0f ? scale : 1f;
-        float margin = Math.max(0f, Float.isFinite(viewportMarginDp) ? viewportMarginDp : 0f) * s;
+        float margin = marginOf(viewportMarginDp, scaleOf(scale));
         return resolveAutoEdge(edge, target != null ? target : new Rect(0f, 0f, 0f, 0f), viewport, margin);
     }
 
@@ -97,12 +92,10 @@ public final class AccessoryPlacement {
      */
     public static List<Rect> place(List<MenuAccessory> accessories, List<Size> sizes,
             Rect previewRect, Rect menuRect, Rect viewport, float viewportMarginDp, boolean rtl, float scale) {
-        float s = Float.isFinite(scale) && scale > 0f ? scale : 1f;
-        float margin = Math.max(0f, Float.isFinite(viewportMarginDp) ? viewportMarginDp : 0f) * s;
+        float s = scaleOf(scale), margin = marginOf(viewportMarginDp, s);
         float gap = STACK_GAP_DP * s, fallbackW = FALLBACK_WIDTH_DP * s, fallbackH = FALLBACK_HEIGHT_DP * s;
         boolean hasPreview = previewRect != null && !previewRect.isEmpty();
-        boolean hasMenu = menuRect != null && !menuRect.isEmpty();
-        boolean hasVp = viewport != null && !viewport.isEmpty();
+        boolean hasMenu = menuRect != null && !menuRect.isEmpty(), hasVp = viewport != null && !viewport.isEmpty();
         float[] edgeStacks = new float[8];
         List<Rect> out = new ArrayList<>(accessories.size());
 
@@ -119,15 +112,13 @@ public final class AccessoryPlacement {
             int slot = (usePreview ? ACCESSORY_LOCATION_PREVIEW : ACCESSORY_LOCATION_MENU) * 4 + edge;
             float stack = edgeStacks[slot], x, y, w = baseW, h = baseH;
             if (edge == ACCESSORY_EDGE_TOP || edge == ACCESSORY_EDGE_BOTTOM) {
-                float[] cx = alignCrossAxis(target.x, target.width, baseW, ox, acc.alignment, rtl, hasVp,
-                        hasVp ? viewport.x : 0f, hasVp ? viewport.width : 0f, margin);
+                float[] cx = alignCrossAxis(target.x, target.width, baseW, ox, acc.alignment, rtl, hasVp, hasVp ? viewport.x : 0f, hasVp ? viewport.width : 0f, margin);
                 x = cx[0];
                 w = cx[1];
                 y = edge == ACCESSORY_EDGE_TOP ? target.y - h + oy - stack : target.bottom() + oy + stack;
                 edgeStacks[slot] = stack + h + gap;
             } else {
-                float[] cy = alignCrossAxis(target.y, target.height, baseH, oy, acc.alignment, false, hasVp,
-                        hasVp ? viewport.y : 0f, hasVp ? viewport.height : 0f, margin);
+                float[] cy = alignCrossAxis(target.y, target.height, baseH, oy, acc.alignment, false, hasVp, hasVp ? viewport.y : 0f, hasVp ? viewport.height : 0f, margin);
                 boolean lead = edge == ACCESSORY_EDGE_LEADING;
                 x = (lead ^ rtl) ? target.x - w + (lead ? ox : -ox) - stack : target.right() + (lead ? -ox : ox) + stack;
                 y = cy[0];

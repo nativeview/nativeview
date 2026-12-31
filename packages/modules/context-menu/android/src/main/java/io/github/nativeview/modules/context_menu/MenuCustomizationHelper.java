@@ -3,13 +3,12 @@ package io.github.nativeview.modules.context_menu;
 import static io.github.nativeview.modules.context_menu.ContextMenuModel.*;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
-import android.content.res.Resources;
+import android.content.res.*;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
+import android.view.*;
 import android.view.MenuItem;
-import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
 import io.github.nativeview.host.Rgba;
@@ -29,8 +28,7 @@ final class MenuCustomizationHelper {
     private MenuCustomizationHelper() {}
 
     static Integer resolveIconTintArgb(Integer iconColorRgba, boolean destructive, int destructiveArgb) {
-        return iconColorRgba != null
-                ? Integer.valueOf(Rgba.toArgb(iconColorRgba)) : destructive ? destructiveArgb : null;
+        return iconColorRgba != null ? Integer.valueOf(Rgba.toArgb(iconColorRgba)) : destructive ? destructiveArgb : null;
     }
 
     static Drawable resolveDrawable(Context context, String iconName) {

@@ -1,25 +1,22 @@
 package io.github.nativeview.modules.context_menu;
 
+import static io.github.nativeview.modules.context_menu.AccessoryPlacement.*;
+import static io.github.nativeview.modules.context_menu.ContextMenuModel.*;
+
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.*;
-import android.widget.FrameLayout;
-import android.widget.PopupMenu;
+import android.widget.*;
 
-import io.github.nativeview.android.NvAndroidNativeViewComponent;
-import io.github.nativeview.android.NvAndroidViewSurface;
-import io.github.nativeview.android.NvControlViews;
-import io.github.nativeview.host.FrameHost;
-import io.github.nativeview.host.Key64;
-import io.github.nativeview.host.SceneReader;
-import io.github.nativeview.host.SceneSemantics;
-import io.github.nativeview.host.TableReader;
+import io.github.nativeview.android.*;
+import io.github.nativeview.host.*;
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables.ContextMenu;
 
+import java.nio.ByteBuffer;
 import java.util.*;
-import java.util.function.IntFunction;
+import java.util.function.*;
 
 /**
  * Pluggable Android Views {@link NvAndroidNativeViewComponent} for {@code nv.context_menu}:
@@ -82,17 +79,13 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (specChanged) {
             st.lastSpecRes = specRes;
             st.specLoaded = true;
-            ContextMenuModel.Spec spec = host == null || specRes == 0 ? null
-                    : host.resource(specRes, ContextMenu.SPEC_RESOURCE_KIND, ContextMenuModel::decodeSpec);
-            st.spec = spec != null ? spec : ContextMenuModel.Spec.EMPTY;
+            st.spec = loadResource(host, specRes, ContextMenu.SPEC_RESOURCE_KIND, ContextMenuModel::decodeSpec, Spec.EMPTY);
         }
         boolean deferredChanged = !st.defLoaded || defRes != st.lastDefRes || defRes != 0 && scene.isResourceDirty(defRes);
         if (deferredChanged) {
             st.lastDefRes = defRes;
             st.defLoaded = true;
-            ContextMenuModel.Deferred answers = host == null || defRes == 0 ? null
-                    : host.resource(defRes, ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND, ContextMenuModel::decodeDeferred);
-            st.deferred = answers != null ? answers : ContextMenuModel.Deferred.EMPTY;
+            st.deferred = loadResource(host, defRes, ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND, ContextMenuModel::decodeDeferred, Deferred.EMPTY);
         }
 
         if (st.contents != null) {
@@ -134,6 +127,11 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         return st != null && st.contents != null;
     }
 
+    private static <T> T loadResource(FrameHost host, int id, Key64 kind, Function<ByteBuffer, T> dec, T empty) {
+        T val = host == null || id == 0 ? null : host.resource(id, kind, dec);
+        return val != null ? val : empty;
+    }
+
     private static NvAndroidViewSurface surfaceOf(View view) {
         for (ViewParent p = view.getParent(); p != null; p = p.getParent())
             if (p instanceof NvAndroidViewSurface) return (NvAndroidViewSurface) p;
@@ -147,15 +145,14 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
     }
 
     private void prepareAccessories(NodeState st) {
-        List<ContextMenuModel.MenuAccessory> accessories = st.spec.accessories;
+        List<MenuAccessory> accessories = st.spec.accessories;
         if (accessories.isEmpty() || !st.view.isAttachedToWindow()) return;
-        List<ContextMenuModel.MenuAccessory> valid = new ArrayList<>(accessories.size());
+        List<MenuAccessory> valid = new ArrayList<>(accessories.size());
         List<View> views = new ArrayList<>(accessories.size());
         List<AccessoryPlacement.Size> sizes = new ArrayList<>(accessories.size());
         NvAndroidViewSurface surface = surfaceOf(st.view);
-        for (ContextMenuModel.MenuAccessory acc : accessories) {
-            View v = nodeViewResolver != null ? nodeViewResolver.apply(acc.nodeId)
-                    : surface == null ? null : surface.findNativeViewForNodeId(acc.nodeId);
+        for (MenuAccessory acc : accessories) {
+            View v = nodeViewResolver != null ? nodeViewResolver.apply(acc.nodeId) : surface == null ? null : surface.findNativeViewForNodeId(acc.nodeId);
             if (v == null || v == st.view || isAncestorOf(v, st.view) || views.contains(v)) continue;
             float w = v.getWidth(), h = v.getHeight();
             if (!(w > 0f && h > 0f)) {
@@ -172,8 +169,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         st.view.getLocationOnScreen(loc);
         float anchorW = Math.max(1, st.view.getWidth()), anchorH = Math.max(1, st.view.getHeight()), d = st.density;
         AccessoryPlacement.Rect previewRect = new AccessoryPlacement.Rect(loc[0], loc[1], anchorW, anchorH);
-        AccessoryPlacement.Rect menuRect = new AccessoryPlacement.Rect(loc[0], loc[1] + anchorH,
-                ContextMenuModel.minWidthDp() * d, AccessoryPlacement.estimateMenuHeightDp(st.spec.items, st.spec.title) * d);
+        AccessoryPlacement.Rect menuRect = new AccessoryPlacement.Rect(loc[0], loc[1] + anchorH, minWidthDp() * d, estimateMenuHeightDp(st.spec.items, st.spec.title) * d);
         Rect frame = new Rect();
         st.view.getWindowVisibleDisplayFrame(frame);
         if (frame.isEmpty()) {
@@ -181,19 +177,18 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             frame.set(0, 0, dm.widthPixels, dm.heightPixels);
         }
         AccessoryPlacement.Rect vp = new AccessoryPlacement.Rect(frame.left, frame.top, frame.width(), frame.height());
-        float margin = ContextMenuModel.viewportMarginDp();
-        List<AccessoryPlacement.Rect> rects = AccessoryPlacement.place(valid, sizes, previewRect, menuRect, vp,
-                margin, st.view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL, d);
-        int top = 0, bottom = st.view.getHeight(), gap = Math.round(AccessoryPlacement.STACK_GAP_DP * d);
+        float margin = viewportMarginDp();
+        List<AccessoryPlacement.Rect> rects = place(valid, sizes, previewRect, menuRect, vp, margin, st.view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL, d);
+        int top = 0, bottom = st.view.getHeight(), gap = Math.round(STACK_GAP_DP * d);
         for (int i = 0; i < valid.size(); i++) {
-            ContextMenuModel.MenuAccessory acc = valid.get(i);
+            MenuAccessory acc = valid.get(i);
             AccessoryPlacement.Rect r = rects.get(i);
-            boolean preview = acc.location == ContextMenuModel.ACCESSORY_LOCATION_PREVIEW;
+            boolean preview = acc.location == ACCESSORY_LOCATION_PREVIEW;
             if (preview) {
                 top = Math.min(top, Math.round(r.y) - loc[1] - gap);
                 bottom = Math.max(bottom, Math.round(r.bottom()) - loc[1] + gap);
             }
-            int edge = AccessoryPlacement.resolveEdge(acc.edge, preview ? previewRect : menuRect, vp, margin, d);
+            int edge = resolveEdge(acc.edge, preview ? previewRect : menuRect, vp, margin, d);
             st.activeAccessories.add(new MountedAccessory(surface, views.get(i), acc, r, edge));
         }
         // Give PopupMenu the whole preview as its anchor. Android can now flip or constrain
@@ -282,8 +277,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
     private static void dispatchEvent(NodeState st, int eventId, int p0) {
         if (st.host == null) return;
-        st.host.send(r -> r.tableEvent(ContextMenu.KEY, eventId, st.nodeId,
-                System.nanoTime() / 1000L, 0, p0, 0, 0, 0, 0, 0, null));
+        st.host.send(r -> r.tableEvent(ContextMenu.KEY, eventId, st.nodeId, System.nanoTime() / 1000L, 0, p0, 0, 0, 0, 0, 0, null));
     }
 
     private static final class NodeState implements MenuScrub.Accessories {

@@ -1,16 +1,13 @@
 package io.github.nativeview.modules.context_menu;
 
+import static io.github.nativeview.modules.context_menu.generated.NvContextMenuPolicy.*;
 import static io.github.nativeview.modules.context_menu.generated.NvContextMenuTables.ContextMenu.*;
+import static io.github.nativeview.modules.context_menu.generated.NvContextMenuWirePolicy.*;
 
-import io.github.nativeview.host.SceneReader;
-import io.github.nativeview.host.TableReader;
-import io.github.nativeview.modules.context_menu.generated.NvContextMenuPolicy;
-import io.github.nativeview.modules.context_menu.generated.NvContextMenuWirePolicy;
+import io.github.nativeview.host.*;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.StandardCharsets;
+import java.nio.*;
+import java.nio.charset.*;
 import java.util.*;
 
 /**
@@ -19,51 +16,51 @@ import java.util.*;
  * {@link NvContextMenuPolicy}, and {@link NvContextMenuWirePolicy}.
  */
 public final class ContextMenuModel {
-    public static final int WIRE_VERSION = NvContextMenuWirePolicy.CONTEXT_MENU_WIRE_VERSION;
-    public static final int MAX_ITEMS = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_ITEMS;
-    public static final int MAX_DEPTH = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_DEPTH;
-    public static final int MAX_STR_BYTES = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_STR_BYTES;
-    public static final int MAX_DEFERRED_ENTRIES = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_DEFERRED_ENTRIES;
-    public static final int MAX_ACCESSORIES = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_ACCESSORIES;
-    public static final int MAX_TRANSITION_DELAY_MS = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_TRANSITION_DELAY_MS;
-    public static final int ACCESSORY_WORDS = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_WORDS;
-    public static final int SPEC_HEADER_WORDS = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_HEADER_WORDS;
+    public static final int WIRE_VERSION = CONTEXT_MENU_WIRE_VERSION;
+    public static final int MAX_ITEMS = CONTEXT_MENU_MAX_ITEMS;
+    public static final int MAX_DEPTH = CONTEXT_MENU_MAX_DEPTH;
+    public static final int MAX_STR_BYTES = CONTEXT_MENU_MAX_STR_BYTES;
+    public static final int MAX_DEFERRED_ENTRIES = CONTEXT_MENU_MAX_DEFERRED_ENTRIES;
+    public static final int MAX_ACCESSORIES = CONTEXT_MENU_MAX_ACCESSORIES;
+    public static final int MAX_TRANSITION_DELAY_MS = CONTEXT_MENU_MAX_TRANSITION_DELAY_MS;
+    public static final int ACCESSORY_WORDS = CONTEXT_MENU_ACCESSORY_WORDS;
+    public static final int SPEC_HEADER_WORDS = CONTEXT_MENU_SPEC_HEADER_WORDS;
 
-    public static final int SPEC_FLAG_HAS_PREVIEW = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW;
-    public static final int SPEC_FLAG_HAS_ACCESSORIES = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
-    public static final int SPEC_FLAG_HAS_PREVIEW_BG_COLOR = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW_BG_COLOR;
+    public static final int SPEC_FLAG_HAS_PREVIEW = CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW;
+    public static final int SPEC_FLAG_HAS_ACCESSORIES = CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
+    public static final int SPEC_FLAG_HAS_PREVIEW_BG_COLOR = CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW_BG_COLOR;
 
-    public static final int ELEMENT_SIZE_DEFAULT = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SIZE_DEFAULT;
-    public static final int ELEMENT_SIZE_SMALL = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SIZE_SMALL;
-    public static final int ELEMENT_SIZE_MEDIUM = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SIZE_MEDIUM;
-    public static final int ELEMENT_SIZE_LARGE = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SIZE_LARGE;
+    public static final int ELEMENT_SIZE_DEFAULT = CONTEXT_MENU_ELEMENT_SIZE_DEFAULT;
+    public static final int ELEMENT_SIZE_SMALL = CONTEXT_MENU_ELEMENT_SIZE_SMALL;
+    public static final int ELEMENT_SIZE_MEDIUM = CONTEXT_MENU_ELEMENT_SIZE_MEDIUM;
+    public static final int ELEMENT_SIZE_LARGE = CONTEXT_MENU_ELEMENT_SIZE_LARGE;
 
-    public static final int ICON_RENDERING_AUTOMATIC = NvContextMenuWirePolicy.CONTEXT_MENU_ICON_RENDERING_AUTOMATIC;
-    public static final int ICON_RENDERING_MONOCHROME = NvContextMenuWirePolicy.CONTEXT_MENU_ICON_RENDERING_MONOCHROME;
-    public static final int ICON_RENDERING_HIERARCHICAL = NvContextMenuWirePolicy.CONTEXT_MENU_ICON_RENDERING_HIERARCHICAL;
-    public static final int ICON_RENDERING_MULTICOLOR = NvContextMenuWirePolicy.CONTEXT_MENU_ICON_RENDERING_MULTICOLOR;
+    public static final int ICON_RENDERING_AUTOMATIC = CONTEXT_MENU_ICON_RENDERING_AUTOMATIC;
+    public static final int ICON_RENDERING_MONOCHROME = CONTEXT_MENU_ICON_RENDERING_MONOCHROME;
+    public static final int ICON_RENDERING_HIERARCHICAL = CONTEXT_MENU_ICON_RENDERING_HIERARCHICAL;
+    public static final int ICON_RENDERING_MULTICOLOR = CONTEXT_MENU_ICON_RENDERING_MULTICOLOR;
 
-    public static final int ACCESSORY_LOCATION_PREVIEW = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW;
-    public static final int ACCESSORY_LOCATION_MENU = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_LOCATION_MENU;
-    public static final int ACCESSORY_EDGE_TOP = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_EDGE_TOP;
-    public static final int ACCESSORY_EDGE_BOTTOM = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM;
-    public static final int ACCESSORY_EDGE_LEADING = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_EDGE_LEADING;
-    public static final int ACCESSORY_EDGE_TRAILING = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_EDGE_TRAILING;
-    public static final int ACCESSORY_EDGE_AUTO = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_EDGE_AUTO;
-    public static final int ACCESSORY_ALIGNMENT_START = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_START;
-    public static final int ACCESSORY_ALIGNMENT_CENTER = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER;
-    public static final int ACCESSORY_ALIGNMENT_END = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_END;
-    public static final int ACCESSORY_ALIGNMENT_STRETCH_TARGET = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_TARGET;
-    public static final int ACCESSORY_ALIGNMENT_STRETCH_SCREEN = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_SCREEN;
-    public static final int ACCESSORY_TRANSITION_FADE_SCALE = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_TRANSITION_FADE_SCALE;
-    public static final int ACCESSORY_TRANSITION_NONE = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_TRANSITION_NONE;
-    public static final int ACCESSORY_TRANSITION_FADE = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_TRANSITION_FADE;
-    public static final int ACCESSORY_TRANSITION_SLIDE = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_TRANSITION_SLIDE;
+    public static final int ACCESSORY_LOCATION_PREVIEW = CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW;
+    public static final int ACCESSORY_LOCATION_MENU = CONTEXT_MENU_ACCESSORY_LOCATION_MENU;
+    public static final int ACCESSORY_EDGE_TOP = CONTEXT_MENU_ACCESSORY_EDGE_TOP;
+    public static final int ACCESSORY_EDGE_BOTTOM = CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM;
+    public static final int ACCESSORY_EDGE_LEADING = CONTEXT_MENU_ACCESSORY_EDGE_LEADING;
+    public static final int ACCESSORY_EDGE_TRAILING = CONTEXT_MENU_ACCESSORY_EDGE_TRAILING;
+    public static final int ACCESSORY_EDGE_AUTO = CONTEXT_MENU_ACCESSORY_EDGE_AUTO;
+    public static final int ACCESSORY_ALIGNMENT_START = CONTEXT_MENU_ACCESSORY_ALIGNMENT_START;
+    public static final int ACCESSORY_ALIGNMENT_CENTER = CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER;
+    public static final int ACCESSORY_ALIGNMENT_END = CONTEXT_MENU_ACCESSORY_ALIGNMENT_END;
+    public static final int ACCESSORY_ALIGNMENT_STRETCH_TARGET = CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_TARGET;
+    public static final int ACCESSORY_ALIGNMENT_STRETCH_SCREEN = CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_SCREEN;
+    public static final int ACCESSORY_TRANSITION_FADE_SCALE = CONTEXT_MENU_ACCESSORY_TRANSITION_FADE_SCALE;
+    public static final int ACCESSORY_TRANSITION_NONE = CONTEXT_MENU_ACCESSORY_TRANSITION_NONE;
+    public static final int ACCESSORY_TRANSITION_FADE = CONTEXT_MENU_ACCESSORY_TRANSITION_FADE;
+    public static final int ACCESSORY_TRANSITION_SLIDE = CONTEXT_MENU_ACCESSORY_TRANSITION_SLIDE;
 
-    public static final int KIND_ACTION = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_ACTION;
-    public static final int KIND_SUBMENU = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SUBMENU;
-    public static final int KIND_SEPARATOR = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SEPARATOR;
-    public static final int KIND_DEFERRED = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_DEFERRED;
+    public static final int KIND_ACTION = CONTEXT_MENU_ELEMENT_ACTION;
+    public static final int KIND_SUBMENU = CONTEXT_MENU_ELEMENT_SUBMENU;
+    public static final int KIND_SEPARATOR = CONTEXT_MENU_ELEMENT_SEPARATOR;
+    public static final int KIND_DEFERRED = CONTEXT_MENU_ELEMENT_DEFERRED;
 
     public static final int ATTR_DESTRUCTIVE = 1 << 0;
     public static final int ATTR_DISABLED = 1 << 1;
@@ -76,14 +73,14 @@ public final class ContextMenuModel {
     public static final int SUB_OPT_SINGLE_SELECTION = 1 << 2;
     public static final int SUB_OPT_ALL = 0b111;
 
-    public static final int STATE_OFF = NvContextMenuWirePolicy.CONTEXT_MENU_ITEM_STATE_OFF;
-    public static final int STATE_ON = NvContextMenuWirePolicy.CONTEXT_MENU_ITEM_STATE_ON;
-    public static final int STATE_MIXED = NvContextMenuWirePolicy.CONTEXT_MENU_ITEM_STATE_MIXED;
+    public static final int STATE_OFF = CONTEXT_MENU_ITEM_STATE_OFF;
+    public static final int STATE_ON = CONTEXT_MENU_ITEM_STATE_ON;
+    public static final int STATE_MIXED = CONTEXT_MENU_ITEM_STATE_MIXED;
 
-    public static final int PREVIEW_COMMIT_DISMISS = NvContextMenuWirePolicy.CONTEXT_MENU_PREVIEW_COMMIT_DISMISS;
-    public static final int PREVIEW_COMMIT_POP = NvContextMenuWirePolicy.CONTEXT_MENU_PREVIEW_COMMIT_POP;
-    public static final int PREVIEW_SIZE_INHERIT = NvContextMenuWirePolicy.CONTEXT_MENU_PREVIEW_SIZE_INHERIT;
-    public static final int PREVIEW_SIZE_STRETCH = NvContextMenuWirePolicy.CONTEXT_MENU_PREVIEW_SIZE_STRETCH;
+    public static final int PREVIEW_COMMIT_DISMISS = CONTEXT_MENU_PREVIEW_COMMIT_DISMISS;
+    public static final int PREVIEW_COMMIT_POP = CONTEXT_MENU_PREVIEW_COMMIT_POP;
+    public static final int PREVIEW_SIZE_INHERIT = CONTEXT_MENU_PREVIEW_SIZE_INHERIT;
+    public static final int PREVIEW_SIZE_STRETCH = CONTEXT_MENU_PREVIEW_SIZE_STRETCH;
 
     public static final class MenuItem {
         public final int kind, id, flags, state, preferredElementSize, iconRendering;
@@ -180,8 +177,7 @@ public final class ContextMenuModel {
     public int dismissRevision() { return dismissRevision; }
 
     public static int destructiveRgba(boolean dark) {
-        return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_DESTRUCTIVE_RGBA
-                : NvContextMenuPolicy.CONTEXT_MENU_DESTRUCTIVE_RGBA);
+        return (int) (dark ? CONTEXT_MENU_DARK_DESTRUCTIVE_RGBA : CONTEXT_MENU_DESTRUCTIVE_RGBA);
     }
 
     public static ContextMenuModel decode(SceneReader scene, TableReader table, int nodeIndex) {
@@ -205,32 +201,25 @@ public final class ContextMenuModel {
         if (accCount < 0 || accCount > MAX_ACCESSORIES || hasAcc == (accCount == 0)
                 || elemSize < 0 || elemSize > ELEMENT_SIZE_LARGE) return null;
         final int pvNode = buf.getInt(16), pvTarget = buf.getInt(20), pvBg = buf.getInt(36), pvMeta = buf.getInt(40);
-        final float pvW = Float.intBitsToFloat(buf.getInt(24));
-        final float pvH = Float.intBitsToFloat(buf.getInt(28));
+        final float pvW = Float.intBitsToFloat(buf.getInt(24)), pvH = Float.intBitsToFloat(buf.getInt(28));
         final float pvR = Float.intBitsToFloat(buf.getInt(32));
         final int commit = pvMeta & 0xFF, pvSize = (pvMeta >>> 8) & 0xFF;
-        if (!Float.isFinite(pvW) || pvW < 0f || !Float.isFinite(pvH) || pvH < 0f
-                || !Float.isFinite(pvR) || commit > PREVIEW_COMMIT_POP
-                || pvSize > PREVIEW_SIZE_STRETCH || (pvMeta >>> 16) != 0) return null;
+        if (!Float.isFinite(pvW) || pvW < 0f || !Float.isFinite(pvH) || pvH < 0f || !Float.isFinite(pvR)
+                || commit > PREVIEW_COMMIT_POP || pvSize > PREVIEW_SIZE_STRETCH || (pvMeta >>> 16) != 0) return null;
         final PreviewConfig preview = hasPreview
                 ? new PreviewConfig(pvNode, pvTarget, pvW, pvH, pvR, hasPvBg ? pvBg : null, commit, pvSize) : null;
         final int[] pos = new int[] {SPEC_HEADER_WORDS};
         if (pos[0] + accCount * ACCESSORY_WORDS + 2 > totalWords) return null;
         final List<MenuAccessory> accessories = new ArrayList<>(accCount);
         for (int i = 0; i < accCount; i++) {
-            final int nodeId = buf.getInt(pos[0] * 4), packed = buf.getInt((pos[0] + 1) * 4);
-            final float ox = Float.intBitsToFloat(buf.getInt((pos[0] + 2) * 4));
-            final float oy = Float.intBitsToFloat(buf.getInt((pos[0] + 3) * 4));
-            final int packedTr = buf.getInt((pos[0] + 4) * 4);
+            final int b = pos[0] * 4, nodeId = buf.getInt(b), packed = buf.getInt(b + 4), packedTr = buf.getInt(b + 16);
+            final float ox = Float.intBitsToFloat(buf.getInt(b + 8)), oy = Float.intBitsToFloat(buf.getInt(b + 12));
             pos[0] += ACCESSORY_WORDS;
-            final int loc = packed & 0xFF, edge = (packed >>> 8) & 0xFF;
-            final int align = (packed >>> 16) & 0xFF, interactive = (packed >>> 24) & 0xFF;
+            final int loc = packed & 0xFF, edge = (packed >>> 8) & 0xFF, align = (packed >>> 16) & 0xFF, interactive = (packed >>> 24) & 0xFF;
             final int tr = packedTr & 0xFF, trReserved = (packedTr >>> 8) & 0xFF, delayMs = (packedTr >>> 16) & 0xFFFF;
-            if (nodeId == 0 || loc > ACCESSORY_LOCATION_MENU || edge > ACCESSORY_EDGE_AUTO
-                    || align > ACCESSORY_ALIGNMENT_STRETCH_SCREEN || interactive > 1
-                    || !Float.isFinite(ox) || !Float.isFinite(oy)
-                    || tr > ACCESSORY_TRANSITION_SLIDE || trReserved != 0 || delayMs > MAX_TRANSITION_DELAY_MS)
-                return null;
+            if (nodeId == 0 || loc > ACCESSORY_LOCATION_MENU || edge > ACCESSORY_EDGE_AUTO || align > ACCESSORY_ALIGNMENT_STRETCH_SCREEN
+                    || interactive > 1 || !Float.isFinite(ox) || !Float.isFinite(oy)
+                    || tr > ACCESSORY_TRANSITION_SLIDE || trReserved != 0 || delayMs > MAX_TRANSITION_DELAY_MS) return null;
             accessories.add(new MenuAccessory(nodeId, loc, edge, align, ox, oy, interactive != 0, tr, delayMs));
         }
         final String title = readStr(buf, totalWords, pos);
@@ -239,8 +228,7 @@ public final class ContextMenuModel {
         final int[] total = new int[] {0};
         final List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total, true);
         if (items == null || pos[0] != totalWords) return null;
-        return new Spec(title, Collections.unmodifiableList(items), preview,
-                Collections.unmodifiableList(accessories), elemSize);
+        return new Spec(title, Collections.unmodifiableList(items), preview, Collections.unmodifiableList(accessories), elemSize);
     }
 
     public static Deferred decodeDeferred(ByteBuffer raw) {
@@ -271,33 +259,24 @@ public final class ContextMenuModel {
                 final boolean sub = kind == KIND_SUBMENU;
                 final int words = sub ? 5 : 4;
                 if (pos[0] + words > totalWords || (sub && depth + 1 > MAX_DEPTH)) return null;
-                final int id = buf.getInt(pos[0] * 4), flags = buf.getInt((pos[0] + 1) * 4);
-                final int childCount = sub ? buf.getInt((pos[0] + 2) * 4) : 0;
-                final int packed = buf.getInt((pos[0] + (sub ? 3 : 2)) * 4);
-                final int rawColor = buf.getInt((pos[0] + (sub ? 4 : 3)) * 4);
-                final int lowByte = packed & 0xFF, rendering = (packed >>> 8) & 0xFF;
-                final int hasColor = (packed >>> 16) & 0xFF, reserved = (packed >>> 24) & 0xFF;
-                if ((flags & ~(sub ? SUB_OPT_ALL : ATTR_ALL)) != 0
-                        || lowByte > (sub ? ELEMENT_SIZE_LARGE : STATE_MIXED)
+                final int b = pos[0] * 4, id = buf.getInt(b), flags = buf.getInt(b + 4);
+                final int childCount = sub ? buf.getInt(b + 8) : 0, packed = buf.getInt(b + (sub ? 12 : 8)), rawColor = buf.getInt(b + (sub ? 16 : 12));
+                final int lowByte = packed & 0xFF, rendering = (packed >>> 8) & 0xFF, hasColor = (packed >>> 16) & 0xFF, reserved = (packed >>> 24) & 0xFF;
+                if ((flags & ~(sub ? SUB_OPT_ALL : ATTR_ALL)) != 0 || lowByte > (sub ? ELEMENT_SIZE_LARGE : STATE_MIXED)
                         || rendering > ICON_RENDERING_MULTICOLOR || hasColor > 1 || reserved != 0
                         || (hasColor == 0 && rawColor != 0)) return null;
                 pos[0] += words;
-                final String title = readStr(buf, totalWords, pos);
-                final String subtitle = readStr(buf, totalWords, pos);
-                final String icon = readStr(buf, totalWords, pos);
+                final String title = readStr(buf, totalWords, pos), subtitle = readStr(buf, totalWords, pos), icon = readStr(buf, totalWords, pos);
                 if (title == null || subtitle == null || icon == null) return null;
-                final List<MenuItem> kids = sub
-                        ? decodeItems(buf, totalWords, pos, childCount, depth + 1, total, allowDeferred)
+                final List<MenuItem> kids = sub ? decodeItems(buf, totalWords, pos, childCount, depth + 1, total, allowDeferred)
                         : Collections.emptyList();
                 if (kids == null) return null;
-                out.add(new MenuItem(kind, id, flags, sub ? STATE_OFF : lowByte,
-                        sub ? lowByte : ELEMENT_SIZE_DEFAULT, hasColor != 0 ? rawColor : null,
-                        rendering, title, subtitle, icon, sub ? Collections.unmodifiableList(kids) : kids));
+                out.add(new MenuItem(kind, id, flags, sub ? STATE_OFF : lowByte, sub ? lowByte : ELEMENT_SIZE_DEFAULT,
+                        hasColor != 0 ? rawColor : null, rendering, title, subtitle, icon, sub ? Collections.unmodifiableList(kids) : kids));
             } else if (kind == KIND_SEPARATOR || kind == KIND_DEFERRED) {
                 if (kind == KIND_DEFERRED && (!allowDeferred || pos[0] >= totalWords)) return null;
                 int id = kind == KIND_DEFERRED ? buf.getInt(pos[0]++ * 4) : 0;
-                out.add(new MenuItem(kind, id, 0, STATE_OFF, ELEMENT_SIZE_DEFAULT, null,
-                        ICON_RENDERING_AUTOMATIC, "", "", "", Collections.emptyList()));
+                out.add(new MenuItem(kind, id, 0, STATE_OFF, ELEMENT_SIZE_DEFAULT, null, ICON_RENDERING_AUTOMATIC, "", "", "", Collections.emptyList()));
             } else return null;
         }
         return out;
@@ -322,14 +301,14 @@ public final class ContextMenuModel {
         } catch (CharacterCodingException e) { return null; }
     }
 
-    public static float minWidthDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_MIN_WIDTH_PX; }
-    public static float itemHeightDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_ITEM_HEIGHT_PX; }
-    public static float separatorHeightDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_SEPARATOR_HEIGHT_PX; }
-    public static float paddingYDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_PADDING_Y_PX; }
-    public static float paddingXDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_PADDING_X_PX; }
-    public static float viewportMarginDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_VIEWPORT_MARGIN_PX; }
-    public static float disabledAlpha() { return NvContextMenuPolicy.CONTEXT_MENU_DISABLED_ALPHA_PCT / 100.0f; }
+    public static float minWidthDp() { return (float) CONTEXT_MENU_MIN_WIDTH_PX; }
+    public static float itemHeightDp() { return (float) CONTEXT_MENU_ITEM_HEIGHT_PX; }
+    public static float separatorHeightDp() { return (float) CONTEXT_MENU_SEPARATOR_HEIGHT_PX; }
+    public static float paddingYDp() { return (float) CONTEXT_MENU_PADDING_Y_PX; }
+    public static float paddingXDp() { return (float) CONTEXT_MENU_PADDING_X_PX; }
+    public static float viewportMarginDp() { return (float) CONTEXT_MENU_VIEWPORT_MARGIN_PX; }
+    public static float disabledAlpha() { return CONTEXT_MENU_DISABLED_ALPHA_PCT / 100.0f; }
     public static int subtitleRgba(boolean dark) {
-        return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_SUBTITLE_RGBA : NvContextMenuPolicy.CONTEXT_MENU_SUBTITLE_RGBA);
+        return (int) (dark ? CONTEXT_MENU_DARK_SUBTITLE_RGBA : CONTEXT_MENU_SUBTITLE_RGBA);
     }
 }

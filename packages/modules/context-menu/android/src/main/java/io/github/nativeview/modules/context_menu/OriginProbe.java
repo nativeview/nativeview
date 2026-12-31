@@ -1,0 +1,211 @@
+package io.github.nativeview.modules.context_menu;
+
+import static android.view.WindowManager.LayoutParams.*;
+
+import android.app.Activity;
+import android.content.*;
+import android.graphics.PixelFormat;
+import android.os.*;
+import android.view.*;
+import android.view.inspector.WindowInspector;
+
+/**
+ * Resolves the parent window's screen origin across Android versions: live {@code appWindow} on
+ * API 29+ / Activity hosts, a fixed {@code (0, 0)} invisible sub-window probe on pre-API 29
+ * Dialog panels, and host-root delta tracking when probe creation is unavailable.
+ */
+final class OriginProbe implements View.OnAttachStateChangeListener {
+    @SuppressWarnings("deprecation")
+    private static final int COORD_FLAGS = FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_INSET_DECOR | FLAG_LAYOUT_ATTACHED_IN_DECOR;
+
+    private final PopupLists owner;
+    private final WindowManager manager;
+    View view;
+    boolean fromApp;
+    int x = Integer.MIN_VALUE, y, rootSX = Integer.MIN_VALUE, rootSY;
+    private View appWindow, fbHost;
+    private IBinder token;
+    private int type;
+    private long key, fbLoc, fbLp, fbSize;
+    private boolean failed, detached, hadParent;
+
+    OriginProbe(PopupLists owner, WindowManager manager) {
+        this.owner = owner;
+        this.manager = manager;
+    }
+
+    @Override public void onViewAttachedToWindow(View v) {}
+    @Override public void onViewDetachedFromWindow(View v) { if (v == view) detached = true; }
+    boolean isDead() { return view != null && (detached || (hadParent && view.getParent() == null)); }
+    boolean isReady() { return view != null && !isDead() && view.isAttachedToWindow() && view.isLaidOut(); }
+    void clearFallbackHost() { fbHost = null; }
+
+    void recordRoot(int[] loc) {
+        rootSX = loc[0];
+        rootSY = loc[1];
+    }
+
+    private void setOrigin(int nx, int ny) {
+        x = nx;
+        y = ny;
+    }
+
+    private static boolean moved(View v, int[] loc, int bx, int by) {
+        v.getLocationOnScreen(loc);
+        return loc[0] != bx || loc[1] != by;
+    }
+
+    void reset() {
+        x = rootSX = Integer.MIN_VALUE;
+        fromApp = false;
+        appWindow = fbHost = null;
+        remove();
+    }
+
+    boolean pollHostMove(View anchor, View rootList, boolean atCap, int[] loc, int[] aux) {
+        if (isDead()) return true;
+        View ref = fromApp ? (appWindow != null && appWindow.isAttachedToWindow() ? appWindow : null) : (isReady() ? view : null);
+        if (ref != null) return moved(ref, loc, x, y);
+        if (fromApp || view != null || rootList == null || !rootList.isAttachedToWindow()) return false;
+        View rw = rootList.getRootView();
+        if (syncFallbackHost(anchor, rw, aux, true)) return true;
+        return atCap && rootSX != Integer.MIN_VALUE && moved(rw, loc, rootSX, rootSY);
+    }
+
+    boolean pollAfterApply(int[] loc) {
+        if (x == Integer.MIN_VALUE || !isReady() || !moved(view, loc, x, y)) return false;
+        setOrigin(loc[0], loc[1]);
+        return true;
+    }
+
+    boolean read(View app, View anchor, View rootWindow, WindowManager.LayoutParams rootLp,
+            PopupLists.Track rt, int[] loc, int[] aux) {
+        int prevX = x, prevY = y;
+        boolean wasFromApp = fromApp;
+        fromApp = app != null;
+        appWindow = app;
+        if (app != null) remove();
+        else ensure(anchor, rootWindow, rootLp);
+        View ref = app != null ? app : isReady() ? view : null;
+        if (ref != null) {
+            fbHost = null;
+            ref.getLocationOnScreen(loc);
+            setOrigin(loc[0], loc[1]);
+        } else {
+            boolean fb = x != Integer.MIN_VALUE && !wasFromApp && view == null;
+            boolean hostMoved = fb && syncFallbackHost(anchor, rootWindow, aux, true);
+            rootWindow.getLocationOnScreen(loc);
+            if (fb) {
+                owner.settlePending(rt, loc[0] - x, loc[1] - y, true, !hostMoved);
+                if (rt.pendingCount == 0) setOrigin(loc[0] - rt.sentX, loc[1] - rt.sentY);
+            } else {
+                boolean init = x == Integer.MIN_VALUE && !wasFromApp;
+                if (init || wasFromApp) setOrigin(loc[0] - (init ? rt.initX : rt.sentX), loc[1] - (init ? rt.initY : rt.sentY));
+                if (view == null) syncFallbackHost(anchor, rootWindow, aux, false);
+            }
+        }
+        return x != prevX || y != prevY;
+    }
+
+    private static long layoutKey(WindowManager.LayoutParams lp, int coordFlags) {
+        long hi = 0;
+        if ((coordFlags & FLAG_LAYOUT_IN_SCREEN) != 0) {
+            if (Build.VERSION.SDK_INT >= 28) hi |= lp.layoutInDisplayCutoutMode & 3L;
+            if (Build.VERSION.SDK_INT >= 30) hi |= ((lp.getFitInsetsTypes() & 0x7FFL) << 2) | ((lp.getFitInsetsSides() & 0xFL) << 13) | (lp.isFitInsetsIgnoringVisibility() ? 1L << 17 : 0L);
+        }
+        return (hi << 32) | (coordFlags & 0xFFFFFFFFL);
+    }
+
+    void ensure(View anchor, View rootWindow, WindowManager.LayoutParams rootLp) {
+        IBinder tok = rootLp.token != null ? rootLp.token : anchor != null && anchor.isAttachedToWindow()
+                ? anchor.getApplicationWindowToken() : rootWindow.getApplicationWindowToken();
+        if (tok == null) {
+            remove();
+            return;
+        }
+        int coordFlags = rootLp.flags & COORD_FLAGS;
+        long k = layoutKey(rootLp, coordFlags);
+        if (isDead()) remove();
+        if ((view != null || failed) && tok == token && rootLp.type == type && k == key) return;
+        remove();
+        View probe = owner.createOriginProbe();
+        probe.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        WindowManager.LayoutParams slp = new WindowManager.LayoutParams(0, 0, rootLp.type,
+                FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE | FLAG_LAYOUT_NO_LIMITS | coordFlags, PixelFormat.TRANSPARENT);
+        slp.token = tok;
+        slp.gravity = Gravity.TOP | Gravity.LEFT;
+        if ((coordFlags & FLAG_LAYOUT_IN_SCREEN) != 0) {
+            if (Build.VERSION.SDK_INT >= 28) slp.layoutInDisplayCutoutMode = rootLp.layoutInDisplayCutoutMode;
+            if (Build.VERSION.SDK_INT >= 30) {
+                slp.setFitInsetsTypes(rootLp.getFitInsetsTypes());
+                slp.setFitInsetsSides(rootLp.getFitInsetsSides());
+                slp.setFitInsetsIgnoringVisibility(rootLp.isFitInsetsIgnoringVisibility());
+            }
+        }
+        token = tok;
+        type = rootLp.type;
+        key = k;
+        try {
+            manager.addView(probe, slp);
+        } catch (WindowManager.BadTokenException | IllegalArgumentException e) {
+            failed = true;
+            return;
+        }
+        view = owner.originProbe = probe;
+        hadParent = probe.getParent() != null;
+        probe.addOnAttachStateChangeListener(this);
+        probe.getViewTreeObserver().addOnPreDrawListener(owner);
+    }
+
+    void remove() {
+        View probe = view;
+        view = owner.originProbe = null;
+        token = null;
+        failed = detached = hadParent = false;
+        if (probe == null) return;
+        probe.removeOnAttachStateChangeListener(this);
+        ViewTreeObserver vto = probe.getViewTreeObserver();
+        if (vto.isAlive()) vto.removeOnPreDrawListener(owner);
+        try { manager.removeViewImmediate(probe); } catch (IllegalArgumentException ignored) {}
+    }
+
+    private boolean syncFallbackHost(View anchor, View rootWindow, int[] loc, boolean apply) {
+        View hr = anchor != null && anchor.isAttachedToWindow() ? anchor.getRootView() : null;
+        ViewGroup.LayoutParams raw = hr != null && hr != rootWindow ? hr.getLayoutParams() : null;
+        if (!(raw instanceof WindowManager.LayoutParams)) {
+            fbHost = null;
+            return false;
+        }
+        WindowManager.LayoutParams hlp = (WindowManager.LayoutParams) raw;
+        hr.getLocationOnScreen(loc);
+        long lp = PopupLists.pack(hlp.x, hlp.y), sz = PopupLists.pack(hr.getWidth(), hr.getHeight());
+        int dx = loc[0] - (int) (fbLoc >> 32), dy = loc[1] - (int) fbLoc;
+        boolean moved = apply && hr == fbHost && lp == fbLp && sz == fbSize && (dx != 0 || dy != 0);
+        if (moved) setOrigin(x + dx, y + dy);
+        fbHost = hr;
+        fbLoc = PopupLists.pack(loc[0], loc[1]);
+        fbLp = lp;
+        fbSize = sz;
+        return moved;
+    }
+
+    View appWindow(View host, int defaultType, IBinder fallbackToken) {
+        if (owner.forceOriginProbe()) return null;
+        View root = host.getRootView();
+        ViewGroup.LayoutParams raw = root.getLayoutParams();
+        int t = raw instanceof WindowManager.LayoutParams ? ((WindowManager.LayoutParams) raw).type : defaultType;
+        if (t < FIRST_SUB_WINDOW || t > LAST_SUB_WINDOW) return root;
+        IBinder tok = host.getApplicationWindowToken();
+        if (tok == null) tok = fallbackToken;
+        if (tok == null) return null;
+        if (Build.VERSION.SDK_INT >= 29) {
+            for (View w : WindowInspector.getGlobalWindowViews()) if (w.getWindowToken() == tok) return w;
+        } else for (Context c = host.getContext(); c instanceof ContextWrapper; c = ((ContextWrapper) c).getBaseContext()) {
+            if (!(c instanceof Activity)) continue;
+            Window w = ((Activity) c).getWindow();
+            View decor = w != null ? w.getDecorView() : null;
+            return decor != null && decor.getWindowToken() == tok ? decor : null;
+        }
+        return null;
+    }
+}

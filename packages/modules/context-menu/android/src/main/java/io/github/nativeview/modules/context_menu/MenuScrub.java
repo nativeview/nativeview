@@ -1,12 +1,10 @@
 package io.github.nativeview.modules.context_menu;
 
 import android.view.*;
-import android.widget.AdapterView;
-import android.widget.ListView;
+import android.widget.*;
 
 import io.github.nativeview.android.NvScrubHaptics;
-import io.github.nativeview.host.EventSink;
-import io.github.nativeview.host.PointerScrub;
+import io.github.nativeview.host.*;
 import io.github.nativeview.host.generated.NvAbi;
 
 
@@ -69,8 +67,7 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
         v.getLocationOnScreen(loc);
         lastX = loc[0] + ev.getX(index);
         lastY = loc[1] + ev.getY(index);
-        final boolean lifted = action == MotionEvent.ACTION_UP
-                || (action == MotionEvent.ACTION_POINTER_UP && index == ev.getActionIndex());
+        final boolean lifted = action == MotionEvent.ACTION_UP || (action == MotionEvent.ACTION_POINTER_UP && index == ev.getActionIndex());
         if (lifted) {
             pointerId = -1;
             scrub.up(now(ev), dp(lastX), dp(lastY));
@@ -149,8 +146,7 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
     /** Moves the list's mouse highlight to the middle of {@code position} (negative: off it). */
     private static void hover(ListView list, int action, int position) {
         final View row = position < 0 ? null : rowView(list, position);
-        final float x = row == null ? -1f : row.getLeft() + row.getWidth() * 0.5f;
-        final float y = row == null ? -1f : row.getTop() + row.getHeight() * 0.5f;
+        final float x = row == null ? -1f : row.getLeft() + row.getWidth() * 0.5f, y = row == null ? -1f : row.getTop() + row.getHeight() * 0.5f;
         final long t = android.os.SystemClock.uptimeMillis();
         final MotionEvent ev = MotionEvent.obtain(t, t, action, x, y, 0);
         ev.setSource(InputDevice.SOURCE_MOUSE);

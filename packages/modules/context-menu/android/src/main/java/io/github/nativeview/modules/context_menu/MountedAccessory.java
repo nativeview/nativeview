@@ -1,10 +1,7 @@
 package io.github.nativeview.modules.context_menu;
 
-import android.view.Gravity;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.FrameLayout;
-import android.widget.PopupWindow;
+import android.view.*;
+import android.widget.*;
 
 import io.github.nativeview.android.NvAndroidViewSurface;
 
@@ -56,8 +53,7 @@ final class MountedAccessory {
     void show(View anchor, float density) {
         window.setElevation(8f * density);
         window.showAtLocation(anchor, Gravity.NO_GRAVITY, Math.round(rect.x), Math.round(rect.y));
-        MenuCustomizationHelper.startAccessoryTransition(slotContainer, spec, edge,
-                anchor.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL, density);
+        MenuCustomizationHelper.startAccessoryTransition(slotContainer, spec, edge, anchor.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL, density);
     }
 
     void restore() {
@@ -72,7 +68,7 @@ final class MountedAccessory {
         view.setTranslationX(originalTranslationX);
         view.setTranslationY(originalTranslationY);
         if (originalLayoutParams != null) view.setLayoutParams(originalLayoutParams);
-        if (originalParent != null && view.getParent() == null) originalParent.addView(view,
-                Math.max(0, Math.min(originalIndex, originalParent.getChildCount())), originalLayoutParams);
+        if (originalParent != null && view.getParent() == null)
+            originalParent.addView(view, Math.max(0, Math.min(originalIndex, originalParent.getChildCount())), originalLayoutParams);
     }
 }

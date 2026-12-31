@@ -6,9 +6,8 @@ import android.content.Context;
 import android.os.Build;
 import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
-import android.view.Menu;
+import android.view.*;
 import android.view.MenuItem;
-import android.view.View;
 
 import io.github.nativeview.host.Rgba;
 

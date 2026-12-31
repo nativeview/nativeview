@@ -250,4 +250,55 @@ public final class PopupGeometryDeviceTest extends PopupDeviceHarness {
         assertEquals("offset anchor " + fresh + " vs " + updated, fresh.left, updated.left);
         assertEquals(fresh.width(), updated.width());
     }
+
+    @Test public void exitingRootReopenAndDismissCleansUpOriginProbeOnApi35() throws Exception {
+        // P2-1 live Android 15: dismissing an active popup while an earlier popup is still attached
+        // with FLAG_NOT_TOUCHABLE must clear originProbe with zero WindowInspector leaks.
+        mount(false, false);
+        scenario.onActivity(activity -> {
+            dialog = new Dialog(activity);
+            anchor = new View(dialog.getContext());
+            dialog.setContentView(anchor);
+            dialog.show();
+            dialog.getWindow().setLayout(280, 300);
+        });
+        settle();
+        View[] firstRoot = new View[1], firstProbe = new View[1], secondProbe = new View[1];
+        PopupMenu[] second = new PopupMenu[1];
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor) {
+                @Override boolean forceOriginProbe() { return true; }
+            };
+            popup = new PopupMenu(windows, anchor);
+            popup.getMenu().add("First");
+            popup.show();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            firstRoot[0] = windows.lists.get(0).getRootView();
+            firstProbe[0] = windows.originProbe;
+            assertTrue("first originProbe attached", firstProbe[0] != null && firstProbe[0].isAttachedToWindow());
+            android.view.WindowManager.LayoutParams lp0 =
+                    (android.view.WindowManager.LayoutParams) firstRoot[0].getLayoutParams();
+            lp0.flags |= android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            windows.onGlobalLayout();
+            assertTrue("probe cleared when first popup begins exit", windows.originProbe == null);
+            second[0] = new PopupMenu(windows, anchor);
+            second[0].getMenu().add("Second");
+            second[0].show();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            secondProbe[0] = windows.originProbe;
+            assertTrue("second originProbe attached", secondProbe[0] != null && secondProbe[0].isAttachedToWindow());
+            second[0].dismiss();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            assertTrue("originProbe cleared even while exiting first popup remains attached", windows.originProbe == null);
+            java.util.List<View> globals = android.view.inspector.WindowInspector.getGlobalWindowViews();
+            assertFalse("first probe must not leak", globals.contains(firstProbe[0]));
+            assertFalse("second probe must not leak", globals.contains(secondProbe[0]));
+        });
+    }
 }
