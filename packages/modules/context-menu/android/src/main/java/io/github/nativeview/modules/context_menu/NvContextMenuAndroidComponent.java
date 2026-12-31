@@ -286,6 +286,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (opening) prepareAccessories(st);
         st.scrub.popup = new PopupLists(context, st.anchor);
         final PopupMenu popup = new PopupMenu(st.scrub.popup, st.anchor);
+        st.scrub.popup.setGravity(popup.getGravity());
         st.activePopup = popup;
         st.syncRows();
         popup.setOnMenuItemClickListener(item -> {

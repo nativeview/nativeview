@@ -10,6 +10,9 @@ import android.os.Build;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.Gravity;
+import android.view.MenuItem;
+import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -32,30 +35,45 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
     private final HashMap<ListView, Integer> alignedRows = new HashMap<>();
     private final Rect frame = new Rect();
     private final int[] tmpLoc = new int[2], rowLoc = new int[2];
+    private final long[] inFlight = new long[8];
     private final int widthCap;
     private View anchor;
     private ListView rootList;
     private boolean measuring, usingFallback;
     private int[] measured;
-    private int origin = Integer.MIN_VALUE, originY, fixes;
-    private int appliedX = Integer.MIN_VALUE, appliedY, appliedWidth;
-    private int naturalX, naturalY, naturalWidth, alignRight;
+    private int gravity, inFlightCount, fixes;
+    private int origin = Integer.MIN_VALUE, originY;
+    private int appliedX = Integer.MIN_VALUE, appliedY;
+    private int sentX = Integer.MIN_VALUE, sentY, sentWidth;
+    private int naturalX, naturalY, naturalWidth;
     private int pendingLocX = Integer.MIN_VALUE, pendingLocY;
     private final ViewTreeObserver.OnPreDrawListener followHost = () -> {
         if (origin == Integer.MIN_VALUE) return true;
-        if (pendingLocX != Integer.MIN_VALUE) {
-            if (rootList != null && rootList.isAttachedToWindow()) {
+        if (inFlightCount > 0) {
+            if (rootList == null || !rootList.isAttachedToWindow()) {
+                inFlightCount = 0;
+            } else {
                 rootList.getRootView().getLocationOnScreen(tmpLoc);
                 if (tmpLoc[0] == pendingLocX && tmpLoc[1] == pendingLocY) return true;
+                boolean moved = settleInFlight(tmpLoc[0], tmpLoc[1]);
+                if (moved) {
+                    origin = tmpLoc[0] - appliedX;
+                    originY = tmpLoc[1] - appliedY;
+                    fixes = 0;
+                    reconcile(null);
+                }
+                if (moved || inFlightCount > 0) return true;
             }
-            pendingLocX = Integer.MIN_VALUE;
         }
         for (int i = 0; i < lists.size(); i++) {
             ListView list = lists.get(i);
             if (isExiting(list)) continue;
             WindowManager.LayoutParams lp = params(list);
-            list.getRootView().getLocationOnScreen(tmpLoc);
-            if (tmpLoc[0] != origin + lp.x || tmpLoc[1] != originY + lp.y) {
+            View window = list.getRootView();
+            window.getLocationOnScreen(tmpLoc);
+            if (tmpLoc[0] != origin + lp.x || tmpLoc[1] != originY + lp.y
+                    || (i > 0 && !isExiting(lists.get(i - 1)) && !frame.isEmpty()
+                            && alignedY(i, window, tmpLoc, 0) != lp.y)) {
                 reconcile(null);
                 break;
             }
@@ -63,11 +81,13 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         return true;
     };
 
-    PopupLists(Context base) { this(base, null); }
+    PopupLists(Context base) { this(base, null, Gravity.NO_GRAVITY); }
+    PopupLists(Context base, View anchor) { this(base, anchor, Gravity.NO_GRAVITY); }
 
-    PopupLists(Context base, View anchor) {
+    PopupLists(Context base, View anchor, int gravity) {
         super(base);
         this.anchor = anchor;
+        this.gravity = gravity;
         manager = base.getSystemService(WindowManager.class);
         Resources res = getResources();
         DisplayMetrics dm = res.getDisplayMetrics();
@@ -75,6 +95,8 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         int dialog = id == 0 ? Math.round(dm.density * CONTEXT_MENU_MAX_WIDTH_PX) : res.getDimensionPixelSize(id);
         widthCap = Math.max(dm.widthPixels / 2, dialog);
     }
+
+    void setGravity(int gravity) { this.gravity = gravity; }
 
     @Override public Object getSystemService(String name) {
         return WINDOW_SERVICE.equals(name) ? this : super.getSystemService(name);
@@ -99,14 +121,17 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
     @Override public void updateViewLayout(View view, ViewGroup.LayoutParams lp) {
         // PopupWindow mutates its existing LayoutParams on every anchor layout and scroll.
         // Adjust the in-flight params synchronously. Posting here shows the old offset for a frame.
-        if (lp instanceof WindowManager.LayoutParams && rootList != null && view == rootList.getRootView()) {
+        boolean isRoot = lp instanceof WindowManager.LayoutParams && rootList != null && view == rootList.getRootView();
+        if (isRoot) {
             WindowManager.LayoutParams wlp = (WindowManager.LayoutParams) lp;
-            if (wlp.x != appliedX) naturalX = wlp.x;
-            if (wlp.y != appliedY) naturalY = wlp.y;
-            if (wlp.x != appliedX || wlp.width != appliedWidth) naturalWidth = wlp.width;
+            if (wlp.x != sentX || wlp.width != sentWidth) {
+                naturalX = wlp.x;
+                naturalWidth = wlp.width;
+            }
+            if (wlp.y != sentY) naturalY = wlp.y;
         }
         reconcile(view);
-        if (lp instanceof WindowManager.LayoutParams && rootList != null && view == rootList.getRootView()) {
+        if (isRoot && rootList != null && view == rootList.getRootView()) {
             view.getLocationOnScreen(tmpLoc);
             recordCommit((WindowManager.LayoutParams) lp, tmpLoc[0], tmpLoc[1]);
         }
@@ -134,7 +159,10 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
     @Override public void onViewDetachedFromWindow(View view) {
         lists.remove(view);
         alignedRows.remove(view);
-        if (view == rootList) rootList = null;
+        if (view == rootList) {
+            rootList = null;
+            inFlightCount = 0;
+        }
         view.getViewTreeObserver().removeOnGlobalLayoutListener(this);
         view.getRootView().getViewTreeObserver().removeOnPreDrawListener(followHost);
         onGlobalLayout();
@@ -193,21 +221,10 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         if (origin == Integer.MIN_VALUE) return;
         // Keep the side Android chose, shifting the chain together at either edge.
         frame.offset(-origin, 0);
-        boolean left = widths.length > 1 && params(lists.get(1)).x < appliedX;
-        boolean rtl = alignRight == 2;
-        if (alignRight == 0) {
-            rtl = host.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-            if (anchor != null && anchor.isAttachedToWindow()) {
-                if (rtl) {
-                    anchor.getLocationOnScreen(rowLoc);
-                    rtl = origin + naturalX != rowLoc[0]
-                            || origin + naturalX + naturalWidth == rowLoc[0] + anchor.getWidth();
-                }
-                alignRight = rtl ? 2 : 1;
-            }
-        }
-        int x = naturalX + (rtl ? naturalWidth - widths[0] : 0);
-        if (left) x -= total - widths[0];
+        boolean left = widths.length > 1 && params(lists.get(1)).x < sentX;
+        boolean alignRight = (Gravity.getAbsoluteGravity(gravity, host.getLayoutDirection())
+                & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT;
+        int x = naturalX + (alignRight ? naturalWidth - widths[0] : 0) - (left ? total - widths[0] : 0);
         x = Math.max(frame.left, Math.min(x, frame.right - total));
         int cursor = left ? x + total : x;
         int parentShift = 0;
@@ -220,7 +237,7 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
             window.getLocationOnScreen(tmpLoc);
             int y = alignedY(i, window, tmpLoc, parentShift);
             parentShift = (originY + y) - tmpLoc[1];
-            boolean off = tmpLoc[0] != origin + colX || tmpLoc[1] != originY + y;
+            boolean off = (i > 0 || inFlightCount == 0) && (tmpLoc[0] != origin + colX || tmpLoc[1] != originY + y);
             if (colX != lp.x || y != lp.y || widths[i] != lp.width || (off && fixes < 8)) {
                 anyOff |= off;
                 lp.x = colX;
@@ -253,51 +270,73 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         if (i > 0) {
             ListView list = lists.get(i), owner = lists.get(i - 1);
             if (owner.getChildCount() == 0) return params(list).y;
-            int first = owner.getFirstVisiblePosition();
             Integer rowIdx = alignedRows.get(list);
-            if (rowIdx == null) {
-                int best = Integer.MAX_VALUE, bestIdx = first;
-                for (int r = 0; r < owner.getChildCount(); r++) {
-                    View row = owner.getChildAt(r);
-                    row.getLocationOnScreen(rowLoc);
-                    int d = Math.min(Math.abs(rowLoc[1] - loc[1]), Math.abs(rowLoc[1] + row.getHeight() - (loc[1] + h)));
-                    if (d < best) {
-                        best = d;
-                        bestIdx = first + r;
-                    }
-                }
-                rowIdx = bestIdx;
-                alignedRows.put(list, rowIdx);
-            }
-            int cached = rowIdx - first;
-            if (cached < 0 || cached >= owner.getChildCount()) {
-                owner.getLocationOnScreen(rowLoc);
-                target = (cached < 0 ? rowLoc[1] : rowLoc[1] + owner.getHeight() - h) + parentShift;
-            } else {
+            if (rowIdx == null) alignedRows.put(list, rowIdx = resolveOwnerRow(list, owner, h, loc));
+            owner.getLocationOnScreen(rowLoc);
+            int ownerTop = rowLoc[1] + parentShift, ownerBot = ownerTop + owner.getHeight();
+            int cached = rowIdx - owner.getFirstVisiblePosition();
+            if (cached < 0) target = ownerTop;
+            else if (cached >= owner.getChildCount()) target = owner.getHeight() >= h ? ownerBot - h : ownerTop;
+            else {
                 View row = owner.getChildAt(cached);
                 row.getLocationOnScreen(rowLoc);
-                int top = rowLoc[1] + parentShift, bot = top + row.getHeight();
+                int rawTop = rowLoc[1] + parentShift, rawBot = rawTop + row.getHeight();
+                int top = Math.max(ownerTop, Math.min(rawTop, ownerBot));
+                int bot = Math.max(ownerTop, Math.min(rawBot, ownerBot));
                 boolean preferTop = top + h <= frame.bottom
                         || (bot - h < frame.top && frame.bottom - top >= bot - frame.top);
                 target = preferTop ? top : bot - h;
+                if (owner.getHeight() >= h) {
+                    if (rawTop < ownerTop) target = Math.max(target, ownerTop);
+                    if (rawBot > ownerBot) target = Math.min(target, ownerBot - h);
+                }
             }
         }
         if (h > 0) target = frame.height() >= h ? Math.max(frame.top, Math.min(target, frame.bottom - h)) : frame.top;
         return target - originY;
     }
 
+    private int resolveOwnerRow(ListView list, ListView owner, int h, int[] loc) {
+        ListAdapter oa = owner.getAdapter(), la = list.getAdapter();
+        int childStart = list.getHeaderViewsCount();
+        Object firstChild = la != null && la.getCount() > childStart ? la.getItem(childStart) : null;
+        if (oa != null && firstChild instanceof MenuItem) {
+            for (int r = owner.getHeaderViewsCount(), count = oa.getCount(); r < count; r++) {
+                Object item = oa.getItem(r);
+                if (item instanceof MenuItem && ((MenuItem) item).hasSubMenu()) {
+                    SubMenu sub = ((MenuItem) item).getSubMenu();
+                    for (int s = 0, sc = sub.size(); s < sc; s++) if (sub.getItem(s) == firstChild) return r;
+                }
+            }
+        }
+        int first = owner.getFirstVisiblePosition(), best = Integer.MAX_VALUE, bestIdx = first;
+        for (int r = 0; r < owner.getChildCount(); r++) {
+            View row = owner.getChildAt(r);
+            row.getLocationOnScreen(rowLoc);
+            int d = Math.min(Math.abs(rowLoc[1] - loc[1]), Math.abs(rowLoc[1] + row.getHeight() - (loc[1] + h)));
+            if (d < best) {
+                best = d;
+                bestIdx = first + r;
+            }
+        }
+        return bestIdx;
+    }
+
     private void readOrigin(View updating, View app, View rootWindow) {
         int prevX = origin, prevY = originY;
         usingFallback = app == null;
         if (app != null) {
-            pendingLocX = Integer.MIN_VALUE;
+            inFlightCount = 0;
+            appliedX = sentX;
+            appliedY = sentY;
             app.getLocationOnScreen(tmpLoc);
             origin = tmpLoc[0];
             originY = tmpLoc[1];
         } else if ((origin == Integer.MIN_VALUE || updating != rootWindow) && appliedX != Integer.MIN_VALUE) {
             rootWindow.getLocationOnScreen(tmpLoc);
-            if (pendingLocX == Integer.MIN_VALUE || tmpLoc[0] != pendingLocX || tmpLoc[1] != pendingLocY) {
-                pendingLocX = Integer.MIN_VALUE;
+            boolean settled = inFlightCount == 0
+                    || ((tmpLoc[0] != pendingLocX || tmpLoc[1] != pendingLocY) && settleInFlight(tmpLoc[0], tmpLoc[1]));
+            if (settled || origin == Integer.MIN_VALUE) {
                 origin = tmpLoc[0] - appliedX;
                 originY = tmpLoc[1] - appliedY;
             }
@@ -305,23 +344,65 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         if (origin != prevX || originY != prevY) fixes = 0;
     }
 
+    private boolean settleInFlight(int locX, int locY) {
+        if (origin == Integer.MIN_VALUE) {
+            appliedX = sentX;
+            appliedY = sentY;
+            inFlightCount = 0;
+            return true;
+        }
+        int bestIdx = -1;
+        int bestDist = Math.abs(locX - (origin + appliedX)) + Math.abs(locY - (originY + appliedY));
+        for (int k = 0; k < inFlightCount; k++) {
+            int cx = (int) (inFlight[k] >> 32), cy = (int) inFlight[k];
+            int d = Math.abs(locX - (origin + cx)) + Math.abs(locY - (originY + cy));
+            if (d < bestDist || d == 0) {
+                bestDist = d;
+                bestIdx = k;
+            }
+        }
+        if (bestIdx >= 0) {
+            appliedX = (int) (inFlight[bestIdx] >> 32);
+            appliedY = (int) inFlight[bestIdx];
+            inFlightCount -= bestIdx + 1;
+            System.arraycopy(inFlight, bestIdx + 1, inFlight, 0, inFlightCount);
+        }
+        pendingLocX = locX;
+        pendingLocY = locY;
+        return bestDist > 0;
+    }
+
     private void initRoot(ListView list, WindowManager.LayoutParams lp) {
         rootList = list;
-        appliedX = naturalX = lp.x;
-        appliedY = naturalY = lp.y;
-        appliedWidth = naturalWidth = lp.width;
-        alignRight = 0;
-        pendingLocX = Integer.MIN_VALUE;
+        inFlightCount = 0;
+        sentX = naturalX = appliedX = lp.x;
+        sentY = naturalY = appliedY = lp.y;
+        sentWidth = naturalWidth = lp.width;
+        if (usingFallback && origin != Integer.MIN_VALUE && list.isAttachedToWindow()) {
+            list.getRootView().getLocationOnScreen(tmpLoc);
+            sentX = appliedX = tmpLoc[0] - origin;
+            sentY = appliedY = tmpLoc[1] - originY;
+            recordCommit(lp, tmpLoc[0], tmpLoc[1]);
+        }
     }
 
     private void recordCommit(WindowManager.LayoutParams lp, int locX, int locY) {
-        if (usingFallback && origin != Integer.MIN_VALUE && (lp.x != appliedX || lp.y != appliedY)) {
-            pendingLocX = locX;
-            pendingLocY = locY;
+        if (lp.x != sentX || lp.y != sentY) {
+            if (usingFallback || origin == Integer.MIN_VALUE) {
+                if (inFlightCount == 0) {
+                    pendingLocX = locX;
+                    pendingLocY = locY;
+                }
+                if (inFlightCount == inFlight.length) System.arraycopy(inFlight, 1, inFlight, 0, --inFlightCount);
+                inFlight[inFlightCount++] = ((long) lp.x << 32) | (lp.y & 0xFFFFFFFFL);
+            } else {
+                appliedX = lp.x;
+                appliedY = lp.y;
+            }
         }
-        appliedX = lp.x;
-        appliedY = lp.y;
-        appliedWidth = lp.width;
+        sentX = lp.x;
+        sentY = lp.y;
+        sentWidth = lp.width;
     }
 
     private boolean hasActiveList() {

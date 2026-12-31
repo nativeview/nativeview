@@ -10,6 +10,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Looper;
 import android.view.Display;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -25,7 +26,9 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +44,7 @@ public final class PopupOriginTest {
         final int[] hostOrigin;
         final boolean async;
         final Map<View, int[]> committed = new IdentityHashMap<>();
-        final Map<View, int[]> queued = new IdentityHashMap<>();
+        final Map<View, Deque<int[]>> queued = new IdentityHashMap<>();
         final List<View> added = new ArrayList<>();
         final PopupLists popupLists;
         int updateCalls;
@@ -82,7 +85,7 @@ public final class PopupOriginTest {
                     }
                     WindowManager.LayoutParams w = (WindowManager.LayoutParams) params;
                     if (async) {
-                        queued.put(view, new int[]{w.x, w.y});
+                        queued.computeIfAbsent(view, k -> new ArrayDeque<>()).addLast(new int[]{w.x, w.y});
                     } else {
                         committed.put(view, new int[]{w.x, w.y});
                         realWm.updateViewLayout(view, params);
@@ -140,10 +143,17 @@ public final class PopupOriginTest {
         }
 
         void commitAsync() {
-            for (Map.Entry<View, int[]> e : queued.entrySet()) {
-                committed.put(e.getKey(), e.getValue());
+            for (Map.Entry<View, Deque<int[]>> e : queued.entrySet()) {
+                Deque<int[]> q = e.getValue();
+                if (!q.isEmpty()) committed.put(e.getKey(), q.pollLast());
+                q.clear();
             }
             queued.clear();
+        }
+
+        void commitOne(View view) {
+            Deque<int[]> q = queued.get(view);
+            if (q != null && !q.isEmpty()) committed.put(view, q.pollFirst());
         }
 
         void close() {
@@ -225,14 +235,107 @@ public final class PopupOriginTest {
             // PopupWindow adjusts lp.x before first layout completes (!list.isLaidOut()).
             lp.x = 120;
             h.popupLists.updateViewLayout(decor, lp);
-            // Intentionally lay out BEFORE async commit updates loc (the exact P1-2 overflow trigger).
+            // Intentionally lay out BEFORE async commit updates loc (the exact P1-2 / P2-1 trigger).
             h.layoutMenu(decor, 160, 120);
             h.popupLists.onGlobalLayout();
-            assertTrue("no signed int overflow in lp.x=" + lp.x, lp.x >= -360 && lp.x <= 360);
+            assertEquals("Frame 1 must calibrate from addView appliedX=100 -> lp.x=-60", -60, lp.x);
             h.commitAsync();
             decor.getViewTreeObserver().dispatchOnPreDraw();
             h.commitAsync();
-            assertTrue("post-commit lp.x stays bounded: " + lp.x, lp.x >= -360 && lp.x <= 360);
+            int[] pos = new int[2];
+            decor.getLocationOnScreen(pos);
+            assertEquals("post-commit screen right fits 360", 360, pos[0] + lp.width);
+            assertEquals("post-commit lp.x stays -60", -60, lp.x);
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test @Config(sdk = {24, 27, 28}, qualifiers = "w360dp-h800dp-mdpi")
+    public void preApi29RootListSwapPreservesOriginDuringUncommittedChildUpdate() {
+        AsyncWmHarness h = new AsyncWmHarness(360, 800, 100, 50, true, true);
+        try {
+            FrameLayout l0 = h.addMenu(20, 40, 120, 180, true);
+            FrameLayout l1 = h.addMenu(200, 40, 120, 180, true);
+            WindowManager.LayoutParams lp1 = (WindowManager.LayoutParams) l1.getLayoutParams();
+            // Frame 1 clamps L0 -> -100, L1 -> 80 (both async; L1 still on screen at 100+200=300).
+            h.popupLists.remeasure(h.panelAnchor);
+            assertEquals("L1 queued at 80", 80, lp1.x);
+
+            // Detach L0 BEFORE L1's async commit lands: rootList swaps to L1 without corrupting origin=100.
+            h.realWm.removeView(l0);
+            h.added.remove(l0);
+            shadowOf(Looper.getMainLooper()).runToEndOfTasks();
+            assertEquals("L0 detached leaving L1 as sole root", 1, h.popupLists.lists.size());
+            assertEquals("promoted L1 must keep lp1.x=80 before commit (origin=100 preserved)", 80, lp1.x);
+            h.commitAsync();
+            l1.getViewTreeObserver().dispatchOnPreDraw();
+            h.commitAsync();
+            int[] p1 = new int[2];
+            l1.getLocationOnScreen(p1);
+            assertEquals("promoted L1 keeps origin=100 and fits [0, 360]", 180, p1[0]);
+            assertEquals("promoted L1 right edge <= 360", 360, p1[0] + lp1.width);
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test @Config(sdk = {24, 27, 28}, qualifiers = "w360dp-h800dp-mdpi")
+    public void preApi29PipelinedTwoUpdateAsyncCommitsPreserveOrigin() {
+        AsyncWmHarness h = new AsyncWmHarness(360, 800, 100, 50, true, true);
+        try {
+            FrameLayout decor = h.addMenu(100, 40, 160, 320, true);
+            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) decor.getLayoutParams();
+            // Update #1: clamps lp.x = -60 (async, queued [(-60, 40)]).
+            h.popupLists.remeasure(h.panelAnchor);
+            assertEquals("update #1 lp.x", -60, lp.x);
+            // Update #2 BEFORE Update #1 commits: PopupWindow nudges lp.x -> -99 (fits in [-100, 260]).
+            lp.x = -99;
+            h.popupLists.updateViewLayout(decor, lp);
+            assertEquals("update #2 lp.x", -99, lp.x);
+
+            // Commit ONLY Update #1 (-60 -> screen x=40): must recognize Update #1, NOT corrupt origin to 139!
+            h.commitOne(decor);
+            decor.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals("after Update #1 commit, lp.x must stay -99", -99, lp.x);
+
+            // Commit Update #2 (-99 -> screen x=1): converges cleanly.
+            h.commitOne(decor);
+            decor.getViewTreeObserver().dispatchOnPreDraw();
+            int[] pos = new int[2];
+            decor.getLocationOnScreen(pos);
+            assertEquals("final lp.x", -99, lp.x);
+            assertEquals("final screen left", 1, pos[0]);
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test @Config(sdk = {24, 27, 28}, qualifiers = "w360dp-h800dp-mdpi")
+    public void preApi29HostMoveDuringInFlightCommitReclampsCleanly() {
+        AsyncWmHarness h = new AsyncWmHarness(360, 800, 100, 50, true, true);
+        try {
+            FrameLayout decor = h.addMenu(100, 40, 160, 360, true);
+            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) decor.getLayoutParams();
+            // Update #1 clamps lp.x: 100 -> -60 (still in flight, screen still 100+100=200).
+            h.popupLists.remeasure(h.panelAnchor);
+            assertEquals("update #1 clamped", -60, lp.x);
+
+            // Host moves 100 -> 150 WHILE Update #1 is uncommitted (screen moves 200 -> 250).
+            h.hostOrigin[0] = 150;
+            decor.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals("reclamped for hostOrigin=150", -110, lp.x);
+
+            // Drain Update #1 (-60 -> screen 90) then Update #2 (-110 -> screen 40).
+            h.commitOne(decor);
+            decor.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals("Update #1 landing must not overwrite lp.x=-110", -110, lp.x);
+            h.commitOne(decor);
+            decor.getViewTreeObserver().dispatchOnPreDraw();
+            int[] pos = new int[2];
+            decor.getLocationOnScreen(pos);
+            assertEquals("final lp.x for hostOrigin=150", -110, lp.x);
+            assertEquals("final screen right fits 360", 360, pos[0] + lp.width);
         } finally {
             h.close();
         }
@@ -280,6 +383,7 @@ public final class PopupOriginTest {
             h.panelRoot.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
             h.panelAnchor.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
             assertEquals(View.LAYOUT_DIRECTION_RTL, h.panelAnchor.getLayoutDirection());
+            h.popupLists.setGravity(Gravity.START);
 
             // L0 initially opens at width=196 anchored to right edge 1000 (x = 804).
             FrameLayout decor = h.addMenu(804, 100, 196, 500, true);
@@ -295,6 +399,23 @@ public final class PopupOriginTest {
             assertEquals("RTL right edge tracks shifted anchor", 1020, lp.x + lp.width);
         } finally {
             h.close();
+        }
+    }
+
+    @Test @Config(sdk = 35, qualifiers = "w1280dp-h800dp-mdpi")
+    public void ltrEndAndRightGravityKeepRightEdgeFixedWhenWidening() {
+        for (int gravity : new int[]{Gravity.END, Gravity.RIGHT}) {
+            AsyncWmHarness h = new AsyncWmHarness(1280, 800, 0, 0, false, false);
+            try {
+                h.popupLists.setGravity(gravity);
+                FrameLayout decor = h.addMenu(804, 100, 196, 500, true);
+                WindowManager.LayoutParams lp = (WindowManager.LayoutParams) decor.getLayoutParams();
+                h.popupLists.remeasure(h.panelAnchor);
+                assertEquals("LTR gravity=" + gravity + " keeps right edge at 1000", 500, lp.x);
+                assertEquals("LTR gravity=" + gravity + " width", 500, lp.width);
+            } finally {
+                h.close();
+            }
         }
     }
 }

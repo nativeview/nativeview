@@ -110,26 +110,12 @@ public final class ContextMenuModel {
         }
 
         public boolean isDestructive() {
-            return kind == KIND_ACTION
-                    ? (flags & ATTR_DESTRUCTIVE) != 0
-                    : (flags & SUB_OPT_DESTRUCTIVE) != 0;
+            return (flags & (kind == KIND_ACTION ? ATTR_DESTRUCTIVE : SUB_OPT_DESTRUCTIVE)) != 0;
         }
-
-        public boolean isDisabled() {
-            return kind == KIND_ACTION && (flags & ATTR_DISABLED) != 0;
-        }
-
-        public boolean isHidden() {
-            return kind == KIND_ACTION && (flags & ATTR_HIDDEN) != 0;
-        }
-
-        public boolean keepsMenuPresented() {
-            return kind == KIND_ACTION && (flags & ATTR_KEEPS_PRESENTED) != 0;
-        }
-
-        public boolean isDisplayInline() {
-            return kind == KIND_SUBMENU && (flags & SUB_OPT_DISPLAY_INLINE) != 0;
-        }
+        public boolean isDisabled() { return kind == KIND_ACTION && (flags & ATTR_DISABLED) != 0; }
+        public boolean isHidden() { return kind == KIND_ACTION && (flags & ATTR_HIDDEN) != 0; }
+        public boolean keepsMenuPresented() { return kind == KIND_ACTION && (flags & ATTR_KEEPS_PRESENTED) != 0; }
+        public boolean isDisplayInline() { return kind == KIND_SUBMENU && (flags & SUB_OPT_DISPLAY_INLINE) != 0; }
     }
 
     public static final class MenuAccessory {
@@ -286,16 +272,10 @@ public final class ContextMenuModel {
             final int tr = packedTr & 0xFF;
             final int trReserved = (packedTr >>> 8) & 0xFF;
             final int delayMs = (packedTr >>> 16) & 0xFFFF;
-            if (nodeId == 0
-                    || loc > ACCESSORY_LOCATION_MENU
-                    || edge > ACCESSORY_EDGE_AUTO
-                    || align > ACCESSORY_ALIGNMENT_STRETCH_SCREEN
-                    || interactive > 1
-                    || !Float.isFinite(ox)
-                    || !Float.isFinite(oy)
-                    || tr > ACCESSORY_TRANSITION_SLIDE
-                    || trReserved != 0
-                    || delayMs > MAX_TRANSITION_DELAY_MS) {
+            if (nodeId == 0 || loc > ACCESSORY_LOCATION_MENU || edge > ACCESSORY_EDGE_AUTO
+                    || align > ACCESSORY_ALIGNMENT_STRETCH_SCREEN || interactive > 1
+                    || !Float.isFinite(ox) || !Float.isFinite(oy)
+                    || tr > ACCESSORY_TRANSITION_SLIDE || trReserved != 0 || delayMs > MAX_TRANSITION_DELAY_MS) {
                 return null;
             }
             accessories.add(new MenuAccessory(nodeId, loc, edge, align, ox, oy, interactive != 0, tr, delayMs));
@@ -307,18 +287,12 @@ public final class ContextMenuModel {
         final int[] total = new int[] {0};
         final List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total, true);
         if (items == null || pos[0] != totalWords) return null;
-        return new Spec(
-                title,
-                Collections.unmodifiableList(items),
-                preview,
-                Collections.unmodifiableList(accessories),
-                elemSize);
+        return new Spec(title, Collections.unmodifiableList(items), preview,
+                Collections.unmodifiableList(accessories), elemSize);
     }
 
     public static Deferred decodeDeferred(ByteBuffer raw) {
-        if (raw == null || raw.remaining() < 12 || (raw.remaining() % 4) != 0) {
-            return null;
-        }
+        if (raw == null || raw.remaining() < 12 || (raw.remaining() % 4) != 0) return null;
         final ByteBuffer buf = raw.slice().order(ByteOrder.LITTLE_ENDIAN);
         final int totalWords = buf.remaining() / 4;
         if (buf.getInt(0) != WIRE_VERSION) return null;
