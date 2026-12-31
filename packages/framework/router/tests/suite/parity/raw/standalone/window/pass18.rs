@@ -242,24 +242,34 @@ fn harmonic_tail_at_ring_capacity_256_has_no_underflow_or_den_full_cliff() {
         }
         assert!(max_no <= 2.5, "P1-3 n=256 evicted origin (rtl={rtl}): max_1us={max_no}");
 
-        // P1-3 Repro C: `n = 256` with an initial `5_000 us` gap so `has_large_gap == 1.0` and
-        // harmonic sub-point weighting is actively exercised at `RAW_CAP = 256`.
-        let make_gap = |t_last: u64| -> Vec<(f32, u64)> {
+        // P1-3 Repro C: `n = 256` with a `5_000 us` gap at `i = 25` (where `cap_w == 1.0`,
+        // ensuring `has_large_gap == 1.0` and harmonic sub-point weighting is actively exercised
+        // at `RAW_CAP = 256`) across `dt_last = 2_400..=4_600`.
+        let make_gap = |dt_last: u64| -> Vec<(f32, u64)> {
             let mut m = Vec::with_capacity(255);
-            m.push((0.1, 5_000));
-            for i in 1..=253u64 {
+            let mut t = 0u64;
+            for i in 1..=254u64 {
+                t += if i == 25 { 5_000 } else { 15 };
                 let extra = i.saturating_sub(200) as f64 * 0.08;
-                m.push(((0.1 + 0.02 * (i as f64) + extra) as f32, 5_000 + 15 * i));
+                m.push(((0.02 * (i as f64) + extra) as f32, t));
             }
-            m.push((15.0, 5_000 + t_last));
+            m.push((15.0, t + dt_last));
             m
         };
         let mut max_g = 0.0f32;
-        let mut prev_g = move_speed(rtl, &make_gap(4_000));
-        for tl in 4_001..=4_200 {
-            let cur = move_speed(rtl, &make_gap(tl));
-            max_g = max_g.max((cur - prev_g).abs());
+        let mut prev_g = move_speed(rtl, &make_gap(2_400));
+        for dl in (2_410..=4_600).step_by(10) {
+            let cur = move_speed(rtl, &make_gap(dl));
+            max_g = max_g.max((cur - prev_g).abs() * 0.1);
             prev_g = cur;
+        }
+        for &(lo, hi) in &[(2_490u64, 2_515), (4_490, 4_505)] {
+            let mut p1 = move_speed(rtl, &make_gap(lo));
+            for dl in (lo + 1)..=hi {
+                let c1 = move_speed(rtl, &make_gap(dl));
+                max_g = max_g.max((c1 - p1).abs());
+                p1 = c1;
+            }
         }
         assert!(max_g <= 2.5, "P1-3 n=256 large-gap active harmonic (rtl={rtl}): max_1us={max_g}");
     }

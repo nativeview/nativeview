@@ -396,7 +396,7 @@ impl DragVelocity {
             let dt_lift = end.us.saturating_sub(tail.us);
             let v_multi = held_lift(dx, dt_lift, v0, RECENT_US as f64);
 
-            if self.origin_in_window {
+            let v = if self.origin_in_window {
                 let all = self.ring_slice();
                 let origin = all.mark(0);
                 let motion = all.slice_from(1);
@@ -407,15 +407,17 @@ impl DragVelocity {
                     let w_s = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, B_CUT_US as f64);
                     if w_s > 0.0 {
                         let first_dt = b0.first_us.saturating_sub(origin.us).min(RECENT_US);
-                        let single_frame_w = if motion.len() == 1 {
-                            1.0
+                        let step_ratio = if motion.len() <= 1 {
+                            0.0
                         } else {
-                            let frame_w = 1.0 - smooth_drop(b0.first_us.saturating_sub(origin.us) as f64, 3_200.0, 4_000.0);
                             let d0 = f64::from(b0.first_pos) - f64::from(origin.pos);
                             let avg_sub = (f64::from(b0.last_pos) - f64::from(b0.first_pos)) / ((motion.len() - 1) as f64);
-                            let step_ratio = if d0 != 0.0 && d0 * avg_sub > 0.0 { avg_sub / d0 } else { 0.0 };
-                            frame_w * (1.0 - smooth_drop(step_ratio, 0.25, 0.50))
+                            if d0 != 0.0 && d0 * avg_sub > 0.0 { avg_sub / d0 } else { 0.0 }
                         };
+                        let sub_present = 1.0 - smooth_drop(step_ratio, 0.0, 0.02);
+                        let frame_w = 1.0 - smooth_drop(b0.first_us.saturating_sub(origin.us) as f64, 3_200.0, 4_000.0);
+                        let valid_burst = frame_w * (1.0 - smooth_drop(step_ratio, 0.25, 0.50));
+                        let single_frame_w = 1.0 - sub_present * (1.0 - valid_burst);
                         let hold_cap = RECENT_US as f64 - single_frame_w * ((RECENT_US - first_dt) as f64);
                         let hold = (hold_cap - (dt_lift as f64)).max(0.0);
                         let base_dx = f64::from(tail.pos) - f64::from(origin.pos);
@@ -449,11 +451,11 @@ impl DragVelocity {
                         (1.0 - w_s) * v_multi + w_s * v_start
                     } else { v_multi }
                 } else { v_multi }
-            } else { v_multi }
+            } else { v_multi };
+            if self.origin_in_window {
+                v * (1.0 - smooth_drop(end.us.saturating_sub(origin_us) as f64, 0.0, 500.0))
+            } else { v }
         };
-        let raw = if self.origin_in_window {
-            raw * (1.0 - smooth_drop(end.us.saturating_sub(origin_us) as f64, 0.0, 500.0))
-        } else { raw };
         let speed = clamp_velocity(raw);
         let signed = if flipped { -speed } else { speed };
         if signed.abs() > self.speed.abs() { self.speed = signed; }
@@ -539,5 +541,19 @@ mod tests {
             assert!(v.speed.is_finite() && v.speed >= 0.0);
         }
         assert!((v.speed - 600.0).abs() <= 5.0, "post-rebase speed={}", v.speed);
+    }
+
+    #[test]
+    fn zero_move_lift_applies_single_sub_half_ms_taper() {
+        for flipped in [false, true] {
+            let mut v = DragVelocity::new(0.0, 0);
+            v.lift(8.0, 250, flipped);
+            let expected = if flipped { -500.0 } else { 500.0 };
+            assert!(
+                (v.speed - expected).abs() <= 0.5,
+                "0-move lift at 250us (flipped={flipped}): got {}, expected {expected}",
+                v.speed
+            );
+        }
     }
 }

@@ -383,10 +383,11 @@ pub(super) fn fit_causal_period(
     if !(2..=MAX_BUCKETS).contains(&m) { return None; }
     let (base_us, base_idx) = (prev_first_us.min(buckets[0].first_us), buckets[0].first_idx);
     let n0 = buckets[0].last_idx.saturating_sub(buckets[0].first_idx);
-    let (mut max_int, mut max_c) = (0u64, 0u64);
+    let (mut max_int, mut max_c, mut n_multi) = (0u64, 0u64, 0usize);
     for (k, b) in buckets.iter().enumerate() {
         let c = b.count();
         if c > max_c { max_c = c; }
+        if c >= 2 { n_multi += 1; }
         if m >= 3 && k >= 1 && k + 1 < m { let d = c.saturating_sub(1); if d > max_int { max_int = d; } }
     }
     let gap_end = if m >= 3 { m - 1 } else { m };
@@ -460,11 +461,13 @@ pub(super) fn fit_causal_period(
                     hi_eff = hi_eff.min((lu_k - (b0_fu - max_gap)) / (c_k as f64));
                 }
             }
-            0.52 * lo_c + 0.48 * hi_eff.max(lo_c)
+            let w_lo = if n_multi >= 2 { 0.52 } else { 0.48 };
+            w_lo * lo_c + (1.0 - w_lo) * hi_eff.max(lo_c)
         } else { end_ols(buckets) }
     } else if (3..=4).contains(&m) && max_c <= 2 && max_gap > 0.0 {
         let lo_eff = lo_c.max(tick / (max_c as f64));
-        0.52 * lo_eff + 0.48 * hi_c.min(max_gap).max(lo_eff)
+        let w_lo = if n_multi >= 2 { 0.52 } else { 0.48 };
+        w_lo * lo_eff + (1.0 - w_lo) * hi_c.min(max_gap).max(lo_eff)
     } else {
         ols_slope(buckets, base_idx, base_us, false).or_else(|| ols_slope(buckets, base_idx, base_us, true)).unwrap_or(mid)
     };
