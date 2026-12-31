@@ -127,12 +127,12 @@ async function verifyCrossRouteHandoffs(chrome, origin, engine) {
       expectSelector: '[data-testid="docs-article"]',
     },
     {
-      name: "rapid / -> /docs/modules -> /docs/modules/motion -> Back",
+      name: "rapid / -> /docs/modules -> /docs/modules/motion -> /docs/modules",
       delayVtMs: 40,
       steps: [
         { click: '[data-testid="landing-cta-modules"]', wait: false },
         { href: "/docs/modules/motion/", expectPath: "/docs/modules/motion" },
-        { click: 'a[href*="/docs/modules"]', href: "/docs/modules/", expectPath: "/docs/modules" },
+        { href: "/docs/modules/", expectPath: "/docs/modules" },
       ],
       expectChunk: "pg_bento",
       expectSelector: '[data-testid="modules-directory-grid"]',

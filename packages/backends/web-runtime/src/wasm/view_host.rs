@@ -53,8 +53,8 @@ export function nvIsSplitChunkLoaded(hostKey, chunkId) {
         : host.isChunkLoaded(chunkId)
     );
     if (!loaded) return false;
-    if (globalThis.__nvWebEngine === "js" && globalThis.__rt?.__nv_split_table) {
-      return typeof globalThis.__rt.__nv_split_table[chunkId] === "function";
+    if (globalThis.__nvWebEngine === "js") {
+      return typeof globalThis.__rt?.__nv_split_table?.[chunkId] === "function";
     }
     return true;
   } catch {

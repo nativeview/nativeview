@@ -111,10 +111,7 @@ fn modules_index_ssr_lists_overview_tiles_and_every_module() {
         );
     }
     assert!(
-        html.contains(&format!(
-            "Search {} modules by name, crate, or capability",
-            c.modules.len()
-        )),
+        html.contains(&format!("Search {} modules…", c.modules.len())),
         "search placeholder carries the live module count"
     );
     assert!(

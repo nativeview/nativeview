@@ -26,7 +26,7 @@ use nativeview_reactive::{LocalSignal, create_effect, on_cleanup};
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_svg::Svg;
-use nativeview_tables::tables::{AriaRole, BoxShadow, FlexWrap, TextAlign};
+use nativeview_tables::tables::{AriaRole, BoxShadow, FlexWrap, Overflow, TextAlign};
 use nativeview_ui::{Accent, NativeSlider, Orientation, use_theme, with_alpha};
 use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View, component, table_effect};
 
@@ -542,6 +542,13 @@ pub fn MotionStageDemo() -> impl View {
 
     Node::new()
         .test_id("pg-mod-motion-root")
-        .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).padding(10.0).gap(8.0))
+        .style(
+            TypedStyle::col()
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .padding(10.0)
+                .gap(8.0)
+                .overflow_mode(Overflow::Hidden),
+        )
         .children(vec![chapter_header, top_bar, spring_well, sliders, flip])
 }

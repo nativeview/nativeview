@@ -269,7 +269,7 @@ fn puck_drag_suppresses_release_press_and_first_post_drag_click_fires_impulse() 
             norm: Default::default(),
         });
         if also_press {
-            batch.push_press(SurfaceId::ROOT, node, ts, x, 18.0);
+            batch.push_press_with_detail(SurfaceId::ROOT, node, ts, x, 18.0, 1);
         }
         let _ = h.surface.dispatch_events(batch.as_validated());
         h.frame_id += 1;
@@ -308,5 +308,21 @@ fn puck_drag_suppresses_release_press_and_first_post_drag_click_fires_impulse() 
         active_detent(&h),
         2,
         "first click after drag must immediately fire impulse to detent 2"
+    );
+
+    // Non-translated puck wrapper must let clicks pass through to center detent 1 while the puck
+    // itself stays interactive (`pointer-events: none` on slot, `auto` on puck).
+    use nativeview_tables::tables::{Interaction, PointerEvents};
+    let slot = h.find("pg-mod-motion-puck-slot");
+    let store = h.surface.store();
+    assert_eq!(
+        store.try_row::<Interaction>(slot).and_then(|r| r.pointer_events()),
+        Some(PointerEvents::None),
+        "puck slot must not block center detent 1"
+    );
+    assert_eq!(
+        store.try_row::<Interaction>(puck).and_then(|r| r.pointer_events()),
+        Some(PointerEvents::Auto),
+        "puck must remain directly clickable and draggable"
     );
 }

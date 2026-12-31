@@ -206,3 +206,155 @@ fn pan_takeover_suppresses_drag_release_press_but_keeps_next_tap_and_keyboard_pr
         assert_eq!(take(&log), ["press"], "{stage:?}: keyboard press after off-node drag must fire");
     }
 }
+
+#[test]
+fn stage3_press_suppression_handles_delayed_web_click_multitouch_keyboard_cancel_and_many_contacts() {
+    use nativeview_abi::{
+        EventBatchBuf, EventFlags, InteractionEvent, NV_POINTER_ID_ALL, NV_POINTER_TYPE_TOUCH,
+        NodeId, PointerEventInput, TimestampUs,
+    };
+    use super::fixture::{Cancel, S};
+
+    let log = log();
+    let l = log.clone();
+    let node_x = id_slot();
+    let node_y = id_slot();
+    let (sx, sy) = (node_x.clone(), node_y.clone());
+    let mut f = ViewFx::new(Stage::Three, move || {
+        let (px, kx, ky) = (l.clone(), l.clone(), l);
+        Node::new()
+            .child(
+                Node::new()
+                    .with(place(&sx, 0.0, 0.0, 200.0, 200.0))
+                    .on_pan(move |ev| push(&px, format!("pan {:?}", ev.common.phase)))
+                    .on_press(move |_| push(&kx, "press X")),
+            )
+            .child(
+                Node::new()
+                    .with(place(&sy, 250.0, 0.0, 200.0, 200.0))
+                    .on_press(move |_| push(&ky, "press Y")),
+            )
+    });
+
+    let push_ptr = |b: &mut EventBatchBuf, node: NodeId, id: u32, ev: InteractionEvent, ms: u64, x: f32, buttons: u16| {
+        b.push_pointer(PointerEventInput {
+            surface: S,
+            node,
+            timestamp: TimestampUs(ms * 1_000),
+            event: ev,
+            x,
+            y: 50.0,
+            pointer_id: id,
+            buttons,
+            pointer_type: NV_POINTER_TYPE_TOUCH,
+            primary: id == 1,
+            flags: EventFlags::EMPTY,
+            norm: None,
+        });
+    };
+    let dispatch = |f: &mut ViewFx, b: EventBatchBuf| {
+        let _ = f.surface.dispatch_events(b.as_validated());
+        f.reconcile();
+    };
+    let (x_id, y_id) = (node_x.get(), node_y.get());
+
+    // 1. Web Stage 3 timing: click arrives +5ms after pointerup -> swallowed!
+    let mut b = EventBatchBuf::new();
+    push_ptr(&mut b, x_id, 1, Down, 100, 20.0, 1);
+    push_ptr(&mut b, x_id, 1, Move, 116, 60.0, 1);
+    push_ptr(&mut b, x_id, 1, Move, 132, 110.0, 1);
+    push_ptr(&mut b, x_id, 1, Up, 148, 110.0, 0);
+    dispatch(&mut f, b);
+    let _ = take(&log);
+    let mut click = EventBatchBuf::new();
+    click.push_press_with_detail(S, x_id, TimestampUs(153_000), 110.0, 50.0, 1);
+    dispatch(&mut f, click);
+    assert!(take(&log).is_empty(), "delayed (+5ms) Web-like click after drag must be swallowed");
+
+    // 2. Keyboard press (detail == 0) at the EXACT release timestamp tA is NEVER swallowed
+    //    and does NOT steal the pointer swallow from the following pointer click!
+    let mut b = EventBatchBuf::new();
+    push_ptr(&mut b, x_id, 1, Down, 1_000, 20.0, 1);
+    push_ptr(&mut b, x_id, 1, Move, 1_016, 90.0, 1);
+    push_ptr(&mut b, x_id, 1, Up, 1_032, 90.0, 0);
+    b.push_press_with_detail(S, x_id, TimestampUs(1_032_000), 0.0, 0.0, 0);
+    b.push_press_with_detail(S, x_id, TimestampUs(1_032_000), 90.0, 50.0, 1);
+    dispatch(&mut f, b);
+    let got = take(&log);
+    assert_eq!(
+        got.iter().filter(|s| s.as_str() == "press X").count(),
+        1,
+        "keyboard press (detail=0) fires while pointer press (detail=1) is swallowed: {got:?}"
+    );
+
+    // 3. Multi-touch [Press(Y, tA), Press(X, tA)]: unrelated tap on Y passes through AND
+    //    does NOT consume X's swallow; Press(X, tA) is still swallowed!
+    let mut b = EventBatchBuf::new();
+    push_ptr(&mut b, x_id, 1, Down, 2_000, 20.0, 1);
+    push_ptr(&mut b, x_id, 1, Move, 2_016, 90.0, 1);
+    push_ptr(&mut b, x_id, 1, Up, 2_032, 90.0, 0);
+    b.push_press_with_detail(S, y_id, TimestampUs(2_032_000), 300.0, 50.0, 1);
+    b.push_press_with_detail(S, x_id, TimestampUs(2_032_000), 90.0, 50.0, 1);
+    dispatch(&mut f, b);
+    let got = take(&log);
+    assert!(got.iter().any(|s| s == "press Y"), "unrelated tap on Y must pass through: {got:?}");
+    assert!(!got.iter().any(|s| s == "press X"), "dragged X release press must still be swallowed: {got:?}");
+
+    // 4. [PointerUp(A, tA), PointerCancel(B, tA), Press(A, tA)] preserves A's swallow.
+    let mut b = EventBatchBuf::new();
+    push_ptr(&mut b, x_id, 1, Down, 3_000, 20.0, 1);
+    push_ptr(&mut b, y_id, 2, Down, 3_004, 300.0, 1);
+    push_ptr(&mut b, x_id, 1, Move, 3_016, 90.0, 1);
+    push_ptr(&mut b, x_id, 1, Up, 3_032, 90.0, 0);
+    push_ptr(&mut b, y_id, 2, Cancel, 3_032, 300.0, 0);
+    b.push_press_with_detail(S, x_id, TimestampUs(3_032_000), 90.0, 50.0, 1);
+    dispatch(&mut f, b);
+    assert!(
+        !take(&log).iter().any(|s| s == "press X"),
+        "cancelling unrelated pointer B must not wipe pointer A's pending swallow"
+    );
+
+    // 5. [PointerUp(A, tA), PointerDown(B, tA), Press(A, tA)] preserves A's swallow.
+    let mut b = EventBatchBuf::new();
+    push_ptr(&mut b, x_id, 1, Down, 4_000, 20.0, 1);
+    push_ptr(&mut b, x_id, 1, Move, 4_016, 90.0, 1);
+    push_ptr(&mut b, x_id, 1, Up, 4_032, 90.0, 0);
+    push_ptr(&mut b, y_id, 2, Down, 4_032, 300.0, 1);
+    b.push_press_with_detail(S, x_id, TimestampUs(4_032_000), 90.0, 50.0, 1);
+    dispatch(&mut f, b);
+    assert!(
+        !take(&log).iter().any(|s| s == "press X"),
+        "unrelated pointer B down must not wipe pointer A's pending swallow"
+    );
+
+    // 6. NV_POINTER_ID_ALL cancel clears all taken-over active contacts cleanly.
+    let mut b = EventBatchBuf::new();
+    push_ptr(&mut b, x_id, 1, Down, 5_000, 20.0, 1);
+    push_ptr(&mut b, x_id, 1, Move, 5_016, 90.0, 1);
+    push_ptr(&mut b, NodeId::NULL, NV_POINTER_ID_ALL, Cancel, 5_032, 0.0, 0);
+    push_ptr(&mut b, x_id, 1, Up, 5_040, 90.0, 0);
+    b.push_press_with_detail(S, x_id, TimestampUs(5_040_000), 90.0, 50.0, 1);
+    dispatch(&mut f, b);
+    assert!(
+        take(&log).iter().any(|s| s == "press X"),
+        "NV_POINTER_ID_ALL cancel must clear taken-over state so later contact isn't stale-swallowed"
+    );
+
+    // 7. 6 simultaneous taken-over contacts (> 4 old cap, <= MAX_ACTIVE_POINTERS = 10) all suppress release Press.
+    let mut b = EventBatchBuf::new();
+    for id in 1..=6u32 {
+        push_ptr(&mut b, x_id, id, Down, 6_000 + u64::from(id), 20.0, 1);
+    }
+    for id in 1..=6u32 {
+        push_ptr(&mut b, x_id, id, Move, 6_020 + u64::from(id), 100.0, 1);
+    }
+    for id in 1..=6u32 {
+        push_ptr(&mut b, x_id, id, Up, 6_050 + u64::from(id), 100.0, 0);
+        b.push_press_with_detail(S, x_id, TimestampUs((6_050 + u64::from(id)) * 1_000), 100.0, 50.0, 1);
+    }
+    dispatch(&mut f, b);
+    assert!(
+        !take(&log).iter().any(|s| s == "press X"),
+        "all 6 simultaneous taken-over contacts must suppress their release presses"
+    );
+}

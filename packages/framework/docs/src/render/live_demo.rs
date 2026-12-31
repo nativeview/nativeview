@@ -5,12 +5,12 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_island::{IslandRegionValue, IslandTrigger};
 use nativeview_mdx::Block;
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{ErrorBoundaryReset, LocalSignal, UiErrorReport};
 use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
+use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow};
 use nativeview_ui::{accent_indicator, use_theme, Separator, TabList, TabPanel, TabTrigger, TabsRoot, TabsSlots};
-use nativeview_view::{component, table_value, AnyView, AriaProps, Node, Show, Text, View};
+use nativeview_view::{component, table_value, AnyView, AriaProps, ErrorBoundary, Node, Show, Text, View};
 
 use crate::hooks::try_use_docs_state;
 use crate::tokens::card_radius;
@@ -324,4 +324,58 @@ pub fn ModuleBentoView(id: String, hydrate: IslandTrigger) -> impl View {
         .with(island_region(registry_key, hydrate))
         .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col())
         .child(content)
+}
+
+/// Wraps a lazily code-split view in a zero-wrapper [`ErrorBoundary`] that renders a compact
+/// inline retry card if the split chunk fails to download or instantiate (e.g. HTTP 500/offline).
+pub fn split_chunk_error_boundary<V: View + 'static>(
+    render: impl Fn() -> V + 'static,
+) -> ErrorBoundary {
+    ErrorBoundary::new(render, split_chunk_error_card)
+}
+
+fn split_chunk_error_card(_report: UiErrorReport, reset: ErrorBoundaryReset) -> Node {
+    Node::new()
+        .test_id("docs-split-chunk-error")
+        .aria(AriaProps::new().role(AriaRole::Alert))
+        .style(move || {
+            let t = use_theme();
+            TypedStyle::row()
+                .width_pct(100.0)
+                .align_items(FlexAlign::Center)
+                .justify_content(FlexJustify::SpaceBetween)
+                .gap(12.0)
+                .padding_xy(14.0, 10.0)
+                .radius(t.radius.md)
+                .bg(t.surface.sunken)
+                .border(1.0, t.border.default)
+        })
+        .child(Text("Unable to load this section. Check your connection and try again.").style(move || {
+            let t = use_theme();
+            TypedStyle::new().font_size(t.typography.label.size).color(t.text.secondary)
+        }))
+        .child(
+            Node::new()
+                .test_id("docs-split-chunk-retry")
+                .aria(AriaProps::new().role(AriaRole::Button).label("Retry loading section"))
+                .style(move || {
+                    let t = use_theme();
+                    TypedStyle::row()
+                        .flex_shrink(0.0)
+                        .align_items(FlexAlign::Center)
+                        .padding_xy(10.0, 5.0)
+                        .radius(t.radius.sm)
+                        .bg(t.surface.raised)
+                        .border(1.0, t.border.strong)
+                        .cursor(CursorKind::Pointer)
+                })
+                .on_press(move |_| reset.reset())
+                .child(Text("Retry").style(move || {
+                    let t = use_theme();
+                    TypedStyle::new()
+                        .font_size(t.typography.label.size)
+                        .font_weight(600)
+                        .color(t.text.primary)
+                })),
+        )
 }

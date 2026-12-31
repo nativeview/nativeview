@@ -196,6 +196,9 @@ async function withHarness(pages, opts, fn) {
   if (opts.startViewTransition) {
     doc.startViewTransition = opts.startViewTransition;
   }
+  if (opts.visibilityState !== undefined) {
+    doc.visibilityState = opts.visibilityState;
+  }
 
   const prev = {
     window: globalThis.window,
@@ -240,6 +243,7 @@ async function withHarness(pages, opts, fn) {
       url: u.href,
       headers: new Headers({ "content-type": "text/html; charset=utf-8" }),
       async text() {
+        if (opts.onText) return opts.onText(u.pathname);
         return token;
       },
     };
@@ -420,4 +424,93 @@ test("startViewTransition awaits updateCallbackDone before pushState/nav complet
     await new Promise((r) => setTimeout(r, 5));
     assert.equal(doc.documentElement.dataset.nvVtDir, undefined);
   });
+});
+
+test("startViewTransition sync throw, hidden tab, missing vt.finished, res.text() rejection, and bracketed host chunks", async () => {
+  const pages = {
+    "/": () => ({ title: "Home", mountChildren: [new FakeEl("h1", {}, "Home")] }),
+    "/docs/modules/": () => ({
+      title: "Modules",
+      headEls: [
+        new FakeEl(
+          "script",
+          { "data-nv-chunks": "" },
+          'window["__nvHost"]._initialChunks=["pg_bento"];',
+        ),
+      ],
+      mountChildren: [new FakeEl("h1", {}, "Modules")],
+    }),
+  };
+
+  // 1. Sync throw from startViewTransition cleans nvVtDir and falls back to applySwap(),
+  //    and parses bracketed `window["__nvHost"]._initialChunks=["pg_bento"]` cleanly.
+  await withHarness(
+    pages,
+    {
+      startViewTransition() {
+        throw new Error("sync VT failure");
+      },
+    },
+    async ({ doc, clickLink }) => {
+      clickLink("/docs/modules/");
+      await doc.__nvHost.nav.app;
+      assert.equal(doc.documentElement.dataset.nvVtDir, undefined);
+      assert.equal(doc.mount.children[0].textContent, "Modules");
+      assert.deepEqual(doc.__nvHost._initialChunks, ["pg_bento"]);
+    },
+  );
+
+  // 2. Hidden tab skips startViewTransition completely and swaps directly.
+  let vtCalledWhileHidden = false;
+  await withHarness(
+    pages,
+    {
+      visibilityState: "hidden",
+      startViewTransition(cb) {
+        vtCalledWhileHidden = true;
+        cb();
+        return {};
+      },
+    },
+    async ({ doc, clickLink }) => {
+      clickLink("/docs/modules/");
+      await doc.__nvHost.nav.app;
+      assert.equal(vtCalledWhileHidden, false);
+      assert.equal(doc.documentElement.dataset.nvVtDir, undefined);
+      assert.equal(doc.mount.children[0].textContent, "Modules");
+    },
+  );
+
+  // 3. Polyfill/stub without vt.finished cleans nvVtDir after updateCallbackDone.
+  await withHarness(
+    pages,
+    {
+      startViewTransition(cb) {
+        cb();
+        return { updateCallbackDone: Promise.resolve() };
+      },
+    },
+    async ({ doc, clickLink }) => {
+      clickLink("/docs/modules/");
+      await doc.__nvHost.nav.app;
+      assert.equal(doc.documentElement.dataset.nvVtDir, undefined);
+      assert.equal(doc.mount.children[0].textContent, "Modules");
+    },
+  );
+
+  // 4. Mid-stream res.text() rejection falls back to hard nav and NEVER rejects nav.app.
+  await withHarness(
+    pages,
+    {
+      onText() {
+        return Promise.reject(new Error("stream reset"));
+      },
+    },
+    async ({ doc, loc, clickLink }) => {
+      clickLink("/docs/modules/");
+      await doc.__nvHost.nav.app;
+      assert.equal(loc.hardAssigned, "https://example.test/docs/modules/");
+      assert.equal(doc.__nvHost.nav.app, undefined);
+    },
+  );
 });

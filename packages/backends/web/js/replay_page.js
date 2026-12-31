@@ -100,9 +100,11 @@ export default (mountId, escapeKey) => {
             const ch = doc.head.querySelector(chSel);
             let nc = [];
             try {
-              const p = JSON.parse(
-                (/\[[\s\S]*\]/.exec(attr(ch, "data-nv-chunks") || ch?.textContent || "") || [])[0],
-              );
+              const raw =
+                attr(ch, "data-nv-chunks") ||
+                (/_initialChunks\s*=\s*(\[[^\]]*\])/.exec(ch?.textContent || "") || [])[1] ||
+                "";
+              const p = raw && JSON.parse(raw);
               if (Array.isArray(p)) nc = p;
             } catch {}
             host._initialChunks = nc;
@@ -118,18 +120,28 @@ export default (mountId, escapeKey) => {
           };
           if (
             doc.startViewTransition &&
+            doc.visibilityState !== "hidden" &&
             !win.matchMedia("(prefers-reduced-motion)").matches
           ) {
             const dir = pushHistory ? "forward" : "back";
             rootDs.nvVtDir = dir;
-            const vt = (activeVt = doc.startViewTransition(applySwap));
-            vt.types?.add(dir);
-            const noop = () => {};
-            const done = () => activeVt === vt && ((activeVt = null), delete rootDs.nvVtDir);
-            vt.ready?.catch(noop);
-            vt.finished?.then(done, done);
-            await vt.updateCallbackDone?.catch(noop);
-            if (signal.aborted) return;
+            let vt;
+            try {
+              vt = activeVt = doc.startViewTransition(applySwap);
+            } catch {
+              activeVt = null;
+              delete rootDs.nvVtDir;
+            }
+            if (vt) {
+              vt.types?.add(dir);
+              const noop = () => {};
+              const done = () => activeVt === vt && ((activeVt = null), delete rootDs.nvVtDir);
+              vt.ready?.catch(noop);
+              vt.finished?.then(done, done);
+              await vt.updateCallbackDone?.catch(noop);
+              if (!vt.finished) done();
+              if (signal.aborted) return;
+            }
           }
           applySwap();
           queue.length = 0;
@@ -147,12 +159,11 @@ export default (mountId, escapeKey) => {
           } catch {}
           const fragmentEl = fragmentId && byId(doc, fragmentId);
           fragmentEl ? fragmentEl.scrollIntoView() : win.scrollTo(0, 0);
-        },
-        (err) => {
-          // `AbortError` without our signal: the user pressed Stop.
-          if (!signal.aborted && err.name !== "AbortError") fallbackHardNav();
-        },
-      )
+        })
+      .catch((err) => {
+        // `AbortError` without our signal: the user pressed Stop.
+        if (!signal.aborted && err?.name !== "AbortError") fallbackHardNav();
+      })
       .finally(() => {
         if (pendingNav === state) clearNav();
       });

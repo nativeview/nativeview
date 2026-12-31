@@ -15,12 +15,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{
-    EventBatchBuf, InteractionEvent, NodeId, NvGesturePhase, SurfaceId, TimestampUs, ValidatedEvent,
+    EventBatchBuf, InteractionEvent, NV_POINTER_ID_ALL, NodeId, NvGesturePhase, SurfaceId,
+    TimestampUs, ValidatedEvent,
 };
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::PointerPhase;
 use nativeview_engine::ext::input::Disposition;
-use nativeview_engine::tracker::PointerKey;
+use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey};
 use nativeview_interop::traits::{ContainerSize, ReactiveTraitStore, use_trait_store};
 use nativeview_reactive::{
     ScopeId, catch_boundary_panic, in_scope, is_scope_alive, is_scope_faulted, throw_error,
@@ -28,7 +29,9 @@ use nativeview_reactive::{
 use nativeview_store::{NodeSlotTable, NodeStore, Transaction};
 
 pub(crate) use super::attached::Needs;
-use super::attached::{AttachedGestures, Entry, Sample, ViewHost, finalize, needs_of, sample_of};
+use super::attached::{
+    ActiveContact, AttachedGestures, Entry, Sample, ViewHost, finalize, needs_of, sample_of,
+};
 use super::gesture::Gesture;
 use super::handlers::terminal;
 use crate::compose::TreePriority;
@@ -40,6 +43,19 @@ use crate::events::GestureEvent;
 /// Commands a Stage 3 dispatch applies before it returns (callbacks queueing commands from
 /// callbacks of those commands' events stop here).
 const MAX_COMMAND_ROUNDS: usize = 4;
+
+/// Maximum delay after a taken-over pointer's `PointerUp` during which its browser-derived
+/// `Press` (`click`) can still arrive (matches `packages/modules/gestures/web/src/click.rs`).
+const DERIVED_PRESS_WINDOW_US: u64 = 400_000;
+
+/// One released taken-over contact whose pointer-derived `Press` should be swallowed once.
+#[derive(Clone, Copy)]
+struct PendingSwallow {
+    key: PointerKey,
+    down_node: NodeId,
+    up_node: NodeId,
+    released_at: TimestampUs,
+}
 
 #[derive(Default)]
 struct Inner {
@@ -54,10 +70,10 @@ struct Inner {
     inert: GestureCommandQueue,
     local: GestureEngineState,
     out: EventBatchBuf,
-    /// Active pointers taken over by a Stage 3 recognizer (fixed-size, zero allocation).
-    taken_over: [Option<PointerKey>; 4],
-    /// Timestamp of a taken-over pointer's `PointerUp` whose synthesized `Press` must be swallowed.
-    swallow_press_at: Option<TimestampUs>,
+    /// Active Stage 3 pointer contacts and their take-over state (fixed-size, zero allocation).
+    contacts: [Option<ActiveContact>; MAX_ACTIVE_POINTERS],
+    /// Released taken-over contacts waiting to swallow their derived `Press` (zero allocation).
+    swallows: [Option<PendingSwallow>; MAX_ACTIVE_POINTERS],
 }
 
 /// The gesture registry of one `ReactiveSurface` (see the module docs).
@@ -86,16 +102,122 @@ impl Inner {
         })
     }
 
-    fn clear_taken_over(&mut self, key: PointerKey) -> bool {
-        let mut found = false;
-        for slot in &mut self.taken_over {
-            if *slot == Some(key) {
-                *slot = None;
-                found = true;
+    fn record_down(&mut self, key: PointerKey, down_node: NodeId, now: TimestampUs) {
+        self.prune_expired_swallows(now);
+        self.clear_swallows_for_key(key);
+        let entry = ActiveContact { key, down_node, taken_over: false };
+        if let Some(slot) = self.contacts.iter_mut().find(|s| s.is_some_and(|c| c.key == key)) {
+            *slot = Some(entry);
+            return;
+        }
+        if let Some(slot) = self.contacts.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(entry);
+        }
+    }
+
+    fn take_contact(&mut self, key: PointerKey) -> Option<ActiveContact> {
+        for slot in &mut self.contacts {
+            if slot.is_some_and(|c| c.key == key) {
+                return slot.take();
             }
         }
-        found
+        None
     }
+
+    fn prune_expired_swallows(&mut self, now: TimestampUs) {
+        for slot in &mut self.swallows {
+            if let Some(sw) = *slot
+                && now.0.saturating_sub(sw.released_at.0) > DERIVED_PRESS_WINDOW_US
+            {
+                *slot = None;
+            }
+        }
+    }
+
+    fn clear_swallows_for_key(&mut self, key: PointerKey) {
+        for slot in &mut self.swallows {
+            if slot.is_some_and(|sw| sw.key == key) {
+                *slot = None;
+            }
+        }
+    }
+
+    fn push_swallow(&mut self, sw: PendingSwallow) {
+        self.prune_expired_swallows(sw.released_at);
+        if let Some(slot) = self.swallows.iter_mut().find(|s| s.is_some_and(|e| e.key == sw.key)) {
+            *slot = Some(sw);
+            return;
+        }
+        if let Some(slot) = self.swallows.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(sw);
+            return;
+        }
+        if let Some(oldest) = self
+            .swallows
+            .iter_mut()
+            .min_by_key(|s| s.map_or(0, |e| e.released_at.0))
+        {
+            *oldest = Some(sw);
+        }
+    }
+
+    fn consume_matching_swallow(
+        &mut self,
+        store: &NodeStore,
+        press_node: NodeId,
+        ts: TimestampUs,
+    ) -> bool {
+        self.prune_expired_swallows(ts);
+        let mut best_idx: Option<usize> = None;
+        let mut best_ts = u64::MAX;
+        for (idx, slot) in self.swallows.iter().enumerate() {
+            let Some(sw) = *slot else { continue };
+            if ts.0 < sw.released_at.0 || ts.0 - sw.released_at.0 > DERIVED_PRESS_WINDOW_US {
+                continue;
+            }
+            if swallow_matches_press(store, press_node, sw) && sw.released_at.0 < best_ts {
+                best_ts = sw.released_at.0;
+                best_idx = Some(idx);
+            }
+        }
+        if let Some(idx) = best_idx {
+            self.swallows[idx] = None;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn is_ancestor_or_same(store: &NodeStore, ancestor: NodeId, descendant: NodeId) -> bool {
+    if ancestor.is_null() || descendant.is_null() {
+        return false;
+    }
+    let mut cur = Some(descendant);
+    while let Some(id) = cur {
+        if id == ancestor {
+            return true;
+        }
+        cur = store.parent(id);
+    }
+    false
+}
+
+fn swallow_matches_press(store: &NodeStore, press_node: NodeId, sw: PendingSwallow) -> bool {
+    if press_node.is_null() {
+        return false;
+    }
+    let down_ok = if !sw.down_node.is_null() && store.is_live(sw.down_node) {
+        is_ancestor_or_same(store, press_node, sw.down_node)
+    } else {
+        press_node == sw.down_node || sw.down_node.is_null()
+    };
+    let up_ok = if !sw.up_node.is_null() && store.is_live(sw.up_node) {
+        is_ancestor_or_same(store, press_node, sw.up_node)
+    } else {
+        true
+    };
+    down_ok && up_ok
 }
 
 impl ViewGestures {
@@ -245,8 +367,8 @@ impl ViewGestures {
                 // The host scene recognizes: the local engine stands down for good.
                 inner.stage2 = true;
                 inner.local.reset();
-                inner.taken_over = [None; 4];
-                inner.swallow_press_at = None;
+                inner.contacts = [None; MAX_ACTIVE_POINTERS];
+                inner.swallows = [None; MAX_ACTIVE_POINTERS];
             }
             // Looked up per event: the host may replace its engine (and queue) at any time.
             GestureCommandQueue::published(ev.surface()).unwrap_or_else(|| inner.inert.clone())
@@ -262,16 +384,18 @@ impl ViewGestures {
 
     /// A targeted interaction event (Stage 3): pointer and trackpad samples drive the local
     /// engine until the host scene shows it runs one. Deadlines (long press, double-tap
-    /// windows) arm and fire on the frame clock ([`Self::on_frame`]). Consumes a `Press` whose
-    /// timestamp matches a taken-over pointer's `PointerUp` (matching Stage 2 and Web behavior).
+    /// windows) arm and fire on the frame clock ([`Self::on_frame`]). Consumes a pointer-derived
+    /// `Press` (`detail > 0`) targeting the dragged contact's node/common ancestor within
+    /// [`DERIVED_PRESS_WINDOW_US`] of `PointerUp` (matching Stage 2 and Web behavior), without
+    /// ever swallowing keyboard `Press` (`detail == 0`) or unrelated simultaneous taps.
     /// Returns `(callbacks_ran, disposition)`.
     pub(crate) fn on_input(&self, store: &NodeStore, ev: &ValidatedEvent<'_>) -> (bool, Disposition) {
         if ev.interaction() == Some(InteractionEvent::Press) {
             let mut inner = self.inner.borrow_mut();
-            if !Self::stage3(&inner) {
+            if !Self::stage3(&inner) || ev.payload_u32(2) == 0 {
                 return (false, Disposition::PassThrough);
             }
-            let consumed = inner.swallow_press_at.take() == Some(ev.timestamp());
+            let consumed = inner.consume_matching_swallow(store, ev.node(), ev.timestamp());
             let disp = if consumed {
                 Disposition::Consumed
             } else {
@@ -288,9 +412,7 @@ impl ViewGestures {
         if let Sample::Pointer(ref s) = sample
             && s.phase == PointerPhase::Down
         {
-            let mut inner = self.inner.borrow_mut();
-            inner.swallow_press_at = None;
-            inner.clear_taken_over(s.key);
+            self.inner.borrow_mut().record_down(s.key, ev.node(), s.timestamp);
         }
         let hit = Some(ev.node()).filter(|n| !n.is_null());
         let ran = self.drive(store, ev.surface(), |local, host, out| {
@@ -305,14 +427,25 @@ impl ViewGestures {
             match s.phase {
                 PointerPhase::Up => {
                     let mut inner = self.inner.borrow_mut();
-                    if inner.clear_taken_over(s.key) {
-                        inner.swallow_press_at = Some(s.timestamp);
+                    if let Some(contact) = inner.take_contact(s.key)
+                        && contact.taken_over
+                    {
+                        inner.push_swallow(PendingSwallow {
+                            key: s.key,
+                            down_node: contact.down_node,
+                            up_node: ev.node(),
+                            released_at: s.timestamp,
+                        });
                     }
                 }
                 PointerPhase::Cancel => {
                     let mut inner = self.inner.borrow_mut();
-                    inner.clear_taken_over(s.key);
-                    inner.swallow_press_at = None;
+                    if s.key.id == NV_POINTER_ID_ALL {
+                        inner.contacts = [None; MAX_ACTIVE_POINTERS];
+                    } else {
+                        let _ = inner.take_contact(s.key);
+                        inner.clear_swallows_for_key(s.key);
+                    }
                 }
                 PointerPhase::Down | PointerPhase::Move | PointerPhase::Leave => {}
             }
@@ -356,7 +489,7 @@ impl ViewGestures {
                 surface,
                 hit: None,
                 viewport,
-                taken_over: &mut inner.taken_over,
+                contacts: &mut inner.contacts,
             };
             let mut out = core::mem::take(&mut inner.out);
             out.clear();
@@ -384,7 +517,7 @@ impl ViewGestures {
                 surface,
                 hit: None,
                 viewport,
-                taken_over: &mut inner.taken_over,
+                contacts: &mut inner.contacts,
             };
             inner.local.apply_commands(&mut host, &mut out);
         }

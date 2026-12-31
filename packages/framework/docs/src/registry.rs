@@ -9,6 +9,8 @@ use nativeview_mdx::{ComponentNode, ComponentProp, PropValue, normalize_route};
 use nativeview_mdx::{ComponentRegistry, ComponentSchema, MdxPropType, PropSchema};
 use nativeview_view::{AnyView, View};
 
+pub use crate::render::live_demo::split_chunk_error_boundary;
+
 use crate::state::DocsState;
 
 /// Metadata describing an interactive live playground embedded inside docs pages.
@@ -150,7 +152,11 @@ impl PlaygroundRegistry {
         V: View + 'static,
         F: Fn() -> V + Send + Sync + 'static,
     {
-        self.register(meta, chunk_fn)
+        let chunk_fn = Arc::new(chunk_fn);
+        self.register(meta, move || {
+            let render = Arc::clone(&chunk_fn);
+            split_chunk_error_boundary(move || render())
+        })
     }
 
     /// Look up a registered playground by `demo_id`.

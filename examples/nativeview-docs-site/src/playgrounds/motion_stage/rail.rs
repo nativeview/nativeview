@@ -7,7 +7,7 @@ use nativeview_motion::{DragController, MotionValue, NodeMotionExt, SpringSpec};
 use nativeview_reactive::LocalSignal;
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, BoxShadow};
+use nativeview_tables::tables::{AriaRole, BoxShadow, PointerEvents};
 use nativeview_ui::{use_theme, with_alpha};
 use nativeview_view::{AnyView, AriaProps, KeyedRemount, Node};
 
@@ -145,13 +145,15 @@ pub(super) fn spring_rail(
                         };
 
                         Node::new()
+                            .test_id("pg-mod-motion-puck-slot")
                             .style(
                                 TypedStyle::row()
                                     .position_relative()
                                     .width_px(PUCK_SIZE)
                                     .height_px(PUCK_SIZE)
                                     .align_items(FlexAlign::Center)
-                                    .justify_content(FlexJustify::Center),
+                                    .justify_content(FlexJustify::Center)
+                                    .pointer_events(PointerEvents::None),
                             )
                             .child(
                                 Node::new()
@@ -185,6 +187,7 @@ pub(super) fn spring_rail(
                                         TypedStyle::row()
                                             .position_relative()
                                             .z_index(2)
+                                            .pointer_events(PointerEvents::Auto)
                                             .width_px(PUCK_SIZE)
                                             .height_px(PUCK_SIZE)
                                             .radius(PUCK_SIZE * 0.5)

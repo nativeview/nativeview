@@ -150,6 +150,29 @@ export async function runMotionStageScenarios({
       `first post-drag click should move puck right: before=${puckBeforeFirstClick} after=${puckAfterFirstClick}`,
     );
 
+    // Verify center detent 1 is clickable (not obscured by the non-translated puck wrapper)
+    // from both detent 2 and detent 0.
+    await new Promise((r) => setTimeout(r, 250));
+    await realClick(cdp, `[data-testid="pg-mod-motion-detent-1"]`);
+    await cdp.waitFor(
+      `parseFloat(getComputedStyle(document.querySelector('[data-testid="pg-mod-motion-detent-1"] > div')).width) >= 7.5`,
+      3000,
+      "clicking center detent 1 from detent 2 activates detent 1",
+    );
+    await realClick(cdp, `[data-testid="pg-mod-motion-detent-0"]`);
+    await cdp.waitFor(
+      `parseFloat(getComputedStyle(document.querySelector('[data-testid="pg-mod-motion-detent-0"] > div')).width) >= 7.5`,
+      3000,
+      "clicking detent 0 moves puck left",
+    );
+    await new Promise((r) => setTimeout(r, 250));
+    await realClick(cdp, `[data-testid="pg-mod-motion-detent-1"]`);
+    await cdp.waitFor(
+      `parseFloat(getComputedStyle(document.querySelector('[data-testid="pg-mod-motion-detent-1"] > div')).width) >= 7.5`,
+      3000,
+      "clicking center detent 1 from detent 0 activates detent 1",
+    );
+
     // FLIP reorder + chip expand, then capture mid-interaction shot while animations & expanded state show.
     await realClick(cdp, `[data-testid="pg-mod-motion-reorder"]`);
     await cdp.waitFor(

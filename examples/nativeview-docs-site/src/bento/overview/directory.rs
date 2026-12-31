@@ -64,7 +64,7 @@ pub fn ModulesDirectory() -> impl View {
         .collect();
     let filter_bar = FilterBar::new(
         "modules-directory-filter",
-        format!("Search {total} modules by name, crate, or capability…"),
+        format!("Search {total} modules…"),
         filter.query,
         TabView::bound("modules-directory", "Module categories", categories, filter.category),
     );

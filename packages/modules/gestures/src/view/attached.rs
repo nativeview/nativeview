@@ -6,7 +6,7 @@ use nativeview_abi::{
     EventFlags, GestureEventKind, InteractionEvent, NodeId, SurfaceId, TimestampUs, ValidatedEvent,
 };
 use nativeview_engine::ext::gesture::{PointerPhase, PointerSample, TrackpadSample};
-use nativeview_engine::tracker::{PointerKey, PointerType};
+use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey, PointerType};
 use nativeview_reactive::ScopeId;
 use nativeview_store::{NodeStore, Transaction};
 use nativeview_tables::tables::{Interaction, TouchAction};
@@ -203,6 +203,15 @@ pub(super) fn finalize(cut: Vec<Rc<Handlers>>) {
     }
 }
 
+/// One active Stage 3 contact: remembers its down target so asynchronous take-overs (e.g.
+/// `LongPress` firing on the frame clock) still know which node was dragged or pressed.
+#[derive(Clone, Copy)]
+pub(super) struct ActiveContact {
+    pub(super) key: PointerKey,
+    pub(super) down_node: NodeId,
+    pub(super) taken_over: bool,
+}
+
 /// The Stage 3 engine's view of the surface: the targeted event's node is the hit; nothing
 /// arbitrates with host scrolling (the host's own arenas run before the app sees the samples).
 pub(super) struct ViewHost<'a> {
@@ -210,7 +219,7 @@ pub(super) struct ViewHost<'a> {
     pub(super) surface: SurfaceId,
     pub(super) hit: Option<NodeId>,
     pub(super) viewport: [f32; 2],
-    pub(super) taken_over: &'a mut [Option<PointerKey>; 4],
+    pub(super) contacts: &'a mut [Option<ActiveContact>; MAX_ACTIVE_POINTERS],
 }
 
 impl GestureHost for ViewHost<'_> {
@@ -232,10 +241,21 @@ impl GestureHost for ViewHost<'_> {
     fn cancel_scroll(&mut self) {}
     fn cancel_context_menu(&mut self, _key: PointerKey) {}
     fn take_over(&mut self, key: PointerKey, _timestamp: TimestampUs) {
-        if !self.taken_over.contains(&Some(key))
-            && let Some(slot) = self.taken_over.iter_mut().find(|s| s.is_none())
+        if let Some(contact) = self
+            .contacts
+            .iter_mut()
+            .flatten()
+            .find(|c| c.key == key)
         {
-            *slot = Some(key);
+            contact.taken_over = true;
+            return;
+        }
+        if let Some(slot) = self.contacts.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(ActiveContact {
+                key,
+                down_node: self.hit.unwrap_or(NodeId::NULL),
+                taken_over: true,
+            });
         }
     }
 }

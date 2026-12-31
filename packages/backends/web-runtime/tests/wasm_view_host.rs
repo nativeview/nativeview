@@ -11,7 +11,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::AriaRole;
 use nativeview_view::{
     AriaProps, For, Node, ReactiveSurface, RetainPolicy, SPLIT_HOST_FN, SPLIT_HOST_OBJECT, Text,
-    load_wasm_chunk,
+    is_wasm_chunk_loaded, load_wasm_chunk, reset_wasm_chunk_cache,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -32,12 +32,38 @@ export function installLoader(hostKey, loaderKey) {
   document[hostKey] = host;
   return { host, restore: () => { document[hostKey] = previous; } };
 }
+
+export function withJsSplitTableState(hostKey, chunkId, tableState) {
+  const prevHost = document[hostKey];
+  const prevEngine = globalThis.__nvWebEngine;
+  const prevRt = globalThis.__rt;
+  document[hostKey] = { isChunkLoaded: (id) => id === chunkId };
+  globalThis.__nvWebEngine = "js";
+  if (tableState === "missing_rt") {
+    globalThis.__rt = undefined;
+  } else if (tableState === "missing_table") {
+    globalThis.__rt = {};
+  } else {
+    globalThis.__rt = { __nv_split_table: { [chunkId]: () => {} } };
+  }
+  return () => {
+    document[hostKey] = prevHost;
+    globalThis.__nvWebEngine = prevEngine;
+    globalThis.__rt = prevRt;
+  };
+}
 "#)]
 extern "C" {
     type LoaderFixture;
 
     #[wasm_bindgen(js_name = installLoader)]
     fn install_loader(host_key: &str, loader_key: &str) -> LoaderFixture;
+    #[wasm_bindgen(js_name = withJsSplitTableState)]
+    fn with_js_split_table_state(
+        host_key: &str,
+        chunk_id: &str,
+        table_state: &str,
+    ) -> js_sys::Function;
     #[wasm_bindgen(method, getter)]
     fn host(this: &LoaderFixture) -> LoaderHost;
     #[wasm_bindgen(method)]
@@ -78,6 +104,15 @@ async fn browser_direct_host_installs_split_loader_with_retry_and_unsplit_fallba
     let controller = mount_reactive_app_with(|| Text("Split loader test"), "split-test", |_| {})
         .expect("mount browser session");
     assert_eq!(load_wasm_chunk("unsplit_session").await, Ok(()));
+
+    // JS split mode must fail closed when `__rt` or `__nv_split_table` is absent.
+    for (state, expected) in [("missing_rt", false), ("missing_table", false), ("ready", true)] {
+        reset_wasm_chunk_cache();
+        let restore = with_js_split_table_state(SPLIT_HOST_OBJECT, "pg_bento", state);
+        assert_eq!(is_wasm_chunk_loaded("pg_bento"), expected, "state={state}");
+        let _ = restore.call0(&JsValue::NULL);
+    }
+
     controller.unmount();
     root.remove();
 }
