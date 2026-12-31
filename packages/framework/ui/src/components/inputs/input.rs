@@ -9,10 +9,10 @@ use nativeview_reactive::{
     Callback, LocalSignal, create_effect_with_payload_in_scope, current_scope_id, untrack,
 };
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, FocusRequestToken, Interaction};
+use nativeview_tables::tables::AriaRole;
 use nativeview_view::{
     AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, TextProp, View, component,
-    use_node_ref, with_mount_cx,
+    request_focus, use_node_ref, with_mount_cx,
 };
 
 use crate::components::inputs::suggestions::{
@@ -175,14 +175,7 @@ pub fn Input(
         };
         let _ = with_mount_cx(payload, |cx| {
             if cx.tx.store().is_live(leaf_node) {
-                let prev = cx
-                    .tx
-                    .store()
-                    .try_row::<Interaction>(leaf_node)
-                    .map_or(FocusRequestToken::None, |i| i.focus_request());
-                cx.tx
-                    .edit::<Interaction>(leaf_node)
-                    .focus_request(prev.next());
+                request_focus(&mut cx.tx, leaf_node);
             }
         });
     });

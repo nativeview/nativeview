@@ -20,9 +20,8 @@ use nativeview_reactive::{
 };
 use nativeview_store::{MAX_TREE_DEPTH, NodeId, NodeStore};
 use nativeview_tables::tables::{DebugId, Interaction, Overlay, OverlayFlags};
-use nativeview_view::{Modifier, MountCx, with_mount_cx};
+use nativeview_view::{Modifier, MountCx, request_focus, with_mount_cx};
 
-use super::roving_focus::request_host_focus;
 
 /// Best available focus identifier for `node` (`DebugId::id`, else `test_id`, else `node-<raw>`).
 #[inline]
@@ -323,7 +322,7 @@ impl FocusScrollController {
                                 outcome = ResolveOutcome::Ineligible;
                                 continue;
                             }
-                            request_host_focus(&mut cx.tx, node);
+                            request_focus(&mut cx.tx, node);
                             // Announce the node's real focus identity (never the internal
                             // `s:` / `a:` registration key) to the active focus scope.
                             notify_focus_scope(&node_focus_identifier(cx.tx.store(), node));
@@ -352,7 +351,7 @@ impl FocusScrollController {
                             outcome = ResolveOutcome::Ineligible;
                             return;
                         }
-                        request_host_focus(&mut cx.tx, node);
+                        request_focus(&mut cx.tx, node);
                         if restored {
                             notify_focus_scope_restored(&id);
                         } else {
@@ -376,7 +375,7 @@ impl FocusScrollController {
                             outcome = ResolveOutcome::Ineligible;
                             return;
                         }
-                        request_host_focus(&mut cx.tx, node);
+                        request_focus(&mut cx.tx, node);
                         if let Some(ref fid) = id {
                             if restored {
                                 notify_focus_scope_restored(fid);

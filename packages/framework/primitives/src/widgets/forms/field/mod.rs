@@ -21,11 +21,11 @@ use nativeview_reactive::{
 use nativeview_store::{MAX_TREE_DEPTH, NodeId, NodeStore};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
-    AriaLive, AriaRole, Display, FocusRequestToken, Interaction, Overlay, OverlayFlags,
+    AriaLive, AriaRole, Display, Interaction, Overlay, OverlayFlags,
 };
 use nativeview_view::{
     AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, View, component, table_effect, use_node_ref, with_mount_cx,
+    Show, View, component, request_focus, table_effect, use_node_ref, with_mount_cx,
 };
 
 use crate::id::use_instance_id;
@@ -93,7 +93,7 @@ impl FieldContext {
     }
 
     /// Requests edge-triggered focus on this field's [`Control`] (or its first focusable
-    /// interactive leaf descendant) via [`FocusRequestToken::next`]. Ignored while `disabled`.
+    /// interactive leaf descendant) via [`request_focus`]. Ignored while `disabled`.
     pub fn request_focus(&self) {
         if !untrack(|| self.disabled.get()) {
             self.focus_request
@@ -306,12 +306,7 @@ pub fn Control(
             };
             let _ = with_mount_cx(payload, |cx| {
                 if let Some(target) = first_focusable_target(cx.tx.store(), root_node) {
-                    let prev = cx
-                        .tx
-                        .store()
-                        .try_row::<Interaction>(target)
-                        .map_or(FocusRequestToken::None, |i| i.focus_request());
-                    cx.tx.edit::<Interaction>(target).focus_request(prev.next());
+                    request_focus(&mut cx.tx, target);
                 }
             });
         });

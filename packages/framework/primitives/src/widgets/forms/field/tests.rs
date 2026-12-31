@@ -5,7 +5,7 @@ use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_reactive::Signal;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::{Accessibility, AriaRelations, Interaction};
+use nativeview_tables::tables::{Accessibility, AriaRelations, FocusRequestToken, Interaction};
 use nativeview_view::{ReactiveSurface, Text};
 
 use super::*;

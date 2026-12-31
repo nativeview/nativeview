@@ -88,6 +88,7 @@ pub mod control;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 pub mod events;
+mod focus;
 mod frame_loop;
 pub mod hooks;
 pub mod modifier;
@@ -149,6 +150,7 @@ pub use events::{
     ViewFrameTick, ViewInputCtx, ViewInputInterceptor, create_deferred_effect,
     on_dispatch_batch_end, on_reconcile_end, register_frame_job,
 };
+pub use focus::request_focus;
 pub use frame_loop::{FrameLoop, use_frame_loop};
 pub use hooks::{
     ControlledSignal, NodeRef, use_controlled_signal, use_node_rect, use_node_rect_when,

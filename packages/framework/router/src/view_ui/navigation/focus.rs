@@ -5,17 +5,9 @@ use nativeview_engine::semantics::StaticSemanticOracle;
 use nativeview_reactive::Callback;
 use nativeview_store::{NodeId, Transaction};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{FocusRequestToken, Interaction};
-use nativeview_view::{FocusWithin, Modifier, table_effect};
+use nativeview_tables::tables::Interaction;
+use nativeview_view::{FocusWithin, Modifier, request_focus, table_effect};
 use std::{cell::Cell, rc::Rc};
-
-pub(super) fn request_focus(tx: &mut Transaction<'_>, node: NodeId) {
-    let previous = tx
-        .store()
-        .try_row::<Interaction>(node)
-        .map_or(FocusRequestToken::None, |i| i.focus_request());
-    tx.edit::<Interaction>(node).focus_request(previous.next());
-}
 
 /// Gives the focus to a page or a panel as a whole. The keys never stop there, and it shows no ring.
 pub(crate) fn focus_container(tx: &mut Transaction<'_>, node: NodeId) {

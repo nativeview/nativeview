@@ -28,13 +28,13 @@ use nativeview_tables::tables::{AriaLive, AriaRole, CursorKind, TextAlign};
 #[cfg(feature = "text-input")]
 use nativeview_view::{
     AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
-    component, use_node_ref, with_mount_cx,
+    component, request_focus, use_node_ref, with_mount_cx,
 };
 
 #[cfg(feature = "text-input")]
 use crate::components::inputs::text::NativeTextInput;
 #[cfg(feature = "text-input")]
-use crate::parts::{InteractionProps, request_host_focus, use_instance_id};
+use crate::parts::{InteractionProps, use_instance_id};
 #[cfg(feature = "text-input")]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(feature = "text-input")]
@@ -150,7 +150,7 @@ pub fn InlineEdit(
         let mut applied = false;
         let _ = with_mount_cx(payload, |cx| {
             if cx.tx.store().is_live(node) {
-                request_host_focus(&mut cx.tx, node);
+                request_focus(&mut cx.tx, node);
                 applied = true;
             }
         });

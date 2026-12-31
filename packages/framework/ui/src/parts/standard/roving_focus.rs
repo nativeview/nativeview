@@ -1,18 +1,7 @@
 //! Host focus requests: one node now, or whichever item of a roving group is active.
 
 use nativeview_reactive::{LocalSignal, StoredValue, create_effect, on_post_mount};
-use nativeview_store::{NodeId, Transaction};
-use nativeview_tables::tables::{FocusRequestToken, Interaction};
-use nativeview_view::{Modifier, Prop, table_effect};
-
-/// Asks the host to move focus to `node` by advancing its [`FocusRequestToken`].
-pub fn request_host_focus(tx: &mut Transaction<'_>, node: NodeId) {
-    let previous = tx
-        .store()
-        .try_row::<Interaction>(node)
-        .map_or(FocusRequestToken::None, |i| i.focus_request());
-    tx.edit::<Interaction>(node).focus_request(previous.next());
-}
+use nativeview_view::{Modifier, Prop, request_focus, table_effect};
 
 /// Moves host focus along with the active item of a roving group (grid cells, stepper steps, radios).
 ///
@@ -64,7 +53,7 @@ impl RovingFocusRequest {
                 && Some(generation) != served
             {
                 let _ = self.served.try_set(generation);
-                request_host_focus(tx, node);
+                request_focus(tx, node);
             }
         })
     }

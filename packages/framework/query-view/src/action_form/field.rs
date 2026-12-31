@@ -7,9 +7,9 @@ use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{on_cleanup, try_use_context};
 use nativeview_rpc::{Action, CborCodec, DomainStatus, FormDecode, Procedure, RpcCodec};
 use nativeview_store::NodeId;
-use nativeview_tables::tables::{AriaLive, DebugId, FocusRequestToken, Interaction};
+use nativeview_tables::tables::{AriaLive, DebugId, Interaction};
 use nativeview_view::{
-    AriaProps, Modifier, MountCx, Prop, Text, TextView, TypedEventModifier, table_effect,
+    AriaProps, Modifier, MountCx, Prop, Text, TextView, TypedEventModifier, request_focus, table_effect,
 };
 
 use super::UseActionForm;
@@ -279,10 +279,6 @@ where
                     return;
                 }
             }
-            let token = tx
-                .store()
-                .try_row::<Interaction>(node)
-                .map_or(FocusRequestToken::None, |i| i.focus_request());
             let blocked = matches!(next, Some((false, _)))
                 && super::focus::document_position(tx.store(), node).is_none();
             let error = next.is_some_and(|(error, _)| error) && !blocked;
@@ -290,7 +286,7 @@ where
                 if let Some(reveal) = &self.reveal {
                     reveal(node);
                 }
-                tx.edit::<Interaction>(node).focus_request(token.next());
+                request_focus(tx, node);
             }
             tx.edit::<Interaction>(node)
                 .focusable(true)

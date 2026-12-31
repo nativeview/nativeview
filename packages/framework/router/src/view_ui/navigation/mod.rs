@@ -16,7 +16,7 @@ use motion::Motion;
 
 pub(crate) use back::{BackLayers, ModalBack};
 pub(crate) use focus::{FocusOrigin, focus_container};
-use focus::{focus_when, request_focus};
+use focus::focus_when;
 
 use nativeview_store::{NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::Scroll;

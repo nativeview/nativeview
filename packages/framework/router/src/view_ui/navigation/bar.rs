@@ -139,7 +139,7 @@ fn trigger<T: Copy + Ord + 'static, R: Routable>(
                     .tab_index(Some(if active { 0 } else { -1 }));
                 if active && focus {
                     let _ = request.try_set(None);
-                    super::request_focus(tx, node);
+                    nativeview_view::request_focus(tx, node);
                 }
             },
         ))
