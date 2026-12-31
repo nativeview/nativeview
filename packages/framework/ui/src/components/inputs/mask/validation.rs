@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use nativeview_abi::xxh64;
 use nativeview_primitives::input_mask::{InputMaskState, MaskPattern, MaskValidationState};
-use nativeview_reactive::{EffectId, ScopeId};
+use nativeview_reactive::{EffectId, ScopeId, SharedAtomBridge};
 
 use crate::components::inputs::mask::replay::Replay;
 
@@ -32,6 +32,16 @@ pub struct PendingProposal {
     pub pattern: MaskPattern,
 }
 
+/// Queued terminal action (`on_blur` / `on_submit`) tagged with the input `edit_epoch` active
+/// when it arrived so pre-change terminals still run before a later change's delivery if an
+/// enclosing `Show` stays alive across the batch.
+pub struct DeferredTerminal {
+    /// Input epoch at the time this terminal arrived.
+    pub epoch: u64,
+    /// Callback to execute when causal predecessors have settled.
+    pub action: Box<dyn FnOnce()>,
+}
+
 /// How a parent write relates to outstanding user proposals.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
@@ -48,13 +58,16 @@ pub enum Answer {
 pub struct Validation {
     /// Scope owning this `InputMask` instance, used to detect pending enclosing unmounts.
     pub mask_scope: ScopeId,
+    /// Optional surface [`SharedAtomBridge`] synced on UI-thread checks so `SharedSignal::set`
+    /// notifications become visible immediately inside the current host event batch.
+    pub shared_bridge: Option<SharedAtomBridge>,
     /// Controlled parent reconciliation effect, if mounted in controlled mode.
     pub reconcile_effect: Option<EffectId>,
     /// Reactive pattern synchronization effect.
     pub pattern_effect: Option<EffectId>,
-    /// Dirty count and parent snapshot already settled eagerly before a same-batch post-blur edit.
+    /// Dirty count and parent snapshot already settled eagerly before a same-batch edit.
     pub pre_blur_settled: Option<(u64, Option<ParentValue>)>,
-    /// Dirty count of `pattern_effect` already settled eagerly before a same-batch post-blur edit.
+    /// Dirty count of `pattern_effect` already settled eagerly before a same-batch edit.
     pub pre_blur_pattern_settled: Option<u64>,
     /// Last validation state already delivered to callbacks, or `None` after an
     /// unreported evicted transition diverged the editor from callbacks.
@@ -76,9 +89,10 @@ pub struct Validation {
     /// Parent value already accepted during the active `in_edit_flush`, preventing a subsequent
     /// refused replay or second edit in the same flush from misclassifying Wave 1 as a refusal.
     accepted_parent: Option<ParentValue>,
-    /// Unchanged parent text recorded when a controlled edit was refused during `in_edit_flush`,
-    /// preventing an explicit reassertion `model.set(old)` from self-accepting in Wave 1.
-    refused_parent: Option<ParentValue>,
+    /// Unchanged parent text and minimum `reconcile_effect` dirty count recorded when a controlled
+    /// edit was refused during `in_edit_flush`, scoping explicit reassertions to writes at or
+    /// after the refusal so an earlier change's refusal cannot wipe a later `NextTick` proposal.
+    refused_parent: Option<(ParentValue, u64)>,
     /// True when the displayed value came from an accepted user edit.
     pub user_owned: bool,
     /// One-shot replay of the original host edit after a pattern switch.
@@ -87,18 +101,24 @@ pub struct Validation {
     pub edit_epoch: u64,
     /// True while a deferred blur is waiting to run in `on_post_mount`.
     pub blur_pending: bool,
-    /// FIFO queue of deferred terminal callbacks (`on_blur` / `on_submit`), pumped one per
-    /// 2-hop post-mount cycle so a `Show` unmount inside the first terminal cancels later ones.
-    pub deferred_terminals: VecDeque<Box<dyn FnOnce()>>,
-    /// True while a round-by-round terminal pump is scheduled.
+    /// FIFO queue of deferred terminal callbacks (`on_blur` / `on_submit`).
+    pub deferred_terminals: VecDeque<DeferredTerminal>,
+    /// True while a post-mount terminal pump hook is scheduled.
     pub terminal_pump_scheduled: bool,
+    /// True if a queued terminal arrived while an IME-held write needed Round-1 delivery.
+    pub pump_deliver_ime: bool,
 }
 
 impl Validation {
     /// Creates validation tracking for a freshly mounted mask.
-    pub fn new(last_reported: MaskValidationState, mask_scope: ScopeId) -> Self {
+    pub fn new(
+        last_reported: MaskValidationState,
+        mask_scope: ScopeId,
+        shared_bridge: Option<SharedAtomBridge>,
+    ) -> Self {
         Self {
             mask_scope,
+            shared_bridge,
             reconcile_effect: None,
             pattern_effect: None,
             pre_blur_settled: None,
@@ -119,12 +139,17 @@ impl Validation {
             blur_pending: false,
             deferred_terminals: VecDeque::new(),
             terminal_pump_scheduled: false,
+            pump_deliver_ime: false,
         }
     }
 
     /// Creates validation tracking seeded with the initial editor epoch.
-    pub fn from_state(state: &InputMaskState, mask_scope: ScopeId) -> Self {
-        let mut v = Self::new(state.validation(), mask_scope);
+    pub fn from_state(
+        state: &InputMaskState,
+        mask_scope: ScopeId,
+        shared_bridge: Option<SharedAtomBridge>,
+    ) -> Self {
+        let mut v = Self::new(state.validation(), mask_scope, shared_bridge);
         v.last_internal_epoch = state.write_epoch();
         v
     }
@@ -196,12 +221,17 @@ impl Validation {
         }
     }
 
-    /// Ends the current change/edit flush round before post-mount delivery.
-    pub fn finish_change_flush(&mut self) {
-        self.in_change_flush = false;
+    /// Ends the current edit-reconciliation window while preserving `in_change_flush`.
+    pub fn finish_edit_flush_only(&mut self) {
         self.in_edit_flush = false;
         self.refused_parent = None;
         self.accepted_parent = None;
+    }
+
+    /// Ends the current change/edit flush round before post-mount delivery.
+    pub fn finish_change_flush(&mut self) {
+        self.in_change_flush = false;
+        self.finish_edit_flush_only();
     }
 
     /// Checks whether an external `InputMaskHandle` write advanced `write_epoch` since our last
@@ -227,8 +257,8 @@ impl Validation {
     }
 
     /// Records acceptance or pending-proposal state right after an edit reconciles with the parent,
-    /// classifying refusal from the pre-sanitized parent value and distinguishing explicit direct
-    /// same-value reassertions (`parent_reasserted`) from deferred `NextTick` no-ops.
+    /// classifying refusal from the pre-sanitized parent value and scoping explicit reassertions
+    /// (`parent_reasserted`) by `current_dirty_count`.
     #[allow(clippy::too_many_arguments)]
     pub fn on_edit_reconciled(
         &mut self,
@@ -239,6 +269,7 @@ impl Validation {
         prev_parent: Option<&ParentValue>,
         next_parent: Option<&ParentValue>,
         parent_reasserted: bool,
+        current_dirty_count: u64,
     ) {
         if !self.in_edit_flush && self.pending_edits.is_empty() && !self.accepted {
             self.last_reported = Some(prev_val);
@@ -251,12 +282,17 @@ impl Validation {
             if parent_reasserted {
                 self.clear_answers();
                 self.replay = None;
-                if self.accepted_parent.is_none() {
-                    self.refused_parent = next_parent.cloned();
+                if self.accepted_parent.is_none()
+                    && let Some(parent) = next_parent
+                {
+                    self.refused_parent = Some((parent.clone(), current_dirty_count));
                 }
             } else {
-                if self.accepted_parent.is_none() {
-                    self.refused_parent = next_parent.cloned();
+                if self.accepted_parent.is_none()
+                    && let Some(parent) = next_parent
+                {
+                    self.refused_parent =
+                        Some((parent.clone(), current_dirty_count.wrapping_add(1)));
                 }
                 self.propose(res_raw.to_owned(), res_formatted.to_owned(), pattern.clone());
             }
@@ -314,9 +350,13 @@ impl Validation {
         pattern: &MaskPattern,
         raw: &str,
         parent: Option<&ParentValue>,
+        current_dirty_count: u64,
     ) -> Answer {
         if self.in_edit_flush {
-            if self.refused_parent.is_some() && self.refused_parent.as_ref() == parent {
+            if let Some((ref refused, min_dc)) = self.refused_parent
+                && parent == Some(refused)
+                && current_dirty_count >= min_dc
+            {
                 self.forget_user();
                 return Answer::Miss;
             }
@@ -434,11 +474,19 @@ impl Validation {
         &mut self,
         state: &InputMaskState,
         parent: Option<&ParentValue>,
+        current_dirty_count: u64,
     ) -> (bool, bool) {
+        if self.in_edit_flush
+            && let Some((ref refused, min_dc)) = self.refused_parent
+            && parent == Some(refused)
+            && current_dirty_count < min_dc
+        {
+            return (false, false);
+        }
         let pre = self
             .pre_sanitized_raw(state.pattern(), parent)
             .map(Cow::into_owned);
-        match self.answer_matches(state.pattern(), state.raw(), parent) {
+        match self.answer_matches(state.pattern(), state.raw(), parent, current_dirty_count) {
             Answer::Match => {
                 self.accepted = true;
                 self.user_owned = true;

@@ -14,9 +14,10 @@ use std::task::Waker;
 
 use nativeview_abi::SurfaceId;
 use nativeview_reactive::{
-    create_child_scope, create_effect, create_effect_in_scope, dispose_scope, flush,
-    register_drain_hook, use_shared_signal, ChildPlace, CopyProp, FlushMode, Memo, ReactiveRuntime,
-    ScopeId, SharedAtomBridge, SharedSignal, Signal, Trigger,
+    ancestor_owner_will_run, create_child_scope, create_effect, create_effect_in_scope,
+    dispose_scope, effect_dirty_count, effect_will_run, flush, has_pending_ancestor_owner,
+    is_effect_pending, register_drain_hook, use_shared_signal, ChildPlace, CopyProp, FlushMode,
+    Memo, ReactiveRuntime, ScopeId, SharedAtomBridge, SharedSignal, Signal, Trigger,
 };
 use nativeview_test_support::measure_allocs;
 
@@ -408,5 +409,53 @@ fn callsite_child_scope_and_child_place_steady_state_is_zero_alloc() {
     assert_eq!(
         stats.allocs, 0,
         "steady-state create_child_scope + ChildPlace::create_scope + dispose_scope must perform 0 heap allocations, got {stats:?}"
+    );
+}
+
+#[test]
+fn causal_pending_queries_are_zero_alloc() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let leaf_slot = Rc::new(Cell::new(None::<ScopeId>));
+    let leaf_cb = Rc::clone(&leaf_slot);
+    let (sig, eff) = rt.run(|| {
+        let sig = Signal::new(1i32);
+        let memo = Memo::new(move || sig.get() > 0);
+        let eff = create_effect(move || {
+            let _ = memo.get();
+        });
+        let parent = ScopeId::ROOT;
+        create_effect(move || {
+            if memo.get() {
+                nativeview_reactive::untrack(|| {
+                    let b = create_child_scope(parent).expect("branch");
+                    leaf_cb.set(Some(b));
+                });
+            }
+        });
+        (sig, eff)
+    });
+    rt.flush();
+    // Prime steady state once so internal scratch pools are warm before measuring.
+    rt.run(|| {
+        sig.set(2);
+        flush();
+    });
+    let leaf = leaf_slot.get().expect("leaf");
+    let (_, stats) = measure_allocs(|| {
+        rt.run(|| {
+            for v in 3..53i32 {
+                sig.set(v);
+                assert!(is_effect_pending(eff));
+                assert!(has_pending_ancestor_owner(leaf));
+                assert!(!effect_will_run(eff));
+                assert!(!ancestor_owner_will_run(leaf));
+                assert!(effect_dirty_count(eff) > 0);
+                flush();
+            }
+        })
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "causal pending queries + Memo early-cutoff check must perform 0 allocs, got {stats:?}"
     );
 }

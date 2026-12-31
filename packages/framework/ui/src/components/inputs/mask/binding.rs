@@ -31,18 +31,24 @@ impl MaskBinding {
     }
 }
 
-/// Returns `true` when `prop` is backed by a [`Memo`] whose equal outputs are deduplicated
-/// across unrelated upstream mutations.
+/// Returns `true` when `prop` is backed by a [`Memo`] (directly or via [`ReadSignal`]) whose
+/// equal outputs are deduplicated across unrelated upstream mutations.
 pub fn is_memo_prop(prop: &OptTextProp) -> bool {
-    matches!(
-        prop,
+    match prop {
         OptTextProp::MemoString(_)
-            | OptTextProp::MemoOptString(_)
-            | OptTextProp::MemoCow(_)
-            | OptTextProp::MemoOptCow(_)
-            | OptTextProp::MemoStaticStr(_)
-            | OptTextProp::MemoOptStaticStr(_)
-    )
+        | OptTextProp::MemoOptString(_)
+        | OptTextProp::MemoCow(_)
+        | OptTextProp::MemoOptCow(_)
+        | OptTextProp::MemoStaticStr(_)
+        | OptTextProp::MemoOptStaticStr(_) => true,
+        OptTextProp::SignalString(s) => s.is_memo(),
+        OptTextProp::SignalOptString(s) => s.is_memo(),
+        OptTextProp::SignalCow(s) => s.is_memo(),
+        OptTextProp::SignalOptCow(s) => s.is_memo(),
+        OptTextProp::SignalStaticStr(s) => s.is_memo(),
+        OptTextProp::SignalOptStaticStr(s) => s.is_memo(),
+        _ => false,
+    }
 }
 
 // Keep conversion, subscription and ownership in IntoOptTextProp.

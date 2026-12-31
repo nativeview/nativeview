@@ -4,11 +4,11 @@ use core::fmt::Display;
 use core::panic::Location;
 
 use nativeview_reactive::{
-    catch_boundary_panic, create_child_scope_at, create_effect_in_scope,
-    create_effect_with_payload_in_scope, current_scope_id, find_absorbable_error_context, in_scope,
-    provide_context_in_scope, try_is_scope_alive, untrack, Callback, CapturedError, ChildPlace,
-    CopyProp, ErrorBoundaryReset, ErrorContext, FieldSignal, FlatStateOwned, LocalSignal, Memo,
-    ReadSignal, ScopeId, SharedAtomHandle, SharedSignalHandle, Signal, UiError, UiErrorReport,
+    catch_boundary_panic, create_child_scope_at, create_effect_with_payload_in_scope,
+    current_scope_id, find_absorbable_error_context, in_scope, provide_context_in_scope,
+    try_is_scope_alive, untrack, Callback, CapturedError, ChildPlace, CopyProp, ErrorBoundaryReset,
+    ErrorContext, FieldSignal, FlatStateOwned, LocalSignal, Memo, ReadSignal, ScopeId,
+    SharedAtomHandle, SharedSignalHandle, Signal, UiError, UiErrorReport,
 };
 
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
@@ -334,18 +334,7 @@ impl View for ErrorBoundary {
         provide_context_in_scope(boundary_scope, error_ctx.clone());
         let reset_handle = ErrorBoundaryReset::new(error_ctx.clone(), self.on_reset);
 
-        if let Some(watch_key) = self.reset_watcher {
-            let watch_key = core::cell::RefCell::new(watch_key);
-            let error_ctx_for_key = error_ctx.clone();
-            let reset_for_key = reset_handle.clone();
-            create_effect_in_scope(boundary_scope, move || {
-                let changed = (watch_key.borrow_mut())();
-                if changed && error_ctx_for_key.is_tripped_untracked() {
-                    untrack(|| reset_for_key.reset());
-                }
-            });
-        }
-
+        let mut reset_watcher = self.reset_watcher;
         let children_fn = self.children;
         let fallback_fn = self.fallback;
         let on_error_fn = self.on_error;
@@ -385,6 +374,10 @@ impl View for ErrorBoundary {
             };
 
         create_effect_with_payload_in_scope(boundary_scope, move |payload| {
+            let key_changed = reset_watcher.as_mut().is_some_and(|watch_key| watch_key());
+            if key_changed && error_ctx.is_tripped_untracked() {
+                untrack(|| reset_handle.reset());
+            }
             let tripped = error_ctx.is_tripped();
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {

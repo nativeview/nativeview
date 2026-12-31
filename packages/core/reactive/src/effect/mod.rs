@@ -280,7 +280,7 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
 }
 
 /// Checks whether an already-executed effect still needs to re-run after pulling any `Memo` deps.
-pub(super) fn effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectSlotId) -> bool {
+pub(crate) fn effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectSlotId) -> bool {
     let dep_count = {
         let core = rt.core.borrow();
         let Some(e) = core

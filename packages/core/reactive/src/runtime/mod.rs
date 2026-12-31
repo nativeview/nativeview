@@ -34,7 +34,10 @@ pub use guards::{
     UntrackGuard,
 };
 pub(crate) use guards::{enter_inner, ScopeRefGuard};
-pub use query::{effect_dirty_count, has_pending_ancestor_owner, is_effect_pending};
+pub use query::{
+    ancestor_owner_will_run, effect_dirty_count, effect_will_run, has_pending_ancestor_owner,
+    is_effect_pending,
+};
 
 /// Controls whether reactive writes flush synchronously or wait for an explicit `flush()` call.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

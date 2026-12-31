@@ -29,8 +29,8 @@ use std::borrow::Cow;
 
 #[cfg(feature = "text-input")]
 use nativeview_reactive::{
-    Callback, LocalSignal, StoredValue, create_effect, current_scope_id, effect_dirty_count,
-    on_post_mount, untrack,
+    Callback, LocalSignal, SharedAtomBridge, StoredValue, create_effect, current_scope_id,
+    on_post_mount, try_use_context, untrack,
 };
 #[cfg(feature = "text-input")]
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -51,8 +51,9 @@ use binding::is_memo_prop;
 #[cfg(feature = "text-input")]
 use lifecycle::{
     consume_pre_blur_pattern, consume_pre_blur_reconcile, defer_after_deliver,
-    pending_pattern_dirty_count, pending_reconcile_dirty_count, run_replay,
-    settle_pre_blur_if_needed, should_defer_terminal, sync_external_value, write_mask,
+    finish_change_flush_and_deliver, pending_pattern_dirty_count, pending_reconcile_dirty_count,
+    reconcile_dirty_count, run_replay, settle_before_input, should_defer_terminal,
+    sync_external_value, write_mask,
 };
 #[cfg(feature = "text-input")]
 use replay::Replay;
@@ -167,10 +168,13 @@ pub fn InputMask(
     };
 
     let mask_scope = current_scope_id();
+    let shared_bridge = try_use_context::<SharedAtomBridge>();
     let validation = StoredValue::new(
         mask_handle
-            .with_untracked(|s| Validation::from_state(s, mask_scope))
-            .unwrap_or_else(|| Validation::new(MaskValidationState::Empty, mask_scope)),
+            .with_untracked(|s| Validation::from_state(s, mask_scope, shared_bridge.clone()))
+            .unwrap_or_else(|| {
+                Validation::new(MaskValidationState::Empty, mask_scope, shared_bridge)
+            }),
     );
     let pending = StoredValue::new(false);
     let has_handle = handle.is_some();
@@ -191,9 +195,7 @@ pub fn InputMask(
             });
         }
     };
-    let deliver = move || {
-        capture();
-        let _ = validation.try_write(Validation::settle_replay_if_idle);
+    let deliver_ready = move || {
         while let Ok(Some((status, text))) = validation.try_write(|v| v.ready.pop_front()) {
             if let Some(cb) = on_validation_change {
                 let _ = cb.try_call(status);
@@ -204,6 +206,11 @@ pub fn InputMask(
                 let _ = cb.try_call(text);
             }
         }
+    };
+    let deliver = move || {
+        capture();
+        let _ = validation.try_write(Validation::settle_replay_if_idle);
+        deliver_ready();
     };
     let run_blur = move |blur_epoch: u64| {
         if validation
@@ -267,7 +274,7 @@ pub fn InputMask(
                             })
                         }
                         None => value.with_str(|formatted| {
-                            active_is_memo = val_is_memo;
+                            active_is_memo = raw_is_memo || val_is_memo;
                             formatted.map(|text| ParentValue {
                                 text: text.to_owned(),
                                 is_raw: false,
@@ -336,10 +343,7 @@ pub fn InputMask(
         let res_pattern = (res.raw_changed || from_replay)
             .then(|| mask_handle.with_untracked(|s| s.pattern().clone()))
             .flatten();
-        let dirty_before = validation
-            .try_with(|v| v.reconcile_effect.map(effect_dirty_count))
-            .ok()
-            .flatten();
+        let dirty_before = reconcile_dirty_count(validation);
         if res.raw_changed {
             let _ = validation.try_write(|v| {
                 if let Some(stash) = v.replay.as_mut() {
@@ -367,26 +371,15 @@ pub fn InputMask(
             None
         };
         let (next_parent, active_is_memo) = next_binding.unwrap_or((None, false));
-        let parent_reasserted = !active_is_memo
-            && dirty_before.is_some_and(|before| {
-                validation
-                    .try_with(|v| v.reconcile_effect.map(effect_dirty_count))
-                    .ok()
-                    .flatten()
-                    .is_some_and(|after| after != before)
-            });
+        let dirty_after = reconcile_dirty_count(validation);
+        let parent_reasserted = !active_is_memo && dirty_after != dirty_before;
         let _ = validation.try_write(|v| {
             if !v.in_change_flush {
                 v.in_change_flush = true;
                 // The owner can unmount in response to on_change (including literal-only edits).
                 // Run after all sibling effects and before Submit or Blur.
                 on_post_mount(move || {
-                    if validation
-                        .try_write(Validation::finish_change_flush)
-                        .is_ok()
-                    {
-                        deliver();
-                    }
+                    finish_change_flush_and_deliver(validation, deliver_ready, deliver);
                 });
             }
         });
@@ -403,6 +396,7 @@ pub fn InputMask(
                     prev_parent.as_ref(),
                     next_parent.as_ref(),
                     parent_reasserted,
+                    dirty_after,
                 );
             });
         }
@@ -432,9 +426,10 @@ pub fn InputMask(
             if pending.get() {
                 return;
             }
+            let dc = reconcile_dirty_count(validation);
             let (matched, need_deliver) = mask_handle
                 .with_untracked(|state| {
-                    validation.with_mut(|v| v.reconcile_parent(state, parent.as_ref()))
+                    validation.with_mut(|v| v.reconcile_parent(state, parent.as_ref(), dc))
                 })
                 .unwrap_or((false, false));
             if matched {
@@ -468,16 +463,18 @@ pub fn InputMask(
     });
     let _ = validation.try_write(|v| v.pattern_effect = Some(pat_eff));
 
-    let settle_effects = move || {
+    let settle_effects = move || -> bool {
+        let mut did_work = false;
         if let Some(read_parent) = reconcile
             && let Some(dc) = pending_reconcile_dirty_count(validation)
             && let Some((parent, _)) = untrack(|| read_parent(false, true))
         {
+            did_work = true;
             let _ = validation.try_write(|v| v.pre_blur_settled = Some((dc, parent.clone())));
             if !pending.get() {
                 let (matched, _) = mask_handle
                     .with_untracked(|state| {
-                        validation.with_mut(|v| v.reconcile_parent(state, parent.as_ref()))
+                        validation.with_mut(|v| v.reconcile_parent(state, parent.as_ref(), dc))
                     })
                     .unwrap_or((false, false));
                 if matched {
@@ -486,6 +483,7 @@ pub fn InputMask(
             }
         }
         if let Some(dc) = pending_pattern_dirty_count(validation) {
+            did_work = true;
             let _ = validation.try_write(|v| v.pre_blur_pattern_settled = Some(dc));
             if apply_pattern(untrack(|| pattern_copy.get())) {
                 let composing =
@@ -497,6 +495,7 @@ pub fn InputMask(
             }
             replay_now();
         }
+        did_work
     };
 
     let finish = move || {
@@ -573,7 +572,7 @@ pub fn InputMask(
             mask_handle.set_selection_bytes(sel.anchor as usize, sel.focus as usize);
         })
         .on_composition_start(move |_: String| {
-            settle_pre_blur_if_needed(validation, pending, settle_effects, deliver);
+            settle_before_input(validation, pending, settle_effects, capture, deliver);
             if !validation.is_alive() {
                 return;
             }
@@ -594,7 +593,7 @@ pub fn InputMask(
             {
                 return;
             }
-            settle_pre_blur_if_needed(validation, pending, settle_effects, deliver);
+            settle_before_input(validation, pending, settle_effects, capture, deliver);
             if !validation.is_alive() {
                 return;
             }

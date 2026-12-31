@@ -1,15 +1,42 @@
 //! Runtime lifecycle helpers for [`crate::components::inputs::mask::InputMask`]: external-handle
-//! epoch tracking, IME-safe parent syncing, causal terminal deferral, and pre-blur settlement.
+//! epoch tracking, IME-safe parent syncing, causal terminal deferral, and pre-input settlement.
 
 use nativeview_primitives::input_mask::{
     InputMaskHandle, InputMaskState, MaskEditResult, MaskPattern, MaskValidationState,
 };
 use nativeview_reactive::{
-    CopyProp, StoredValue, effect_dirty_count, has_pending_ancestor_owner, is_effect_pending,
+    CopyProp, StoredValue, ancestor_owner_will_run, effect_dirty_count, effect_will_run,
     on_post_mount, untrack,
 };
 
-use crate::components::inputs::mask::validation::{ParentValue, Validation};
+use crate::components::inputs::mask::validation::{DeferredTerminal, ParentValue, Validation};
+
+const MAX_SETTLE_ITERS: usize = 16;
+
+/// Syncs the surface's [`nativeview_reactive::SharedAtomBridge`] if dirty so UI-thread
+/// `SharedSignal::set` / `SharedAtom::set` writes immediately mark downstream reactive effects.
+pub fn sync_shared_bridge(validation: StoredValue<Validation>) {
+    let bridge = validation
+        .try_with(|v| v.shared_bridge.clone())
+        .ok()
+        .flatten();
+    if let Some(bridge) = bridge
+        && bridge.has_dirty()
+    {
+        bridge.sync_dirty();
+    }
+}
+
+/// Returns the current monotonic `dirty_count` of `reconcile_effect` (syncing any dirty shared
+/// bridge first), or `0` if uncontrolled/disposed.
+pub fn reconcile_dirty_count(validation: StoredValue<Validation>) -> u64 {
+    sync_shared_bridge(validation);
+    validation
+        .try_with(|v| v.reconcile_effect.map(effect_dirty_count))
+        .ok()
+        .flatten()
+        .unwrap_or(0)
+}
 
 /// Writes `mask_handle` on behalf of `InputMask`, checking first for any earlier same-wave
 /// mutation via an external handle and recording the resulting `write_epoch` afterward.
@@ -90,17 +117,64 @@ pub fn sync_external_value(
     }
 }
 
-/// Returns `true` when this mask's own `reconcile`/`pattern` effects, an active change flush,
-/// or an enclosing control-flow scope owner (`Show`/`Match`/`For`/etc.) is pending a flush.
-pub fn has_pending_causal_effects(validation: StoredValue<Validation>) -> bool {
-    validation
-        .try_with(|v| {
-            v.in_change_flush
-                || v.reconcile_effect.is_some_and(is_effect_pending)
-                || v.pattern_effect.is_some_and(is_effect_pending)
-                || has_pending_ancestor_owner(v.mask_scope)
-        })
-        .unwrap_or(false)
+/// Returns the current `dirty_count` of `reconcile_effect` when it will actually run on the next
+/// flush (respecting `Memo` early cutoff and scope activity/fault state) and has not already been
+/// settled eagerly before a same-batch edit.
+pub fn pending_reconcile_dirty_count(validation: StoredValue<Validation>) -> Option<u64> {
+    sync_shared_bridge(validation);
+    let (eff, settled_dc) = validation
+        .try_with(|v| (v.reconcile_effect, v.pre_blur_settled.as_ref().map(|(d, _)| *d)))
+        .ok()?;
+    let eff = eff?;
+    if !effect_will_run(eff) {
+        return None;
+    }
+    let dc = effect_dirty_count(eff);
+    (settled_dc != Some(dc)).then_some(dc)
+}
+
+/// Returns the current `dirty_count` of `pattern_effect` when it will actually run on the next
+/// flush and has not already been settled eagerly before a same-batch edit.
+pub fn pending_pattern_dirty_count(validation: StoredValue<Validation>) -> Option<u64> {
+    sync_shared_bridge(validation);
+    let (eff, settled_dc) = validation
+        .try_with(|v| (v.pattern_effect, v.pre_blur_pattern_settled))
+        .ok()?;
+    let eff = eff?;
+    if !effect_will_run(eff) {
+        return None;
+    }
+    let dc = effect_dirty_count(eff);
+    (settled_dc != Some(dc)).then_some(dc)
+}
+
+fn ancestor_unmount_pending(validation: StoredValue<Validation>) -> bool {
+    sync_shared_bridge(validation);
+    let Ok(mask_scope) = validation.try_with(|v| v.mask_scope) else {
+        return false;
+    };
+    ancestor_owner_will_run(mask_scope)
+}
+
+/// Returns `true` when this mask has an active change flush, an undelivered validation transition,
+/// an unsettled causal `reconcile`/`pattern` effect, or a pending enclosing unmount owner.
+pub fn has_pending_causal_work(validation: StoredValue<Validation>) -> bool {
+    sync_shared_bridge(validation);
+    let (in_change_flush, has_delivery, mask_scope) = match validation.try_with(|v| {
+        (
+            v.in_change_flush,
+            v.accepted || !v.ready.is_empty(),
+            v.mask_scope,
+        )
+    }) {
+        Ok(state) => state,
+        Err(_) => return false,
+    };
+    in_change_flush
+        || has_delivery
+        || pending_reconcile_dirty_count(validation).is_some()
+        || pending_pattern_dirty_count(validation).is_some()
+        || ancestor_owner_will_run(mask_scope)
 }
 
 /// Reports whether a terminal (`on_blur` / `on_submit`) must defer behind causal pending work
@@ -111,68 +185,58 @@ pub fn should_defer_terminal(
 ) -> bool {
     pending.try_with(|p| *p) == Ok(true)
         || validation
-            .try_with(|v| v.terminal_pump_scheduled || !v.deferred_terminals.is_empty())
+            .try_with(|v| !v.deferred_terminals.is_empty())
             .unwrap_or(false)
-        || has_pending_causal_effects(validation)
-}
-
-fn schedule_two_hop_pump(validation: StoredValue<Validation>) {
-    on_post_mount(move || {
-        if validation.is_alive() {
-            on_post_mount(move || pump_deferred_terminal(validation));
-        }
-    });
+        || has_pending_causal_work(validation)
 }
 
 fn pump_deferred_terminal(validation: StoredValue<Validation>) {
-    if !validation.is_alive() {
-        return;
-    }
-    // If an earlier terminal on another mask dirtied our causal effects or an enclosing unmount,
-    // yield 2 hops so the next wave reconciles and Round N+1 runs `deliver()` first.
-    if has_pending_causal_effects(validation) {
-        let has_work = validation
+    loop {
+        if !validation.is_alive() {
+            return;
+        }
+        // Yield 1 post-mount round if causal effects, pending deliveries, or enclosing unmounts
+        // remain ahead of our queued terminal so effects flush and `deliver()` runs first.
+        if has_pending_causal_work(validation) {
+            let has_work = validation
+                .try_with(|v| !v.deferred_terminals.is_empty())
+                .unwrap_or(false);
+            if has_work {
+                on_post_mount(move || pump_deferred_terminal(validation));
+            } else {
+                let _ = validation.try_write(|v| v.terminal_pump_scheduled = false);
+            }
+            return;
+        }
+        let next = validation
+            .try_write(|v| v.deferred_terminals.pop_front())
+            .ok()
+            .flatten();
+        let Some(term) = next else {
+            let _ = validation.try_write(|v| v.terminal_pump_scheduled = false);
+            return;
+        };
+        (term.action)();
+        if !validation.is_alive() {
+            return;
+        }
+        let has_more = validation
             .try_with(|v| !v.deferred_terminals.is_empty())
             .unwrap_or(false);
-        if has_work {
-            schedule_two_hop_pump(validation);
-        } else {
+        if !has_more {
             let _ = validation.try_write(|v| v.terminal_pump_scheduled = false);
+            return;
         }
-        return;
-    }
-    let next = validation
-        .try_write(|v| {
-            v.terminal_pump_scheduled = false;
-            v.deferred_terminals.pop_front()
-        })
-        .ok()
-        .flatten();
-    if let Some(action) = next {
-        action();
-    }
-    let schedule_next = validation
-        .try_write(|v| {
-            if !v.deferred_terminals.is_empty() && !v.terminal_pump_scheduled {
-                v.terminal_pump_scheduled = true;
-                true
-            } else {
-                false
-            }
-        })
-        .unwrap_or(false);
-    if schedule_next {
-        // Always wait 2 hops after running a terminal so effects dirtied by `action()`
-        // (`model.set`, `pattern.set`, or `show.set(false)`) flush and deliver before the next
-        // queued terminal runs.
-        schedule_two_hop_pump(validation);
+        if has_pending_causal_work(validation) {
+            on_post_mount(move || pump_deferred_terminal(validation));
+            return;
+        }
     }
 }
 
 /// Runs `action` immediately when this mask's causal graph is at rest (preserving exact host
-/// event order), or queues it into `Validation::deferred_terminals` to pump one terminal per
-/// 2-hop post-mount cycle after reconcile and `deliver()` so any `Show` unmount cancels later
-/// terminals.
+/// event order), or queues it into `Validation::deferred_terminals` to run after reconcile and
+/// `deliver()`, yielding whenever a terminal dirties causal work or an enclosing unmount.
 pub fn defer_after_deliver(
     validation: StoredValue<Validation>,
     pending: StoredValue<bool>,
@@ -186,7 +250,12 @@ pub fn defer_after_deliver(
     let has_pending_ime = pending.try_with(|p| *p) == Ok(true);
     let schedule_pump = validation
         .try_write(|v| {
-            v.deferred_terminals.push_back(Box::new(action));
+            let epoch = v.edit_epoch;
+            v.deferred_terminals.push_back(DeferredTerminal {
+                epoch,
+                action: Box::new(action),
+            });
+            v.pump_deliver_ime |= has_pending_ime;
             if !v.terminal_pump_scheduled {
                 v.terminal_pump_scheduled = true;
                 true
@@ -198,7 +267,10 @@ pub fn defer_after_deliver(
     if schedule_pump {
         on_post_mount(move || {
             if validation.is_alive() {
-                if has_pending_ime {
+                let deliver_ime = validation
+                    .try_write(|v| std::mem::take(&mut v.pump_deliver_ime))
+                    .unwrap_or(false);
+                if deliver_ime {
                     deliver();
                 }
                 on_post_mount(move || pump_deferred_terminal(validation));
@@ -207,51 +279,129 @@ pub fn defer_after_deliver(
     }
 }
 
-/// Settles pending pre-blur causal effects, validation delivery, and queued terminals before a
-/// same-batch post-blur edit or composition starts (skipped if IME is held or an enclosing
-/// unmount is already pending).
-pub fn settle_pre_blur_if_needed(
+/// Finishes the active change flush in Round 1 and delivers validation transitions, running any
+/// pre-change deferred terminals (e.g. a `Blur` queued behind a `Show` hide that the subsequent
+/// change reopened) before delivering the newer change's transitions.
+pub fn finish_change_flush_and_deliver(
     validation: StoredValue<Validation>,
-    pending: StoredValue<bool>,
-    settle_effects: impl Fn(),
-    deliver: impl Fn(),
+    deliver_ready: impl Fn(),
+    deliver: impl Fn() + 'static,
 ) {
-    let should_settle = pending.try_with(|p| *p) != Ok(true)
-        && validation
-            .try_with(|v| v.blur_pending && !has_pending_ancestor_owner(v.mask_scope))
-            .unwrap_or(false);
-    if !should_settle {
-        return;
-    }
-    settle_effects();
     if validation.try_write(Validation::finish_change_flush).is_err() {
         return;
     }
-    deliver();
-    while validation.is_alive() {
-        if validation
-            .try_with(|v| has_pending_ancestor_owner(v.mask_scope))
-            .unwrap_or(true)
-        {
-            break;
+    let has_pre_edit = validation
+        .try_with(|v| {
+            v.deferred_terminals
+                .front()
+                .is_some_and(|t| t.epoch < v.edit_epoch)
+        })
+        .unwrap_or(false);
+    if has_pre_edit {
+        deliver_ready();
+        while validation.is_alive() && !ancestor_unmount_pending(validation) {
+            let next = validation
+                .try_write(|v| {
+                    if v.deferred_terminals
+                        .front()
+                        .is_some_and(|t| t.epoch < v.edit_epoch)
+                    {
+                        v.deferred_terminals.pop_front()
+                    } else {
+                        None
+                    }
+                })
+                .ok()
+                .flatten();
+            let Some(term) = next else {
+                break;
+            };
+            (term.action)();
         }
+        if !validation.is_alive() {
+            return;
+        }
+        if ancestor_unmount_pending(validation) {
+            on_post_mount(move || {
+                if validation.is_alive() {
+                    deliver();
+                }
+            });
+            return;
+        }
+    }
+    deliver();
+}
+
+/// Settles pending causal effects, validation deliveries, and queued terminals (`Blur` / `Submit`)
+/// before a same-batch edit or composition starts (skipped when IME is held or an enclosing
+/// unmount is already pending).
+pub fn settle_before_input(
+    validation: StoredValue<Validation>,
+    pending: StoredValue<bool>,
+    settle_effects: impl Fn() -> bool,
+    capture: impl Fn(),
+    deliver: impl Fn() + Copy + 'static,
+) {
+    if pending.try_with(|p| *p) == Ok(true) || ancestor_unmount_pending(validation) {
+        return;
+    }
+    let has_terminals = validation
+        .try_with(|v| !v.deferred_terminals.is_empty())
+        .unwrap_or(false);
+    if !has_terminals {
+        if pending_reconcile_dirty_count(validation).is_some()
+            || pending_pattern_dirty_count(validation).is_some()
+        {
+            let _ = settle_effects();
+            capture();
+            let need_deliver = validation
+                .try_write(|v| {
+                    v.finish_edit_flush_only();
+                    !v.in_change_flush && (v.accepted || !v.ready.is_empty())
+                })
+                .unwrap_or(false);
+            if need_deliver {
+                on_post_mount(move || {
+                    if validation.is_alive() {
+                        deliver();
+                    }
+                });
+            }
+        }
+        return;
+    }
+    let settle_fixpoint = || {
+        for _ in 0..MAX_SETTLE_ITERS {
+            if !validation.is_alive() || ancestor_unmount_pending(validation) {
+                return;
+            }
+            let did_effects = settle_effects();
+            if validation.try_write(Validation::finish_change_flush).is_err() {
+                return;
+            }
+            let had_delivery = validation
+                .try_with(|v| v.accepted || !v.ready.is_empty())
+                .unwrap_or(false);
+            if had_delivery {
+                deliver();
+            }
+            if !did_effects && !had_delivery {
+                break;
+            }
+        }
+    };
+    settle_fixpoint();
+    while validation.is_alive() && !ancestor_unmount_pending(validation) {
         let next = validation
             .try_write(|v| v.deferred_terminals.pop_front())
             .ok()
             .flatten();
-        let Some(action) = next else {
+        let Some(term) = next else {
             break;
         };
-        action();
-        if !validation.is_alive()
-            || validation
-                .try_with(|v| has_pending_ancestor_owner(v.mask_scope))
-                .unwrap_or(true)
-        {
-            break;
-        }
-        settle_effects();
-        deliver();
+        (term.action)();
+        settle_fixpoint();
     }
 }
 
@@ -343,40 +493,8 @@ pub fn run_replay(
     }
 }
 
-/// Returns the current `dirty_count` of `reconcile_effect` when it is pending and not yet
-/// covered by `pre_blur_settled`.
-pub fn pending_reconcile_dirty_count(validation: StoredValue<Validation>) -> Option<u64> {
-    validation
-        .try_with(|v| {
-            v.reconcile_effect
-                .filter(|&e| is_effect_pending(e))
-                .and_then(|e| {
-                    let dc = effect_dirty_count(e);
-                    (v.pre_blur_settled.as_ref().map(|(d, _)| *d) != Some(dc)).then_some(dc)
-                })
-        })
-        .ok()
-        .flatten()
-}
-
-/// Returns the current `dirty_count` of `pattern_effect` when it is pending and not yet covered
-/// by `pre_blur_pattern_settled`.
-pub fn pending_pattern_dirty_count(validation: StoredValue<Validation>) -> Option<u64> {
-    validation
-        .try_with(|v| {
-            v.pattern_effect
-                .filter(|&e| is_effect_pending(e))
-                .and_then(|e| {
-                    let dc = effect_dirty_count(e);
-                    (v.pre_blur_pattern_settled != Some(dc)).then_some(dc)
-                })
-        })
-        .ok()
-        .flatten()
-}
-
 /// Consumes `pre_blur_settled` if Wave 1's `reconcile_effect` still has the exact `dirty_count`
-/// and `parent` already settled eagerly before a same-batch post-blur edit.
+/// and `parent` already settled eagerly before a same-batch edit.
 pub fn consume_pre_blur_reconcile(
     validation: StoredValue<Validation>,
     parent: &Option<ParentValue>,
@@ -394,7 +512,7 @@ pub fn consume_pre_blur_reconcile(
 }
 
 /// Consumes `pre_blur_pattern_settled` if Wave 1's `pattern_effect` still has the exact
-/// `dirty_count` already settled eagerly before a same-batch post-blur edit.
+/// `dirty_count` already settled eagerly before a same-batch edit.
 pub fn consume_pre_blur_pattern(validation: StoredValue<Validation>) -> bool {
     validation
         .try_write(|v| {
@@ -406,4 +524,3 @@ pub fn consume_pre_blur_pattern(validation: StoredValue<Validation>) -> bool {
         })
         .unwrap_or(false)
 }
-

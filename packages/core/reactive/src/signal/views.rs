@@ -286,6 +286,13 @@ impl<T: 'static> ReadSignal<T> {
         read_signal_is_alive(self.runtime_id, self.tagged_index, self.generation)
     }
 
+    /// Returns `true` when this [`ReadSignal`] is backed by a [`Memo`].
+    #[inline(always)]
+    #[must_use]
+    pub fn is_memo(self) -> bool {
+        unpack_tagged(self.tagged_index.0).0 == READ_KIND_MEMO
+    }
+
     /// Tracks the underlying dependency and borrows `&T` inside `f`.
     #[track_caller]
     #[inline(always)]
