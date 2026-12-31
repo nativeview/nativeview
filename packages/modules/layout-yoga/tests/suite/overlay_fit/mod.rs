@@ -5,6 +5,7 @@ mod pass2;
 mod pass3;
 mod pass4;
 mod pass5;
+mod pass6;
 mod width_share;
 
 use nativeview_engine::Viewport;

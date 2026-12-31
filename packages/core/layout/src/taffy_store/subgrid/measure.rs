@@ -145,24 +145,34 @@ fn item_known_dimensions(
     } else {
         Size::ZERO
     };
-    let inherent = item
-        .size
-        .map(SendCompact::to_dim)
-        .maybe_resolve(grid_area_size, calc)
+    let raw_size = item.size.map(SendCompact::to_dim).maybe_resolve(grid_area_size, calc);
+    let raw_min = item.min_size.map(SendCompact::to_lpa).maybe_resolve(grid_area_size, calc);
+    let mut raw_max = item.max_size.map(SendCompact::to_lpa).maybe_resolve(grid_area_size, calc);
+    if item.box_sizing == BoxSizing::BorderBox {
+        raw_max.width = raw_max.width.map(|v| v.max(pb.width));
+        raw_max.height = raw_max.height.map(|v| v.max(pb.height));
+    }
+    let pre_clamped = if item.aspect_ratio.is_some() && raw_size.width.is_some() != raw_size.height.is_some() {
+        let clamp_ax = |v: f32, lo: Option<f32>, hi: Option<f32>, pb_a: f32| {
+            let c = v.maybe_clamp(lo, hi).max(0.0);
+            if item.box_sizing == BoxSizing::BorderBox { c.max(pb_a) } else { c }
+        };
+        Size {
+            width: raw_size.width.map(|w| clamp_ax(w, raw_min.width, raw_max.width, pb.width)),
+            height: raw_size.height.map(|h| clamp_ax(h, raw_min.height, raw_max.height, pb.height)),
+        }
+    } else {
+        raw_size
+    };
+    let inherent = pre_clamped
         .maybe_apply_aspect_ratio(item.aspect_ratio)
         .maybe_add(bsa);
-    let min_sz = item
-        .min_size
-        .map(SendCompact::to_lpa)
-        .maybe_resolve(grid_area_size, calc)
+    let min_sz = raw_min
         .maybe_apply_aspect_ratio(item.aspect_ratio)
         .maybe_add(bsa)
         .or(pb.map(Some))
         .maybe_max(pb);
-    let max_sz = item
-        .max_size
-        .map(SendCompact::to_lpa)
-        .maybe_resolve(grid_area_size, calc)
+    let max_sz = raw_max
         .maybe_apply_aspect_ratio(item.aspect_ratio)
         .maybe_add(bsa);
     let area_minus_margin = grid_area_size.maybe_sub(margins).maybe_max(Size::ZERO);

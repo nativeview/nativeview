@@ -450,6 +450,32 @@ static bool clamp_measure_axis(
   return false;
 }
 
+static inline void restore_yg_value(
+    YGNodeRef node,
+    YGValue v,
+    void (*set_pt)(YGNodeRef, float),
+    void (*set_pct)(YGNodeRef, float),
+    void (*set_auto)(YGNodeRef)) noexcept {
+  switch (v.unit) {
+    case YGUnitPoint:
+      set_pt(node, v.value);
+      break;
+    case YGUnitPercent:
+      set_pct(node, v.value);
+      break;
+    case YGUnitAuto:
+      if (set_auto != nullptr) {
+        set_auto(node);
+      } else {
+        set_pt(node, YGUndefined);
+      }
+      break;
+    default:
+      set_pt(node, YGUndefined);
+      break;
+  }
+}
+
 NvYogaRect nv_yg_node_measure_layout(
     YGNodeRef root,
     float min_w,
@@ -460,6 +486,12 @@ NvYogaRect nv_yg_node_measure_layout(
   if (!root) {
     return NvYogaRect{0.0f, 0.0f, 0.0f, 0.0f};
   }
+  const YGValue orig_w = YGNodeStyleGetWidth(root);
+  const YGValue orig_h = YGNodeStyleGetHeight(root);
+  const YGValue orig_min_w = YGNodeStyleGetMinWidth(root);
+  const YGValue orig_min_h = YGNodeStyleGetMinHeight(root);
+  const YGValue orig_max_w = YGNodeStyleGetMaxWidth(root);
+  const YGValue orig_max_h = YGNodeStyleGetMaxHeight(root);
   if (ideal != 0u) {
     YGNodeCalculateLayout(root, YGUndefined, YGUndefined, YGDirectionLTR);
   } else {
@@ -467,8 +499,8 @@ NvYogaRect nv_yg_node_measure_layout(
     const bool finite_max_h = std::isfinite(max_h);
     const bool tight_w = finite_max_w && std::fabs(max_w - min_w) <= 1e-6f;
     const bool tight_h = finite_max_h && std::fabs(max_h - min_h) <= 1e-6f;
-    float avail_w = (finite_max_w && YGNodeStyleGetWidth(root).unit == YGUnitPercent) ? max_w : YGUndefined;
-    float avail_h = (finite_max_h && YGNodeStyleGetHeight(root).unit == YGUnitPercent) ? max_h : YGUndefined;
+    float avail_w = (finite_max_w && orig_w.unit == YGUnitPercent) ? max_w : YGUndefined;
+    float avail_h = (finite_max_h && orig_h.unit == YGUnitPercent) ? max_h : YGUndefined;
     if (tight_w) {
       YGNodeStyleSetWidth(root, min_w);
       YGNodeStyleSetMinWidth(root, min_w);
@@ -505,7 +537,14 @@ NvYogaRect nv_yg_node_measure_layout(
       }
     }
   }
-  return nv_yg_node_get_layout_rect(root);
+  const NvYogaRect out = nv_yg_node_get_layout_rect(root);
+  restore_yg_value(root, orig_w, YGNodeStyleSetWidth, YGNodeStyleSetWidthPercent, YGNodeStyleSetWidthAuto);
+  restore_yg_value(root, orig_h, YGNodeStyleSetHeight, YGNodeStyleSetHeightPercent, YGNodeStyleSetHeightAuto);
+  restore_yg_value(root, orig_min_w, YGNodeStyleSetMinWidth, YGNodeStyleSetMinWidthPercent, nullptr);
+  restore_yg_value(root, orig_min_h, YGNodeStyleSetMinHeight, YGNodeStyleSetMinHeightPercent, nullptr);
+  restore_yg_value(root, orig_max_w, YGNodeStyleSetMaxWidth, YGNodeStyleSetMaxWidthPercent, nullptr);
+  restore_yg_value(root, orig_max_h, YGNodeStyleSetMaxHeight, YGNodeStyleSetMaxHeightPercent, nullptr);
+  return out;
 }
 
 } // extern "C"

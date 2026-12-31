@@ -60,32 +60,43 @@ pub(in crate::taffy_store) struct PlaceholderScratch {
     pub(in crate::taffy_store) patched_runs: Vec<nativeview_abi::NvTextRun>,
 }
 
+#[inline]
+fn canon_f32_bits(v: f32) -> u32 {
+    if v == 0.0 {
+        0.0f32.to_bits()
+    } else if v.is_nan() {
+        f32::NAN.to_bits()
+    } else {
+        v.to_bits()
+    }
+}
+
 /// Per-node Taffy cache paired with a 1-bit `parent_cross_indefinite.height` regime tag
 /// (`0` = untagged, `1` = definite cross-height, `2` = indefinite cross-height) and the definite
-/// `parent_size.height` bit pattern (`u32::MAX` when `None`). Prevents cross-regime poisoning
-/// (`P2-3`) and stale definite-height `%`-height `ComputeSize` hits (`P3-1`) while keeping nested
-/// auto-height `Row` and auto-width `Column` trees strictly `O(N)`.
+/// canonicalized `parent_size.height` bit pattern (`None` when uninitialized or `parent_size.height`
+/// was `None`). Prevents cross-regime poisoning (`P2-3`) and stale definite-height `%`-height
+/// `ComputeSize` hits (`P3-1`) while keeping nested auto-height `Row` and auto-width `Column`
+/// trees strictly `O(N)`.
 pub(super) struct CacheSlot {
     cache: Cache,
     indef_h_regime: u8,
-    parent_h_bits: u32,
+    parent_h_bits: Option<u32>,
 }
 
 impl CacheSlot {
-    #[inline] pub(super) fn new() -> Self { Self { cache: Cache::new(), indef_h_regime: 0, parent_h_bits: u32::MAX } }
-    #[inline] pub(super) fn clear(&mut self) -> ClearState { self.indef_h_regime = 0; self.parent_h_bits = u32::MAX; self.cache.clear() }
+    #[inline] pub(super) fn new() -> Self { Self { cache: Cache::new(), indef_h_regime: 0, parent_h_bits: None } }
+    #[inline] pub(super) fn clear(&mut self) -> ClearState { self.indef_h_regime = 0; self.parent_h_bits = None; self.cache.clear() }
     #[cfg(test)] #[inline] pub(super) fn is_empty(&self) -> bool { self.cache.is_empty() }
 
     #[inline]
-    fn get(&self, key: &LayoutInput, indef_h: bool) -> Option<LayoutOutput> {
+    pub(in crate::taffy_store) fn get(&self, key: &LayoutInput, indef_h: bool) -> Option<LayoutOutput> {
         let tag = if indef_h { 2 } else { 1 };
         if self.indef_h_regime != 0 && self.indef_h_regime != tag {
             return None;
         }
         if key.run_mode == RunMode::ComputeSize
-            && let Some(ph) = key.parent_size.height
-            && self.parent_h_bits != u32::MAX
-            && self.parent_h_bits != ph.to_bits()
+            && let (Some(ph), Some(prev)) = (key.parent_size.height, self.parent_h_bits)
+            && prev != canon_f32_bits(ph)
         {
             return None;
         }
@@ -93,22 +104,23 @@ impl CacheSlot {
     }
 
     #[inline]
-    fn store(&mut self, key: &LayoutInput, output: LayoutOutput, indef_h: bool) {
+    pub(in crate::taffy_store) fn store(&mut self, key: &LayoutInput, output: LayoutOutput, indef_h: bool) {
         let tag = if indef_h { 2 } else { 1 };
         let regime_changed = self.indef_h_regime != 0 && self.indef_h_regime != tag;
         let ph_changed = key.run_mode == RunMode::ComputeSize
-            && key.parent_size.height.is_some_and(|ph| {
-                self.parent_h_bits != u32::MAX && self.parent_h_bits != ph.to_bits()
-            });
+            && matches!(
+                (key.parent_size.height, self.parent_h_bits),
+                (Some(ph), Some(prev)) if prev != canon_f32_bits(ph)
+            );
         if regime_changed || ph_changed {
             self.cache.clear();
-            self.parent_h_bits = u32::MAX;
+            self.parent_h_bits = None;
         }
         self.indef_h_regime = tag;
         if key.run_mode == RunMode::ComputeSize
             && let Some(ph) = key.parent_size.height
         {
-            self.parent_h_bits = ph.to_bits();
+            self.parent_h_bits = Some(canon_f32_bits(ph));
         }
         self.cache.store(key, output);
     }
@@ -580,7 +592,7 @@ impl LayoutContainingBlock for LayoutView<'_> {
 
     #[inline]
     fn get_oof_item_style(&self, n: taffy::NodeId) -> Self::OofItemStyle<'_> {
-        self.style(n)
+        self.style_with_ctx(n, self.flex_item_ctx.0, 0)
     }
 
     #[inline]

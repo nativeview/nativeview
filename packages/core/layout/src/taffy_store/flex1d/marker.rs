@@ -27,7 +27,7 @@ use super::helpers::{
 pub(super) fn is_simple_direct_outside_marker(child_style: &super::super::style::StyleView<'_>) -> bool {
     let sz = child_style.size();
     let m = child_style.margin();
-    child_style.aspect_ratio().is_none()
+    child_style.raw_aspect_ratio().is_none()
         && child_style.scrollbar_width() == 0.0
         && !sz.width.is_sizing_keyword()
         && !sz.height.is_sizing_keyword()

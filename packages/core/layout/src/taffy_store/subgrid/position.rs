@@ -96,7 +96,7 @@ pub(super) fn position_subgrid(
         height: (grid_area.bottom - grid_area.top).max(0.0),
     };
     let calc = |v, b| tree.resolve_calc_value(v, b);
-    let style = tree.style(node);
+    let style = tree.style_with_ctx(node, containing_block_size, 0);
     let direction = style.direction();
     let container_type = style.effective_container_type();
     let contain = style.contain();
@@ -415,7 +415,15 @@ pub(super) fn position_subgrid(
         offset: Point { x: padding_box_inset.left, y: padding_box_inset.top },
     });
     if !tree.dry_run {
+        let oof_basis = Size {
+            width: Some((width - border.left - border.right).max(0.0)),
+            height: Some((height - border.top - border.bottom).max(0.0)),
+        };
+        let prev = (tree.parent_cross_indefinite, tree.flex_item_ctx);
+        (tree.parent_cross_indefinite, tree.flex_item_ctx) =
+            (Size { width: false, height: false }, (oof_basis, 0));
         compute_oof_layout(tree, node, &mut sub_out);
+        (tree.parent_cross_indefinite, tree.flex_item_ctx) = prev;
     }
     leave_subgrid_container_scope(tree, cq_guard);
 

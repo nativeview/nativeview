@@ -11,8 +11,7 @@ use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode}
 use taffy::util::{MaybeResolve, ResolveOrZero};
 use taffy::{
     CoreStyle, LayoutContainingBlock, LayoutPartialTree, TraversePartialTree,
-    compute_cached_layout, compute_grid_layout, compute_hidden_layout,
-    compute_leaf_layout, compute_oof_layout,
+    compute_cached_layout, compute_hidden_layout, compute_leaf_layout, compute_oof_layout,
 };
 
 use super::super::boundary::BoundaryLayoutInfo;
@@ -319,16 +318,7 @@ impl<'s> LayoutView<'s> {
                     compute_hidden_layout(tree, n)
                 }
                 (NvDisplay::Grid, true) => {
-                    drop(p_style);
-                    let prev = (tree.parent_cross_indefinite, tree.flex_item_ctx);
-                    (tree.parent_cross_indefinite, tree.flex_item_ctx) = (Size { width: false, height: false }, (Size::NONE, 0));
-                    let grid_out = if super::super::subgrid::has_subgrid_child(tree, n) {
-                        super::super::subgrid::compute_subgrid_grid_layout(tree, n, inputs)
-                    } else {
-                        compute_grid_layout(tree, n, inputs)
-                    };
-                    (tree.parent_cross_indefinite, tree.flex_item_ctx) = prev;
-                    grid_out
+                    super::intrinsic::compute_grid_with_ratio_clamp(tree, n, p_style, inputs)
                 }
                 (_, true) => {
                     let style_needs = needs_settled_width_pass(&p_style, inputs, |val, basis| {
@@ -385,8 +375,18 @@ impl<'s> LayoutView<'s> {
                 }
             }
             if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
+                let oof_basis = {
+                    let st = tree.style(n);
+                    let calc = |val, basis| tree.resolve_calc_value(val, basis);
+                    let brd = st.border().resolve_or_zero(original_inputs.parent_size.width, calc);
+                    Size {
+                        width: Some((out.size.width - brd.left - brd.right).max(0.0)),
+                        height: Some((out.size.height - brd.top - brd.bottom).max(0.0)),
+                    }
+                };
                 let prev = (tree.parent_cross_indefinite, tree.flex_item_ctx);
-                (tree.parent_cross_indefinite, tree.flex_item_ctx) = (Size { width: false, height: false }, (Size::NONE, 0));
+                (tree.parent_cross_indefinite, tree.flex_item_ctx) =
+                    (Size { width: false, height: false }, (oof_basis, 0));
                 compute_oof_layout(tree, n, &mut out);
                 (tree.parent_cross_indefinite, tree.flex_item_ctx) = prev;
                 if direct_oof_markers { super::super::flex1d::marker::layout_direct_outside_markers(tree, n, &mut out); }

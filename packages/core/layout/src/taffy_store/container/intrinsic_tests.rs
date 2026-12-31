@@ -213,3 +213,36 @@ fn pure_fixed_binary_tree_and_deep_chain_stay_linear_and_match_taffy() {
     assert!(rdt11.as_millis() < 50, "D=11 row binary tree slow in release: {rdt11:?}");
     let _ = rdt11;
 }
+
+/// `P3-1`: `CacheSlot` separates `None` (`UNINIT`) from `Some(h)` and canonicalizes `-0.0` -> `0.0`
+/// and alternate `NaN` payloads to a single bit pattern.
+#[test]
+fn cache_slot_canonicalizes_neg_zero_and_nan_and_separates_none() {
+    use taffy::geometry::{Line, Size};
+    use taffy::style::AvailableSpace;
+    use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode};
+
+    let make_key = |ph: Option<f32>| LayoutInput {
+        run_mode: RunMode::ComputeSize,
+        sizing_mode: SizingMode::ContentSize,
+        axis: RequestedAxis::Horizontal,
+        known_dimensions: Size::NONE,
+        known_dimensions_are_definite: Size { width: false, height: false },
+        parent_size: Size { width: Some(100.0), height: ph },
+        available_space: Size { width: AvailableSpace::Definite(100.0), height: AvailableSpace::MaxContent },
+        vertical_margins_are_collapsible: Line::FALSE,
+    };
+    let out = LayoutOutput::from_outer_size(Size { width: 42.0, height: 10.0 });
+    let mut slot = crate::taffy_store::view::CacheSlot::new();
+    slot.store(&make_key(Some(-0.0)), out.clone(), false);
+    assert_eq!(slot.get(&make_key(Some(0.0)), false).map(|o| o.size.width), Some(42.0));
+    assert!(slot.get(&make_key(Some(150.0)), false).is_none());
+    let nan_a = f32::from_bits(0x7fc0_0001);
+    let nan_b = f32::from_bits(0x7fc0_1234);
+    slot.store(&make_key(Some(nan_a)), out.clone(), false);
+    assert_eq!(slot.get(&make_key(Some(nan_b)), false).map(|o| o.size.width), Some(42.0));
+    slot.clear();
+    slot.store(&make_key(None), out, false);
+    assert_eq!(slot.get(&make_key(None), false).map(|o| o.size.width), Some(42.0));
+    assert_eq!(slot.get(&make_key(Some(200.0)), false).map(|o| o.size.width), Some(42.0));
+}

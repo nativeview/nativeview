@@ -71,6 +71,7 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) has_pct_ar_width: bool,
     pub(crate) definite_pct_calc: bool,
     pub(crate) ar_pct_cb_dep: bool,
+    pub(crate) ar_flex_resync: bool,
     pub(crate) deferred_width_host: Option<NodeId>,
     pub(crate) active_deferred_h: bool,
     pub(crate) active_deferred_w: bool,
@@ -113,6 +114,7 @@ impl YogaNodeEntry {
             has_pct_ar_width: false,
             definite_pct_calc: false,
             ar_pct_cb_dep: false,
+            ar_flex_resync: false,
             deferred_width_host: None,
             active_deferred_h: false,
             active_deferred_w: false,
@@ -427,7 +429,6 @@ extern "C" fn rust_measure_callback(
                 .filter(|r| r.is_finite() && *r > 0.0);
                 let default_text = ResolvedTextStyle::default();
                 let resolved = resolved_text.get(id.index()).unwrap_or(&default_text);
-                let rtl = resolved_rtl.get(id.index()).copied().unwrap_or(false);
                 let ctx = LeafMeasureContext {
                     store,
                     node: id,
@@ -468,8 +469,8 @@ extern "C" fn rust_measure_callback(
                     let layout_ctx = crate::sizing::YogaLayoutCtx {
                         store, top_layer, resp, interaction, active_root, root_width_is_fit_content,
                     };
-                    let (w, h) = crate::sizing_ratio::apply_min_ratio_to_replaced(
-                        &layout_ctx, rtl, id, w, h, known, available, strip_h, aspect_ratio,
+                    let (w, h) = crate::replaced_ratio::apply_min_ratio_to_replaced(
+                        &layout_ctx, resolved_rtl, id, w, h, known, available, strip_h, aspect_ratio,
                     );
                     let final_w = known.width.unwrap_or(w);
                     let final_h = exact_h.unwrap_or(h);

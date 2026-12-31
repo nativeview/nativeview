@@ -177,7 +177,7 @@ pub(in crate::taffy_store) fn prepare_simple_flex_1d(
     if !matches!(dir, FlexDirection::Row | FlexDirection::Column)
         || style.flex_wrap() != FlexWrap::NoWrap
         || style.align_items().keyword == AlignItemsKeyword::Baseline
-        || style.aspect_ratio().is_some()
+        || style.raw_aspect_ratio().is_some()
         || style.scrollbar_width() != 0.0
         || own_size.width.is_sizing_keyword()
         || own_size.height.is_sizing_keyword()
@@ -398,7 +398,7 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
             tree.flex_scratch.items.truncate(base);
             return None;
         }
-        if child_style.aspect_ratio().is_some()
+        if child_style.raw_aspect_ratio().is_some()
             || child_style.scrollbar_width() != 0.0
         {
             drop(child_style);

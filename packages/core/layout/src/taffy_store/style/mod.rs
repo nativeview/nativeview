@@ -220,12 +220,39 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
+    pub(crate) fn raw_min_width_is_auto(&self) -> bool {
+        self.layout().min_width().is_auto()
+    }
+
+    #[inline(always)]
     pub(crate) fn raw_min_height_is_auto(&self) -> bool {
         self.layout().min_height().is_auto()
     }
 
     #[inline(always)]
-    fn raw_aspect_ratio(&self) -> Option<f32> {
+    pub(crate) fn raw_max_width_is_auto(&self) -> bool {
+        self.layout().max_width().is_auto()
+    }
+
+    #[inline(always)]
+    pub(crate) fn raw_max_height_is_auto(&self) -> bool {
+        self.layout().max_height().is_auto()
+    }
+
+    #[inline]
+    fn has_definite_dim(&self, l: Length, vertical: bool) -> bool {
+        if l.is_auto() || l.is_intrinsic_keyword() {
+            return false;
+        }
+        let basis = if vertical { self.parent_basis.1 } else { self.parent_basis.0 };
+        let basis = basis.is_finite().then_some(basis);
+        self.dim(l)
+            .maybe_resolve(basis, |val, b| self.calc_ctx.resolve_handle(self.store, val, b))
+            .is_some_and(f32::is_finite)
+    }
+
+    #[inline(always)]
+    pub(crate) fn raw_aspect_ratio(&self) -> Option<f32> {
         self.layout().aspect_ratio().filter(|&r| r.is_finite() && r > 0.0)
     }
 
@@ -236,12 +263,7 @@ impl<'a> StyleView<'a> {
             return true;
         }
         let (ox, oy) = self.effective_overflow();
-        if (if vertical { oy } else { ox }) != NvOverflow::Visible {
-            return true;
-        }
-        self.store.children(self.id).is_empty()
-            && !self.store.is_inline_context_root(self.id)
-            && !self.flags.contains(StyleViewFlags::HAS_MEASURE_HOOK)
+        (if vertical { oy } else { ox }) != NvOverflow::Visible
     }
 
     #[inline(always)]
@@ -476,19 +498,27 @@ impl CoreStyle for StyleView<'_> {
     fn aspect_ratio(&self) -> Option<f32> {
         let ar = self.raw_aspect_ratio()?;
         let l = self.layout();
-        // Suppress Taffy's FlexItem transferred `min_size` bug (#1418) on the main axis when
-        // CSS Flexbox §4.5 automatic minimum size (`min_size: auto`) must stay intact (`P1-1`).
-        if self.flags.contains(StyleViewFlags::FLEX_ITEM_MAIN_H)
-            && !l.width().is_auto() && l.min_width().is_auto() && !l.min_height().is_auto()
-            && !self.can_zero_min_for_ratio(false)
-        {
-            return None;
-        }
-        if self.flags.contains(StyleViewFlags::FLEX_ITEM_MAIN_V)
-            && !l.height().is_auto() && l.min_height().is_auto() && !l.min_width().is_auto()
-            && !self.can_zero_min_for_ratio(true)
-        {
-            return None;
+        // On a non-text flex item with a definite main size and `auto` cross size, suppress Taffy's
+        // pre-flex `item.size.maybe_apply_aspect_ratio` + transferred `min_size` (#1418) so:
+        // - flex grow/shrink resolves `target_main` before cross ratio transfer (`A4c`, `C3a`),
+        // - containers with `overflow: visible` + `min-cross: auto` keep CSS Sizing 4 §5.1 content floor,
+        // - `align-self: stretch` stretches the auto cross axis per CSS Flexbox §9.4, and
+        // - Flexbox §4.5 automatic minimum main size stays intact (`B1a`, `B1b`, `C1`, `A4b/d/e/f`).
+        // Cross sizing flows through `measure_child_size_cross` -> `ratio::content_size` /
+        // `compute_content_size_ratio_clamp` / `measure_leaf_hook`, where `tree.style(n)` keeps `ar` live.
+        if !self.store.is_inline_context_root(self.id) {
+            if self.flags.contains(StyleViewFlags::FLEX_ITEM_MAIN_H)
+                && self.has_definite_dim(l.width(), false)
+                && l.height().is_auto()
+            {
+                return None;
+            }
+            if self.flags.contains(StyleViewFlags::FLEX_ITEM_MAIN_V)
+                && self.has_definite_dim(l.height(), true)
+                && l.width().is_auto()
+            {
+                return None;
+            }
         }
         Some(ar)
     }

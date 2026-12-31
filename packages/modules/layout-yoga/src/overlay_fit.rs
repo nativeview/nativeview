@@ -202,3 +202,79 @@ impl YogaLayoutEngine {
         Some(FittedOverlay { size, is_laid_out, needs_pass: false })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use nativeview_engine::Viewport;
+    use nativeview_layout::StoreLayoutEngine;
+    use nativeview_layout::overlay::OverlayLimits;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{
+        CalcExpr, CalcOp, CalcTable, DebugId, FlexDirection, Layout, Overlay, OverlayFlags,
+        OverlayLayer, OverlayPlacement, Position, calc_field,
+    };
+
+    use crate::YogaLayoutEngine;
+    use crate::ffi::{nv_yg_node_calculate_layout, nv_yg_node_get_layout_rect};
+
+    /// Non-vacuous `P2-1` verification: directly inspects the raw Yoga C++ node IMMEDIATELY
+    /// after `measure_overlay` (WITHOUT running `compute_layout` / `run_post_width_resync_pass`)
+    /// so deleting `restore_post_resync` fails immediately (`180x90` instead of `80x40`).
+    #[test]
+    fn dry_measure_overlay_restores_post_resync_yg_node_immediately() {
+        let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+        let (menu, c) = {
+            let mut tx = store.tx();
+            let (anchor, menu, c) = (tx.create(), tx.create(), tx.create());
+            tx.edit::<DebugId>(anchor).id("anc");
+            tx.edit::<Layout>(anchor)
+                .position(Position::Absolute)
+                .inset_left(Length::points(10.0))
+                .inset_top(Length::points(10.0))
+                .width(Length::points(100.0))
+                .height(Length::points(30.0));
+            tx.edit::<Layout>(menu)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(100.0));
+            tx.edit::<Overlay>(menu)
+                .layer(OverlayLayer::Menu)
+                .anchor_id("anc")
+                .placement(OverlayPlacement::BottomStart)
+                .options(OverlayFlags::OPEN | OverlayFlags::AUTO_SIZE);
+            let mut ct = CalcTable::new();
+            ct.set(calc_field::WIDTH, CalcExpr::new([CalcOp::Pct(100.0), CalcOp::Px(20.0), CalcOp::Sub]));
+            tx.edit::<Layout>(c)
+                .calc_exprs(Some(&ct))
+                .width(Length::calc(calc_field::WIDTH))
+                .aspect_ratio(Some(2.0))
+                .flex_shrink(0.0);
+            tx.set_children(menu, &[c]);
+            tx.set_children(NodeId::ROOT, &[anchor, menu]);
+            tx.commit_into(&mut changes);
+            (menu, c)
+        };
+        let mut yoga = YogaLayoutEngine::new().expect("yoga");
+        let vp = Viewport { width: 402.0, height: 874.0, scale_factor: 1.0 };
+        yoga.sync_changes(&store, &changes);
+        assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+        let limits = OverlayLimits {
+            width: Some(200.0),
+            height: None,
+            min_width: 0.0,
+            max_width: 200.0,
+            max_height: 800.0,
+        };
+        let probed = yoga.measure_overlay(&store, menu, &limits, None);
+        assert_eq!(probed.map(|s| (s.width, s.height)), Some((200.0, 90.0)));
+        // Directly re-run raw Yoga on `menu` at its original `100px` WITHOUT any resync pass:
+        // if `restore_post_resync` failed to restore `c`'s YGNode, `c` would still be `180x90`!
+        let menu_yg = yoga.nodes[&menu].yg_node;
+        let c_yg = yoga.nodes[&c].yg_node;
+        // SAFETY: Both handles are owned by `yoga` and live for this test.
+        let rect = unsafe {
+            nv_yg_node_calculate_layout(menu_yg, 100.0, f32::NAN);
+            nv_yg_node_get_layout_rect(c_yg)
+        };
+        assert_eq!((rect.width, rect.height), (80.0, 40.0), "YGNode of `c` must be restored immediately after dry probe");
+    }
+}

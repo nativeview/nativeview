@@ -501,7 +501,21 @@ fn pass5_p1_5_hoisted_overlay_cb_p2_1_dry_probe_and_p2_3_transitive_replaced_pct
         };
         let probed = yoga.measure_overlay(&store, menu, &limits, None);
         assert_eq!(probed.map(|s| (s.width, s.height)), Some((200.0, 90.0)), "dry probe result");
+        let limits_mid = OverlayLimits {
+            width: Some(120.0),
+            height: None,
+            min_width: 0.0,
+            max_width: 120.0,
+            max_height: 800.0,
+        };
+        assert_eq!(
+            yoga.measure_overlay(&store, menu, &limits_mid, None).map(|s| (s.width, s.height)),
+            Some((120.0, 50.0)),
+            "subsequent dry probe must converge cleanly"
+        );
         // Trigger a dirty layout on an unrelated sibling without touching `c` or `menu`.
+        // (Direct immediate YGNode restoration before any compute_layout is also verified in
+        // `overlay_fit::tests::dry_measure_overlay_restores_post_resync_yg_node_immediately`.)
         {
             let mut tx = store.tx();
             tx.edit::<Layout>(unrelated).width(px(30.0));

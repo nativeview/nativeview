@@ -157,13 +157,18 @@ impl YogaLayoutEngine {
             });
         let has_pct_ar_h = has_ar
             && eff_layout.is_some_and(|l| {
-                l.min_height().is_percent() || l.max_height().is_percent()
+                l.height().is_percent()
+                    || l.min_height().is_percent()
+                    || l.max_height().is_percent()
             });
-        let has_row_grow_ar = has_ar
+        let is_ar_flex_resync = has_ar
             && !is_oof
-            && !parent_is_col
-            && eff_layout.is_some_and(|l| l.flex_grow() > 0.0 && !l.min_height().is_auto());
-        let needs_cb_w = allow_deferred_w || node_has_pct_calc || has_pct_ar_w || has_row_grow_ar;
+            && eff_layout.is_some_and(|l| {
+                crate::width_sizing::is_flex_ar_resync_layout(
+                    store, id, l, resolved_resp.as_ref(), parent_is_col,
+                )
+            });
+        let needs_cb_w = allow_deferred_w || node_has_pct_calc || has_pct_ar_w || is_ar_flex_resync;
         let calc_cb_w = if needs_cb_w {
             let fb = self.last_pass.map_or(0.0, |(_, vw, _, _)| vw);
             Some(if is_oof {
@@ -176,13 +181,28 @@ impl YogaLayoutEngine {
         } else {
             None
         };
-        let calc_cb_h = if has_pct_ar_h {
+        let calc_cb_h = if has_pct_ar_h || is_ar_flex_resync {
             let fb_h = self.last_pass.map_or(0.0, |(_, _, vh, _)| vh);
             crate::sizing_ratio::containing_block_height_laid_out(
                 self, store, id, is_oof, eff_pos == Position::Fixed, hoisted_overlay, fb_h, interaction,
             )
         } else {
             None
+        };
+        let actual_self = if self.in_post_width_resync && is_ar_flex_resync {
+            self.nodes
+                .get(&id)
+                .map(|e| {
+                    // SAFETY: `e.yg_node` is a live owned Yoga node laid out in Pass 1.
+                    let r = unsafe { crate::ffi::nv_yg_node_get_layout_rect(e.yg_node) };
+                    (
+                        (r.width.is_finite() && r.width >= 0.0).then_some(r.width),
+                        (r.height.is_finite() && r.height >= 0.0).then_some(r.height),
+                    )
+                })
+                .unwrap_or((None, None))
+        } else {
+            (None, None)
         };
         let entry = self.nodes.get_mut(&id)?;
         if !has_base_pct { entry.resolved_pct_insets = None; }
@@ -231,8 +251,8 @@ impl YogaLayoutEngine {
             hoisted_overlay, allow_deferred_w, hook_mask, &mut props, &mut ext,
         );
         let is_definite_pct_calc = node_has_pct_calc && deferred_w_host.is_none();
-        let is_ar_pct_cb_dep =
-            deferred_w_host.is_none() && (has_pct_ar_w || has_pct_ar_h || has_row_grow_ar);
+        let is_ar_pct_cb_dep = deferred_w_host.is_none() && (has_pct_ar_w || has_pct_ar_h);
+        let is_ar_flex_post = deferred_w_host.is_none() && is_ar_flex_resync;
         if ((allow_deferred_w && has_pct_calc) || is_definite_pct_calc)
             && let Some(cb_w) = calc_cb_w
             && let Some(l) = eff_layout
@@ -251,35 +271,28 @@ impl YogaLayoutEngine {
             (props.pad_left, props.pad_top, props.pad_right, props.pad_bottom) = (il, it, ir, ib);
             (ext.has_pad_start, ext.has_pad_end, ext.pad_start, ext.pad_end) = (0, 0, 0.0, 0.0);
             ext.border_width = 0.0;
-        } else if let Some([bt, br, bbot, bl]) = resp_borders {
-            if bt == br && br == bbot && bbot == bl {
-                ext.border_width = bt;
-            } else {
-                if ext.has_pad_start != 0 || ext.has_pad_end != 0 {
-                    let (pl, pr) = if rtl { (ext.pad_end, ext.pad_start) } else { (ext.pad_start, ext.pad_end) };
-                    (props.pad_left, props.pad_right) = (pl, pr);
-                    (ext.has_pad_start, ext.has_pad_end, ext.pad_start, ext.pad_end) = (0, 0, 0.0, 0.0);
+        } else {
+            let borders = resp_borders.or_else(|| {
+                visual.as_ref().map(|vis| {
+                    let bb = (!vis.box_borders().is_none())
+                        .then(|| store.resource::<BoxBorders>(vis.box_borders()).map(|v| v.to_owned()))
+                        .flatten();
+                    BoxBorders::resolve_layout_widths(vis.border_width(), vis.border_style(), bb.as_ref(), rtl)
+                })
+            });
+            if let Some([bt, br, bbot, bl]) = borders {
+                if bt == br && br == bbot && bbot == bl {
+                    ext.border_width = bt;
+                } else {
+                    if ext.has_pad_start != 0 || ext.has_pad_end != 0 {
+                        let (pl, pr) = if rtl { (ext.pad_end, ext.pad_start) } else { (ext.pad_start, ext.pad_end) };
+                        (props.pad_left, props.pad_right) = (pl, pr);
+                        (ext.has_pad_start, ext.has_pad_end, ext.pad_start, ext.pad_end) = (0, 0, 0.0, 0.0);
+                    }
+                    (props.pad_top, props.pad_right, props.pad_bottom, props.pad_left) =
+                        (props.pad_top + bt, props.pad_right + br, props.pad_bottom + bbot, props.pad_left + bl);
+                    ext.border_width = 0.0;
                 }
-                (props.pad_top, props.pad_right, props.pad_bottom, props.pad_left) =
-                    (props.pad_top + bt, props.pad_right + br, props.pad_bottom + bbot, props.pad_left + bl);
-                ext.border_width = 0.0;
-            }
-        } else if let Some(ref vis) = visual {
-            let bb = (!vis.box_borders().is_none())
-                .then(|| store.resource::<BoxBorders>(vis.box_borders()).map(|v| v.to_owned()))
-                .flatten();
-            let [bt, br, bbot, bl] = BoxBorders::resolve_layout_widths(vis.border_width(), vis.border_style(), bb.as_ref(), rtl);
-            if bt == br && br == bbot && bbot == bl {
-                ext.border_width = bt;
-            } else {
-                if ext.has_pad_start != 0 || ext.has_pad_end != 0 {
-                    let (pl, pr) = if rtl { (ext.pad_end, ext.pad_start) } else { (ext.pad_start, ext.pad_end) };
-                    (props.pad_left, props.pad_right) = (pl, pr);
-                    (ext.has_pad_start, ext.has_pad_end, ext.pad_start, ext.pad_end) = (0, 0, 0.0, 0.0);
-                }
-                (props.pad_top, props.pad_right, props.pad_bottom, props.pad_left) =
-                    (props.pad_top + bt, props.pad_right + br, props.pad_bottom + bbot, props.pad_left + bl);
-                ext.border_width = 0.0;
             }
         }
         let pb_insets = crate::overlay_fit::box_insets(&props, &ext);
@@ -287,7 +300,15 @@ impl YogaLayoutEngine {
             &mut props, &ext, suppressed_row_ar, calc_cb_w, calc_cb_h, parent_is_col, pb_insets,
         );
         crate::sizing_ratio::suppress_yoga_min_height_width_backprop(
-            &mut props, &mut ext, calc_cb_w, calc_cb_h, parent_is_col, pb_insets,
+            &mut props,
+            &mut ext,
+            calc_cb_w,
+            calc_cb_h,
+            parent_is_col,
+            pb_insets,
+            is_ar_flex_post,
+            self.in_post_width_resync,
+            actual_self,
         );
         if clipped_container_needs_scroll_overflow(
             &ctx, id, eff_layout, visual.as_ref(), scroll.as_ref(), &props, &ext,
@@ -311,8 +332,8 @@ impl YogaLayoutEngine {
             entry.pct_width_deferred = cleared_w;
             entry.has_pct_calc_width = has_pct_calc;
             entry.has_pct_ar_width = has_pct_ar_w;
-            let prev_post = entry.definite_pct_calc || entry.ar_pct_cb_dep;
-            let next_post = is_definite_pct_calc || is_ar_pct_cb_dep;
+            let prev_post = entry.definite_pct_calc || entry.ar_pct_cb_dep || entry.ar_flex_resync;
+            let next_post = is_definite_pct_calc || is_ar_pct_cb_dep || is_ar_flex_post;
             match (prev_post, next_post) {
                 (false, true) => self.post_width_resync_count += 1,
                 (true, false) => self.post_width_resync_count = self.post_width_resync_count.saturating_sub(1),
@@ -320,6 +341,7 @@ impl YogaLayoutEngine {
             }
             entry.definite_pct_calc = is_definite_pct_calc;
             entry.ar_pct_cb_dep = is_ar_pct_cb_dep;
+            entry.ar_flex_resync = is_ar_flex_post;
             match (entry.deferred_width_host.is_some(), deferred_w_host.is_some()) {
                 (false, true) => self.deferred_width_count += 1,
                 (true, false) => self.deferred_width_count = self.deferred_width_count.saturating_sub(1),
@@ -431,17 +453,14 @@ impl YogaLayoutEngine {
                 Direction::Ltr => false,
                 Direction::Rtl => true,
             };
-            let resolved_text = if resp_active {
-                let scopes = &self.resp.container_scopes;
-                let records = &self.resp.container_records;
-                let lookup = |n: NodeId| {
-                    nativeview_layout::responsive::scope::committed_container_scope(scopes, n)
-                };
-                let resp_env = nativeview_layout::ResponsiveTextEnv::new(
-                    &self.resp.media_env, &lookup, Some(records),
-                );
+            let (scopes, records) = (&self.resp.container_scopes, &self.resp.container_records);
+            let lookup = |n: NodeId| nativeview_layout::responsive::scope::committed_container_scope(scopes, n);
+            let resp_env = resp_active.then(|| {
+                nativeview_layout::ResponsiveTextEnv::new(&self.resp.media_env, &lookup, Some(records))
+            });
+            let resolved_text = if let Some(env) = resp_env {
                 nativeview_layout::responsive::text::responsive_inherited_text(
-                    store, id, parent_text, interaction, resp_env,
+                    store, id, parent_text, interaction, env,
                 )
             } else {
                 resolve_inherited_text(store, id, parent_text)
@@ -457,32 +476,20 @@ impl YogaLayoutEngine {
             let prev_rtl = self.resolved_rtl[idx];
             self.resolved_rtl[idx] = rtl;
             self.resolved_text[idx] = resolved_text;
+            let mut para_dirty = false;
+            if store.is_inline_context_root(id) {
+                let (layout_changed, _) = self.paragraphs.sync_inherited_paragraph(
+                    store, id, parent_text, parent_rtl, interaction, resp_env,
+                );
+                para_dirty = layout_changed;
+            }
+            if para_dirty { self.mark_paragraph_dirty(id); }
             if prev_rtl != rtl
                 && (store.try_row::<Layout>(id).is_some_and(|l| l.padding_phys_left() > 0.0 || l.padding_phys_right() > 0.0)
                     || store.try_row::<Visual>(id).is_some_and(|v| !v.box_borders().is_none()))
             {
                 self.sync_node_props_with_interaction(store, id, 0, interaction);
                 self.layout_dirty = true;
-            }
-            if store.is_inline_context_root(id) {
-                let (layout_changed, _) = if resp_active {
-                    let scopes = &self.resp.container_scopes;
-                    let records = &self.resp.container_records;
-                    let lookup = |n: NodeId| {
-                        nativeview_layout::responsive::scope::committed_container_scope(scopes, n)
-                    };
-                    let resp_env = nativeview_layout::ResponsiveTextEnv::new(
-                        &self.resp.media_env, &lookup, Some(records),
-                    );
-                    self.paragraphs.sync_inherited_paragraph(
-                        store, id, parent_text, parent_rtl, interaction, Some(resp_env),
-                    )
-                } else {
-                    self.paragraphs.sync_inherited_paragraph(
-                        store, id, parent_text, parent_rtl, interaction, None,
-                    )
-                };
-                if layout_changed { self.mark_paragraph_dirty(id); }
             }
             if depth < MAX_TREE_DEPTH {
                 for &child in store.children(id).iter().rev() {

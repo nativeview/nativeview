@@ -63,8 +63,11 @@ pub struct YogaLayoutEngine {
     /// Count of live nodes awaiting Pass-2 settled-width relayout under a fit-content container.
     pub(crate) deferred_width_count: usize,
     /// Count of live nodes needing a post-Pass-1 containing-block width re-sync (`%`-bearing
-    /// horizontal `calc(...)` or `%`-width `aspect-ratio` items under definite/OOF parents).
+    /// horizontal `calc(...)`, `%` `aspect-ratio`, or flexible `aspect-ratio` items).
     pub(crate) post_width_resync_count: usize,
+    /// `true` while `apply_post_width_resync_levels` re-syncs flexible `aspect-ratio` nodes
+    /// against their Pass-1 laid-out main-axis size (`P1-7`).
+    pub(crate) in_post_width_resync: bool,
     /// `true` during `measure_root` when the active root itself has loose/ideal (fit-content)
     /// width rather than a fixed viewport width.
     pub(crate) root_width_is_fit_content: bool,
@@ -151,6 +154,7 @@ impl YogaLayoutEngine {
             in_deferred_stretch_pass: false,
             deferred_width_count: 0,
             post_width_resync_count: 0,
+            in_post_width_resync: false,
             root_width_is_fit_content: false,
             sync_epoch: 0,
             tree_seeded: false,
@@ -255,6 +259,7 @@ impl YogaLayoutEngine {
         self.deferred_stretch_count = 0;
         self.deferred_width_count = 0;
         self.post_width_resync_count = 0;
+        self.in_post_width_resync = false;
     }
 }
 

@@ -19,7 +19,7 @@ mod sizing;
 mod spanning;
 mod types;
 
-use nativeview_tables::tables::{Display as NvDisplay, GridLayout};
+use nativeview_tables::tables::{Display as NvDisplay, GridLayout, Layout as NvLayout};
 
 use taffy::geometry::{AbsoluteAxis, AbstractAxis, Line, Point, Rect, Size};
 use taffy::style::{BoxGenerationMode, CoreStyle, GridContainerStyle, GridItemStyle};
@@ -51,20 +51,28 @@ use types::{AxisTrackFrame, BothAxes, OzPlacement, SubPlacement, SubTrack, Track
 pub(in crate::taffy_store) use types::SubgridScratch;
 
 /// O(direct children) zero-alloc fast-path predicate: returns `true` iff `node` has at least one
-/// direct in-flow box child with `display: grid` and `subgrid` on columns and/or rows.
+/// direct in-flow box child with `display: grid` + `subgrid`, OR an `aspect-ratio` item needing
+/// resolved track `parent_basis` pre-ratio clamping (`P1-4`: `D1d`–`D1f`).
 #[inline]
 pub(in crate::taffy_store) fn has_subgrid_child(tree: &LayoutView<'_>, node: NodeId) -> bool {
     let children = tree.box_children(node);
     let check_resp = tree.responsive_node_count > 0;
     for &cid in children {
-        if !check_resp && tree.store.try_row::<GridLayout>(cid).is_none() {
+        if !check_resp
+            && tree.store.try_row::<GridLayout>(cid).is_none()
+            && !tree
+                .store
+                .try_row::<NvLayout>(cid)
+                .is_some_and(|l| l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0))
+        {
             continue;
         }
         let s = tree.style(taffy::NodeId::from(cid.index() as u64));
         if !s.is_hidden()
             && !s.position().is_out_of_flow()
-            && s.effective_display() == NvDisplay::Grid
-            && (s.is_subgrid_columns() || s.is_subgrid_rows())
+            && ((s.effective_display() == NvDisplay::Grid
+                && (s.is_subgrid_columns() || s.is_subgrid_rows()))
+                || s.aspect_ratio().is_some())
         {
             return true;
         }

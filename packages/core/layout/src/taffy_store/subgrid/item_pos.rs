@@ -218,7 +218,7 @@ pub(super) fn align_and_position_item(
         height: (grid_area.bottom - grid_area.top).max(0.0),
     };
     let calc = |v, b| tree.resolve_calc_value(v, b);
-    let style = tree.style(node);
+    let style = tree.style_with_ctx(node, containing_block_size, 0);
     let overflow = style.overflow();
     let contain = style.contain();
     let scrollbar_width = style.scrollbar_width();

@@ -3,14 +3,13 @@
 //! resolution across width and height definiteness checks.
 
 use nativeview_engine::InteractionTracker;
-use nativeview_layout::{AvailableSpace, MAX_TREE_DEPTH, Size};
+use nativeview_layout::MAX_TREE_DEPTH;
 use nativeview_layout::overlay::Size as OverlaySize;
-use nativeview_layout::responsive::scope::committed_container_scope;
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::Transform2D;
 use nativeview_tables::tables::{
-    Accessibility, AlignItems, AriaRole, BoxBorders, BoxSizing, Display, LayoutRef, Position,
-    Transform, Visual,
+    Accessibility, AlignItems, AriaRole, BoxBorders, Display, LayoutRef, Position, Transform,
+    Visual,
 };
 
 use crate::ffi::{NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_get_layout_rect};
@@ -20,7 +19,6 @@ use crate::sizing::{
     HeightDefiniteness, YogaLayoutCtx, is_stretched_row_item, layout_parent_is_column,
     layout_parent_of, parent_height_definiteness,
 };
-use crate::width_sizing::{WidthDefiniteness, parent_width_definiteness};
 
 #[inline]
 fn is_indefinite_row_aspect_child(ctx: &YogaLayoutCtx<'_>, id: NodeId, l: &LayoutRef<'_>) -> bool {
@@ -191,13 +189,13 @@ pub(crate) fn containing_block_height_laid_out(
     Some((outer_h - bt - bb - pad_v).max(0.0))
 }
 
-/// Transfers `min-width` / `min-height` through `aspect-ratio` (CSS Sizing 4 §5.1) when both
-/// `width` and `height` are `auto`, covering both:
+/// Transfers single-axis or dual-axis `min-width` / `min-height` through `aspect-ratio`
+/// (CSS Sizing 4 §5.1) when both `width` and `height` are `auto`, covering both:
 /// - `suppressed_indef_row_ar == Some(ar)`: an indefinite-height flex-row item whose Yoga
-///   `aspectRatio` was cleared to block speculative cross-height feedback (transfers BOTH
-///   `min-height -> min-width` and `min-width -> min-height`, flooring by `border-box` insets), and
-/// - live `aspect-ratio` with dual `min-width` (px or `%`) + `min-height` (px or `%`), plus
-///   materializing flex-row `%` `min-width` to bypass Yoga C++'s `mainAxisOwnerSize` bug (`P1-4`).
+///   `aspectRatio` was cleared to block speculative cross-height feedback, and
+/// - live `aspect-ratio` items (including single-axis `min-width` / `min-height`, `border-box`
+///   padding+border floors, and materializing flex main-axis `%` `min-*` to bypass Yoga C++'s
+///   `mainAxisOwnerSize` bug, `P1-4`, `P1-6`).
 ///
 /// Must run AFTER padding/borders, `apply_indefinite_pct_height`, `apply_deferred_fit_content_width`,
 /// and `apply_pct_calc_horizontal`.
@@ -218,65 +216,119 @@ pub(crate) fn apply_dual_min_aspect_ratio(
     let cur_max_h = resolve_dim_opt(props.max_height_tag, props.max_height_val, cb_h);
     let eff_floor_w = cur_min_w.map(|v| if is_bb { v.max(pb.width) } else { v });
     let eff_floor_h = cur_min_h.map(|v| if is_bb { v.max(pb.height) } else { v });
-    if let Some(ar) = suppressed_indef_row_ar.filter(|r| r.is_finite() && *r > 0.0) {
-        let mut eff_min_w = cur_min_w;
-        if let Some(mh) = eff_floor_h.filter(|&v| v > 0.0) {
-            let mut tw = mh * ar;
-            if let Some(mx) = cur_max_w { tw = tw.min(mx); }
-            if tw.is_finite() {
-                eff_min_w = Some(eff_min_w.map_or(tw, |mw| mw.max(tw)));
-            }
-        }
-        if let Some(mw) = eff_min_w
-            && (props.min_width_tag == 2 || cur_min_w.is_none_or(|orig| mw > orig))
-        {
+    let Some(ar) = suppressed_indef_row_ar
+        .or_else(|| (ext.has_aspect_ratio != 0).then_some(ext.aspect_ratio))
+        .filter(|r| r.is_finite() && *r > 0.0)
+    else {
+        return;
+    };
+    if suppressed_indef_row_ar.is_none() {
+        // Materialize flex main-axis `%` min-size as pixels when known: upstream Yoga C++
+        // `CalculateLayout.cpp::resolveFlexibleLength` resolves main-axis `%` `minWidth`/`minHeight`
+        // against `mainAxisOwnerSize` (grandparent) instead of `availableInnerMainDim` (`R1`, `R2`).
+        if !is_col && props.min_width_tag == 2 && let Some(mw) = cur_min_w {
             (props.min_width_tag, props.min_width_val) = (1, mw);
         }
-        if let Some(mw) = eff_floor_w.filter(|&v| v > 0.0) {
-            let mut th = mw / ar;
-            if let Some(mx) = cur_max_h { th = th.min(mx); }
-            if th.is_finite() && cur_min_h.is_none_or(|mh| th > mh) {
-                (props.min_height_tag, props.min_height_val) = (1, th);
-            }
+        if is_col && props.min_height_tag == 2 && let Some(mh) = cur_min_h {
+            (props.min_height_tag, props.min_height_val) = (1, mh);
         }
+    }
+    if props.width_tag != 0
+        || props.height_tag != 0
+        || (suppressed_indef_row_ar.is_none() && ext.flex_basis_tag != 0)
+    {
         return;
     }
-    if ext.has_aspect_ratio == 0 {
-        return;
+    let mut eff_min_w = cur_min_w;
+    if let Some(mh) = eff_floor_h.filter(|&v| v > 0.0) {
+        let mut tw = mh * ar;
+        if let Some(mx) = cur_max_w { tw = tw.min(mx); }
+        if tw.is_finite() {
+            eff_min_w = Some(eff_min_w.map_or(tw, |mw| mw.max(tw)));
+        }
     }
-    // Materialize flex main-axis `%` min-size as pixels when known: upstream Yoga C++
-    // `CalculateLayout.cpp::resolveFlexibleLength` resolves main-axis `%` `minWidth`/`minHeight`
-    // against `mainAxisOwnerSize` (grandparent) instead of `availableInnerMainDim` (`R1`, `R2`, `P2-3`).
-    if !is_col && props.min_width_tag == 2 && let Some(mw) = cur_min_w {
+    if let Some(mw) = eff_min_w
+        && ((suppressed_indef_row_ar.is_some() && props.min_width_tag == 2)
+            || cur_min_w.is_none_or(|orig| mw > orig))
+    {
         (props.min_width_tag, props.min_width_val) = (1, mw);
     }
-    if is_col && props.min_height_tag == 2 && let Some(mh) = cur_min_h {
-        (props.min_height_tag, props.min_height_val) = (1, mh);
-    }
-    if props.width_tag != 0 || props.height_tag != 0 {
-        return;
-    }
-    let ar = ext.aspect_ratio;
-    let (Some(mw), Some(mh)) = (eff_floor_w, eff_floor_h) else { return };
-    if !ar.is_finite() || ar <= 0.0 {
-        return;
-    }
-    let mut tw = mh * ar;
-    if let Some(mx) = cur_max_w { tw = tw.min(mx); }
-    let mut th = mw / ar;
-    if let Some(mx) = cur_max_h { th = th.min(mx); }
-    if tw.is_finite() && cur_min_w.is_none_or(|orig| tw > orig) {
-        (props.min_width_tag, props.min_width_val) = (1, tw);
-    }
-    if th.is_finite() && cur_min_h.is_none_or(|orig| th > orig) {
-        (props.min_height_tag, props.min_height_val) = (1, th);
+    if let Some(mw) = eff_floor_w.filter(|&v| v > 0.0) {
+        let mut th = mw / ar;
+        if let Some(mx) = cur_max_h { th = th.min(mx); }
+        if th.is_finite() && cur_min_h.is_none_or(|mh| th > mh) {
+            (props.min_height_tag, props.min_height_val) = (1, th);
+        }
     }
 }
 
-/// Prevents Yoga from back-propagating `minHeight * aspectRatio` onto an explicit `width` when
-/// `height` is `auto` and `min_height >= effective_width / aspect_ratio` (CSS Sizing 4 §5.1), and
-/// clamps explicit `width` against `(min_width, max_width, border-box pb)` before Yoga transfers
-/// `width / ratio` (`M1`..`M7`, `B2`, `B3`, `RowGrow`).
+/// Shared single-axis pre-ratio clamping + orthogonal `min_*` backprop suppression (`P1-5`, `P1-7`)
+/// handling BOTH horizontal (`width` explicit, `height: auto`, `ratio_div = ar`) and vertical
+/// (`height` explicit, `width: auto`, `ratio_div = 1.0 / ar`).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn clamp_and_suppress_axis_backprop(
+    e_tag: &mut u8,
+    e_val: &mut f32,
+    min_e_tag: u8,
+    min_e_val: f32,
+    max_e_tag: u8,
+    max_e_val: f32,
+    min_o_tag: u8,
+    min_o_val: f32,
+    cb_e: Option<f32>,
+    cb_o: Option<f32>,
+    pb_e: f32,
+    ratio_div: f32,
+    is_flex_resync_candidate: bool,
+    in_post_width_resync: bool,
+    actual_self_e: Option<f32>,
+    ext: &mut NvYogaLayoutExt,
+) {
+    let Some(raw_e) = resolve_dim_opt(*e_tag, *e_val, cb_e) else {
+        return;
+    };
+    let max_e = resolve_dim_opt(max_e_tag, max_e_val, cb_e);
+    if max_e_tag == 2 && max_e.is_none() {
+        return;
+    }
+    let min_e = resolve_dim_opt(min_e_tag, min_e_val, cb_e);
+    if min_e_tag == 2 && min_e.is_none() {
+        return;
+    }
+    let pb_floor = if ext.box_sizing == 0 { pb_e } else { 0.0 };
+    let mut eff_e = raw_e;
+    if let Some(mx) = max_e { eff_e = eff_e.min(mx); }
+    if let Some(mn) = min_e { eff_e = eff_e.max(mn); }
+    eff_e = eff_e.max(pb_floor);
+    if (eff_e - raw_e).abs() > 1e-5 {
+        (*e_tag, *e_val) = (1, eff_e);
+    }
+    let Some(min_o) = resolve_dim_opt(min_o_tag, min_o_val, cb_o) else {
+        return;
+    };
+    if is_flex_resync_candidate && !in_post_width_resync {
+        // Pass 1 suppresses `aspectRatio` on flexible items so Yoga computes their true
+        // uncontaminated grown/shrunk main size before Pass 2 evaluates backprop (`P1-7`).
+        ext.has_aspect_ratio = 0;
+        return;
+    }
+    let check_e = if is_flex_resync_candidate {
+        actual_self_e.unwrap_or(eff_e)
+    } else {
+        eff_e
+    };
+    let ratio_o = check_e / ratio_div;
+    if ratio_o.is_finite() && ratio_o <= min_o {
+        ext.has_aspect_ratio = 0;
+    }
+}
+
+/// Prevents Yoga from back-propagating orthogonal `min_* * aspectRatio` onto an explicit axis
+/// (`width` OR `height` — symmetric dual, `P1-5`) and clamps the explicit axis against
+/// `(min_*, max_*, border-box pb)` before Yoga transfers through `aspect-ratio` (`M1`..`M7`,
+/// `B2`, `B3`, `C1a`..`C1d`, `C2c`, `C3a`, `A4c`, `RowGrow`).
+#[allow(clippy::too_many_arguments)]
 #[inline]
 pub(crate) fn suppress_yoga_min_height_width_backprop(
     props: &mut NvYogaLayoutProps,
@@ -285,53 +337,37 @@ pub(crate) fn suppress_yoga_min_height_width_backprop(
     cb_h: Option<f32>,
     is_col: bool,
     pb: OverlaySize,
+    is_ar_flex_resync: bool,
+    in_post_width_resync: bool,
+    actual_self: (Option<f32>, Option<f32>),
 ) {
     if ext.has_aspect_ratio == 0
-        || props.height_tag != 0
         || !ext.aspect_ratio.is_finite()
         || ext.aspect_ratio <= 0.0
     {
         return;
     }
-    let Some(raw_w) = resolve_dim_opt(props.width_tag, props.width_val, cb_w) else {
-        return;
-    };
-    let max_w = resolve_dim_opt(props.max_width_tag, props.max_width_val, cb_w);
-    if props.max_width_tag == 2 && max_w.is_none() {
-        return;
-    }
-    let min_w = resolve_dim_opt(props.min_width_tag, props.min_width_val, cb_w);
-    if props.min_width_tag == 2 && min_w.is_none() {
-        return;
-    }
-    let pb_w = if ext.box_sizing == 0 { pb.width } else { 0.0 };
-    let mut eff_w = raw_w;
-    if let Some(mx) = max_w { eff_w = eff_w.min(mx); }
-    if let Some(mn) = min_w { eff_w = eff_w.max(mn); }
-    eff_w = eff_w.max(pb_w);
-    if (eff_w - raw_w).abs() > 1e-5 {
-        if props.width_tag == 2 && props.min_width_tag == 2 && props.max_width_tag == 0 && eff_w > raw_w && pb_w <= eff_w {
-            props.width_val = props.min_width_val.max(props.width_val);
-        } else {
-            (props.width_tag, props.width_val) = (1, eff_w);
-        }
-    }
-    let Some(min_h) = resolve_dim_opt(props.min_height_tag, props.min_height_val, cb_h) else {
-        return;
-    };
-    let check_w = if !is_col && props.flex_grow > 0.0 {
-        let mut max_possible = cb_w
-            .filter(|w| w.is_finite() && *w >= 0.0)
-            .map_or(f32::INFINITY, |cw| cw.max(eff_w));
-        if let Some(mx) = max_w { max_possible = max_possible.min(mx); }
-        if let Some(mn) = min_w { max_possible = max_possible.max(mn); }
-        max_possible.max(pb_w)
-    } else {
-        eff_w
-    };
-    let ratio_h = check_w / ext.aspect_ratio;
-    if ratio_h.is_finite() && ratio_h <= min_h {
-        ext.has_aspect_ratio = 0;
+    let ar = ext.aspect_ratio;
+    if props.width_tag != 0 && props.height_tag == 0 {
+        clamp_and_suppress_axis_backprop(
+            &mut props.width_tag, &mut props.width_val,
+            props.min_width_tag, props.min_width_val,
+            props.max_width_tag, props.max_width_val,
+            props.min_height_tag, props.min_height_val,
+            cb_w, cb_h, pb.width, ar,
+            is_ar_flex_resync && !is_col, in_post_width_resync, actual_self.0,
+            ext,
+        );
+    } else if props.height_tag != 0 && props.width_tag == 0 {
+        clamp_and_suppress_axis_backprop(
+            &mut props.height_tag, &mut props.height_val,
+            props.min_height_tag, props.min_height_val,
+            props.max_height_tag, props.max_height_val,
+            props.min_width_tag, props.min_width_val,
+            cb_h, cb_w, pb.height, 1.0 / ar,
+            is_ar_flex_resync && is_col, in_post_width_resync, actual_self.1,
+            ext,
+        );
     }
 }
 
@@ -421,215 +457,4 @@ pub(crate) fn apply_indefinite_pct_height(
         }
     }
     (true, host, host.is_none() && indef_row_replaced, suppressed_ar)
-}
-
-#[inline]
-fn node_inner_axis_from_outer(
-    ctx: &YogaLayoutCtx<'_>,
-    p: NodeId,
-    cq: (f32, f32),
-    vertical: bool,
-    outer_px: f32,
-) -> f32 {
-    let media = &ctx.resp.media_env;
-    ctx.with_resolved_layout(p, |l, r| {
-        let Some(l) = l else { return outer_px.max(0.0) };
-        if l.box_sizing() == BoxSizing::ContentBox {
-            return outer_px.max(0.0);
-        }
-        let edge = |len: Length| {
-            resolve_len_against_basis(ctx.store, l, r, len, media, cq, None).map_or(0.0, |v| v.max(0.0))
-        };
-        let [bt, br, bb, bl] = if let Some(r) = r {
-            BoxBorders::resolve_layout_widths(r.border_width, r.border_style, r.box_borders.as_ref(), false)
-        } else if let Some(vis) = ctx.store.try_row::<Visual>(p) {
-            let bbs = (!vis.box_borders().is_none())
-                .then(|| ctx.store.resource::<BoxBorders>(vis.box_borders()).map(|v| v.to_owned()))
-                .flatten();
-            BoxBorders::resolve_layout_widths(vis.border_width(), vis.border_style(), bbs.as_ref(), false)
-        } else {
-            [0.0; 4]
-        };
-        let inset = if vertical {
-            edge(l.padding_top()) + edge(l.padding_bottom()) + bt + bb
-        } else {
-            let ex_l = if l.padding_phys_left().is_finite() { l.padding_phys_left().max(0.0) } else { 0.0 };
-            let ex_r = if l.padding_phys_right().is_finite() { l.padding_phys_right().max(0.0) } else { 0.0 };
-            edge(l.padding_left()) + ex_l + edge(l.padding_right()) + ex_r + bl + br
-        };
-        (outer_px - inset).max(0.0)
-    })
-}
-
-/// Transitively resolves the definite containing-block content size along `vertical` up the
-/// ancestor chain (handling nested `%` heights/widths such as `outer(200) -> b(50%) -> img(min-h: 50%)`
-/// with zero heap allocations, `P2-3`).
-#[inline]
-fn parent_definite_axis_basis(
-    ctx: &YogaLayoutCtx<'_>,
-    id: NodeId,
-    cq: (f32, f32),
-    vertical: bool,
-    avail: AvailableSpace,
-) -> Option<f32> {
-    let media = &ctx.resp.media_env;
-    let mut chain = [NodeId::NULL; MAX_TREE_DEPTH];
-    let mut len = 0usize;
-    let mut cur = layout_parent_of(ctx, id);
-    let mut base: Option<f32> = None;
-    while let Some(p) = cur {
-        if p == ctx.active_root {
-            if !vertical && ctx.root_width_is_fit_content {
-                break;
-            }
-            base = Some(if vertical { media.height_pt } else { media.width_pt });
-            break;
-        }
-        let own_non_pct = ctx.with_resolved_layout(p, |l, r| {
-            let l = l?;
-            let dim = if vertical { l.height() } else { l.width() };
-            resolve_len_against_basis(ctx.store, l, r, dim, media, cq, None)
-        });
-        if let Some(px) = own_non_pct {
-            base = Some(node_inner_axis_from_outer(ctx, p, cq, vertical, px));
-            break;
-        }
-        if len >= MAX_TREE_DEPTH {
-            break;
-        }
-        let is_pct_or_calc = ctx.with_resolved_layout(p, |l, _| {
-            l.is_some_and(|l| {
-                let d = if vertical { l.height() } else { l.width() };
-                d.is_percent() || d.calc_slot().is_some()
-            })
-        });
-        if !is_pct_or_calc {
-            break;
-        }
-        chain[len] = p;
-        len += 1;
-        cur = layout_parent_of(ctx, p).filter(|&gp| gp != p);
-    }
-    if let Some(mut basis) = base {
-        for &p in chain[..len].iter().rev() {
-            let next = ctx.with_resolved_layout(p, |l, r| {
-                let l = l?;
-                let dim = if vertical { l.height() } else { l.width() };
-                resolve_len_against_basis(ctx.store, l, r, dim, media, cq, Some(basis))
-            })?;
-            basis = node_inner_axis_from_outer(ctx, p, cq, vertical, next);
-        }
-        return Some(basis);
-    }
-    match avail {
-        AvailableSpace::Definite(v) if v.is_finite() => Some(v.max(0.0)),
-        _ => None,
-    }
-}
-
-/// Transfers definite `min_width`/`min_height` through a replaced element's effective aspect
-/// ratio when Yoga measures it with neither axis fixed (`known == (None, None)`), reading
-/// resolved responsive/state styles, additive physical+logical padding, `%`/`calc(...)` lengths,
-/// and honoring CSS Sizing 4 §5.1 border-box explicit `aspect-ratio` transfer (`C5a`, `C5f`, `P2-1`, `P3-1`).
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub(crate) fn apply_min_ratio_to_replaced(
-    ctx: &YogaLayoutCtx<'_>,
-    rtl: bool,
-    id: NodeId,
-    mut width: f32,
-    mut height: f32,
-    known: Size<Option<f32>>,
-    available: Size<AvailableSpace>,
-    strip_h: bool,
-    explicit_ratio: Option<f32>,
-) -> (f32, f32) {
-    if known.width.is_some() || known.height.is_some() {
-        return (width, height);
-    }
-    let Some(ratio) = explicit_ratio
-        .filter(|r| r.is_finite() && *r > 0.0)
-        .or_else(|| (width > 0.0 && height > 0.0).then_some(width / height))
-    else {
-        return (width, height);
-    };
-    let cq = if ctx.resp.has_container_nodes {
-        let env = committed_container_scope(&ctx.resp.container_scopes, id).env;
-        (env.inline_pt.unwrap_or(ctx.resp.media_env.width_pt), env.size_pt.map_or(ctx.resp.media_env.height_pt, |(_, h)| h))
-    } else {
-        (ctx.resp.media_env.width_pt, ctx.resp.media_env.height_pt)
-    };
-    let eff_pw = (parent_width_definiteness(ctx, id) == WidthDefiniteness::Definite)
-        .then(|| parent_definite_axis_basis(ctx, id, cq, false, available.width))
-        .flatten();
-    let eff_ph = (!strip_h && parent_height_definiteness(ctx, id) == HeightDefiniteness::Definite)
-        .then(|| parent_definite_axis_basis(ctx, id, cq, true, available.height))
-        .flatten();
-    ctx.with_resolved_layout(id, |layout, resolved_resp| {
-        let Some(l) = layout else { return (width, height) };
-        let media = &ctx.resp.media_env;
-        let res_w = |len: Length| resolve_len_against_basis(ctx.store, l, resolved_resp, len, media, cq, eff_pw);
-        let res_h = |len: Length| resolve_len_against_basis(ctx.store, l, resolved_resp, len, media, cq, eff_ph);
-        let is_border_box = l.box_sizing() == BoxSizing::BorderBox;
-        let border_box_explicit =
-            explicit_ratio.is_some_and(|r| r.is_finite() && r > 0.0) && is_border_box;
-        let (pad_w, pad_h) = if is_border_box {
-            let px = |len: Length| res_w(len).map_or(0.0, |v| v.max(0.0));
-            let [bt, br, bb, bl] = if let Some(r) = resolved_resp {
-                BoxBorders::resolve_layout_widths(r.border_width, r.border_style, r.box_borders.as_ref(), rtl)
-            } else if let Some(vis) = ctx.store.try_row::<Visual>(id) {
-                let bbs = (!vis.box_borders().is_none())
-                    .then(|| ctx.store.resource::<BoxBorders>(vis.box_borders()).map(|v| v.to_owned()))
-                    .flatten();
-                BoxBorders::resolve_layout_widths(vis.border_width(), vis.border_style(), bbs.as_ref(), rtl)
-            } else {
-                [0.0; 4]
-            };
-            let (log_l, log_r) = if l.padding_inline_logical() && rtl {
-                (px(l.padding_right()), px(l.padding_left()))
-            } else {
-                (px(l.padding_left()), px(l.padding_right()))
-            };
-            let ex_l = if l.padding_phys_left().is_finite() { l.padding_phys_left().max(0.0) } else { 0.0 };
-            let ex_r = if l.padding_phys_right().is_finite() { l.padding_phys_right().max(0.0) } else { 0.0 };
-            (log_l + ex_l + log_r + ex_r + bl + br, px(l.padding_top()) + px(l.padding_bottom()) + bt + bb)
-        } else {
-            (0.0, 0.0)
-        };
-        let min_w_raw = res_w(l.min_width());
-        let max_w_raw = res_w(l.max_width());
-        let min_h_raw = res_h(l.min_height());
-        let max_h_raw = res_h(l.max_height());
-        if border_box_explicit {
-            if let Some(mh) = min_h_raw.filter(|&v| v > 0.0) {
-                height = height.max((mh - pad_h).max(0.0));
-                let mut tw = mh * ratio;
-                if let Some(mx) = max_w_raw { tw = tw.min(mx.max(0.0)); }
-                if tw.is_finite() { width = width.max((tw - pad_w).max(0.0)); }
-            }
-            if let Some(mw) = min_w_raw.filter(|&v| v > 0.0) {
-                width = width.max((mw - pad_w).max(0.0));
-                let mut th = mw / ratio;
-                if let Some(mx) = max_h_raw { th = th.min(mx.max(0.0)); }
-                if th.is_finite() { height = height.max((th - pad_h).max(0.0)); }
-            }
-        } else {
-            let to_content = |v: Option<f32>, inset: f32| v.map(|x| (x - inset).max(0.0));
-            let (min_w, max_w) = (to_content(min_w_raw, pad_w), to_content(max_w_raw, pad_w));
-            let (min_h, max_h) = (to_content(min_h_raw, pad_h), to_content(max_h_raw, pad_h));
-            if let Some(mh) = min_h.filter(|&v| v > 0.0) {
-                height = height.max(mh);
-                let mut tw = mh * ratio;
-                if let Some(mx) = max_w { tw = tw.min(mx); }
-                if tw.is_finite() { width = width.max(tw); }
-            }
-            if let Some(mw) = min_w.filter(|&v| v > 0.0) {
-                width = width.max(mw);
-                let mut th = mw / ratio;
-                if let Some(mx) = max_h { th = th.min(mx); }
-                if th.is_finite() { height = height.max(th); }
-            }
-        }
-        (width, height)
-    })
 }

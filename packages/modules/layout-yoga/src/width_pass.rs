@@ -4,16 +4,16 @@
 use nativeview_engine::{InteractionTracker, Viewport};
 use nativeview_layout::{SizeConstraints, is_ancestor_of, sanitize_scale_factor};
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::FlexWrap;
 
 use crate::ffi::{
-    NvYogaRect, YGNodeRef, nv_yg_config_set_point_scale_factor, nv_yg_node_calculate_layout,
-    nv_yg_node_get_layout_rect, nv_yg_node_measure_layout, nv_yg_node_set_fixed_size,
+    NvYogaRect, YGNodeRef, nv_yg_config_set_point_scale_factor, nv_yg_node_apply_layout,
+    nv_yg_node_apply_layout_ext, nv_yg_node_calculate_layout, nv_yg_node_get_layout_rect,
+    nv_yg_node_measure_layout, nv_yg_node_set_fixed_size,
 };
 use crate::measure::ActiveYogaMeasureScope;
 use crate::real::YogaLayoutEngine;
 use crate::sizing::layout_parent_of;
-use crate::width_sizing::node_depth;
+use crate::width_sizing::{node_depth, shave_flex_wrap_ulp_deficit};
 
 impl YogaLayoutEngine {
     /// Runs one Yoga root layout pass, followed by top-down settled-width convergence passes when
@@ -35,7 +35,9 @@ impl YogaLayoutEngine {
         // containing-block widths are exact floats before pixel-grid rounding (`P0-1`).
         self.invoke_yoga_root_pass(store, root_yg, viewport, 0.0, interaction);
         let ran_final = if self.deferred_width_count > 0 {
-            self.run_deferred_width_pass(store, root_yg, viewport, scale, interaction)
+            self.converge_root_deferred_widths(store, interaction, scale, |eng, s| {
+                eng.invoke_yoga_root_pass(store, root_yg, viewport, s, interaction);
+            })
         } else {
             self.run_post_width_resync_pass(store, interaction, Some(scale), |eng, s| {
                 eng.invoke_yoga_root_pass(store, root_yg, viewport, s, interaction);
@@ -47,14 +49,12 @@ impl YogaLayoutEngine {
     }
 
     #[inline]
-    fn invoke_yoga_root_pass(
-        &mut self,
+    fn with_measure_scope<R>(
+        &self,
         store: &NodeStore,
-        root_yg: YGNodeRef,
-        viewport: Viewport,
-        scale: f32,
         interaction: Option<&InteractionTracker>,
-    ) {
+        f: impl FnOnce(crate::ffi::YGConfigRef) -> R,
+    ) -> R {
         let _scope = ActiveYogaMeasureScope::enter(
             store,
             &self.paragraphs,
@@ -70,12 +70,26 @@ impl YogaLayoutEngine {
             self.root_width_is_fit_content,
             &self.measurer_panicked,
         );
-        // SAFETY: `self.config` and `root_yg` are live owned Yoga handles; `_scope` stays live.
-        unsafe {
-            nv_yg_config_set_point_scale_factor(self.config, scale);
-            nv_yg_node_set_fixed_size(root_yg, viewport.width, viewport.height);
-            nv_yg_node_calculate_layout(root_yg, viewport.width, viewport.height);
-        }
+        f(self.config)
+    }
+
+    #[inline]
+    fn invoke_yoga_root_pass(
+        &mut self,
+        store: &NodeStore,
+        root_yg: YGNodeRef,
+        viewport: Viewport,
+        scale: f32,
+        interaction: Option<&InteractionTracker>,
+    ) {
+        self.with_measure_scope(store, interaction, |cfg| {
+            // SAFETY: `cfg` and `root_yg` are live owned Yoga handles; measure scope stays live.
+            unsafe {
+                nv_yg_config_set_point_scale_factor(cfg, scale);
+                nv_yg_node_set_fixed_size(root_yg, viewport.width, viewport.height);
+                nv_yg_node_calculate_layout(root_yg, viewport.width, viewport.height);
+            }
+        });
     }
 
     #[inline]
@@ -87,34 +101,20 @@ impl YogaLayoutEngine {
         ideal: bool,
         scale: f32,
     ) -> NvYogaRect {
-        let _scope = ActiveYogaMeasureScope::enter(
-            store,
-            &self.paragraphs,
-            &*self.text_measurer,
-            &self.measure_hooks,
-            &self.resolved_text,
-            &self.resolved_rtl,
-            &self.indef_row_leaves,
-            &self.top_layer,
-            &self.resp,
-            None,
-            self.active_root,
-            self.root_width_is_fit_content,
-            &self.measurer_panicked,
-        );
-        // SAFETY: `self.config`, `root_yg`, and all descendants live inside `self` for the
-        // duration of this call; `_scope` holds shared borrows until after measurement returns.
-        unsafe {
-            nv_yg_config_set_point_scale_factor(self.config, scale);
-            nv_yg_node_measure_layout(
-                root_yg,
-                constraints.min_w,
-                constraints.max_w,
-                constraints.min_h,
-                constraints.max_h,
-                u8::from(ideal),
-            )
-        }
+        self.with_measure_scope(store, None, |cfg| {
+            // SAFETY: `cfg` and `root_yg` are live owned Yoga handles; measure scope stays live.
+            unsafe {
+                nv_yg_config_set_point_scale_factor(cfg, scale);
+                nv_yg_node_measure_layout(
+                    root_yg,
+                    constraints.min_w,
+                    constraints.max_w,
+                    constraints.min_h,
+                    constraints.max_h,
+                    u8::from(ideal),
+                )
+            }
+        })
     }
 
     #[inline]
@@ -127,26 +127,13 @@ impl YogaLayoutEngine {
         scale: f32,
         interaction: Option<&InteractionTracker>,
     ) {
-        let _scope = ActiveYogaMeasureScope::enter(
-            store,
-            &self.paragraphs,
-            &*self.text_measurer,
-            &self.measure_hooks,
-            &self.resolved_text,
-            &self.resolved_rtl,
-            &self.indef_row_leaves,
-            &self.top_layer,
-            &self.resp,
-            interaction,
-            self.active_root,
-            self.root_width_is_fit_content,
-            &self.measurer_panicked,
-        );
-        // SAFETY: `self.config` and `yg` are live owned Yoga handles; `_scope` stays live.
-        unsafe {
-            nv_yg_config_set_point_scale_factor(self.config, scale);
-            nv_yg_node_calculate_layout(yg, width, height.unwrap_or(f32::NAN));
-        }
+        self.with_measure_scope(store, interaction, |cfg| {
+            // SAFETY: `cfg` and `yg` are live owned Yoga handles; measure scope stays live.
+            unsafe {
+                nv_yg_config_set_point_scale_factor(cfg, scale);
+                nv_yg_node_calculate_layout(yg, width, height.unwrap_or(f32::NAN));
+            }
+        });
     }
 
     /// Re-syncs `%`-bearing horizontal `calc(...)` and `%`-width `aspect-ratio` nodes grouped by
@@ -163,7 +150,7 @@ impl YogaLayoutEngine {
         let mut resync_nodes = core::mem::take(&mut self.ph_scratch.dw_post_resync);
         resync_nodes.clear();
         for (&cid, entry) in &self.nodes {
-            if (entry.definite_pct_calc || entry.ar_pct_cb_dep)
+            if (entry.definite_pct_calc || entry.ar_pct_cb_dep || entry.ar_flex_resync)
                 && !entry.is_display_none
                 && store.is_live(cid)
             {
@@ -190,12 +177,18 @@ impl YogaLayoutEngine {
         }
         resync_nodes.sort_unstable_by_key(|&(d, cid)| (d, cid.index()));
         let mut ran_final = false;
+        let mut has_flex_resync = false;
+        let prev_in = self.in_post_width_resync;
+        self.in_post_width_resync = true;
         let mut ci = 0;
         while ci < resync_nodes.len() {
             let cd = resync_nodes[ci].0;
             let mut cj = ci;
             while cj < resync_nodes.len() && resync_nodes[cj].0 == cd {
                 let cid = resync_nodes[cj].1;
+                if self.nodes.get(&cid).is_some_and(|e| e.ar_flex_resync) {
+                    has_flex_resync = true;
+                }
                 let _ = self.sync_node_props_with_deferred(store, cid, None, None, None, interaction);
                 cj += 1;
             }
@@ -207,6 +200,14 @@ impl YogaLayoutEngine {
             };
             run_pass(self, s);
             ci = cj;
+        }
+        self.in_post_width_resync = prev_in;
+        if has_flex_resync {
+            for &(_, cid) in resync_nodes.iter() {
+                if self.nodes.get(&cid).is_some_and(|e| e.ar_flex_resync) {
+                    let _ = self.sync_node_props_with_deferred(store, cid, None, None, None, interaction);
+                }
+            }
         }
         ran_final
     }
@@ -280,30 +281,29 @@ impl YogaLayoutEngine {
                     // SAFETY: `he.yg_node` is a live owned Yoga node laid out in the prior pass.
                     let rect = unsafe { nv_yg_node_get_layout_rect(he.yg_node) };
                     if rect.width.is_finite() && rect.width >= 0.0 {
-                        let wraps = self
-                            .layout_ctx(store, interaction)
-                            .with_layout(host, |l| l.is_some_and(|l| l.flex_wrap() != FlexWrap::NoWrap));
-                        // 4-ULP upward guard prevents f32 padding/border subtraction ULP loss from
-                        // wrapping the final item onto line 2 in Yoga's zero-epsilon FlexLine check (`P0-1`).
-                        let locked_w = if wraps && rect.width > 0.0 {
-                            f32::from_bits(rect.width.to_bits().saturating_add(4))
-                        } else {
-                            rect.width
-                        };
-                        level_hosts.push((host, locked_w));
+                        level_hosts.push((host, rect.width));
                     }
                 }
                 j += 1;
             }
             for &(host, settled_w) in level_hosts.iter() {
-                let _ = self.sync_node_props_with_deferred(
+                if let Some((mut props, mut ext)) = self.sync_node_props_with_deferred(
                     store,
                     host,
                     None,
                     None,
                     Some((Some(settled_w), None, true)),
                     interaction,
-                );
+                ) && shave_flex_wrap_ulp_deficit(
+                    self, store, host, settled_w, &mut props, &mut ext, interaction,
+                ) && let Some(he) = self.nodes.get(&host)
+                {
+                    // SAFETY: `he.yg_node` is a live owned Yoga node.
+                    unsafe {
+                        nv_yg_node_apply_layout(he.yg_node, &props);
+                        nv_yg_node_apply_layout_ext(he.yg_node, &ext);
+                    }
+                }
                 touched_hosts.push(host);
             }
             calc_deferred.clear();
@@ -427,21 +427,10 @@ impl YogaLayoutEngine {
         ran_final
     }
 
-    fn run_deferred_width_pass(
-        &mut self,
-        store: &NodeStore,
-        root_yg: YGNodeRef,
-        viewport: Viewport,
-        scale: f32,
-        interaction: Option<&InteractionTracker>,
-    ) -> bool {
-        self.converge_root_deferred_widths(store, interaction, scale, |eng, s| {
-            eng.invoke_yoga_root_pass(store, root_yg, viewport, s, interaction);
-        })
-    }
-
     /// Runs `measure_root` on `root_yg`, converging any deferred fit-content hosts (including
     /// `root` itself under loose/ideal constraints) before returning the converged rect.
+    /// Intermediate `scale == 0.0` passes omit non-tight `min_w`/`min_h` so loose floor clamps do
+    /// not interfere before final convergence (`P2-1`).
     pub(crate) fn run_measure_with_deferred_widths(
         &mut self,
         store: &NodeStore,
@@ -453,14 +442,28 @@ impl YogaLayoutEngine {
         if self.deferred_width_count == 0 && self.post_width_resync_count == 0 {
             return self.invoke_yoga_measure_pass(store, root_yg, constraints, ideal, scale);
         }
-        let _ = self.invoke_yoga_measure_pass(store, root_yg, constraints, ideal, 0.0);
+        let tight_w = constraints.max_w.is_finite() && (constraints.max_w - constraints.min_w).abs() <= 1e-6;
+        let tight_h = constraints.max_h.is_finite() && (constraints.max_h - constraints.min_h).abs() <= 1e-6;
+        let pass_constraints = |s: f32| {
+            if s == 0.0 {
+                SizeConstraints {
+                    min_w: if tight_w { constraints.min_w } else { 0.0 },
+                    max_w: constraints.max_w,
+                    min_h: if tight_h { constraints.min_h } else { 0.0 },
+                    max_h: constraints.max_h,
+                }
+            } else {
+                constraints
+            }
+        };
+        let _ = self.invoke_yoga_measure_pass(store, root_yg, pass_constraints(0.0), ideal, 0.0);
         let ran_final = if self.deferred_width_count > 0 {
             self.converge_root_deferred_widths(store, None, scale, |eng, s| {
-                let _ = eng.invoke_yoga_measure_pass(store, root_yg, constraints, ideal, s);
+                let _ = eng.invoke_yoga_measure_pass(store, root_yg, pass_constraints(s), ideal, s);
             })
         } else {
             self.run_post_width_resync_pass(store, None, Some(scale), |eng, s| {
-                let _ = eng.invoke_yoga_measure_pass(store, root_yg, constraints, ideal, s);
+                let _ = eng.invoke_yoga_measure_pass(store, root_yg, pass_constraints(s), ideal, s);
             })
         };
         if !ran_final {
@@ -524,7 +527,7 @@ impl YogaLayoutEngine {
                     } else {
                         direct_children.push(cid);
                     }
-                } else if entry.definite_pct_calc || entry.ar_pct_cb_dep {
+                } else if entry.definite_pct_calc || entry.ar_pct_cb_dep || entry.ar_flex_resync {
                     post_resync.push((node_depth(store, cid), cid));
                 }
                 if !store.is_inline_context_root(cid) {
