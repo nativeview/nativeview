@@ -65,14 +65,21 @@ fn harmonic_tail_sub_point_age_and_dt_transitions_are_continuous() {
                 (33.91, 97_870), (43.99, 99_870), (50.00, t_end - 1_000), (58.97, t_end),
             ]
         };
-        let mut max_j1 = 0.0f32;
-        let mut prev = move_speed(rtl, &post_pause(101_800));
-        for t_end in (101_801..=104_200).step_by(1) {
+        let mut prev2 = move_speed(rtl, &post_pause(101_800));
+        let mut prev = move_speed(rtl, &post_pause(101_801));
+        let mut max_j1 = (prev - prev2).abs();
+        let mut max_d2 = 0.0f32;
+        for t_end in 101_802..=104_200 {
             let cur = move_speed(rtl, &post_pause(t_end));
             max_j1 = max_j1.max((cur - prev).abs());
+            max_d2 = max_d2.max((cur - 2.0 * prev + prev2).abs());
+            prev2 = prev;
             prev = cur;
         }
-        assert!(max_j1 <= 2.0, "P1-1 post-pause age sweep (rtl={rtl}): max_1us={max_j1}");
+        assert!(
+            max_j1 <= 2.0 && max_d2 <= 0.2,
+            "P1-1 post-pause age sweep (rtl={rtl}): max_1us={max_j1}, max_d2={max_d2}"
+        );
 
         // P1-1 Repro 2: 4-move trace with sub-point crossing `age = 5_999 -> 6_000`.
         let age_trace = |a: u64| [(2.0, 16_000), (4.0, 19_500), (12.0, 19_500 + a)];

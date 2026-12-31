@@ -396,8 +396,9 @@ pub(super) fn fit_causal_period(
         if g > max_gap { max_gap = g; }
         if k < gap_end && g < tick_int { tick_int = g; }
     }
+    let drop0 = m >= 3 && n0 < max_int && max_int >= 2;
     let (tick, tick_conf) = if start_stamped {
-        let s0 = usize::from(m >= 3 && n0 < max_int);
+        let s0 = usize::from(drop0);
         let mut t = f64::INFINITY;
         for k in (s0 + 1)..m { let g = buckets[k].first_us.saturating_sub(buckets[k - 1].first_us) as f64; if g < t { t = g; } }
         if !t.is_finite() || t <= 0.0 { return None; }
@@ -446,12 +447,24 @@ pub(super) fn fit_causal_period(
             let avg_ols = df / (0.5 * (n0c.saturating_add(n1c) as f64));
             base_ols + burst_w * ((pb * base_ols + (1.0 - pb) * avg_ols) - base_ols)
         } else { base_ols }
-    } else if start_stamped && m >= 3 && n0 < max_int {
+    } else if start_stamped && drop0 {
         ols_slope(&buckets[1..], base_idx, base_us, false).or_else(|| ols_slope(buckets, base_idx, base_us, false)).unwrap_or(mid)
     } else if !start_stamped {
-        if (3..=4).contains(&m) && max_c <= 2 && max_gap > 0.0 { 0.5 * (lo_c + hi_c.min(max_gap)) } else { end_ols(buckets) }
-    } else if m == 3 && max_c <= 2 && max_gap > 0.0 {
-        0.5 * (lo_c + hi_c.min(max_gap))
+        if (3..=4).contains(&m) && max_c <= 2 && max_gap > 0.0 {
+            let b0_fu = buckets[0].first_us.saturating_sub(base_us) as f64;
+            let mut hi_eff = hi_c.min(max_gap);
+            for b in &buckets[1..m] {
+                let c_k = b.last_idx.saturating_sub(base_idx);
+                if c_k > 0 {
+                    let lu_k = b.last_us.saturating_sub(base_us) as f64;
+                    hi_eff = hi_eff.min((lu_k - (b0_fu - max_gap)) / (c_k as f64));
+                }
+            }
+            0.52 * lo_c + 0.48 * hi_eff.max(lo_c)
+        } else { end_ols(buckets) }
+    } else if (3..=4).contains(&m) && max_c <= 2 && max_gap > 0.0 {
+        let lo_eff = lo_c.max(tick / (max_c as f64));
+        0.52 * lo_eff + 0.48 * hi_c.min(max_gap).max(lo_eff)
     } else {
         ols_slope(buckets, base_idx, base_us, false).or_else(|| ols_slope(buckets, base_idx, base_us, true)).unwrap_or(mid)
     };

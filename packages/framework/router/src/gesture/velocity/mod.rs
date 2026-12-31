@@ -117,7 +117,7 @@ impl DragVelocity {
                 if c > max_int { max_int = c; }
             }
         }
-        let drop0 = m >= 3 && n0 < max_int;
+        let drop0 = m >= 3 && n0 < max_int && max_int >= 3;
         let m_eff = m - usize::from(drop0);
         let start_k = usize::from(drop0);
         let mut max_active_prev_n = 0u64;
@@ -131,9 +131,7 @@ impl DragVelocity {
             if s > max_b_span { max_b_span = s; }
         }
         let same_ts_w = smooth_drop(max_b_span as f64, 0.0, 25.0);
-        let pref_s0 = if m_eff >= 3 && n_last < max_active_prev_n && (max_active_prev_n >= 3 || m_eff >= 5) {
-            same_ts_w
-        } else { 0.0 };
+        let pref_s0 = if m_eff >= 3 && n_last < max_active_prev_n { same_ts_w } else { 0.0 };
 
         if pref_s0 >= 1.0 && same_ts_w > 0.0 && m >= 3 {
             let (v_s0, c_s0) = fit_causal_period(work, prev.us, true, true, None)
@@ -209,11 +207,8 @@ impl DragVelocity {
         raw_fn: &mut impl FnMut() -> f64,
     ) -> f64 {
         let m = cl.len;
-        if m == 1 {
-            return Self::eval_clustered(&buckets[..1], cl, prev0, raw_fn);
-        }
         let motion_has_burst = cl.has_burst;
-        if !motion_has_burst {
+        if !motion_has_burst && m >= 2 {
             // Bit-exact non-burst uniform-gap fast path: if every inter-bucket gap lies within
             // 1.15x of the minimum gap, no suffix can contain a 2x skip or <0.85 early last,
             // so frame_beat() is guaranteed None across every peeling step.
@@ -255,16 +250,18 @@ impl DragVelocity {
                     b.first_pos = motion.pos(j);
                     b.first_us = motion.us(j);
                     b.first_idx = target_idx;
-                    let last_local = b.last_idx.saturating_sub(m_idx0) as usize;
-                    let mut mi = 0u32;
-                    let mut p_us = b.first_us;
-                    for s in (j + 1)..=last_local {
-                        let u = motion.us(s);
-                        let dt = u.saturating_sub(p_us) as u32;
-                        if dt > mi { mi = dt; }
-                        p_us = u;
+                    if b.max_intra > 0 {
+                        let last_local = b.last_idx.saturating_sub(m_idx0) as usize;
+                        let mut mi = 0u32;
+                        let mut p_us = b.first_us;
+                        for s in (j + 1)..=last_local {
+                            let u = motion.us(s);
+                            let dt = u.saturating_sub(p_us) as u32;
+                            if dt > mi { mi = dt; }
+                            p_us = u;
+                        }
+                        b.max_intra = mi;
                     }
-                    b.max_intra = mi;
                 }
             };
 
@@ -292,7 +289,7 @@ impl DragVelocity {
         };
 
         // Start-stamped origin burst (`origin_w > 0`) when motion itself contains a burst.
-        if self.origin_in_window && motion_has_burst {
+        if self.origin_in_window && motion_has_burst && m >= 2 {
             let origin_w = smooth_drop(all.us(1).saturating_sub(all.us(0)) as f64, 0.0, 25.0)
                 * win_w(t_last.saturating_sub(all.us(0)) as f64)
                 * cap_w(0, cf);
@@ -409,11 +406,15 @@ impl DragVelocity {
                     let b0 = bs[0];
                     let w_s = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, B_CUT_US as f64);
                     if w_s > 0.0 {
-                        let first_dt = tail.us.saturating_sub(origin.us).min(RECENT_US);
+                        let first_dt = b0.first_us.saturating_sub(origin.us).min(RECENT_US);
                         let single_frame_w = if motion.len() == 1 {
                             1.0
                         } else {
-                            1.0 - smooth_drop(b0.first_us.saturating_sub(origin.us) as f64, 7_600.0, 8_200.0)
+                            let frame_w = 1.0 - smooth_drop(b0.first_us.saturating_sub(origin.us) as f64, 3_200.0, 4_000.0);
+                            let d0 = f64::from(b0.first_pos) - f64::from(origin.pos);
+                            let avg_sub = (f64::from(b0.last_pos) - f64::from(b0.first_pos)) / ((motion.len() - 1) as f64);
+                            let step_ratio = if d0 != 0.0 && d0 * avg_sub > 0.0 { avg_sub / d0 } else { 0.0 };
+                            frame_w * (1.0 - smooth_drop(step_ratio, 0.25, 0.50))
                         };
                         let hold_cap = RECENT_US as f64 - single_frame_w * ((RECENT_US - first_dt) as f64);
                         let hold = (hold_cap - (dt_lift as f64)).max(0.0);
