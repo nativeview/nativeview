@@ -2,7 +2,45 @@
 //! supporting pixel or ratio constraints, collapse/restore memory, pointer drag deltas, and
 //! accessible keyboard (`Arrow`/`Home`/`End`/`Enter`/`Space`) separator resizing.
 
+use std::borrow::Cow;
+
 use crate::focus::Orientation;
+
+/// Detents as the functions below need them: ascending, unique and within `0.0..=1.0`.
+pub(crate) fn sanitize_snap_detents(mut detents: Vec<f32>) -> Vec<f32> {
+    detents.retain(|d| (0.0..=1.0).contains(d));
+    detents.sort_by(f32::total_cmp);
+    detents.dedup();
+    detents
+}
+
+/// The detent after (`forward`) or before `ratio`.
+pub(crate) fn step_ratio_detents(ratio: f32, detents: &[f32], forward: bool) -> Option<f32> {
+    let mut detents = detents.iter().copied();
+    if forward {
+        detents.find(|&p| p > ratio + 0.01)
+    } else {
+        detents.rfind(|&p| p < ratio - 0.01)
+    }
+}
+
+/// How near to a detent a divider has to be let go to snap to it, in logical pixels.
+pub(crate) const DEFAULT_SNAP_TOLERANCE_PX: f32 = 8.0;
+
+/// The detent nearest to `ratio`, or `ratio` itself when none is within `tolerance_px` on a split
+/// of `usable_px`.
+pub(crate) fn snap_ratio_to_detents(ratio: f32, detents: &[f32], tolerance_px: f32, usable_px: f32) -> f32 {
+    if !tolerance_px.is_finite() || tolerance_px <= 0.0 {
+        return ratio;
+    }
+    let distance = |detent: f32| (ratio - detent).abs() * usable_px;
+    detents
+        .iter()
+        .copied()
+        .filter(|&detent| usable_px > 0.0 && distance(detent) <= tolerance_px)
+        .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+        .unwrap_or(ratio)
+}
 
 /// Size constraint expressed either in logical pixels or as a fraction (`0.0..=1.0`) of the
 /// usable split axis.
@@ -50,6 +88,8 @@ pub struct SplitPaneState {
     container_size: f32,
     divider_size: f32,
     primary_ratio: f32,
+    default_ratio: f32,
+    snap_detents: Cow<'static, [f32]>,
     min_primary: SplitBound,
     max_primary: Option<SplitBound>,
     min_secondary: SplitBound,
@@ -76,6 +116,8 @@ impl SplitPaneState {
             container_size: size,
             divider_size: 6.0,
             primary_ratio: ratio,
+            default_ratio: ratio,
+            snap_detents: Cow::Borrowed(&Self::SNAP_POINTS),
             min_primary: SplitBound::Pixels(0.0),
             max_primary: None,
             min_secondary: SplitBound::Pixels(0.0),
@@ -125,6 +167,35 @@ impl SplitPaneState {
             self.reclamp();
         }
         self
+    }
+
+    /// Replaces the snap detents (e.g. thirds, `Some(vec![1.0 / 3.0, 2.0 / 3.0])`). Values outside
+    /// `0.0..=1.0` are left out; `None` brings back [`Self::SNAP_POINTS`].
+    pub fn set_snap_detents(&mut self, detents: Option<Vec<f32>>) {
+        self.snap_detents = detents.map_or(Cow::Borrowed(&Self::SNAP_POINTS), |custom| {
+            Cow::Owned(sanitize_snap_detents(custom))
+        });
+    }
+
+    /// Returns the currently configured proportional snap detents.
+    #[inline]
+    pub fn snap_detents(&self) -> &[f32] {
+        &self.snap_detents
+    }
+
+    /// Returns the initial/default ratio restored by [`Self::reset_to_default`].
+    #[inline]
+    pub fn default_ratio(&self) -> f32 {
+        self.default_ratio
+    }
+
+    /// Resets the split back to [`Self::default_ratio`] (uncollapsing if needed). Returns `true`
+    /// when the ratio or collapsed state changed.
+    pub fn reset_to_default(&mut self) -> bool {
+        let was_collapsed = self.collapsed;
+        let prev = self.primary_px();
+        let next = self.set_primary_ratio(self.default_ratio);
+        was_collapsed || (next - prev).abs() > 1e-4
     }
 
     /// Synchronizes component configuration props (`orientation`, `container_size`, `divider_size`,
@@ -268,29 +339,14 @@ impl SplitPaneState {
     /// Canonical proportional snap detents (`25%`, `50%`, `75%`).
     pub const SNAP_POINTS: [f32; 3] = [0.25, 0.50, 0.75];
 
-    /// Snaps `ratio` to the nearest [`Self::SNAP_POINTS`] entry when within `tolerance_ratio`.
-    #[inline]
-    pub fn snap_ratio(ratio: f32, tolerance_ratio: f32) -> f32 {
-        if !ratio.is_finite() || !tolerance_ratio.is_finite() || tolerance_ratio <= 0.0 {
-            return ratio;
-        }
-        for &pt in &Self::SNAP_POINTS {
-            if (ratio - pt).abs() <= tolerance_ratio {
-                return pt;
-            }
-        }
-        ratio
-    }
-
-    /// Snaps the primary pane to the nearest [`Self::SNAP_POINTS`] (`25%`, `50%`, `75%`) within
-    /// `tolerance` (in ratio units, e.g. `0.03` for ±3%) and effective bounds. Returns `true` if
-    /// snapping changed the primary extent.
-    pub fn snap_to_nearest_point(&mut self, tolerance: f32) -> bool {
+    /// Snaps the divider to the nearest of [`Self::snap_detents`] within `tolerance_px` logical
+    /// pixels, inside the effective bounds. Returns `true` if it moved.
+    pub fn snap_to_nearest_point(&mut self, tolerance_px: f32) -> bool {
         if self.collapsed {
             return false;
         }
         let cur = self.primary_ratio();
-        let snapped = Self::snap_ratio(cur, tolerance);
+        let snapped = snap_ratio_to_detents(cur, &self.snap_detents, tolerance_px, self.usable_size());
         if (snapped - cur).abs() <= 1e-4 {
             return false;
         }
@@ -299,20 +355,11 @@ impl SplitPaneState {
         (next - prev).abs() > 1e-4
     }
 
-    /// Steps to the next (`forward == true`) or previous (`forward == false`) [`Self::SNAP_POINTS`]
-    /// detent beyond the current ratio. Returns `true` if the ratio moved.
+    /// Steps to the next (`forward == true`) or previous (`forward == false`) configured
+    /// [`Self::snap_detents`] detent beyond the current ratio. Returns `true` if the ratio moved.
     pub fn step_snap_point(&mut self, forward: bool) -> bool {
         let cur = self.primary_ratio();
-        let target = if forward {
-            Self::SNAP_POINTS.iter().copied().find(|&p| p > cur + 0.01)
-        } else {
-            Self::SNAP_POINTS
-                .iter()
-                .rev()
-                .copied()
-                .find(|&p| p < cur - 0.01)
-        };
-        if let Some(pt) = target {
+        if let Some(pt) = step_ratio_detents(cur, &self.snap_detents, forward) {
             let prev = self.primary_px();
             let next = self.set_primary_ratio(pt);
             (next - prev).abs() > 1e-4
@@ -433,6 +480,7 @@ impl SplitPaneState {
                 let prev = self.collapsed;
                 self.toggle_collapse() != prev
             }
+            (_, "Delete" | "Backspace") => self.reset_to_default(),
             _ => false,
         }
     }

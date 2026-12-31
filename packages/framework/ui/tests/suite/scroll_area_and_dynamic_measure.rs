@@ -567,9 +567,9 @@ fn split_pane_measures_dynamically_without_800px_default_and_supports_snap_point
     assert_eq!(h.raw_str(h.find("dyn-sp-divider"), "ariaValueNow"), Some("25"));
 
     let mut st = SplitPaneState::new(Orientation::Horizontal, 500.0, 0.515);
-    assert!(st.snap_to_nearest_point(0.03));
+    assert!(st.snap_to_nearest_point(8.0));
     assert!((st.primary_ratio() - 0.50).abs() < 1e-3);
-    assert!(!st.snap_to_nearest_point(0.03));
+    assert!(!st.snap_to_nearest_point(8.0));
     let _ = LayoutDirection::Rtl;
 }
 

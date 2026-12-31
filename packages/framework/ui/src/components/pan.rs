@@ -62,6 +62,8 @@ pub struct PanEvent {
     pub norm_y: Option<f32>,
     /// Pointer ID owning this pan gesture.
     pub pointer_id: u32,
+    /// Whether the Alt/Option modifier key was held on this pointer sample.
+    pub alt: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -224,6 +226,7 @@ fn pan_with(start: PanStart, handler: impl Fn(PanEvent) + 'static) -> impl Modif
                 norm_x: ev.target_norm_x(),
                 norm_y: ev.target_norm_y(),
                 pointer_id: pid,
+                alt: ev.alt(),
             });
         }),
     };
@@ -262,6 +265,7 @@ fn pan_with(start: PanStart, handler: impl Fn(PanEvent) + 'static) -> impl Modif
                     norm_x: ev.target_norm_x(),
                     norm_y: ev.target_norm_y(),
                     pointer_id: cur.pointer_id,
+                    alt: ev.alt(),
                 });
                 return;
             }
@@ -280,6 +284,7 @@ fn pan_with(start: PanStart, handler: impl Fn(PanEvent) + 'static) -> impl Modif
                     let _ = state.try_set(PanState::default());
                     return;
                 }
+                let start_alt = ev.alt();
                 let _is_new = cx.set_pointer_capture(cx.current_target());
                 cb_move(PanEvent {
                     phase: PanPhase::Start,
@@ -298,6 +303,7 @@ fn pan_with(start: PanStart, handler: impl Fn(PanEvent) + 'static) -> impl Modif
                     norm_x: None,
                     norm_y: None,
                     pointer_id: cur.pointer_id,
+                    alt: start_alt,
                 });
             }
             let ev = cx.event();
@@ -344,6 +350,7 @@ fn pan_with(start: PanStart, handler: impl Fn(PanEvent) + 'static) -> impl Modif
                 norm_x: ev.target_norm_x().filter(|_| is_on_node),
                 norm_y: ev.target_norm_y().filter(|_| is_on_node),
                 pointer_id: cur.pointer_id,
+                alt: ev.alt(),
             });
         }),
     };
@@ -385,6 +392,7 @@ fn pan_with(start: PanStart, handler: impl Fn(PanEvent) + 'static) -> impl Modif
                 norm_x: ev.target_norm_x(),
                 norm_y: ev.target_norm_y(),
                 pointer_id: cur.pointer_id,
+                alt: ev.alt(),
             });
         }),
     };
@@ -418,6 +426,7 @@ fn pan_with(start: PanStart, handler: impl Fn(PanEvent) + 'static) -> impl Modif
                 norm_x: cx.event().target_norm_x(),
                 norm_y: cx.event().target_norm_y(),
                 pointer_id: cur.pointer_id,
+                alt: cx.event().alt(),
             });
         }),
     };
@@ -451,6 +460,7 @@ fn pan_with(start: PanStart, handler: impl Fn(PanEvent) + 'static) -> impl Modif
                 norm_x: None,
                 norm_y: None,
                 pointer_id: cur.pointer_id,
+                alt: false,
             });
         }),
     };

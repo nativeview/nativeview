@@ -7,7 +7,7 @@ use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_interop::traits::{ContainerSize, use_trait};
 use nativeview_reactive::{Callback, LocalSignal, StoredValue, create_effect, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaOrientation, AriaRole, CursorKind, Overflow, UserSelect};
+use nativeview_tables::tables::{AriaOrientation, AriaRole, CursorKind, Overflow, UserSelect, Visibility};
 use nativeview_tables::{StylePatchExt, TouchAction};
 use nativeview_view::{
     AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
@@ -16,13 +16,13 @@ use nativeview_view::{
 
 use crate::components::interactive::{InteractionProps, hover_bg, use_instance_id};
 use crate::components::pan::{PanNodeExt, PanPhase};
+use crate::components::split_pane_state::DEFAULT_SNAP_TOLERANCE_PX;
 pub use crate::components::split_pane_state::{SplitBound, SplitPaneState};
 use crate::focus::Orientation;
 use crate::parts::use_is_rtl;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
-const RELEASE_SNAP_TOLERANCE: f32 = 0.03;
 
 #[derive(Default, Clone, Copy)]
 struct SplitDragMeta {
@@ -71,9 +71,14 @@ fn resolve_split_container_size(
 }
 
 /// Accessible resizable horizontal or vertical split-pane component with dynamic container
-/// measurement, RTL mirroring, 25% / 50% / 75% release snap points, and a keyboard-focusable
-/// `separator` divider (`ArrowLeft`/`ArrowRight` or `ArrowUp`/`ArrowDown`, `Shift+Arrow` snap
-/// detents, `Home`, `End`, `Enter`/`Space` collapse toggle).
+/// measurement, RTL mirroring, release snap points, and a keyboard-focusable `separator` divider
+/// (`ArrowLeft`/`ArrowRight` or `ArrowUp`/`ArrowDown`, `Shift+Arrow` snap detents, `Home`, `End`,
+/// `Enter`/`Space` collapse toggle, `Delete`/`Backspace` back to `initial_ratio`).
+///
+/// A released divider snaps to `snap_detents` (25%, 50% and 75% by default) within
+/// `snap_tolerance_px` logical pixels (8 by default, whatever the size of the split). Holding Alt/Option while letting go keeps it
+/// where it is. A click on the divider collapses the primary pane; with `collapsible` off, a double
+/// click brings `initial_ratio` back.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn SplitPane(
@@ -87,6 +92,8 @@ pub fn SplitPane(
     #[prop(default = 24.0)] keyboard_step_px: Prop<f32>,
     #[prop(default = true)] collapsible: Prop<bool>,
     #[prop(default = true)] snap_points: Prop<bool>,
+    #[prop(default)] snap_detents: OptProp<Vec<f32>>,
+    #[prop(default = DEFAULT_SNAP_TOLERANCE_PX)] snap_tolerance_px: Prop<f32>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<f32>>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
@@ -104,6 +111,8 @@ pub fn SplitPane(
     let keyboard_step_px = keyboard_step_px.into_copy();
     let collapsible = collapsible.into_copy();
     let snap_points = snap_points.into_copy();
+    let snap_detents = snap_detents.into_copy();
+    let snap_tolerance_px = snap_tolerance_px.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let nv_style = nv_style.into_copy();
 
@@ -126,6 +135,7 @@ pub fn SplitPane(
         if let Some(max_p) = max_primary.get() {
             s = s.with_max_primary(max_p);
         }
+        s.set_snap_detents(snap_detents.get());
         s
     }));
 
@@ -141,6 +151,15 @@ pub fn SplitPane(
             s.sync_config(o, cs, ds, min_p, max_p, min_s, col);
         });
     });
+    create_effect(move || {
+        let detents = snap_detents.get();
+        state.with_mut(|s| s.set_snap_detents(detents));
+    });
+    let report = move || {
+        if let Some(handler) = on_change {
+            let _ = handler.try_call(state.with_untracked(|s| s.primary_ratio()));
+        }
+    };
 
     let primary_id = format!("{base_id}-primary");
     let divider_id = format!("{base_id}-divider");
@@ -191,29 +210,25 @@ pub fn SplitPane(
                     let is_horiz = orientation.get() == Orientation::Horizontal;
                     let (primary_ratio, is_collapsed) =
                         state.with(|s| (s.primary_ratio(), s.is_collapsed()));
-                    if is_horiz {
-                        if is_collapsed {
-                            TypedStyle::new()
-                                .width_px(0.0)
-                                .min_width_px(0.0)
-                                .flex_grow(0.0)
-                                .flex_shrink(0.0)
-                                .overflow_mode(Overflow::Hidden)
-                        } else {
-                            TypedStyle::new()
-                                .flex_basis_px(0.0)
-                                .flex_grow(primary_ratio)
-                                .flex_shrink(1.0)
-                                .min_width_px(0.0)
-                                .overflow_mode(Overflow::Hidden)
-                        }
-                    } else if is_collapsed {
+                    if is_collapsed {
+                        // Without extent on both axes: text wrapped at zero width is as tall as
+                        // its letters and would stretch the split. Hidden, so that no control in
+                        // it can take the focus.
                         TypedStyle::new()
-                            .width_pct(100.0)
+                            .width_px(0.0)
                             .height_px(0.0)
+                            .min_width_px(0.0)
                             .min_height_px(0.0)
                             .flex_grow(0.0)
                             .flex_shrink(0.0)
+                            .overflow_mode(Overflow::Hidden)
+                            .visibility(Visibility::Hidden)
+                    } else if is_horiz {
+                        TypedStyle::new()
+                            .flex_basis_px(0.0)
+                            .flex_grow(primary_ratio)
+                            .flex_shrink(1.0)
+                            .min_width_px(0.0)
                             .overflow_mode(Overflow::Hidden)
                     } else {
                         TypedStyle::new()
@@ -339,11 +354,8 @@ pub fn SplitPane(
                         let target_px = base_px + total_delta;
                         let prev = state.with_untracked(|s| s.primary_px());
                         let next = state.with_mut(|s| s.set_primary_px(target_px));
-                        if (next - prev).abs() > 1e-3
-                            && let Some(handler) = on_change
-                        {
-                            let ratio = state.with_untracked(|s| s.primary_ratio());
-                            let _ = handler.try_call(ratio);
+                        if (next - prev).abs() > 1e-3 {
+                            report();
                         }
                     }
                     PanPhase::End => {
@@ -355,14 +367,13 @@ pub fn SplitPane(
                             pan.max_abs_dy
                         };
                         if excursion > 2.0
+                            && !pan.alt
                             && untrack(|| snap_points.get())
                             && !state.with_untracked(|s| s.is_collapsed())
                         {
-                            let snapped =
-                                state.with_mut(|s| s.snap_to_nearest_point(RELEASE_SNAP_TOLERANCE));
-                            if snapped && let Some(handler) = on_change {
-                                let ratio = state.with_untracked(|s| s.primary_ratio());
-                                let _ = handler.try_call(ratio);
+                            let tolerance_px = untrack(|| snap_tolerance_px.get());
+                            if state.with_mut(|s| s.snap_to_nearest_point(tolerance_px)) {
+                                report();
                             }
                         }
                         drag.set(SplitDragMeta {
@@ -372,7 +383,7 @@ pub fn SplitPane(
                     }
                     PanPhase::Cancel => drag.set(SplitDragMeta::default()),
                 })
-                .on_press(move |_| {
+                .on_press(move |cx| {
                     let cur = drag.get();
                     if cur.suppress_next_press {
                         let mut next = cur;
@@ -384,10 +395,11 @@ pub fn SplitPane(
                         state.with_mut(|s| {
                             let _ = s.toggle_collapse();
                         });
-                        if let Some(handler) = on_change {
-                            let ratio = state.with_untracked(|s| s.primary_ratio());
-                            let _ = handler.try_call(ratio);
-                        }
+                        report();
+                    } else if cx.event().click_count() >= 2
+                        && state.with_mut(SplitPaneState::reset_to_default)
+                    {
+                        report();
                     }
                 })
                 .on_key(InteractionEvent::KeyDown, move |cx| {
@@ -418,9 +430,8 @@ pub fn SplitPane(
                     } else {
                         state.with_mut(|s| s.handle_key(logical_key, step))
                     };
-                    if changed && let Some(handler) = on_change {
-                        let ratio = state.with_untracked(|s| s.primary_ratio());
-                        let _ = handler.try_call(ratio);
+                    if changed {
+                        report();
                     }
                 }),
         )
