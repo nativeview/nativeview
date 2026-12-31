@@ -8118,6 +8118,7 @@ version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi-macros",
+ "nativeview-hash",
  "nativeview-test-support",
  "nativeview-workspace-hack",
 ]
@@ -9361,6 +9362,7 @@ name = "nativeview-style-lower"
 version = "0.2.0"
 dependencies = [
  "criterion",
+ "nativeview-physics",
  "nativeview-style-syntax",
  "nativeview-test-support",
  "nativeview-workspace-hack",

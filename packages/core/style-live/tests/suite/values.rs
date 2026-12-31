@@ -10,7 +10,7 @@ use nativeview_tables::tables::{AnchorPlacement, AnchorSizeMatch};
 
 fn value<T: 'static>(source: &str) -> Result<T, String> {
     value_program(source)
-        .unwrap()
+        .expect(source)
         .value::<T>()
         .map_err(|e| e.to_string())
 }

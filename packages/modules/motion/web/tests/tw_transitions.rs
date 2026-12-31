@@ -197,3 +197,65 @@ fn conditional_motion_honors_compact_naming_authored_transform_and_reduced_motio
         "conditional hover:animate-spin must emit reduced-motion animation:none!important override: {css}"
     );
 }
+
+#[test]
+fn tw_linear_easing_emits_css_linear_safari_fallback_and_reduced_motion() {
+    let mut web = WebBackend::new();
+    web.register_table_system(MotionWebSystem::new());
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let settle_node = tx.create();
+        let overshoot_node = tx.create();
+        let hover_node = tx.create();
+        tx.set_children(NodeId::ROOT, &[settle_node, overshoot_node, hover_node]);
+
+        // Settle curve (all outputs within 0..=1): must emit SETTLE_FALLBACK then CSS linear().
+        tw!("transition-opacity duration-300 ease-[linear(0,_0.25_75%,_1)]")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, settle_node);
+
+        // Overshoot curve (output < 0 or > 1): must emit OVERSHOOT_FALLBACK then CSS linear().
+        tw!("transition-transform duration-300 ease-[linear(0,-0.1_20%,1.2_80%,1)]")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, overshoot_node);
+
+        // Conditional hover linear() easing with plateau.
+        tw!("hover:transition-opacity hover:duration-200 hover:ease-[linear(0,0.5_25%_75%,1)]")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, hover_node);
+
+        tx.commit_into(&mut changes);
+    }
+
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    let css = &ssr.style_css;
+
+    // Settle linear() with Safari < 17.2 fallback preceding linear().
+    assert!(
+        css.contains("transition:opacity 300ms cubic-bezier(0.22,1,0.36,1);transition:opacity 300ms linear(0 0%,0.25 75%,1 100%);"),
+        "settle linear() must emit SETTLE_FALLBACK + linear(): {css}"
+    );
+    // Overshoot linear() with Safari < 17.2 overshoot fallback preceding linear().
+    assert!(
+        css.contains("transition:transform 300ms cubic-bezier(0.34,1.56,0.64,1);transition:transform 300ms linear(0 0%,-0.1 20%,1.2 80%,1 100%);"),
+        "overshoot linear() must emit OVERSHOOT_FALLBACK + linear(): {css}"
+    );
+    // Conditional hover plateau linear().
+    assert!(
+        css.contains(":where(:hover){")
+            && css.contains("transition:opacity 200ms linear(0 0%,0.5 25%,0.5 75%,1 100%);"),
+        "hover:ease-[linear(...)] must emit plateau linear() in :hover rule: {css}"
+    );
+    // Reduced-motion override applies cleanly to ease-[linear(...)].
+    assert!(
+        css.contains("(prefers-reduced-motion:reduce)")
+            && css.contains("transition-duration:0ms!important;transition-delay:0ms!important;"),
+        "prefers-reduced-motion override must apply to ease-[linear(...)]: {css}"
+    );
+}

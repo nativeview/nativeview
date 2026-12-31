@@ -8,7 +8,7 @@ use nativeview_physics::{
     alpha_compensated_crossfade, compensated_border_radius, evaluate_keyframes,
     inverse_child_scale, pressure_to_stroke_width, sample_decay_waapi_stops,
     sample_spring_waapi_stops, FlipFlight4D, WaapiStop, tilt_to_azimuth_altitude, CubicBezier, DecaySpec,
-    DecayState, EasingCurve, FlipTransform, HeroRect, KeyframeStop,
+    DecayState, EasingCurve, FlipTransform, HeroRect, KeyframeStop, LinearCurve, LinearStop,
     PalmRejectionConfig, PalmRejectionFilter, PredictedStylusSample, PredictedTouchSample,
     RubberBandSpec, ScrollTimeline, SmoothWheelSpec, SpringSpec, SpringState, StepPosition,
     StylusPredictorConfig, StylusSample, StylusStrokePredictor, TouchInputPredictor,
@@ -28,6 +28,8 @@ const _: () = {
     assert_copy::<DecaySpec>();
     assert_copy::<DecayState>();
     assert_copy::<EasingCurve>();
+    assert_copy::<LinearStop>();
+    assert_copy::<LinearCurve>();
     assert_copy::<RubberBandSpec>();
     assert_copy::<SmoothWheelSpec>();
     assert_copy::<SpringSpec>();
@@ -70,6 +72,32 @@ fn counting_alloc_positive_probe_and_thread_isolation() {
 #[test]
 fn all_physics_solvers_are_strictly_zero_alloc() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Pre-warm an interned LinearCurve and its wire bytes outside `count_allocs` so steady-state
+    // evaluate + repeat intern / wire-decode prove strictly 0 heap allocations.
+    static STATIC_LINEAR: [LinearStop; 4] = [
+        LinearStop::new(0.0, 0.0),
+        LinearStop::new(0.25, 0.5),
+        LinearStop::new(0.75, 0.5),
+        LinearStop::new(1.0, 1.0),
+    ];
+    let warm_stops = [
+        LinearStop::new(0.0, 0.0),
+        LinearStop::new(0.2, -0.1),
+        LinearStop::new(0.8, 1.2),
+        LinearStop::new(1.0, 1.0),
+    ];
+    let warm_linear = LinearCurve::intern(&warm_stops);
+    let warm_words: [u32; 8] = [
+        0.0f32.to_bits(), 0.0f32.to_bits(),
+        0.2f32.to_bits(), (-0.1f32).to_bits(),
+        0.8f32.to_bits(), 1.2f32.to_bits(),
+        1.0f32.to_bits(), 1.0f32.to_bits(),
+    ];
+    let mut warm_bytes = [0u8; 32];
+    for (i, w) in warm_words.iter().enumerate() {
+        warm_bytes[i * 4..(i + 1) * 4].copy_from_slice(&w.to_ne_bytes());
+    }
 
     let (checksum, allocs) = count_allocs(|| {
         let mut acc = 0.0_f32;
@@ -152,11 +180,18 @@ fn all_physics_solvers_are_strictly_zero_alloc() {
             EasingCurve::steps(6, StepPosition::JumpNone),
             EasingCurve::steps(6, StepPosition::JumpBoth),
             EasingCurve::Spring(SpringSpec::bouncy()),
+            EasingCurve::linear_stops_static(&STATIC_LINEAR),
+            EasingCurve::LinearStops(warm_linear),
         ] {
             for i in 0..=10 {
                 acc += curve.evaluate(black_box(i as f32 * 0.1));
             }
         }
+        // Repeat interning & flat-word/byte decode on warm LinearPool must also be 0-alloc.
+        let r1 = LinearCurve::intern(black_box(&warm_stops));
+        let r2 = LinearCurve::intern_words(black_box(&warm_words)).unwrap_or(LinearCurve::IDENTITY);
+        let r3 = LinearCurve::intern_ne_bytes(black_box(&warm_bytes)).unwrap_or(LinearCurve::IDENTITY);
+        acc += r1.evaluate(0.5) + r2.evaluate(0.5) + r3.evaluate(0.5);
         acc += CubicBezier::EASE_IN_OUT.evaluate(black_box(0.5));
 
         // 7. ScrollTimeline, ViewTimeline (all 4 named ranges), and KeyframeStop evaluation.

@@ -7,7 +7,10 @@ use nativeview_abi::Key64;
 use nativeview_physics::{evaluate_keyframes, KeyframeStop, ViewTimelineRange};
 use nativeview_store::{FlatResource, ValidatedWords};
 
-use crate::table::{decode_easing_words, encode_easing_words, validate_easing_words};
+use crate::table_linear::{
+    decode_easing_words_pooled, encode_easing_words_pooled, validate_easing_words_pooled,
+    LinearStopPoolValidator, LinearStopPoolWriter,
+};
 
 use super::{ScrollAnimationSpec, ScrollDrivenProperty, ScrollTimelineSource};
 
@@ -35,7 +38,7 @@ impl ScrollAnimations {
 }
 
 #[inline]
-fn decode_stop_words(w: [u32; STOP_STRIDE]) -> Option<KeyframeStop> {
+fn decode_stop_words(w: [u32; STOP_STRIDE], pool: &[u32]) -> Option<KeyframeStop> {
     let hdr = w[0];
     if (hdr >> 8) != 0 {
         return None;
@@ -45,12 +48,36 @@ fn decode_stop_words(w: [u32; STOP_STRIDE]) -> Option<KeyframeStop> {
     if !offset.is_finite() || !(0.0..=1.0).contains(&offset) || !value.is_finite() {
         return None;
     }
-    let easing = decode_easing_words(hdr & 0xFF, [w[3], w[4], w[5], w[6]])?;
+    let easing = decode_easing_words_pooled(hdr & 0xFF, [w[3], w[4], w[5], w[6]], pool)?;
     Some(KeyframeStop {
         offset,
         value,
         easing,
     })
+}
+
+fn scroll_animations_body_len(words: &[u32]) -> Option<usize> {
+    let spec_count = *words.first()? as usize;
+    if spec_count > MAX_SCROLL_ANIMATIONS {
+        return None;
+    }
+    let mut cursor = 1usize;
+    for _ in 0..spec_count {
+        if cursor.checked_add(SPEC_HEADER_WORDS)? > words.len() {
+            return None;
+        }
+        let stop_count = words[cursor + 3] as usize;
+        if stop_count == 0 || stop_count > MAX_KEYFRAME_STOPS {
+            return None;
+        }
+        cursor = cursor
+            .checked_add(SPEC_HEADER_WORDS)?
+            .checked_add(stop_count.checked_mul(STOP_STRIDE)?)?;
+        if cursor > words.len() {
+            return None;
+        }
+    }
+    Some(cursor)
 }
 
 /// Zero-copy view over one validated [`ScrollAnimationSpec`] inside [`ScrollAnimationsView`].
@@ -64,6 +91,7 @@ pub struct ScrollAnimationSpecView<'a> {
     start_inset_bits: u32,
     end_inset_bits: u32,
     stop_words: &'a [u32],
+    pool: &'a [u32],
 }
 
 impl<'a> ScrollAnimationSpecView<'a> {
@@ -111,7 +139,7 @@ impl<'a> ScrollAnimationSpecView<'a> {
     pub fn stop(self, index: usize) -> Option<KeyframeStop> {
         let base = index.checked_mul(STOP_STRIDE)?;
         let slice = self.stop_words.get(base..base + STOP_STRIDE)?;
-        decode_stop_words(slice.try_into().ok()?)
+        decode_stop_words(slice.try_into().ok()?, self.pool)
     }
 
     /// Zero-allocation iterator over every decoded [`KeyframeStop`].
@@ -179,6 +207,7 @@ pub struct ScrollAnimationsView<'a>(&'a [u32]);
 #[derive(Debug, Clone)]
 pub struct ScrollAnimationsIter<'a> {
     words: &'a [u32],
+    pool: &'a [u32],
     cursor: usize,
     remaining: usize,
 }
@@ -216,6 +245,7 @@ impl<'a> Iterator for ScrollAnimationsIter<'a> {
             start_inset_bits,
             end_inset_bits,
             stop_words,
+            pool: self.pool,
         })
     }
 
@@ -274,8 +304,10 @@ impl<'a> ScrollAnimationsView<'a> {
     /// Zero-allocation iterator over every decoded [`ScrollAnimationSpecView`].
     #[inline]
     pub fn iter(self) -> ScrollAnimationsIter<'a> {
+        let body_len = scroll_animations_body_len(self.0).unwrap_or(self.0.len());
         ScrollAnimationsIter {
-            words: self.0,
+            words: self.0.get(..body_len).unwrap_or_default(),
+            pool: self.0.get(body_len..).unwrap_or_default(),
             cursor: 1,
             remaining: self.len(),
         }
@@ -292,6 +324,7 @@ impl FlatResource for ScrollAnimations {
         }
         let start = out.len();
         out.push(self.0.len() as u32);
+        let mut pool = LinearStopPoolWriter::new();
         for spec in self.0.iter() {
             if spec.stops.is_empty() || spec.stops.len() > MAX_KEYFRAME_STOPS {
                 out.truncate(start);
@@ -328,10 +361,13 @@ impl FlatResource for ScrollAnimations {
                 spec.stops.len() as u32,
             ]);
             for stop in spec.stops.iter() {
-                let (tag, payload) = encode_easing_words(stop.easing);
+                let (tag, payload) = encode_easing_words_pooled(stop.easing, &mut pool);
                 out.extend_from_slice(&[tag, stop.offset.to_bits(), stop.value.to_bits()]);
                 out.extend_from_slice(&payload);
             }
+        }
+        if !pool.is_empty() {
+            out.extend_from_slice(pool.words());
         }
         if !Self::validate(&out[start..]) {
             out.truncate(start);
@@ -341,18 +377,15 @@ impl FlatResource for ScrollAnimations {
     }
 
     fn validate(words: &[u32]) -> bool {
-        let Some(&spec_count_raw) = words.first() else {
+        let Some(body_len) = scroll_animations_body_len(words) else {
             return false;
         };
-        let spec_count = spec_count_raw as usize;
-        if spec_count > MAX_SCROLL_ANIMATIONS {
+        let Some(mut validator) = LinearStopPoolValidator::new(&words[body_len..]) else {
             return false;
-        }
+        };
+        let spec_count = words[0] as usize;
         let mut cursor = 1usize;
         for _ in 0..spec_count {
-            if cursor + SPEC_HEADER_WORDS > words.len() {
-                return false;
-            }
             let hdr = words[cursor];
             let start_inset = f32::from_bits(words[cursor + 1]);
             let end_inset = f32::from_bits(words[cursor + 2]);
@@ -360,8 +393,6 @@ impl FlatResource for ScrollAnimations {
             if ScrollDrivenProperty::try_from_word(hdr & 0xFF).is_none()
                 || !start_inset.is_finite()
                 || !end_inset.is_finite()
-                || stop_count == 0
-                || stop_count > MAX_KEYFRAME_STOPS
             {
                 return false;
             }
@@ -385,15 +416,7 @@ impl FlatResource for ScrollAnimations {
                 _ => return false,
             }
             cursor += SPEC_HEADER_WORDS;
-            let Some(stops_end) = stop_count
-                .checked_mul(STOP_STRIDE)
-                .and_then(|n| cursor.checked_add(n))
-            else {
-                return false;
-            };
-            if stops_end > words.len() {
-                return false;
-            }
+            let stops_end = cursor + stop_count * STOP_STRIDE;
             let mut prev_offset = -1.0f32;
             for stop_w in words[cursor..stops_end].as_chunks::<STOP_STRIDE>().0 {
                 let stop_hdr = stop_w[0];
@@ -406,9 +429,10 @@ impl FlatResource for ScrollAnimations {
                     || !(0.0..=1.0).contains(&offset)
                     || offset < prev_offset
                     || !value.is_finite()
-                    || !validate_easing_words(
+                    || !validate_easing_words_pooled(
                         stop_hdr & 0xFF,
                         [stop_w[3], stop_w[4], stop_w[5], stop_w[6]],
+                        &mut validator,
                     )
                 {
                     return false;
@@ -417,7 +441,7 @@ impl FlatResource for ScrollAnimations {
             }
             cursor = stops_end;
         }
-        cursor == words.len()
+        cursor == body_len && validator.finish()
     }
 
     #[inline(always)]

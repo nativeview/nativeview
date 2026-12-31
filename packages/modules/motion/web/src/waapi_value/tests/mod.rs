@@ -315,3 +315,57 @@ fn channel_values_format_as_css() {
         assert!(TRANSFORM_PROPERTIES_CSS.contains(channel_css(channel).property));
     }
 }
+
+#[test]
+fn waapi_linear_stops_preserve_plateaus_overshoot_jumps_and_non_unit_endpoints() {
+    use nativeview_motion::LinearCurve;
+
+    let check_curve = |css: &str, samples_ms: &[f64]| {
+        let curve = EasingCurve::LinearStops(LinearCurve::parse_css(css).unwrap());
+        let active = with_timing(100.0, 1000, curve).start(0.0, 0.0, FULL);
+        let plan = compile_waapi_track(&active, &ValueChain::default());
+        for &ms in samples_ms {
+            let expected = active.eval_at((ms / 1000.0) as f32).0;
+            let got = play(&plan, ms);
+            assert!(
+                (got - expected).abs() < 1e-2,
+                "{css} at {ms}ms: waapi={got}, native={expected}, keyframes={:?}",
+                plan.tracks[0].keyframes
+            );
+        }
+        plan
+    };
+
+    // 1. Flat plateau: linear(0, 0.5 25% 75%, 1) -> exact 4 keyframes (0, 0.25, 0.75, 1.0).
+    let plateau = check_curve("linear(0, 0.5 25% 75%, 1)", &[0.0, 125.0, 250.0, 500.0, 750.0, 875.0, 1000.0]);
+    assert_eq!(plateau.tracks[0].keyframes.len(), 4);
+
+    // 2. Overshoot & anticipation: linear(0, -0.1 20%, 1.2 80%, 1).
+    check_curve("linear(0, -0.1 20%, 1.2 80%, 1)", &[0.0, 100.0, 200.0, 500.0, 800.0, 900.0, 1000.0]);
+
+    // 3. Duplicate-input vertical jump: linear(0, 0.2 50%, 0.8 50%, 1).
+    let jump = check_curve("linear(0, 0.2 50%, 0.8 50%, 1)", &[0.0, 250.0, 490.0, 500.0, 510.0, 750.0, 1000.0]);
+    let at_half: Vec<f32> = jump.tracks[0]
+        .keyframes
+        .iter()
+        .filter(|kf| (kf.offset - 0.5).abs() < 1e-6)
+        .map(|kf| scalar(kf.value))
+        .collect();
+    assert_eq!(at_half, vec![20.0, 80.0], "duplicate-input jump must emit both 20 and 80 at 0.5");
+
+    // 4. Non-0/1 endpoints: linear(0.2, 0.8).
+    check_curve("linear(0.2, 0.8)", &[0.0, 250.0, 500.0, 750.0, 999.0, 1000.0]);
+
+    // 5. Extrapolated stops outside 0..1: linear(0 20%, 0.5 50%, 1 80%).
+    check_curve("linear(0 20%, 0.5 50%, 1 80%)", &[0.0, 100.0, 200.0, 500.0, 800.0, 900.0, 1000.0]);
+
+    // 6. Clamped overshoot hits exact boundary crossing time.
+    let over = EasingCurve::LinearStops(LinearCurve::parse_css("linear(0, 1.2 50%, 1)").unwrap());
+    let clamped = with_clamp(0.0, 100.0, with_timing(100.0, 1000, over)).start(0.0, 0.0, FULL);
+    let plan = compile_waapi_track(&clamped, &ValueChain::default());
+    for ms in [0.0, 200.0, 416.6667, 500.0, 750.0, 1000.0] {
+        let expected = clamped.eval_at((ms / 1000.0) as f32).0;
+        let got = play(&plan, ms);
+        assert!((got - expected).abs() < 1e-2, "clamped overshoot at {ms}ms: {got} vs {expected}");
+    }
+}

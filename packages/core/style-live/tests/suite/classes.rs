@@ -401,6 +401,10 @@ macro_rules! classes {
             "w-full shrink-0 bg-card rounded-lg border border-border"
             "w-full shrink-0 gap-1.5 p-0 bg-transparent rounded-none"
             "w-full shrink-0 rounded-lg border bg-success-subtle border-success-border"
+            "transition-opacity duration-200 ease-[linear(0,_0.25_75%,_1)]"
+            "transition-transform duration-300 ease-[linear(0,0.5_25%_75%,1)]"
+            "transition-colors duration-200 ease-[linear(0,-0.1_20%,1.2_80%,1)] hover:ease-[linear(0,_0.25_75%,_1)]"
+            "transition-opacity duration-150 ease-[linear(0.2,_0.8)] motion-reduce:ease-[linear(0,_1)]"
         }
     };
 }

@@ -42,7 +42,7 @@ pub(super) fn easing_to_abi(easing: EasingCurve) -> Option<(u8, [f32; 4])> {
         EasingCurve::CubicBezier(x1, y1, x2, y2) => {
             Some((NV_COMP_ANIM_EASING_CUBIC_BEZIER, [x1, y1, x2, y2]))
         }
-        EasingCurve::Step { .. } | EasingCurve::Spring(_) => None,
+        EasingCurve::Step { .. } | EasingCurve::Spring(_) | EasingCurve::LinearStops(_) => None,
     }
 }
 

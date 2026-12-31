@@ -50,6 +50,22 @@ pub(crate) fn lower_easing(
         EasingKind::Out => Ok(quote! { #target.ease_out() }),
         EasingKind::InOut => Ok(quote! { #target.ease_in_out() }),
         EasingKind::Arbitrary(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.len() >= 7
+                && trimmed[..6].eq_ignore_ascii_case("linear")
+                && trimmed.as_bytes()[6] == b'('
+            {
+                let stops = nativeview_physics::parse_css_linear_easing(trimmed).map_err(|e| {
+                    syn::Error::new(span, format!("invalid `linear()` easing `{raw}`: {e}"))
+                })?;
+                let ms = quote! { ::nativeview_style::__macro_support };
+                let items = stops.iter().map(|s| {
+                    let input = s.input;
+                    let output = s.output;
+                    quote! { #ms::LinearStop { input: #input, output: #output } }
+                });
+                return Ok(quote! { #target.ease_linear_stops_static(&[#(#items),*]) });
+            }
             let (x1, y1, x2, y2) = parse_cubic_bezier(raw, span)?;
             Ok(quote! { #target.ease_cubic_bezier(#x1, #y1, #x2, #y2) })
         }
@@ -91,7 +107,7 @@ fn parse_cubic_bezier(raw: &str, span: Span) -> syn::Result<(f32, f32, f32, f32)
         .ok_or_else(|| {
             syn::Error::new(
                 span,
-                format!("unsupported arbitrary easing `{raw}`: expected `cubic-bezier(x1,y1,x2,y2)`"),
+                format!("unsupported arbitrary easing `{raw}`: expected `cubic-bezier(x1,y1,x2,y2)` or `linear(...)`"),
             )
         })?;
     let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
@@ -182,6 +198,7 @@ mod tests {
             "delay-75",
             "ease-in",
             "ease-[cubic-bezier(0.4,0,0.2,1)]",
+            "ease-[linear(0,_0.25_75%,_1)]",
         ];
         for variant in variants {
             for utility in utilities {
@@ -226,5 +243,44 @@ mod tests {
             .expect_err("invalid arbitrary easing must fail at compile time");
         let msg = err.to_string();
         assert!(msg.contains("unsupported arbitrary easing"), "unexpected error: {msg}");
+
+        for bad in [
+            "ease-[linear()]",
+            "ease-[linear(0)]",
+            "ease-[linear(0_0%_100%)]",
+            "ease-[linear(0,_0.5_25px,_1)]",
+            "ease-[linear(0,)]",
+            "ease-[linear(0,_25%_0.5_75%,_1)]",
+        ] {
+            let err = compile_tw_str(bad, Span::call_site())
+                .expect_err(&format!("`{bad}` must fail at compile time"));
+            let msg = err.to_string();
+            assert!(msg.contains("invalid `linear()` easing"), "`{bad}` error: {msg}");
+        }
+        // Unclosed paren inside arbitrary bracket is caught early by `style-syntax`.
+        assert!(compile_tw_str("ease-[linear(0,_1]", Span::call_site()).is_err());
+    }
+
+    #[test]
+    fn linear_arbitrary_easing_lowers_to_static_linear_stops() {
+        for class in [
+            "ease-[linear(0,_0.25_75%,_1)]",
+            "ease-[linear(0,0.25_75%,1)]",
+            "ease-[linear(0,0.5_25%_75%,1)]",
+            "ease-[linear(0,-0.1_20%,1.2_80%,1)]",
+            "ease-[LINEAR(0.2,_0.8)]",
+        ] {
+            let out = compile_tw_str(class, Span::call_site())
+                .unwrap_or_else(|e| panic!("`{class}` must lower: {e}"))
+                .to_string();
+            assert!(
+                out.contains("ease_linear_stops_static") && out.contains("LinearStop"),
+                "`{class}` lowered to: {out}"
+            );
+            assert!(
+                out.contains("StyleSpec :: Packed"),
+                "`{class}` must stay static StyleSpec::Packed, got: {out}"
+            );
+        }
     }
 }

@@ -10,7 +10,7 @@ use std::any::Any;
 use std::sync::{Arc, OnceLock};
 
 use nativeview_abi::DurationMs;
-use nativeview_physics::{EasingCurve, SpringSpec};
+use nativeview_physics::{EasingCurve, LinearCurve, LinearStop, SpringSpec};
 use nativeview_store::{NodeId, RowPatch, TempResources, Transaction};
 
 use crate::{PendingStylePatch, StyleExtension, TypedStyle};
@@ -418,6 +418,21 @@ macro_rules! impl_motion_builders {
             pub fn ease_cubic_bezier(mut self, x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
                 self.extension_mut::<MotionStyleSpec>().easing =
                     Some(EasingCurve::CubicBezier(x1, y1, x2, y2).sanitized());
+                self
+            }
+
+            /// Uses a custom CSS `linear(...)` timing curve from dynamic control points.
+            #[inline]
+            pub fn ease_linear_stops(self, stops: impl AsRef<[LinearStop]>) -> Self {
+                self.ease_linear_stops_static(LinearCurve::intern(stops.as_ref()).stops())
+            }
+
+            /// Uses a custom CSS `linear(...)` timing curve from a `'static` stop slice
+            /// (zero heap allocations and zero locks when emitted by `tw!`).
+            #[inline]
+            pub fn ease_linear_stops_static(mut self, stops: &'static [LinearStop]) -> Self {
+                self.extension_mut::<MotionStyleSpec>().easing =
+                    Some(EasingCurve::LinearStops(LinearCurve::from_static(stops).sanitized()));
                 self
             }
 

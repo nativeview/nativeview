@@ -15,6 +15,11 @@ use crate::pose::{MotionPose, StartingPose};
 use crate::presence::PresenceMotion;
 use crate::projection::LayoutProjection;
 use crate::scroll_anim::ScrollAnimations;
+use crate::table_linear::{
+    decode_transition_words_bytes_pooled, decode_transition_words_pooled,
+    encode_transition_words_pooled, validate_transition_words_pooled, LinearStopPoolValidator,
+    LinearStopPoolWriter, MAX_LINEAR_POOL_WORDS,
+};
 
 /// Strictly typed animatable style property (`#[repr(u8)]`, zero arbitrary strings).
 #[repr(u8)]
@@ -330,7 +335,7 @@ impl Transitions {
 pub struct TransitionsView<'a>(&'a [u32]);
 
 #[inline]
-pub(crate) fn encode_easing_words(easing: EasingCurve) -> (u32, [u32; 4]) {
+pub(crate) fn encode_non_linear_easing_words(easing: EasingCurve) -> (u32, [u32; 4]) {
     match easing.sanitized() {
         EasingCurve::Linear => (0, [0u32; 4]),
         EasingCurve::Ease => (1, [0u32; 4]),
@@ -347,11 +352,12 @@ pub(crate) fn encode_easing_words(easing: EasingCurve) -> (u32, [u32; 4]) {
         EasingCurve::Step { count, position } => {
             (EASING_STEP, [count, u32::from(position as u8), 0, 0])
         }
+        EasingCurve::LinearStops(_) => (0, [0u32; 4]),
     }
 }
 
 #[inline]
-pub(crate) fn decode_easing_words(tag: u32, payload: [u32; 4]) -> Option<EasingCurve> {
+pub(crate) fn decode_non_linear_easing_words(tag: u32, payload: [u32; 4]) -> Option<EasingCurve> {
     let c = |i: usize| f32::from_bits(payload[i]);
     if let Some(&preset) = PRESET_EASINGS.get(tag as usize) {
         if payload.iter().any(|&x| x != 0) {
@@ -386,35 +392,6 @@ pub(crate) fn decode_easing_words(tag: u32, payload: [u32; 4]) -> Option<EasingC
     }
 }
 
-#[inline]
-pub(crate) fn validate_easing_words(tag: u32, payload: [u32; 4]) -> bool {
-    decode_easing_words(tag, payload).is_some()
-}
-
-/// Encodes one [`TransitionSpec`] as `[hdr, duration_ms, delay_ms, c0..c3]`.
-#[inline]
-pub(crate) fn encode_transition_words(t: &TransitionSpec) -> [u32; TRANSITION_STRIDE] {
-    let (tag, payload) = encode_easing_words(t.easing);
-    let hdr = u32::from(t.property as u8) | (tag << 8) | (u32::from(t.reduced_motion_instant) << 16);
-    [hdr, t.duration_ms.0, t.delay_ms.0, payload[0], payload[1], payload[2], payload[3]]
-}
-
-#[inline]
-pub(crate) fn decode_transition_words(w: [u32; TRANSITION_STRIDE]) -> Option<TransitionSpec> {
-    let hdr = w[0];
-    if ((hdr >> 16) & 0xFF) > 1 || (hdr >> 24) != 0 {
-        return None;
-    }
-    let easing = decode_easing_words((hdr >> 8) & 0xFF, [w[3], w[4], w[5], w[6]])?;
-    Some(TransitionSpec {
-        property: TransitionProperty::try_from_word(u32::from(hdr as u8))?,
-        duration_ms: DurationMs(w[1]),
-        delay_ms: DurationMs(w[2]),
-        easing,
-        reduced_motion_instant: ((hdr >> 16) & 0xFF) != 0,
-    })
-}
-
 /// Resolves the winning [`TransitionSpec`] for `prop` (CSS last-match-wins) directly from raw
 /// flat-word [`Transitions`] payload bytes without heap allocation or alignment assumptions.
 pub fn resolve_transition_from_bytes(
@@ -430,13 +407,18 @@ pub fn resolve_transition_from_bytes(
     };
     let count = read_u32(0) as usize;
     let total_words = bytes.len() / 4;
-    if count > MAX_TRANSITIONS || total_words != 1 + count * TRANSITION_STRIDE {
+    let body_words = 1usize.checked_add(count.checked_mul(TRANSITION_STRIDE)?)?;
+    if count > MAX_TRANSITIONS
+        || total_words < body_words
+        || total_words - body_words > MAX_LINEAR_POOL_WORDS
+    {
         return None;
     }
+    let pool_bytes = &bytes[body_words * 4..];
     for i in (0..count).rev() {
         let base = 1 + i * TRANSITION_STRIDE;
         let words = core::array::from_fn(|k| read_u32(base + k));
-        let spec = decode_transition_words(words)?;
+        let spec = decode_transition_words_bytes_pooled(words, pool_bytes)?;
         if spec.property.matches(prop) {
             return Some(spec);
         }
@@ -448,7 +430,7 @@ impl<'a> TransitionsView<'a> {
     /// Returns the number of encoded [`TransitionSpec`] entries.
     #[inline(always)]
     pub fn len(self) -> usize {
-        self.0.len().saturating_sub(1) / TRANSITION_STRIDE
+        self.0.first().copied().unwrap_or(0) as usize
     }
 
     /// Returns `true` when there are no encoded transitions.
@@ -463,11 +445,20 @@ impl<'a> TransitionsView<'a> {
         self.0
     }
 
+    #[inline(always)]
+    fn pool(self) -> &'a [u32] {
+        let body = 1 + self.len() * TRANSITION_STRIDE;
+        self.0.get(body..).unwrap_or(&[])
+    }
+
     /// Decodes the [`TransitionSpec`] at `index`, or `None` if out of bounds.
     pub fn get(self, index: usize) -> Option<TransitionSpec> {
+        if index >= self.len() {
+            return None;
+        }
         let b = 1 + index.checked_mul(TRANSITION_STRIDE)?;
         let w = self.0.get(b..b + TRANSITION_STRIDE)?;
-        decode_transition_words(w.try_into().ok()?)
+        decode_transition_words_pooled(w.try_into().ok()?, self.pool())
     }
 
     /// Returns a double-ended zero-allocation iterator over every decoded [`TransitionSpec`].
@@ -488,8 +479,12 @@ impl FlatResource for Transitions {
         let start = out.len();
         out.reserve(1 + self.0.len() * TRANSITION_STRIDE);
         out.push(self.0.len() as u32);
+        let mut pool = LinearStopPoolWriter::new();
         for t in self.0.iter() {
-            out.extend_from_slice(&encode_transition_words(t));
+            out.extend_from_slice(&encode_transition_words_pooled(t, &mut pool));
+        }
+        if !pool.is_empty() {
+            out.extend_from_slice(pool.words());
         }
         if !Self::validate(&out[start..]) {
             out.truncate(start);
@@ -503,16 +498,24 @@ impl FlatResource for Transitions {
             return false;
         };
         let count = count as usize;
-        if count > MAX_TRANSITIONS || words.len() != 1 + count * TRANSITION_STRIDE {
+        let Some(body_words) = count
+            .checked_mul(TRANSITION_STRIDE)
+            .and_then(|n| n.checked_add(1))
+        else {
+            return false;
+        };
+        if count > MAX_TRANSITIONS || words.len() < body_words {
             return false;
         }
-        words[1..].as_chunks::<TRANSITION_STRIDE>().0.iter().all(|w| {
-            let hdr = w[0];
-            validate_easing_words((hdr >> 8) & 0xFF, [w[3], w[4], w[5], w[6]])
-                && TransitionProperty::try_from_word(u32::from(hdr as u8)).is_some()
-                && ((hdr >> 16) & 0xFF) <= 1
-                && (hdr >> 24) == 0
-        })
+        let Some(mut validator) = LinearStopPoolValidator::new(&words[body_words..]) else {
+            return false;
+        };
+        for &w in words[1..body_words].as_chunks::<TRANSITION_STRIDE>().0 {
+            if !validate_transition_words_pooled(w, &mut validator) {
+                return false;
+            }
+        }
+        validator.finish()
     }
 
     #[inline(always)]

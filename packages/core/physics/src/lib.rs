@@ -72,6 +72,7 @@ mod decay;
 mod easing;
 mod flip_4d;
 mod hero_flip;
+mod linear;
 mod rubber_band;
 mod scroll_timeline;
 mod smooth_wheel;
@@ -87,6 +88,9 @@ pub use decay::{
     DEFAULT_STOP_VELOCITY_EPS,
 };
 pub use easing::{CubicBezier, EasingCurve, StepPosition};
+pub use linear::{
+    parse_css_linear_easing, LinearCurve, LinearEasingParseError, LinearStop, MAX_LINEAR_STOPS,
+};
 pub use flip_4d::{
     alpha_compensated_crossfade, compensated_border_radius, inverse_child_scale, FlipFlight4D,
 };

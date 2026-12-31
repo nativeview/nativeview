@@ -166,6 +166,7 @@ pub(super) const FUNCTIONS: &[&[Function]] = functions! {
         (_): points percent cqw cqh cqi cqb vw vh dvh svh lvh vmin vmax fit_content;
     }
     LengthExpr { (_): Px Pct Rem SpaceStep Radius TextSize SafeArea; }
+    LinearStop { (_, _): new; }
     MaskImage {
         (String): image;
         (_, Vec<GradientStop>): linear;
@@ -324,4 +325,5 @@ pub(super) const RECORDS: &[Record] = records! {
     "EdgeInsets" = EdgeInsets { top, right, bottom, left }
     "HasChildPredicate" = HasChildPredicate { state, attr, direct_only }
     "LengthExpr::Custom" = LengthExpr::Custom { id, fallback_px }
+    "LinearStop" = LinearStop { input, output }
 };

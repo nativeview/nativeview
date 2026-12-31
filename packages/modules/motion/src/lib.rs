@@ -94,6 +94,7 @@ mod spring;
 #[cfg(feature = "style")]
 pub mod style_ext;
 mod table;
+mod table_linear;
 #[cfg(test)]
 mod tests;
 mod tick_hook;
@@ -160,8 +161,9 @@ pub use drag::{
 #[cfg(feature = "gestures")]
 pub use drag::{EdgeSwipeScrubConfig, EdgeSwipeScrubController};
 pub use nativeview_physics::{
-    evaluate_keyframes, CubicBezier, DecaySpec, EasingCurve, KeyframeStop, RubberBandSpec,
-    ScrollTimeline, StepPosition, ViewTimeline, ViewTimelineRange,
+    evaluate_keyframes, parse_css_linear_easing, CubicBezier, DecaySpec, EasingCurve, KeyframeStop,
+    LinearCurve, LinearEasingParseError, LinearStop, RubberBandSpec, ScrollTimeline, StepPosition,
+    ViewTimeline, ViewTimelineRange, MAX_LINEAR_STOPS,
 };
 pub use scroll_anim::{
     compute_scroll_container_content_extent, evaluate_scroll_animation_channels,

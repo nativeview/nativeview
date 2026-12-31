@@ -12,8 +12,8 @@ fn apply(program: &Expr) -> Result<TypedStyle, String> {
 }
 
 fn call(source: &str) -> TypedStyle {
-    let program = call_program(source).unwrap_or_else(|e| panic!("{source}: {e}"));
-    apply(&program).unwrap_or_else(|e| panic!("{source}: {e}"))
+    let program = call_program(source).expect(source);
+    apply(&program).expect(source)
 }
 
 #[test]
@@ -280,4 +280,27 @@ fn fading_edge_classes_and_conditional_rules_live_eval() {
         apply(&class_program("fading-edge-none").unwrap()).unwrap(),
         TypedStyle::new().fading_edge_length(0.0)
     );
+}
+
+#[test]
+fn linear_easing_classes_and_builder_calls_live_eval() {
+    use nativeview_style::LinearStop;
+
+    let via_call = call(
+        "ease_linear_stops(&[LinearStop::new(0.0, 0.0), LinearStop::new(0.75, 0.25), LinearStop::new(1.0, 1.0)])",
+    );
+    let expected = TypedStyle::new().ease_linear_stops([
+        LinearStop::new(0.0, 0.0),
+        LinearStop::new(0.75, 0.25),
+        LinearStop::new(1.0, 1.0),
+    ]);
+    assert_eq!(via_call, expected);
+
+    let via_class = apply(
+        &class_program("ease-[linear(0,_0.25_75%,_1)] hover:ease-[linear(0,0.5_25%_75%,1)] motion-reduce:ease-[linear(0,_1)]")
+            .expect("compile linear easing class program"),
+    )
+    .expect("eval linear easing class program");
+    assert_eq!(via_class.motion_style().and_then(|m| m.easing), expected.motion_style().and_then(|m| m.easing));
+    assert_eq!(via_class.style_rules().len(), 2);
 }

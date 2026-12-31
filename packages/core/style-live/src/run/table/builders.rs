@@ -1,7 +1,8 @@
 //! The builders of styles and of the patches of rules (`hover:`, `md:`, ..).
 
 use nativeview_style::__macro_support::{
-    BoxShadow, ColorRgba, FilterList, GradientStop, GridSingleTrack, GridTrack, StylePatchExt,
+    BoxShadow, ColorRgba, FilterList, GradientStop, GridSingleTrack, GridTrack, LinearStop,
+    StylePatchExt,
 };
 use nativeview_style::{PendingStylePatch, TypedStyle};
 use nativeview_tables::tables::ColorSchemeHint;
@@ -47,6 +48,7 @@ both! {
     (_, Vec<BoxShadow>): box_shadows;
     (_, Vec<GridSingleTrack>): grid_auto_cols grid_auto_rows;
     (_, Vec<GridTrack>): grid_cols grid_rows;
+    (_, Vec<LinearStop>): ease_linear_stops;
     (_, _):
         align align_items align_self animate_preset aspect_ratio backdrop_blur
         backdrop_brightness backdrop_contrast backdrop_grayscale backdrop_hue_rotate
@@ -154,7 +156,27 @@ fn clip_path_svg_patch(_: &super::Around<'_>, args: &mut super::Args) -> Result<
     Ok(patch.clip_path(parse_clip_path_svg(args)?).into())
 }
 
+fn ease_linear_stops_static_style(
+    _: &super::Around<'_>,
+    args: &mut super::Args,
+) -> Result<super::Value, super::RunError> {
+    let style: TypedStyle = args.next()?;
+    let stops: Vec<LinearStop> = args.next()?;
+    Ok(style.ease_linear_stops(stops).into())
+}
+
+fn ease_linear_stops_static_patch(
+    _: &super::Around<'_>,
+    args: &mut super::Args,
+) -> Result<super::Value, super::RunError> {
+    let patch: PendingStylePatch = args.next()?;
+    let stops: Vec<LinearStop> = args.next()?;
+    Ok(patch.ease_linear_stops(stops).into())
+}
+
 pub(super) const VALIDATED: &[&[Function]] = &[&[
     Function { of: "TypedStyle", name: "clip_path_svg", run: clip_path_svg_style },
     Function { of: "PendingStylePatch", name: "clip_path_svg", run: clip_path_svg_patch },
+    Function { of: "TypedStyle", name: "ease_linear_stops_static", run: ease_linear_stops_static_style },
+    Function { of: "PendingStylePatch", name: "ease_linear_stops_static", run: ease_linear_stops_static_patch },
 ]];

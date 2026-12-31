@@ -13,8 +13,10 @@ macro_rules! compiled {
     };
 }
 
+type CompiledClass = (&'static str, fn() -> StyleSpec);
+
 /// The classes, and what the compiler makes of them.
-const CLASSES: &[(&str, fn() -> StyleSpec)] = classes!(compiled);
+const CLASSES: &[CompiledClass] = classes!(compiled);
 
 /// Every platform once, with everything else different too.
 fn surroundings() -> Vec<(ThemeValues, StyleEnv)> {
@@ -48,8 +50,8 @@ fn surroundings() -> Vec<(ThemeValues, StyleEnv)> {
 
 /// The program as the app gets it.
 fn sent(classes: &str) -> Expr {
-    let program = class_program(classes).unwrap_or_else(|e| panic!("{classes}: {e}"));
-    let sent = Expr::decode_exact(&program.encode_to_vec().unwrap()).unwrap();
+    let program = class_program(classes).expect(classes);
+    let sent = Expr::decode_exact(&program.encode_to_vec().expect("encode")).expect("decode");
     assert_eq!(sent, program, "{classes}");
     sent
 }

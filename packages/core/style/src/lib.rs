@@ -147,6 +147,8 @@ pub(crate) use extra::ApplyHook;
 pub use text_ext::TextExt;
 pub use ext::{StyleExtension, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 #[cfg(feature = "physics")]
+pub use nativeview_physics::{LinearCurve, LinearStop};
+#[cfg(feature = "physics")]
 pub use transition::{
     register_motion_patch_hook, register_motion_style_hook, AnimationPreset, MotionApplierFn,
     MotionClearerFn, MotionPatchLowerFn, MotionStyleSpec, TransitionTarget,
@@ -595,6 +597,8 @@ pub mod __macro_support {
     };
     pub use nativeview_tables::transform::{Mat4, Transform2D, Transform3D};
     pub use nativeview_tables::StylePatchExt;
+    #[cfg(feature = "physics")]
+    pub use nativeview_physics::LinearStop;
 
     pub use crate::tokens::IntoTokenValue;
 }

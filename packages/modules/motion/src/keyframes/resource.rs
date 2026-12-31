@@ -12,7 +12,10 @@ use nativeview_abi::{DurationMs, Key64};
 use nativeview_physics::EasingCurve;
 use nativeview_store::{FlatResource, ValidatedWords};
 
-use crate::table::{decode_easing_words, encode_easing_words};
+use crate::table_linear::{
+    decode_easing_words_pooled, encode_easing_words_pooled, validate_easing_words_pooled,
+    LinearStopPoolValidator, LinearStopPoolWriter, MAX_LINEAR_POOL_WORDS,
+};
 
 use super::{
     AnimationDirection, AnimationFillMode, AnimationPlayState, AnimationSpec, AnimationTiming,
@@ -78,21 +81,47 @@ fn easing_payload(w: &[u32]) -> [u32; 4] {
     [w[0], w[1], w[2], w[3]]
 }
 
-fn validate_spec(h: &[u32], steps: &[u32]) -> bool {
+fn animations_body_len(words: &[u32]) -> Option<usize> {
+    let count = *words.first()? as usize;
+    if count > MAX_ANIMATIONS {
+        return None;
+    }
+    let mut cursor = 1usize;
+    for _ in 0..count {
+        let header = words.get(cursor..cursor.checked_add(HEADER_WORDS)?)?;
+        let n = header[11] as usize;
+        if n > MAX_STEPS {
+            return None;
+        }
+        cursor = cursor
+            .checked_add(HEADER_WORDS)?
+            .checked_add(n.checked_mul(STEP_WORDS)?)?;
+        if cursor > words.len() {
+            return None;
+        }
+    }
+    Some(cursor)
+}
+
+fn validate_spec(h: &[u32], steps: &[u32], validator: &mut LinearStopPoolValidator<'_>) -> bool {
     let iterations = f32::from_bits(h[4]);
     if iterations.is_nan() || iterations < 0.0 || (h[5] & !FLAGS_KNOWN) != 0 {
         return false;
     }
-    if decode_easing_words(h[6], easing_payload(&h[7..11])).is_none() {
+    if !validate_easing_words_pooled(h[6], easing_payload(&h[7..11]), validator) {
         return false;
     }
     let mut prev = 0.0f32;
-    steps.as_chunks::<STEP_WORDS>().0.iter().all(|s| {
+    for s in steps.as_chunks::<STEP_WORDS>().0 {
         let hdr = s[0];
         let offset = f32::from_bits(s[1]);
         let ok_hdr = (hdr & !(CHANNEL_MASK | STEP_HAS_EASING | (0xFF << 16))) == 0;
         let ok_easing = if hdr & STEP_HAS_EASING != 0 {
-            decode_easing_words((hdr >> 16) & 0xFF, easing_payload(&s[2..STEP_VALUES])).is_some()
+            validate_easing_words_pooled(
+                (hdr >> 16) & 0xFF,
+                easing_payload(&s[2..STEP_VALUES]),
+                validator,
+            )
         } else {
             (hdr >> 16) == 0 && s[2..STEP_VALUES].iter().all(|&w| w == 0)
         };
@@ -106,8 +135,11 @@ fn validate_spec(h: &[u32], steps: &[u32]) -> bool {
         });
         let ok_offset = (0.0..=1.0).contains(&offset) && offset >= prev;
         prev = offset;
-        ok_hdr && ok_easing && ok_values && ok_offset
-    })
+        if !(ok_hdr && ok_easing && ok_values && ok_offset) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Zero-copy view over validated [`Animations`] words.
@@ -119,6 +151,7 @@ pub struct AnimationsView<'a>(&'a [u32]);
 pub struct AnimationSpecView<'a> {
     header: &'a [u32],
     steps: &'a [u32],
+    pool: &'a [u32],
 }
 
 impl<'a> AnimationSpecView<'a> {
@@ -179,7 +212,8 @@ impl<'a> AnimationSpecView<'a> {
     /// Default segment easing.
     #[inline]
     pub fn default_easing(self) -> EasingCurve {
-        decode_easing_words(self.header[6], easing_payload(&self.header[7..11])).unwrap_or(EasingCurve::Ease)
+        decode_easing_words_pooled(self.header[6], easing_payload(&self.header[7..11]), self.pool)
+            .unwrap_or(EasingCurve::Ease)
     }
 
     /// Timing parameters.
@@ -230,8 +264,12 @@ impl<'a> AnimationSpecView<'a> {
         if w[0] & STEP_HAS_EASING == 0 {
             return self.default_easing();
         }
-        decode_easing_words((w[0] >> 16) & 0xFF, easing_payload(&w[2..STEP_VALUES]))
-            .unwrap_or_else(|| self.default_easing())
+        decode_easing_words_pooled(
+            (w[0] >> 16) & 0xFF,
+            easing_payload(&w[2..STEP_VALUES]),
+            self.pool,
+        )
+        .unwrap_or_else(|| self.default_easing())
     }
 
     /// Union of every step's channel mask.
@@ -281,6 +319,7 @@ impl<'a> AnimationSpecView<'a> {
 #[derive(Debug, Clone)]
 pub struct AnimationsIter<'a> {
     words: &'a [u32],
+    pool: &'a [u32],
     remaining: usize,
 }
 
@@ -296,7 +335,7 @@ impl<'a> Iterator for AnimationsIter<'a> {
         let steps = self.words.get(HEADER_WORDS..HEADER_WORDS + steps_len)?;
         self.words = &self.words[HEADER_WORDS + steps_len..];
         self.remaining -= 1;
-        Some(AnimationSpecView { header, steps })
+        Some(AnimationSpecView { header, steps, pool: self.pool })
     }
 
     #[inline]
@@ -341,7 +380,12 @@ impl<'a> AnimationsView<'a> {
     /// Iterates the animations in order.
     #[inline]
     pub fn iter(self) -> AnimationsIter<'a> {
-        AnimationsIter { words: self.0.get(1..).unwrap_or_default(), remaining: self.len() }
+        let body_len = animations_body_len(self.0).unwrap_or(self.0.len());
+        AnimationsIter {
+            words: self.0.get(1..body_len).unwrap_or_default(),
+            pool: self.0.get(body_len..).unwrap_or_default(),
+            remaining: self.len(),
+        }
     }
 
     /// The animation at `index`.
@@ -354,7 +398,10 @@ impl<'a> AnimationsView<'a> {
     /// words (clears `out` and returns `false` otherwise). 0 allocations once `out` is warm.
     pub fn copy_validated_bytes_into(bytes: &[u8], out: &mut Vec<u32>) -> bool {
         out.clear();
-        if bytes.is_empty() || !bytes.len().is_multiple_of(4) || bytes.len() / 4 > MAX_WORDS {
+        if bytes.is_empty()
+            || !bytes.len().is_multiple_of(4)
+            || bytes.len() / 4 > MAX_WORDS + MAX_LINEAR_POOL_WORDS
+        {
             return false;
         }
         out.extend(bytes.as_chunks::<4>().0.iter().map(|&b| u32::from_ne_bytes(b)));
@@ -377,8 +424,9 @@ impl FlatResource for Animations {
         }
         let start = out.len();
         out.push(self.0.len() as u32);
+        let mut pool = LinearStopPoolWriter::new();
         for s in self.0.iter() {
-            let (tag, payload) = encode_easing_words(s.default_easing);
+            let (tag, payload) = encode_easing_words_pooled(s.default_easing, &mut pool);
             out.extend_from_slice(&[
                 s.id.lo(),
                 s.id.hi(),
@@ -394,7 +442,7 @@ impl FlatResource for Animations {
                 let mask = u32::from(k.channel_mask());
                 let (hdr, payload) = match k.easing {
                     Some(e) => {
-                        let (tag, payload) = encode_easing_words(e);
+                        let (tag, payload) = encode_easing_words_pooled(e, &mut pool);
                         (mask | STEP_HAS_EASING | (tag << 16), payload)
                     }
                     None => (mask, [0; 4]),
@@ -404,6 +452,9 @@ impl FlatResource for Animations {
                 out.extend(MotionChannel::ALL.into_iter().map(|ch| k.word(ch).unwrap_or(0)));
             }
         }
+        if !pool.is_empty() {
+            out.extend_from_slice(pool.words());
+        }
         if !Self::validate(&out[start..]) {
             out.truncate(start);
             return false;
@@ -412,30 +463,28 @@ impl FlatResource for Animations {
     }
 
     fn validate(words: &[u32]) -> bool {
-        let Some(&count) = words.first() else {
+        let Some(body_len) = animations_body_len(words) else {
             return false;
         };
-        if count as usize > MAX_ANIMATIONS {
+        let Some(mut validator) = LinearStopPoolValidator::new(&words[body_len..]) else {
             return false;
-        }
-        let mut rest = &words[1..];
+        };
+        let count = words[0];
+        let mut rest = &words[1..body_len];
         for _ in 0..count {
             let Some(header) = rest.get(..HEADER_WORDS) else {
                 return false;
             };
             let n = header[11] as usize;
-            if n > MAX_STEPS {
-                return false;
-            }
             let Some(steps) = rest.get(HEADER_WORDS..HEADER_WORDS + n * STEP_WORDS) else {
                 return false;
             };
-            if !validate_spec(header, steps) {
+            if !validate_spec(header, steps, &mut validator) {
                 return false;
             }
             rest = &rest[HEADER_WORDS + n * STEP_WORDS..];
         }
-        rest.is_empty()
+        rest.is_empty() && validator.finish()
     }
 
     #[inline(always)]

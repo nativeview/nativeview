@@ -3,6 +3,7 @@
 //! `steps()` curves, and physical springs normalized over their settle duration.
 
 use crate::finite_or;
+use crate::linear::{LinearCurve, LinearStop};
 use crate::spring::{SpringSpec, SpringState};
 
 /// Standard CSS `cubic-bezier(x1, y1, x2, y2)` control points.
@@ -186,6 +187,8 @@ pub enum EasingCurve {
     /// Damped spring step response from `0` to `1`, time-scaled so `t = 1` is the spring's
     /// [`SpringSpec::settle_duration_s`] (overshoot is preserved; `t >= 1` is exactly `1`).
     Spring(SpringSpec),
+    /// Piecewise-linear CSS Easing Functions Level 2 `linear(...)` curve ([`LinearCurve`]).
+    LinearStops(LinearCurve),
 }
 
 impl EasingCurve {
@@ -201,11 +204,30 @@ impl EasingCurve {
         Self::Step { count, position }
     }
 
-    /// Evaluates the curve at normalized progress `t` (`< 0` or non-finite → `0`, `>= 1` → `1`).
+    /// Creates a [`Self::LinearStops`] curve by interning `stops` into the deduplicated pool.
+    #[inline]
+    pub fn linear_stops(stops: &[LinearStop]) -> Self {
+        Self::LinearStops(LinearCurve::intern(stops))
+    }
+
+    /// Creates a [`Self::LinearStops`] curve from a `'static` slice (zero allocs, zero locks).
+    #[inline]
+    pub const fn linear_stops_static(stops: &'static [LinearStop]) -> Self {
+        Self::LinearStops(LinearCurve::from_static(stops))
+    }
+
+    /// Evaluates the curve at normalized progress `t`.
     ///
-    /// Matches CSS Easing Functions Level 1 §2.3.1 for [`Self::Step`]: `t == 0.0` evaluates the
-    /// step function directly (`JumpStart` and `JumpBoth` jump immediately at `t = 0.0`).
+    /// - [`Self::LinearStops`] follows CSS Easing Functions Level 2 §2.2.3 directly, preserving
+    ///   non-`0`/`1` endpoints, overshoot/undershoot, vertical discontinuities, and extrapolation
+    ///   outside `[0, 1]` (non-finite `t` → `0`).
+    /// - [`Self::Step`] follows CSS Easing Functions Level 1 §2.3.1 (`t == 0.0` evaluates directly
+    ///   so `JumpStart` and `JumpBoth` jump immediately at `0.0`).
+    /// - All other curves clamp `< 0` or non-finite → `0` and `>= 1` → `1`.
     pub fn evaluate(&self, t: f32) -> f32 {
+        if let Self::LinearStops(curve) = *self {
+            return curve.evaluate(t);
+        }
         if !t.is_finite() || t < 0.0 {
             return 0.0;
         }
@@ -232,6 +254,7 @@ impl EasingCurve {
                 state.step(&spec, t * spec.settle_duration_s());
                 state.value
             }
+            Self::LinearStops(curve) => curve.evaluate(t),
         }
     }
 
@@ -243,7 +266,8 @@ impl EasingCurve {
 
     /// Canonical form: `cubic-bezier` x control points clamped to `[0, 1]` with non-finite
     /// coordinates zeroed; step counts clamped to `>= 1` (`>= 2` for `JumpNone`); springs reduced
-    /// to their physical parameters (rest thresholds are a property of a live `SpringState`).
+    /// to their physical parameters (rest thresholds are a property of a live `SpringState`);
+    /// linear stop curves normalized to finite monotonic stops.
     pub fn sanitized(self) -> Self {
         match self {
             Self::CubicBezier(x1, y1, x2, y2) => {
@@ -257,8 +281,16 @@ impl EasingCurve {
                 }
             }
             Self::Spring(s) => Self::Spring(SpringSpec::new(s.stiffness, s.damping, s.mass)),
+            Self::LinearStops(curve) => Self::LinearStops(curve.sanitized()),
             other => other,
         }
+    }
+}
+
+impl From<LinearCurve> for EasingCurve {
+    #[inline]
+    fn from(curve: LinearCurve) -> Self {
+        Self::LinearStops(curve)
     }
 }
 

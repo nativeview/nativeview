@@ -1,7 +1,7 @@
 //! CSS `transition` compilation: easing functions (springs as sampled `linear()` with
 //! `cubic-bezier` stand-ins), `transition` lists, and the `prefers-reduced-motion` override.
 
-use nativeview_abi::num::{write_f32, write_u64};
+use nativeview_abi::num::{write_f32, write_f64, write_u64};
 use nativeview_backend_web::css::{format_plugin_class, CssClassNaming};
 use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
 use nativeview_motion::{EasingCurve, SpringSpec, StepPosition, TransitionProperty, TransitionSpec};
@@ -67,6 +67,20 @@ pub fn write_easing_css(curve: EasingCurve, out: &mut String) {
             }
             out.push(')');
         }
+        EasingCurve::LinearStops(linear) => {
+            let stops = linear.stops();
+            out.push_str("linear(");
+            for (i, stop) in stops.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_f32(out, stop.output);
+                out.push(' ');
+                write_f64(out, f64::from(stop.input) * 100.0);
+                out.push('%');
+            }
+            out.push(')');
+        }
     }
 }
 
@@ -81,12 +95,27 @@ fn spring_segments(spec: &SpringSpec) -> u16 {
 }
 
 /// `cubic-bezier` stand-in for `curve` where CSS `linear()` is unsupported (`None` for
-/// non-spring curves, which need no fallback).
+/// curves that do not emit `linear()`).
 pub(crate) fn legacy_fallback(curve: EasingCurve) -> Option<EasingCurve> {
-    let EasingCurve::Spring(spec) = curve else {
-        return None;
-    };
-    Some(if spec.damping_ratio() < 1.0 { OVERSHOOT_FALLBACK } else { SETTLE_FALLBACK })
+    match curve.sanitized() {
+        EasingCurve::Spring(spec) => Some(if spec.damping_ratio() < 1.0 {
+            OVERSHOOT_FALLBACK
+        } else {
+            SETTLE_FALLBACK
+        }),
+        EasingCurve::LinearStops(linear) => {
+            let overshoots = linear
+                .stops()
+                .iter()
+                .any(|s| s.output < 0.0 || s.output > 1.0);
+            Some(if overshoots {
+                OVERSHOOT_FALLBACK
+            } else {
+                SETTLE_FALLBACK
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Every CSS property `prop` transitions: [`property_css`], plus `clip-path` for
