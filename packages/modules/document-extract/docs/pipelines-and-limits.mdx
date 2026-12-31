@@ -133,13 +133,12 @@ Generic `.zip` archives that do not contain `word/document.xml` (or `[Content_Ty
 - Skips tracked deletions (`<w:del>`, `<w:delText>`) and field instruction codes (`<w:instrText>`). Malformed header or footer parts add a warning instead of aborting the whole document.
 
 ### PDF
-1. **When `ocr.is_available()` is `true`**: calls `ocr.extract_pdf(bytes, opts)`.
-   - On macOS/iOS with feature `native`, `NativeDocumentOcr` opens the buffer with `PDFKit` (`PDFDocument`), reads `page.string` per page, and automatically rasterizes pages with fewer than 16 non-whitespace embedded characters for `Vision` (`VNRecognizeTextRequest`) OCR when `opts.enable_ocr` is `true`.
-   - If `ocr.extract_pdf` returns `Err(ExtractError::UnsupportedFormat(_))`, extraction falls back to the pure-Rust PDF parser.
-2. **Pure-Rust embedded PDF extractor**: powered by `hayro-syntax` and `hayro-font` (zero C, zero `wasm-bindgen`), resolving cross-reference tables, object streams, stream filters (`FlateDecode` with predictors, `ASCII85Decode`, `ASCIIHexDecode`, `LZWDecode`, `RunLengthDecode`), Form XObjects, per-page font resources, `ToUnicode` CMaps, standard/custom encodings (`WinAnsi`, `MacRoman`, `/Differences`), Type0/CIDFont/Type1/TrueType/Type3 fonts, `/ActualText` marked content, multi-column reading order, and line-end hyphenation.
+1. **Single cross-platform Rust PDF reader (all platforms)**: powered by `hayro-syntax` and `hayro-font` (zero C, zero `wasm-bindgen`), resolving cross-reference tables, object streams, stream filters (`FlateDecode` with predictors, `ASCII85Decode`, `ASCIIHexDecode`, `LZWDecode`, `RunLengthDecode`), Form XObjects, per-page font resources, `ToUnicode` CMaps, standard/custom encodings (`WinAnsi`, `MacRoman`, `/Differences`), Type0/CIDFont/Type1/TrueType/Type3 fonts, `/ActualText` marked content, multi-column reading order, and line-end hyphenation.
    - Password-protected PDFs return `ExtractError::EncryptedDocument`.
-   - Damaged PDFs or PDFs whose fonts predominantly lack Unicode character mappings return `ExtractError::MalformedDocument` rather than emitting silent garbled text.
-   - Image-only (scanned) PDFs with no extractable embedded text return empty text with a diagnostic warning when no OCR backend is available.
+   - Damaged PDFs return `ExtractError::MalformedDocument`.
+2. **Per-page OCR fallback (`opts.enable_ocr && ocr.is_available()`)**: only pages with fewer than 16 readable embedded characters (scanned image pages) or fonts lacking valid Unicode mappings are rasterized and handed to `ocr.ocr_pdf_pages` (Apple `Vision` `VNRecognizeTextRequest` when feature `native` is enabled on macOS/iOS).
+   - Without OCR, PDFs whose fonts predominantly lack Unicode mappings return `ExtractError::MalformedDocument` rather than emitting silent garbled text.
+   - Image-only (scanned) PDFs with no extractable embedded text return empty text with a diagnostic warning when OCR is disabled or unavailable.
 
 ### Raster Images
 - Supports PNG, JPEG, TIFF, HEIC/HEIF, BMP, WebP, and GIF detection.

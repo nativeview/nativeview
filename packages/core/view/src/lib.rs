@@ -155,7 +155,7 @@ pub use hooks::{
 };
 pub use modifier::{
     AnyModifier, AriaProps, DragProps, Modifier, ModifierFn, ModifierList, OnVisibleModifier,
-    ScrollMemory, ScrollPosition, ScrollProps, TableCleanupModifier, TableEffectModifier,
+    ScrollMemory, ScrollPlace, ScrollPosition, ScrollProps, TableCleanupModifier, TableEffectModifier,
     TableFnModifier, WhenModifier, WhenTableModifier, merge_aria_ids, on_visible, on_visible_with,
     table_cleanup, table_effect, table_fn, table_value,
 };
@@ -338,7 +338,7 @@ pub mod prelude {
         AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticWitness, View,
         WithStatic,
     };
-    pub use crate::{define_split_view, lazy_split_view};
+    pub use crate::{define_split_fn, define_split_view, lazy_split_view};
     pub use nativeview_reactive::with_component_mount;
     pub use nativeview_tables::tables::{AriaRole, MaintainVisibleContentPosition};
 }

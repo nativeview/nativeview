@@ -246,6 +246,22 @@ define_split_view!(
     "user-profile-1",
     |user: String| Text(format!("Profile:{user}"))
 );
+define_split_fn!(
+    test_split_fn_add,
+    "compute_sum",
+    |a: usize, b: usize| -> usize { a + b }
+);
+
+#[test]
+fn define_split_fn_resolves_directly_on_native() {
+    let mut fut = Box::pin(test_split_fn_add(19, 23));
+    let waker = std::task::Waker::noop();
+    let mut cx = std::task::Context::from_waker(waker);
+    let std::task::Poll::Ready(res) = fut.as_mut().poll(&mut cx) else {
+        panic!("define_split_fn! must resolve immediately on native");
+    };
+    assert_eq!(res, Ok(42));
+}
 
 #[test]
 fn split_chunk_and_define_split_view_resolve_synchronously_on_native() {

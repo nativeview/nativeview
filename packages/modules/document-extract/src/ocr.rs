@@ -23,14 +23,37 @@ pub trait DocumentOcrBackend: Send + Sync {
     /// Returns `true` when this backend can perform native PDF/image OCR on the current host.
     fn is_available(&self) -> bool;
 
-    /// Extracts text from a PDF buffer (optionally falling back to OCR when `opts.enable_ocr`
-    /// is `true`). Returning `Err(ExtractError::UnsupportedFormat(_))` instructs callers to fall
-    /// back to the pure-Rust embedded PDF extractor.
+    /// Runs OCR on a PDF buffer (rasterizing pages that have no readable embedded text).
+    /// Returning `Err(ExtractError::UnsupportedFormat(_))` indicates PDF OCR is unavailable.
     fn extract_pdf(
         &self,
         pdf_bytes: &[u8],
         opts: &ExtractOptions,
     ) -> Result<OcrResult, ExtractError>;
+
+    /// Runs OCR on specific 0-based PDF pages (`page_indices`) that lacked readable embedded
+    /// text (for example scanned image pages or fonts without Unicode mappings). Returns
+    /// `(page_index, recognized_text)` pairs.
+    ///
+    /// The default implementation delegates to [`Self::extract_pdf`] and assigns its text to the
+    /// first requested page index so custom backends that only override `extract_pdf` continue to
+    /// work without boilerplate.
+    fn ocr_pdf_pages(
+        &self,
+        pdf_bytes: &[u8],
+        page_indices: &[u32],
+        opts: &ExtractOptions,
+    ) -> Result<Vec<(u32, String)>, ExtractError> {
+        let Some(&first) = page_indices.first() else {
+            return Ok(Vec::new());
+        };
+        let res = self.extract_pdf(pdf_bytes, opts)?;
+        if res.text.trim().is_empty() {
+            Ok(Vec::new())
+        } else {
+            Ok(vec![(first, res.text)])
+        }
+    }
 
     /// Runs OCR on a raster image buffer (PNG, JPEG, TIFF, HEIC, BMP, WebP).
     fn ocr_image(

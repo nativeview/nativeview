@@ -22,7 +22,7 @@ nativeview-document-extract = { workspace = true, features = ["native"] }
 
 </LangOnly>
 
-No `Info.plist` privacy keys are required for offline `PDFKit` or `Vision` text recognition on already-loaded bytes or picked files.
+No `Info.plist` privacy keys are required for offline `Vision` text recognition on already-loaded bytes or picked files. Embedded PDF text always uses the same cross-platform Rust reader; `PDFKit` is used only to rasterize pages that need Vision OCR.
 
 - **iOS 13.0+**: runs `Vision` at `VNRequestTextRecognitionLevelAccurate`.
 - **macOS 10.15+**: defaults to `VNRequestTextRecognitionLevelFast` with `usesLanguageCorrection = YES` so headless/CLI sessions cannot deadlock if Apple's `aned` XPC daemon is unavailable. Set `NV_DOCUMENT_EXTRACT_APPLE_ACCURATE=1` in the process environment when you want `Accurate` mode on macOS.

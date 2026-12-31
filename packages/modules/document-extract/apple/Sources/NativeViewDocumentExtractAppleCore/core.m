@@ -16,10 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Minimum non-whitespace character count before a PDF page is considered to have usable
- * embedded text rather than being a scanned image page. */
-static const NSUInteger kNvMinEmbeddedCharsPerPage = 16u;
-/* Target DPI when rasterizing a scanned PDF page for Vision OCR (72 pt = 1 inch). */
+/* Target DPI when rasterizing a PDF page for Vision OCR (72 pt = 1 inch). */
 static const CGFloat kNvOcrRasterScale = (CGFloat)(200.0 / 72.0);
 /* Cap rasterized page dimensions to bound per-page bitmap memory (~27 MiB max RGBA). */
 static const size_t kNvMaxRasterDimension = 2600u;
@@ -39,6 +36,24 @@ static void nv_deliver_nsstring(
     return;
   }
   on_text(ctx, (const uint8_t *)utf8.bytes, (size_t)utf8.length);
+}
+
+static void nv_deliver_page_nsstring(
+    uint32_t page_index,
+    NSString * _Nullable text,
+    nv_document_extract_apple_page_text_cb on_page_text,
+    void *ctx) {
+  static const uint8_t kEmpty = 0u;
+  if (text == nil || text.length == 0u) {
+    on_page_text(ctx, page_index, &kEmpty, 0u);
+    return;
+  }
+  NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
+  if (utf8 == nil || utf8.length == 0u || utf8.bytes == NULL) {
+    on_page_text(ctx, page_index, &kEmpty, 0u);
+    return;
+  }
+  on_page_text(ctx, page_index, (const uint8_t *)utf8.bytes, (size_t)utf8.length);
 }
 
 static NSArray<NSString *> *nv_parse_languages(
@@ -62,22 +77,6 @@ static NSArray<NSString *> *nv_parse_languages(
     }
   }
   return langs;
-}
-
-static NSUInteger nv_count_non_whitespace(NSString * _Nullable s) {
-  if (s == nil || s.length == 0u) {
-    return 0u;
-  }
-  NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-  NSUInteger count = 0u;
-  const NSUInteger len = s.length;
-  for (NSUInteger i = 0u; i < len; ++i) {
-    unichar ch = [s characterAtIndex:i];
-    if (![ws characterIsMember:ch]) {
-      count += 1u;
-    }
-  }
-  return count;
 }
 
 static VNRequestTextRecognitionLevel nv_select_recognition_level(void)
@@ -220,27 +219,27 @@ static CGImageRef _Nullable nv_rasterize_pdf_page(PDFPage *page) {
 }
 #endif
 
-int32_t nv_document_extract_apple_pdf(
+int32_t nv_document_extract_apple_pdf_ocr(
     const uint8_t *data,
     size_t data_len,
+    const uint32_t *page_indices,
+    size_t page_indices_len,
     const uint8_t *languages_csv,
     size_t languages_len,
-    uint8_t enable_ocr,
     size_t max_output_chars,
-    nv_document_extract_apple_text_cb on_text,
+    nv_document_extract_apple_page_text_cb on_page_text,
     void *ctx,
-    uint32_t *out_page_count,
-    uint8_t *out_used_ocr) {
+    uint32_t *out_page_count) {
   if (out_page_count != NULL) *out_page_count = 0u;
-  if (out_used_ocr != NULL) *out_used_ocr = 0u;
-  if (data == NULL || data_len == 0u || on_text == NULL) {
+  if (data == NULL || data_len == 0u || on_page_text == NULL) {
     return NV_DOCUMENT_EXTRACT_APPLE_INVALID_ARG;
   }
 
 #if TARGET_OS_WATCH
+  (void)page_indices;
+  (void)page_indices_len;
   (void)languages_csv;
   (void)languages_len;
-  (void)enable_ocr;
   (void)max_output_chars;
   (void)ctx;
   return NV_DOCUMENT_EXTRACT_APPLE_UNSUPPORTED;
@@ -258,58 +257,47 @@ int32_t nv_document_extract_apple_pdf(
     }
 
     NSArray<NSString *> *languages = nv_parse_languages(languages_csv, languages_len);
-    NSMutableString *combined = [NSMutableString string];
-    uint8_t used_ocr = 0u;
     NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    const size_t total_targets = (page_indices != NULL && page_indices_len > 0u)
+                                     ? page_indices_len
+                                     : (size_t)page_count;
+    size_t emitted_chars = 0u;
 
-    for (NSUInteger i = 0u; i < page_count; ++i) {
-      if (max_output_chars > 0u && combined.length > max_output_chars) {
+    for (size_t t = 0u; t < total_targets; ++t) {
+      if (max_output_chars > 0u && emitted_chars > max_output_chars) {
         break;
       }
+      const NSUInteger idx =
+          (page_indices != NULL && page_indices_len > 0u) ? (NSUInteger)page_indices[t] : (NSUInteger)t;
+      if (idx >= page_count) {
+        continue;
+      }
       @autoreleasepool {
-        PDFPage *page = [doc pageAtIndex:i];
+        PDFPage *page = [doc pageAtIndex:idx];
         if (page == nil) {
           continue;
         }
-        NSString *embedded = page.string;
-        NSString *trimmed_embedded =
-            (embedded != nil) ? [embedded stringByTrimmingCharactersInSet:ws] : @"";
-        NSString *page_text = trimmed_embedded;
-
-        if (enable_ocr != 0u &&
-            nv_count_non_whitespace(trimmed_embedded) < kNvMinEmbeddedCharsPerPage) {
-          CGImageRef cg_img = nv_rasterize_pdf_page(page);
-          if (cg_img != NULL) {
-            NSString *ocr_text = nil;
-            int32_t ocr_rc = nv_recognize_cgimage(
-                cg_img,
-                kCGImagePropertyOrientationUp,
-                languages,
-                &ocr_text);
-            CGImageRelease(cg_img);
-            if (ocr_rc == NV_DOCUMENT_EXTRACT_APPLE_OK && ocr_text != nil) {
-              NSString *trimmed_ocr = [ocr_text stringByTrimmingCharactersInSet:ws];
-              if (trimmed_ocr.length > trimmed_embedded.length) {
-                page_text = trimmed_ocr;
-                used_ocr = 1u;
-              }
-            }
-          }
+        CGImageRef cg_img = nv_rasterize_pdf_page(page);
+        if (cg_img == NULL) {
+          continue;
         }
-
-        if (page_text.length > 0u) {
-          if (combined.length > 0u) {
-            [combined appendString:@"\n\n"];
+        NSString *ocr_text = nil;
+        int32_t ocr_rc = nv_recognize_cgimage(
+            cg_img,
+            kCGImagePropertyOrientationUp,
+            languages,
+            &ocr_text);
+        CGImageRelease(cg_img);
+        if (ocr_rc == NV_DOCUMENT_EXTRACT_APPLE_OK && ocr_text != nil) {
+          NSString *trimmed = [ocr_text stringByTrimmingCharactersInSet:ws];
+          if (trimmed.length > 0u) {
+            emitted_chars += (size_t)trimmed.length;
+            nv_deliver_page_nsstring((uint32_t)idx, trimmed, on_page_text, ctx);
           }
-          [combined appendString:page_text];
         }
       }
     }
 
-    if (out_used_ocr != NULL) {
-      *out_used_ocr = used_ocr;
-    }
-    nv_deliver_nsstring(combined, on_text, ctx);
     return NV_DOCUMENT_EXTRACT_APPLE_OK;
   }
 #endif

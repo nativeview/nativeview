@@ -375,3 +375,52 @@ macro_rules! lazy_split_view {
     ($chunk:expr $(,)?) => { $crate::control::SplitChunk::into_lazy_view($chunk) };
     ($chunk:expr, $fallback:expr $(,)?) => { $crate::control::SplitChunk::into_lazy_view($chunk).fallback($fallback) };
 }
+
+/// Declares a code-split async function bound to a compile-time-validated `chunk_id`.
+///
+/// Shares the exact same `__nv_split_<chunk_id>` symbol contract and deduplicated
+/// [`load_wasm_chunk`] loader as [`define_split_view!`], allowing heavy non-view code (such as
+/// document parsers, codecs, or compute modules) to be carved out of the Primary WebAssembly
+/// module into a lazy `chunk_<chunk_id>.<hash>.wasm` loaded only on first invocation:
+///
+/// - On **native** (`not(target_arch = "wasm32")`), runs the body directly with zero async
+///   overhead and returns `Ok(value)`.
+/// - On **`wasm32`**, awaits [`load_wasm_chunk`] once (no-op if already loaded), then invokes
+///   the `#[inline(never)] #[unsafe(export_name = "__nv_split_<chunk_id>")]` entry function.
+///
+/// ```rust
+/// use nativeview_view::define_split_fn;
+///
+/// define_split_fn!(
+///     pub parse_payload,
+///     "payload_parser",
+///     |input: String| -> usize { input.len() }
+/// );
+/// ```
+#[macro_export]
+macro_rules! define_split_fn {
+    ($vis:vis $name:ident, $chunk_id:literal, |$($arg:ident : $arg_ty:ty),* $(,)?| -> $ret:ty $body:block) => {
+        $vis async fn $name($($arg: $arg_ty),*) -> ::core::result::Result<$ret, ::std::string::String> {
+            const _: () = assert!(
+                $crate::control::split::is_valid_chunk_id($chunk_id),
+                "invalid split chunk_id: must be non-empty ASCII lowercase alphanumeric, `_`, or `-`"
+            );
+            #[cfg(target_arch = "wasm32")]
+            #[inline(never)]
+            #[unsafe(export_name = concat!("__nv_split_", $chunk_id))]
+            pub fn __nv_split_fn_entry($($arg: $arg_ty),*) -> $ret $body
+
+            #[cfg(not(target_arch = "wasm32"))]
+            #[inline]
+            fn __nv_split_fn_entry($($arg: $arg_ty),*) -> $ret $body
+
+            #[cfg(target_arch = "wasm32")]
+            {
+                if !$crate::control::split::is_wasm_chunk_loaded($chunk_id) {
+                    $crate::control::split::load_wasm_chunk($chunk_id).await?;
+                }
+            }
+            ::core::result::Result::Ok(__nv_split_fn_entry($($arg),*))
+        }
+    };
+}
