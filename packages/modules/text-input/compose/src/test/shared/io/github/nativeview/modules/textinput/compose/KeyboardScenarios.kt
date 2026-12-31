@@ -417,6 +417,21 @@ abstract class KeyboardScenarios {
         checkIme(view, false)
     }
 
+    /** The cell of a table ends its edit when people press elsewhere, and its editor goes with it. */
+    @Test
+    fun aFieldThatGoesAwayTakesTheKeyboardWithIt() {
+        fun frame(edits: Boolean): TestScene {
+            val s = TestScene().target(4).press(4)
+            return if (edits) s.target(2).set(s.table(TextInput.KEY, TextInput.WORDS), 2, TextInput.VALUE, "") else s
+        }
+        start(frame(true), focus = 0, keyboard = false)
+        compose.onNodeWithTag("node2").performTouchInput { click() }
+        checkIme(view, true)
+        compose.runOnIdle { host.scene = frame(false); host.render() }
+        compose.waitForIdle()
+        checkIme(view, false)
+    }
+
     protected open fun checkIme(view: View, visible: Boolean) {
         // Robolectric has no system input method. Both runners check the actual input connection.
         compose.runOnIdle { assertEquals(visible, view.onCheckIsTextEditor()) }
