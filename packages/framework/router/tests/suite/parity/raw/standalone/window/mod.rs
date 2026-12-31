@@ -4,6 +4,7 @@ mod fidelity;
 mod invariants;
 mod monotonic;
 mod pass11;
+mod pass12;
 mod release;
 mod robustness;
 

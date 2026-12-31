@@ -75,12 +75,17 @@ impl DragVelocity {
         }
         if min_g == 0 || min_g == u64::MAX || max_gap > FRAME_BEAT_MAX_US { return None; }
 
-        // Mean of 1x gaps normalizes integer-ms ticks (15/16 ms -> 15.6 ms) without masking jitter.
-        let (mut sum_1x, mut cnt_1x) = (0.0f64, 0usize);
+        // Smooth C1-weighted mean of 1x gaps normalizes integer-ms ticks (15/16 ms) without cliffs.
+        let (mut sum_1x, mut w_1x) = (0.0f64, 0.0f64);
         for &g in &gaps[..(n_gaps - 1)] {
-            if (g as f64) <= 1.25 * (min_g as f64) { sum_1x += g as f64; cnt_1x += 1; }
+            let w = smooth_drop(g as f64 / (min_g as f64), 1.15, 1.35);
+            sum_1x += w * (g as f64);
+            w_1x += w;
         }
-        let f = if cnt_1x > 0 { sum_1x / (cnt_1x as f64) } else { min_g as f64 };
+        let w_last = smooth_drop((gaps[n_gaps - 1] as f64 / (min_g as f64) - 1.0).abs(), 0.05, 0.15);
+        sum_1x += w_last * (gaps[n_gaps - 1] as f64);
+        w_1x += w_last;
+        let f = if w_1x > 0.0 { sum_1x / w_1x } else { min_g as f64 };
 
         let (mut one_x, mut skips) = ([false; CAPACITY], [0usize; CAPACITY]);
         let (mut n_one_x, mut skip_count, mut prev_skip, mut conf) = (0usize, 0usize, false, 1.0f64);
@@ -91,14 +96,14 @@ impl DragVelocity {
                 one_x[k] = true;
                 n_one_x += 1;
                 conf = conf.min(smooth_drop((r - 1.0).abs(), 0.05, 0.15));
-            } else if (1.94..=2.15).contains(&r) {
+            } else if (1.915..=2.17).contains(&r) {
                 if prev_skip { return None; }
                 skips[skip_count] = k;
                 skip_count += 1;
                 prev_skip = true;
                 conf = conf
-                    .min(smooth_drop((2.0 - r).max(0.0), 0.03, 0.06))
-                    .min(smooth_drop((r - 2.0).max(0.0), 0.05, 0.15));
+                    .min(smooth_drop((2.0 - r).max(0.0), 0.05, 0.085))
+                    .min(smooth_drop((r - 2.0).max(0.0), 0.10, 0.17));
             } else { return None; }
         }
 
@@ -112,13 +117,13 @@ impl DragVelocity {
             one_x[last_k] = true;
             n_one_x += 1;
             conf = conf.min(smooth_drop((last_r - 1.0).abs(), 0.05, 0.15));
-        } else if (1.94..=2.15).contains(&last_r) {
+        } else if (1.915..=2.17).contains(&last_r) {
             if prev_skip { return None; }
             skips[skip_count] = last_k;
             skip_count += 1;
             conf = conf
-                .min(smooth_drop((2.0 - last_r).max(0.0), 0.03, 0.06))
-                .min(smooth_drop((last_r - 2.0).max(0.0), 0.05, 0.15));
+                .min(smooth_drop((2.0 - last_r).max(0.0), 0.05, 0.085))
+                .min(smooth_drop((last_r - 2.0).max(0.0), 0.10, 0.17));
         } else { return None; }
 
         if (skip_count == 0 && !early_last) || n_one_x == 0 || conf <= 0.0 { return None; }
@@ -240,17 +245,9 @@ impl DragVelocity {
         let beat = if has_burst { None } else { self.frame_beat() };
         let (mut work, mut n_work, mut fit) = ([Bucket::ZERO; MAX_WORK], 0usize, None);
         if has_burst || beat.is_some() {
-            let allow_start = self.origin_same_ts
-                || (0..m).all(|i| { let b = self.bucket(i); b.first_us == b.last_us });
-            let prefer_start = self.origin_same_ts;
-            for is_start in [prefer_start, !prefer_start] {
-                if is_start && !allow_start { continue; }
-                n_work = self.fill_buckets(is_start, &mut work);
-                if let Some(res) = fit_causal_period(&work[..n_work], self.prev_evicted_us, is_start, has_burst, beat) {
-                    fit = Some(res);
-                    break;
-                }
-            }
+            let is_start = has_burst && self.origin_same_ts;
+            n_work = self.fill_buckets(is_start, &mut work);
+            fit = fit_causal_period(&work[..n_work], self.prev_evicted_us, is_start, has_burst, beat);
         }
 
         let Some((period, lp_conf)) = fit else { return self.eval_raw(); };

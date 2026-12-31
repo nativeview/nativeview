@@ -342,7 +342,9 @@ fn poly23_signal(xs: &[f64], ps: &[f64], cw: &[f64]) -> f64 {
         }
         if d3 > 1e-12 * sw && max_w > 0.0 {
             let c3 = c3_num / d3;
-            let w3 = 1.0 - smooth_drop(sw / max_w, 3.0, 4.2);
+            let neff = sw / max_w;
+            let w3 = 0.65 * (1.0 - smooth_drop(neff, 2.0, 2.65))
+                + 0.35 * (1.0 - smooth_drop(neff, 3.0, 4.2));
             e_curv += w3 * c3 * c3 * d3;
         }
     }
@@ -389,39 +391,59 @@ pub(super) fn solve_lsq1(pts: &[Pt], has_origin: bool) -> f64 {
         let avg_dp = (ps[f1] - ps[f0]).abs() / ((nf - 2) as f64);
         if avg_prev > 0.0 {
             let ratio = dt_last / avg_prev;
-            let decel_w = if avg_dp > 0.0 { smooth_drop(dp_min / avg_dp, 0.55, 0.85) } else { 1.0 };
+            let mut decel_w = if avg_dp > 0.0 { smooth_drop(dp_min / avg_dp, 0.55, 0.85) } else { 1.0 };
+            if nf >= 4 && dt_last > 0.0 && ts[f1] > ts[f0] {
+                let two_step = (ts[f2] - ts[full_idx[nf - 3]]) / (2.0 * avg_prev);
+                let stretch_w = 1.0 - smooth_drop(two_step, 1.25, 1.45);
+                let avg_v = (ps[f1] - ps[f0]).abs() / (ts[f1] - ts[f0]);
+                let v_last = (ps[f2] - ps[f1]).abs() / dt_last;
+                let v_drop = if avg_v > 0.0 { smooth_drop(v_last / avg_v, 0.55, 0.80) } else { 1.0 };
+                decel_w = decel_w.max(stretch_w * v_drop);
+            }
             let soft = 1.0 - decel_w * (1.0 - smooth_drop(ratio, 1.55, 1.95));
             pause_stay = pause_stay.min(soft).min(smooth_drop(ratio, 2.30, 2.80));
         }
     }
 
-    for i in 0..(n - 2) {
-        let w_end = pts[i].weight.min(pts[i + 1].weight);
-        if w_end <= 0.0 { continue; }
-        let gap_rate = (ts[i + 1] - ts[i]) / (idxs[i + 1] - idxs[i]).max(1.0);
-        let after_dt = ts[n - 1] - ts[i + 1];
-        let after_di = (idxs[n - 1] - idxs[i + 1]).max(1.0);
+    for fi in 0..nf.saturating_sub(2) {
+        let (i0, i1, i_end) = (full_idx[fi], full_idx[fi + 1], full_idx[nf - 1]);
+        let gap_rate = (ts[i1] - ts[i0]) / (idxs[i1] - idxs[i0]).max(1.0);
+        let after_dt = ts[i_end] - ts[i1];
+        let after_di = (idxs[i_end] - idxs[i1]).max(1.0);
         if after_dt > 0.0 {
-            let valid = (1.0 - smooth_drop(after_dt, 3_000.0, 5_000.0)) * w_end;
+            let valid = 1.0 - smooth_drop(after_dt, 3_000.0, 5_000.0);
             let jump = gap_rate / (after_dt / after_di);
-            if i == 0 && has_origin {
-                // Only shorten tau on a clean initial dwell (uniform post-dwell intervals).
+            pause_stay = pause_stay.min(1.0 - valid * (1.0 - smooth_drop(jump, 4.8, 6.2)));
+            if fi == 0 && has_origin {
+                // Only shorten tau on a clean initial dwell (uniform post-dwell full intervals).
                 let (mut min_p, mut max_p) = (f64::INFINITY, 0.0f64);
-                for k in 1..(n - 1) {
-                    if pts[k].full && pts[k + 1].full {
-                        let r = (ts[k + 1] - ts[k]) / (idxs[k + 1] - idxs[k]).max(1.0);
-                        min_p = min_p.min(r);
-                        max_p = max_p.max(r);
-                    }
+                for fk in 1..(nf - 1) {
+                    let (k0, k1) = (full_idx[fk], full_idx[fk + 1]);
+                    let r = (ts[k1] - ts[k0]) / (idxs[k1] - idxs[k0]).max(1.0);
+                    min_p = min_p.min(r);
+                    max_p = max_p.max(r);
                 }
                 let unif_w = if min_p.is_finite() && min_p > 0.0 && max_p > 0.0 {
                     smooth_drop(max_p / min_p, 1.25, 1.55)
                 } else { 1.0 };
-                let short_w = smooth_drop(after_dt, 22_000.0, 32_000.0);
-                pause_stay = pause_stay.min(1.0 - valid * unif_w * short_w * (1.0 - smooth_drop(jump, 1.50, 1.95)));
-            } else {
-                pause_stay = pause_stay.min(1.0 - valid * (1.0 - smooth_drop(jump, 4.8, 6.2)));
+                let t_long = 1.0 - smooth_drop(after_dt, 22_000.0, 32_000.0);
+                let short_w = smooth_drop(after_dt, 36_000.0, 48_000.0);
+                let jump_drop = smooth_drop(jump, 1.50 + 0.85 * t_long, 1.95 + 0.85 * t_long);
+                pause_stay = pause_stay.min(1.0 - valid * unif_w * short_w * (1.0 - jump_drop));
             }
+        }
+    }
+    // Also detect mid-drag pauses entering a continuous bucket's start sample (`!pt.full`),
+    // weighted smoothly by `pt.weight` so `b_span = 500 -> 501` stays C1-continuous.
+    for i in 1..(n - 1) {
+        if pts[i].full || pts[i].weight <= 0.0 { continue; }
+        let gap_rate = (ts[i] - ts[i - 1]) / (idxs[i] - idxs[i - 1]).max(1.0);
+        let after_dt = ts[n - 1] - ts[i];
+        let after_di = (idxs[n - 1] - idxs[i]).max(1.0);
+        if after_dt > 0.0 {
+            let valid = (1.0 - smooth_drop(after_dt, 3_000.0, 5_000.0)) * pts[i].weight;
+            let jump = gap_rate / (after_dt / after_di);
+            pause_stay = pause_stay.min(1.0 - valid * (1.0 - smooth_drop(jump, 4.8, 6.2)));
         }
     }
 
@@ -443,5 +465,15 @@ pub(super) fn solve_lsq1(pts: &[Pt], has_origin: bool) -> f64 {
             den += w * dt;
         }
     }
-    if den <= f64::MIN_POSITIVE { 0.0 } else { (num / den) * 1_000_000.0 / span }
+    if den <= f64::MIN_POSITIVE { return 0.0; }
+    let mut v = (num / den) * 1_000_000.0 / span;
+    if nf == 2 {
+        let full_span = ts[full_idx[1]] - ts[full_idx[0]];
+        if full_span < MIN_US as f64 {
+            let w_extra = pts.iter().filter(|p| !p.full).map(|p| p.weight).fold(0.0f64, f64::max);
+            let floor = full_span / (MIN_US as f64);
+            v *= floor + w_extra * (1.0 - floor);
+        }
+    }
+    v
 }
