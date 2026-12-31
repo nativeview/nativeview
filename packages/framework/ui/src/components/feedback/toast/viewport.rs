@@ -11,8 +11,8 @@ use nativeview_primitives::toast::{self as prim_toast, CornerToastSwipePhysics};
 use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, Task, on_cleanup, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::Interaction;
-use nativeview_tables::{RowPatch, StylePatchExt, TouchAction};
+use nativeview_tables::tables::{Interaction, UserSelect};
+use nativeview_tables::{LayoutDirection, RowPatch, StylePatchExt, TouchAction};
 use nativeview_view::{
     AnyView, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
     TypedEventModifier, View, component,
@@ -124,6 +124,10 @@ pub fn ToastViewport(
                             let mut last_ms = now_ms();
                             loop {
                                 sleep_ms(16).await;
+                                if untrack(use_trait::<ReducedMotion>) {
+                                    let _ = swipe.try_write(CornerToastSwipePhysics::reset);
+                                    break;
+                                }
                                 let now = now_ms();
                                 let dt_s = ((now - last_ms) / 1000.0).clamp(0.001, 0.1) as f32;
                                 last_ms = now;
@@ -411,18 +415,22 @@ pub fn ToastViewport(
                             resolve_toast(&item_props()).item.merge(si_row.clone())
                         })))
                         .nv_style(OptProp::Derived(Box::new(move || {
-                            let at_rest = TypedStyle::new().touch_action(TouchAction::PAN_Y);
+                            let at_rest = TypedStyle::new()
+                                .touch_action(TouchAction::PAN_Y)
+                                .user_select(UserSelect::None);
                             let s = swipe.try_with(Clone::clone).ok()?;
                             let dx = s.offset_x();
-                            if dx.abs() <= 0.5 && !s.is_dragging() {
+                            if dx.abs() <= 0.5 && !s.is_dragging() && !s.is_animating() {
                                 return Some(at_rest);
                             }
                             let is_rtl = use_is_rtl(None);
                             let is_compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
                             let reduced = use_trait::<ReducedMotion>();
+                            if reduced && !s.is_dragging() {
+                                return Some(at_rest);
+                            }
                             let op = s.opacity(is_rtl, is_compact);
-                            let st = at_rest.opacity(op);
-                            Some(if reduced { st } else { st.translate_x(dx) })
+                            Some(at_rest.opacity(op).translate_x(dx))
                         })))
                         .with(swipe_mods)
                         .children(AnyView::new((
@@ -438,23 +446,46 @@ pub fn ToastViewport(
             prim_toast::Viewport::builder()
                 .open(true)
                 .test_id(base_id_stack)
+                .accessibility_label("Notifications")
                 .on_pause_change(move |paused| ctrl.set_viewport_paused(paused))
                 .class(Prop::Derived(Box::new(move || {
+                    let is_compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
+                    let is_rtl = use_is_rtl(None);
                     let props = ToastRecipeProps {
-                        compact: matches!(use_trait::<SizeClass>(), SizeClass::Compact),
+                        compact: is_compact,
                         ..ToastRecipeProps::default()
                     };
-                    merge_slot_and_class(
-                        resolve_toast(&props).viewport,
-                        sv.clone(),
-                        class_copy.get(),
-                    )
+                    let base_vp = resolve_toast(&props).viewport;
+                    let base_vp = if !is_compact && is_rtl {
+                        base_vp.merge(StyleSpec::Owned(Box::new(
+                            TypedStyle::new()
+                                .inset_left_px(16.0)
+                                .inset_right(Dimension::Auto),
+                        )))
+                    } else {
+                        base_vp
+                    };
+                    merge_slot_and_class(base_vp, sv.clone(), class_copy.get())
                 })))
                 .nv_style(OptProp::Derived(Box::new(move || {
                     let is_compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
-                    let base_stack = TypedStyle::new().z_index(Layer::Toast.z());
+                    let is_rtl = use_is_rtl(None);
+                    let base_stack = TypedStyle::new().z_index(Layer::Toast.z()).direction(
+                        if is_rtl {
+                            LayoutDirection::Rtl
+                        } else {
+                            LayoutDirection::Ltr
+                        },
+                    );
                     let positioned = if is_compact {
                         base_stack
+                    } else if is_rtl {
+                        base_stack.max_width_px(358.0).at(
+                            MediaQuery::max_width(390),
+                            RowPatch::new()
+                                .inset_right(Dimension::Points(16.0))
+                                .max_width(Dimension::Auto),
+                        )
                     } else {
                         base_stack.max_width_px(358.0).at(
                             MediaQuery::max_width(390),
