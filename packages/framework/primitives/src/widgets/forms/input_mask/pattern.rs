@@ -352,6 +352,14 @@ impl MaskPattern {
             .or_else(|| self.is_output(kind, ch).then_some(ch))
     }
 
+    /// Validates `ch` for `kind` belonging to this pattern, falling back to `kind`'s cached
+    /// output alphabet so previously normalized custom outputs are accepted with zero allocation.
+    #[inline]
+    #[must_use]
+    pub fn accept_slot_raw(&self, kind: MaskSlotKind, ch: char) -> Option<char> {
+        self.accept_raw(kind, ch)
+    }
+
     fn accepted<'a>(&'a self, raw: &'a str) -> impl Iterator<Item = char> + 'a {
         let mut input = raw.chars();
         self.slots()

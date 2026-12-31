@@ -99,6 +99,7 @@ pub struct InputMaskState {
     formatted: String,
     selection: MaskSelection,
     composition: Option<(String, MaskSelection)>,
+    pub(super) write_epoch: u64,
 }
 
 impl InputMaskState {
@@ -111,6 +112,7 @@ impl InputMaskState {
             formatted: String::new(),
             selection: MaskSelection::caret(0),
             composition: None,
+            write_epoch: 0,
         }
     }
 
@@ -192,6 +194,13 @@ impl InputMaskState {
     #[must_use]
     pub const fn is_composing(&self) -> bool {
         self.composition.is_some()
+    }
+
+    /// Monotonic counter incremented on every mutation through [`InputMaskHandle::write`].
+    #[inline]
+    #[must_use]
+    pub const fn write_epoch(&self) -> u64 {
+        self.write_epoch
     }
 
     /// Current completion / validation state.

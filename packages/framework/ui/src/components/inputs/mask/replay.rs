@@ -55,6 +55,11 @@ impl Replay {
         self.emitted.as_ref().map(|(raw, _)| raw.as_str())
     }
 
+    /// Returns the formatted display emitted under `prev_pattern`, once recorded.
+    pub fn emitted_formatted(&self) -> Option<&str> {
+        self.emitted.as_ref().map(|(_, fmt)| fmt.as_str())
+    }
+
     /// Records the first emission under `prev_pattern`.
     pub fn record_emitted(&mut self, raw: &str, formatted: &str) {
         if self.emitted.is_none() {
@@ -280,28 +285,16 @@ impl Replay {
     }
 }
 
-fn accept_custom_raw(kind: MaskSlotKind, ch: char) -> Option<char> {
-    let mut buf = [0u8; 4];
-    let s = ch.encode_utf8(&mut buf);
-    MaskPattern::custom(vec![MaskToken::Slot(kind)])
-        .sanitize_raw(s)
-        .chars()
-        .next()
-}
-
 fn project_slot(
     prev_kind: Option<MaskSlotKind>,
+    next_pat: &MaskPattern,
     next_kind: MaskSlotKind,
     ch: char,
 ) -> Option<char> {
     if prev_kind == Some(next_kind) {
         Some(ch)
     } else {
-        next_kind.accept(ch).or_else(|| {
-            matches!(next_kind, MaskSlotKind::Custom(_))
-                .then(|| accept_custom_raw(next_kind, ch))
-                .flatten()
-        })
+        next_pat.accept_slot_raw(next_kind, ch)
     }
 }
 
@@ -338,7 +331,8 @@ fn project_slots_tracked(
         .skip(dest_start)
     {
         let Some((offset, ch)) = src.find_map(|(offset, ch)| {
-            project_slot(prev_pat.slot_kind(prev_start + offset), kind, ch).map(|c| (offset, c))
+            project_slot(prev_pat.slot_kind(prev_start + offset), next_pat, kind, ch)
+                .map(|c| (offset, c))
         }) else {
             break;
         };
@@ -488,10 +482,7 @@ fn strip_pattern_literals_with_split(
             token_idx += run_len;
             continue;
         }
-        let accepts_slot = kind.accept(chars[pos]).is_some()
-            || (matches!(kind, MaskSlotKind::Custom(_))
-                && accept_custom_raw(kind, chars[pos]).is_some());
-        if accepts_slot {
+        if pattern.accept_slot_raw(kind, chars[pos]).is_some() {
             token_idx += run_len + 1;
             last_slot = Some(kind);
         }

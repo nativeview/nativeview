@@ -59,22 +59,32 @@ impl InputMaskHandle {
     }
 
     /// Mutates the underlying state safely (returning `None` if disposed), syncing the tracked
-    /// non-reactive selection into and back out of [`InputMaskState`].
+    /// non-reactive selection into and back out of [`InputMaskState`] and advancing `write_epoch`.
     #[inline]
     pub fn write<R>(&self, f: impl FnOnce(&mut InputMaskState) -> R) -> Option<R> {
         let tracked_sel = self.selection.try_with(|v| *v).ok();
         let out = self
             .state
             .try_write(|s| {
+                let next_epoch = s.write_epoch.wrapping_add(1);
                 if let Some(sel) = tracked_sel {
                     s.selection = sel;
                 }
                 let r = f(s);
+                s.write_epoch = next_epoch;
                 let _ = self.selection.try_set(s.selection);
                 r
             })
             .ok()?;
         Some(out)
+    }
+
+    /// Returns the monotonic write counter incremented on every [`Self::write`] without subscribing.
+    #[inline]
+    #[must_use]
+    pub fn write_epoch(&self) -> u64 {
+        self.with_untracked(InputMaskState::write_epoch)
+            .unwrap_or(0)
     }
 
     /// Records the latest host selection in UTF-8 byte offsets without triggering reactive
