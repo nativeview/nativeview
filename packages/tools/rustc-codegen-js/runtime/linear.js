@@ -455,12 +455,27 @@
     init();
     const unwrapped = rt._unwrap_struct_view?.(p);
     if (unwrapped !== undefined) {
+      if (unwrapped.isAggregate) {
+        if (unwrapped.of.leaves !== undefined) {
+          const res = rt._promote_aggregate?.(unwrapped.of, align, unwrapped.of.leaves);
+          if (res !== undefined && res >= 0) return res;
+        }
+        if (unwrapped.directSlot !== undefined) return toLinear(unwrapped.directSlot, align, unwrapped.directSlot.k ?? kind);
+        return rt.handle_of(p);
+      }
       return (toLinear(unwrapped.slot, align, unwrapped.of?.kind ?? kind) + unwrapped.delta) >>> 0;
     }
     if (rt._is_view(p)) {
       if (kind !== undefined && rt._leaf(p) !== undefined) return moveLeaves(p, align, kind);
       const of = rt._place(p);
-      if (of.kind === undefined && of.size !== 1) return rt.handle_of(p);
+      if (of.kind === undefined && of.size !== 1) {
+        const lvs = of.leaves ?? rt._blocks.get(of.buf)?.leaves ?? rt._addrs.get(of.buf)?.leaves;
+        if (lvs !== undefined) {
+          const res = rt._promote_aggregate?.(of, align, lvs);
+          if (res !== undefined && res >= 0) return res;
+        }
+        return rt.handle_of(p);
+      }
       const slot = of.fo !== undefined
         ? { buf: of.buf, off: of.key ?? 0, fo: of.fo, fs: of.fs, fl: of.fl }
         : { buf: of.buf, off: of.key ?? 0 };

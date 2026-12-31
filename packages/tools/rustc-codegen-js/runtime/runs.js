@@ -21,7 +21,7 @@ globalThis.__rt.offset = (p, count, size) => {
   }
   if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: (p.off + count * size) >>> 0 };
   if (size === 0) return p;
-  if (globalThis.__rt._dangling_of.has(p.buf)) return { buf: p.buf, off: p.off + count, es: p.es ?? size };
+  if (globalThis.__rt._dangling_of.has(p.buf)) return { buf: p.buf, off: ((p.off | 0) * (p.es ?? 1) + count * size) | 0, es: 1 };
   if (p.w !== undefined) return { buf: p.buf, off: p.off + count * p.w, w: p.w };
   return { buf: p.buf, off: p.off + count };
 };
@@ -561,7 +561,13 @@ globalThis.__rt.window = (p, width, kind) => {
   if (typeof p === "number" && p > 0 && p < 4096) p = globalThis.__rt._dangling(p);
   else if (typeof p === "number" || kind !== undefined) p = globalThis.__rt.lin_slot(p, kind ?? "u8");
   if (p === null || typeof p !== "object" || p.buf === undefined) return p;
-  return { buf: p.buf, off: p.off | 0, w: width };
+  const out = { buf: p.buf, off: p.off | 0, w: width };
+  if (width === 0) {
+    const es = p.es ?? (kind !== undefined ? globalThis.__rt.elem_codec(kind).size : undefined);
+    if (es !== undefined) out.es = es;
+    if (p.k ?? kind) out.k = p.k ?? kind;
+  }
+  return out;
 };
 
 globalThis.__rt.chunk_slice = (p, len, width, size, kind, leaves) => {

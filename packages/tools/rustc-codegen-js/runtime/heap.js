@@ -396,6 +396,12 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
   const block = buf === null ? undefined : globalThis.__rt._heap_block(buf);
   const addr = block === undefined ? globalThis.__rt.lin_addr(p) : -1;
   if (addr >= 0) return globalThis.__rt.lin_realloc(addr, size, align, new_size);
+  const peekSlot = (arr, idx) => {
+    const d = Object.getOwnPropertyDescriptor(arr, idx);
+    if (d === undefined) return undefined;
+    if ("value" in d) return d.value;
+    return d.get === undefined ? undefined : d.get._peek !== undefined ? d.get._peek() : d.get.call(arr);
+  };
   const detachRealloc = (es, kind, leaves) => {
     if (es > 0 && new_size % es !== 0) {
       throw new Error(
@@ -407,7 +413,7 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
     const nextBuf = new Array(newLen);
     const keep = Math.min(buf.length, newLen);
     for (let i = 0; i < keep; i++) {
-      const v = (nextBuf[i] = globalThis.__rt._own(buf[i]));
+      const v = (nextBuf[i] = globalThis.__rt._own(peekSlot(buf, i)));
       if (v !== null && typeof v === "object") globalThis.__rt._boxes.set(v, { buf: nextBuf, off: i });
     }
     globalThis.__rt._free_promoted?.(buf);
@@ -530,7 +536,11 @@ globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align, kind) => {
   if (globalThis.__rt._has_promoted_linear?.(p.buf)) {
     const fresh = new Array(new_cap);
     const keep = Math.min(old_cap, new_cap);
-    for (let i = 0; i < keep; i++) fresh[i] = globalThis.__rt._own(p.buf[p.off + i]);
+    for (let i = 0; i < keep; i++) {
+      const d = Object.getOwnPropertyDescriptor(p.buf, p.off + i);
+      const raw = d === undefined ? undefined : "value" in d ? d.value : d.get?._peek !== undefined ? d.get._peek() : d.get?.call(p.buf);
+      fresh[i] = globalThis.__rt._own(raw);
+    }
     globalThis.__rt._free_promoted?.(p.buf);
     if (globalThis.__rt._blocks.has(p.buf)) globalThis.__rt._retire(p.buf);
     else globalThis.__rt._vacate(p.buf);

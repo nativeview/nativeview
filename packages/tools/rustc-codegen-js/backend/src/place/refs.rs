@@ -213,7 +213,8 @@ impl<'tcx> FnCx<'_, 'tcx> {
             {
                 args.push(fl);
             }
-            if let ty::Array(elem, _) = field_ty.kind()
+            let peeled_field = crate::value::peel_pattern(crate::value::peel_transparent(self.tcx, field_ty));
+            if let ty::Array(elem, _) = peeled_field.kind()
                 && let Some(es) = ptr::size_of(self.tcx, elem)
                 && es > 0
             {

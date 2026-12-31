@@ -312,7 +312,7 @@ globalThis.__rt._own = (v) => {
   };
 
   // A buffer of such objects over the structs in `buf`, or over the one at `off`.
-  const viewOf = (buf, off, spec) => {
+  const viewOf = (buf, off, spec, src) => {
     const isRun = off === undefined;
     const shown = new Map();
     const at = (i) => {
@@ -338,7 +338,9 @@ globalThis.__rt._own = (v) => {
     );
     const { size, step } = spec;
     const isField = typeof off === "string";
-    rt._strided_of.set(views, { buf, key: isField ? off : undefined, base: isRun || isField ? 0 : off * size, unit: size, step, type: spec.from });
+    const meta = { buf, key: isField ? off : undefined, base: isRun || isField ? 0 : off * size, unit: size, step, type: spec.from, fields: spec.fields };
+    if (isField && src?.fo !== undefined) { meta.fo = src.fo; meta.fs = src.fs; meta.fl = src.fl; }
+    rt._strided_of.set(views, meta);
     return views;
   };
 
@@ -353,7 +355,7 @@ globalThis.__rt._own = (v) => {
     }
     const isRun = typeof p.off === "number" && spec.size === spec.step;
     const key = spec.from + ">" + spec.to + (isRun ? "" : "@" + p.off);
-    const view = rt._known(p.buf, key, () => viewOf(p.buf, isRun ? undefined : p.off, spec));
+    const view = rt._known(p.buf, key, () => viewOf(p.buf, isRun ? undefined : p.off, spec, isRun ? undefined : p));
     return slot(view, isRun ? p.off : 0);
   };
 })();

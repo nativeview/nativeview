@@ -126,8 +126,10 @@ globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
       : size < of.size ? rt._fit(here, mk)
       : size > of.size ? (isField ? rt._fit(rt.box(of.buf), mk, true) : undefined)
       : rt._same_size(here, mk, isField);
-    const scalarToAgg = kind === undefined && leaves !== undefined && of.kind !== undefined;
-    if (found !== undefined && !scalarToAgg) return found;
+    const incompatibleAgg = kind === undefined && leaves !== undefined
+      && (of.kind !== undefined || (found === here && of.leaves !== undefined
+        && (size !== of.size || (here.buf[here.off] !== undefined && !rt._addr_views?.leavesMatchObject(here.buf[here.off], leaves)))));
+    if (found !== undefined && !incompatibleAgg) return found;
     if (kind === undefined && leaves !== undefined && (of.kind !== undefined || of.leaves !== undefined)) {
       if (here !== undefined && size === of.size && leaves.length === 1 && leaves[0][0] === 0
           && leaves[0][3] === undefined && leaves[0][1].length > 0
@@ -293,9 +295,9 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
 
   // The values `p` points into, however it reads them: the buffer, the key when they are one place
   // rather than a run (a field), the kind, the size and the leaves of each, and the byte `p` is at.
-  const direct = ({ buf, off, fo, fs, fl }, size, kind, leaves) => {
+  const direct = ({ buf, off, fo, fs, fl, es }, size, kind, leaves) => {
     const isField = typeof off === "string" || fo !== undefined;
-    return { buf, key: isField ? off : undefined, fo, fs, fl, kind, size, leaves, at: isField ? 0 : off * size };
+    return { buf, key: isField ? off : undefined, fo, fs, fl, kind, size, leaves, at: isField ? 0 : off * (es ?? size) };
   };
 
   // _storage(p, size, kind): the same, below the recast that `p` may be. `size` and `kind` describe the
@@ -504,6 +506,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       return p === null || typeof p !== "object" ? rt.lin_slot(p, to) : cast(rt.lin_slot(p, to));
     }
     if (p.buf === undefined || p.buf === null || rt._dangling_of.has(p.buf)) return p;
+    if (p.buf._origin !== undefined && p.buf._origin_size !== undefined) return cast(rt._recast_origin(p, from, to, mk));
     if (!isRecast(p)) {
       const block = rt._heap_block(p.buf);
       const { size } = rt.elem_codec(to);

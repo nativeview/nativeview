@@ -208,7 +208,8 @@ fn pin_field(
     {
         args.push(fl);
     }
-    if let Some(TypeKind::Array { elem, len }) = cx.types.get(field_ty).map(|i| &i.kind)
+    let peeled_field = super::cast::peel_transparent(cx.types, field_ty);
+    if let Some(TypeKind::Array { elem, len }) = cx.types.get(peeled_field).map(|i| &i.kind)
         && *len > 0
     {
         let es = cx.type_size(*elem);

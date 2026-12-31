@@ -13,14 +13,14 @@ globalThis.__rt._exposed = new Map();
   const rt = globalThis.__rt;
   const { _ADDR_BASE, _addrs, _exposed } = rt;
   const {
-    leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom,
+    leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom, mapRestructLeaves,
     leafCovers, covers,
   } = rt._addr_views;
   const {
     recordLinAlias, clearLinAliases, canonicalAddr, aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases,
     pruneStaleOthers, onEnumSwitch, linFromAddr,
     recordOwnedLin, freePromotedBuf, hasPromotedBuf, hasExposedAddr, rangeMeta,
-    rootCoversAt, preSettleLinear, preSettleField, onSettleLinear,
+    rootCoversAt, preSettleLinear, preSettleField, onSettleLinear, promoteAggregate,
   } = rt._addr_linear;
   const END = 0x80000000, SMALLEST = 256;
   const subUnits = new WeakMap();
@@ -75,20 +75,12 @@ globalThis.__rt._exposed = new Map();
   };
 
   const fieldOffset = (range, p, size) => {
-    if (p.fo !== undefined) {
-      (range.fieldOffs ??= new Map()).set(p.off, p.fo);
-      return p.fo;
-    }
-    const known = range.fieldOffs?.get(p.off);
-    if (known !== undefined) return known;
-    if (range.leaves !== undefined) {
-      const found = range.leaves.find(([, path]) => path[0] === p.off);
-      if (found !== undefined) {
-        (range.fieldOffs ??= new Map()).set(p.off, found[0]);
-        return found[0];
-      }
-    }
     const offs = (range.fieldOffs ??= new Map());
+    if (p.fo !== undefined) { offs.set(p.off, p.fo); return p.fo; }
+    const known = offs.get(p.off);
+    if (known !== undefined) return known;
+    const found = range.leaves?.find(([, path]) => path[0] === p.off);
+    if (found !== undefined) { offs.set(p.off, found[0]); return found[0]; }
     let next = 0;
     if (offs.size > 0) {
       const align = size > 0 ? size : 1;
@@ -106,15 +98,8 @@ globalThis.__rt._exposed = new Map();
     if (buf !== undefined && rt._blocks.get(buf)?.fresh) return;
     if (host !== undefined && host.buf !== undefined && host.off === 0 && rt._boxed.has(host.buf) && rt._isBuf(host.buf[0])) {
       const elem = arrayElementLayout(fl, fs, host.buf[0].length);
-      if (elem !== undefined) {
-        range.unit = elem.size;
-        range.kind = elem.kind;
-        range.leaves = elem.leaves;
-      } else {
-        range.unit = fs;
-        range.leaves = fl;
-        range.whole = true;
-      }
+      if (elem !== undefined) { range.unit = elem.size; range.kind = elem.kind; range.leaves = elem.leaves; }
+      else { range.unit = fs; range.leaves = fl; range.whole = true; }
       return;
     }
     range.unit = fs;
@@ -168,7 +153,7 @@ globalThis.__rt._exposed = new Map();
     }
     if (rt._is_view(p)) {
       const { buf, key, fo, fs, fl, at, size: unit } = rt._place(p);
-      return locate({ buf, off: key ?? 0, fo, fs, fl, es: unit }, unit, isExposed, depth + 1) + at;
+      return (locate({ buf, off: key ?? 0, fo, fs, fl, es: unit }, unit, isExposed, depth + 1) + at) >>> 0;
     }
     const isField = typeof p.off === "string" || p.fo !== undefined;
     const boxOwner = isField ? rt._valid_box(p.buf) : undefined;
@@ -236,7 +221,7 @@ globalThis.__rt._exposed = new Map();
       }
     }
     const align = rt._dangling_of.get(buf);
-    if (align !== undefined) return align + at;
+    if (align !== undefined) return (align + at) >>> 0;
     if (buf._origin !== undefined) return locate(buf._origin, buf._origin_size ?? 1, isExposed, depth + 1) + at;
     const range = _addrs.get(buf) ?? rangeFor(buf, unit);
     if (isExposed) markExposed(range, buf);
@@ -396,6 +381,26 @@ globalThis.__rt._exposed = new Map();
     else list.push(entry);
   };
 
+  const recordField = (range, at, p, size, kind, leaves, customOf) => {
+    if (range.unit === undefined || !leafCovers(range.leaves, range.unit, at)) recordEnclosingOther(range, at, p);
+    const of = customOf ?? (leaves !== undefined
+      ? rt._aggregate(p, size, leaves)
+      : { buf: p.buf, key: p.off, fo: p.fo, fs: p.fs, fl: p.fl, kind: p.k ?? kind, size: p.es ?? size, leaves: undefined, at: 0 });
+    recordOther(range, at, size, p, kind, leaves, of);
+  };
+  const recordUnderlyingBuf = (range, rangeBuf, at, of) => {
+    const baseSlot = { buf: of.buf, off: 0, es: of.size, k: of.kind };
+    if (of.buf === rangeBuf) { remember(range, baseSlot, of.size, of.kind, of.leaves); return; }
+    if (!rt._isBuf(of.buf)) return;
+    const subStart = at - of.at, subHome = validHome(of.buf);
+    if (subHome !== undefined && (range.unit === undefined || !leafCovers(range.leaves, range.unit, at))) {
+      recordEnclosingOther(range, subStart, subHome);
+    }
+    if (subHome !== undefined || rt._valid_box(of.buf)?.buf === rangeBuf) {
+      recordSubBuf(range, subStart, baseSlot, of.buf, of.size, of.kind, of.leaves);
+    }
+  };
+
   rt.addr = (p, size) => locate(p, size, false);
   rt.expose = (p, size, kind, leaves) => {
     while (lent.length > 0) conceal(lent.pop());
@@ -405,47 +410,46 @@ globalThis.__rt._exposed = new Map();
     const range = rangeAt(a);
     if (range === undefined) return a;
     const at = a - range.base;
+    const rangeBuf = range.buf instanceof WeakRef ? range.buf.deref() : range.buf;
     if (rt._struct_views.has(p.buf)) {
-      const uw = rt._unwrap_struct_view?.(p);
+      const uw = rt._unwrap_struct_view?.(p, leaves);
       if (uw !== undefined) {
+        const uof = uw.of;
+        if (uof?.key !== undefined) {
+          recordField(range, at - uw.delta, uw.slot, uof.size, uof.kind, uof.leaves, { ...uof, at: 0 });
+          return a;
+        }
+        if (uof !== undefined) {
+          if (uof.kind !== undefined || uof.leaves !== undefined) recordUnderlyingBuf(range, rangeBuf, at, uof);
+          else if (uw.directSlot !== undefined) {
+            const ds = uw.directSlot;
+            recordOther(range, at, size, ds, ds.k ?? kind, undefined, { buf: ds.buf, key: ds.off, fo: ds.fo, kind: ds.k ?? kind, size, at: 0 });
+          }
+          return a;
+        }
         p = uw.slot;
-        if (kind === undefined && uw.of?.kind !== undefined) kind = uw.of.kind;
       }
     }
     if (typeof p.off === "string" || p.fo !== undefined) {
-      if (range.unit === undefined || !leafCovers(range.leaves, range.unit, at)) {
-        recordEnclosingOther(range, at, p);
-      }
-      const of = leaves !== undefined
-        ? rt._aggregate(p, size, leaves)
-        : { buf: p.buf, key: p.off, fo: p.fo, fs: p.fs, fl: p.fl, kind: p.k ?? kind, size: p.es ?? size, leaves: undefined, at: 0 };
-      recordOther(range, at, size, p, kind, leaves, of);
+      recordField(range, at, p, size, kind, leaves);
       return a;
     }
-    const rangeBuf = range.buf instanceof WeakRef ? range.buf.deref() : range.buf;
     const isBoxedBuf = p.off === 0 && rt._boxed.has(p.buf) && rt._isBuf(p.buf[0]);
     const viewBuf = rt._is_view(p) ? rt._place(p, size, kind).buf : undefined;
     const pBuf = viewBuf?._origin !== undefined ? viewBuf : (isBoxedBuf ? p.buf[0] : p.buf);
     if (pBuf !== rangeBuf && pBuf._origin !== undefined) {
-      const orig = pBuf._origin, origSize = pBuf._origin_size, origKind = pBuf._origin_kind, origLeaves = pBuf._origin_leaves;
+      const { p: orig, size: origSize, kind: origKind, leaves: origLeaves } = rt._peel_origin(p);
       if (orig !== null && typeof orig === "object" && origSize > 0) {
         if (rt._is_view(orig)) {
           const of = rt._place(orig, origSize, origKind);
           if (of.key !== undefined && of.fo !== undefined) {
             const slot = { buf: of.buf, off: of.key, fo: of.fo, fs: of.fs, fl: of.fl, k: of.kind, es: of.size };
-            if (range.unit === undefined || !leafCovers(range.leaves, range.unit, at)) recordEnclosingOther(range, at, slot);
-            recordOther(range, at, of.size, slot, of.kind, of.leaves, of);
-          } else if (of.buf === rangeBuf) {
-            remember(range, orig, origSize, origKind, origLeaves);
-          } else if (rt._isBuf(of.buf) && (rt._valid_box(of.buf)?.buf === rangeBuf || validHome(of.buf) !== undefined)) {
-            recordSubBuf(range, at - of.at, { buf: of.buf, off: 0, es: of.size, k: of.kind }, of.buf, of.size, of.kind, of.leaves);
+            recordField(range, at - of.at, slot, of.size, of.kind, of.leaves, { ...of, at: 0 });
+          } else {
+            recordUnderlyingBuf(range, rangeBuf, at, of);
           }
         } else if (typeof orig.off === "string" || orig.fo !== undefined) {
-          if (range.unit === undefined || !leafCovers(range.leaves, range.unit, at)) recordEnclosingOther(range, at, orig);
-          const of = origLeaves !== undefined
-            ? rt._aggregate(orig, origSize, origLeaves)
-            : { buf: orig.buf, key: orig.off, fo: orig.fo, fs: orig.fs, fl: orig.fl, kind: orig.k ?? origKind, size: orig.es ?? origSize, leaves: undefined, at: 0 };
-          recordOther(range, at, origSize, orig, origKind, origLeaves, of);
+          recordField(range, at, orig, origSize, origKind, origLeaves);
         } else {
           const origSlot = orig.buf === rangeBuf ? orig : (orig.buf === undefined ? (rt._valid_box(orig) ?? validHome(orig)) : undefined);
           if (origSlot?.buf === rangeBuf) {
@@ -468,9 +472,21 @@ globalThis.__rt._exposed = new Map();
     }
     if (p.w !== undefined || rt._is_view(p)) {
       const of = rt._is_view(p) ? rt._place(p, size, kind) : undefined;
+      const rFields = rt._strided_of.get(p.buf)?.fields;
+      if (rFields !== undefined && leaves !== undefined) leaves = mapRestructLeaves(rFields, leaves);
       const isOpaqueByteSlot = rt._is_byte_slot(p) && of.kind === undefined && of.leaves === undefined && of.size !== size;
-      if (of?.key === undefined && (of === undefined || of.buf === rangeBuf)) remember(range, p, size, kind, leaves);
-      if (!isOpaqueByteSlot) recordOther(range, at, size, p, kind, leaves, of);
+      if (of !== undefined) {
+        if (of.key === undefined) {
+          if (of.buf === rangeBuf) remember(range, p, size, kind, leaves);
+          else recordUnderlyingBuf(range, rangeBuf, at, of);
+        }
+      } else if (p.buf === rangeBuf) {
+        remember(range, p, size, kind, leaves);
+      } else if (rt._isBuf(p.buf)) {
+        const u = p.es ?? (p.w > 0 ? size / p.w : size);
+        recordUnderlyingBuf(range, rangeBuf, at, { buf: p.buf, size: u, kind: p.k ?? kind, leaves, at: (p.off | 0) * u });
+      }
+      if (!isOpaqueByteSlot && p.w !== 0) recordOther(range, at, size, p, kind, leaves, of);
       return a;
     }
     if (pBuf !== rangeBuf) {
@@ -605,6 +621,7 @@ globalThis.__rt._exposed = new Map();
   rt._has_exposed_addr = (buf) => hasExposedAddr(buf, validHome);
   rt._pre_settle_linear = (buf, align, es, k) => preSettleLinear(buf, align, es, k, locate, rangeAt, END, validHome, ensureRange);
   rt._pre_settle_field = (p, align, k) => preSettleField(p, align, k, locate, rangeAt, END, validHome, ensureRange);
+  rt._promote_aggregate = (of, align, leaves) => promoteAggregate(of, align, leaves, validHome, ensureRange);
   rt._on_settle_linear = (buf, lin, bytes, es, k) => onSettleLinear(buf, lin, bytes, es, k, locate, rangeAt, END);
   rt._on_enum_switch = (target) => onEnumSwitch(target, validHome);
   rt._on_lin_free = (p, held) => dropLinAliases(p, held, vacate);
@@ -612,28 +629,16 @@ globalThis.__rt._exposed = new Map();
   rt._record_owned_lin = (obj, lin) => recordOwnedLin(obj, lin, validHome);
   rt._promoted_linear = (buf) => _addrs.get(buf)?.linear;
   rt._has_promoted_linear = hasPromotedBuf;
-  rt._range_layout = (buf) => {
-    const r = _addrs.get(buf);
-    return r === undefined ? undefined : { unit: r.unit, kind: r.kind, leaves: r.leaves };
-  };
+  rt._range_layout = (buf) => { const r = _addrs.get(buf); return r && { unit: r.unit, kind: r.kind, leaves: r.leaves }; };
   rt._free_promoted = freePromotedBuf;
   rt._unit_of = (buf) => _addrs.get(buf)?.unit ?? subUnits.get(buf);
-
   rt._retyped = (buf, unit, kind, leaves) => {
-    const range = _addrs.get(buf);
-    if (range === undefined) return;
-    range.unit = unit;
-    range.kind = kind;
-    range.leaves = leaves;
-    range.others = undefined;
+    const r = _addrs.get(buf);
+    if (r !== undefined) { r.unit = unit; r.kind = kind; r.leaves = leaves; r.others = undefined; }
   };
-
   rt._vacate = (buf) => vacate(_addrs.get(buf));
-
   rt._grown = (buf, bytes) => {
-    const range = _addrs.get(buf);
-    if (range === undefined || bytes < range.size) return;
-    vacate(range);
-    _addrs.delete(buf);
+    const r = _addrs.get(buf);
+    if (r !== undefined && bytes >= r.size) { vacate(r); _addrs.delete(buf); }
   };
 })();
