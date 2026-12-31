@@ -235,4 +235,110 @@ public final class PopupScrollDeviceTest extends PopupDeviceHarness {
         assertEquals("moving fixed-window anchor up must un-flip tall submenu to match fresh: live="
                 + live1 + " fresh=" + fresh1, fresh1, live1);
     }
+
+    @Test public void deferredSubmenuGrowthFlipsAboveAnchorToMatchFresh() throws Exception {
+        // Pass 11 P1-3 #1: L1 opens with 1 "Loading…" item (flipAbove=false), then adds 7 deferred items
+        // + remeasure(anchor) -> must flip above Row 0 and match a fresh 8-item submenu.
+        mount(1280, 800, false);
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.leftMargin = 24;
+            lp.topMargin = 580;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        android.view.SubMenu[] subRef = new android.view.SubMenu[1];
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            subRef[0] = popup.getMenu().addSubMenu(0, 1, 0, "More");
+            subRef[0].add("Loading…");
+            popup.show();
+        });
+        settle();
+        openChild();
+        instrumentation.runOnMainSync(() -> {
+            for (int i = 1; i <= 7; i++) subRef[0].add(LONG_LABEL + " " + i);
+            windows.remeasure(anchor);
+        });
+        settle();
+        Rect live1 = bounds(1);
+        instrumentation.runOnMainSync(() -> {
+            popup.getMenu().getItem(0).getSubMenu().close();
+            popup.dismiss();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            android.view.SubMenu sub = popup.getMenu().addSubMenu(0, 1, 0, "More");
+            sub.add("Loading…");
+            for (int i = 1; i <= 7; i++) sub.add(LONG_LABEL + " " + i);
+            popup.show();
+        });
+        settle();
+        openChild();
+        Rect fresh1 = bounds(1);
+        assertEquals("deferred 1->8 item submenu growth must flip above Row 0 to match fresh: live="
+                + live1 + " fresh=" + fresh1, fresh1, live1);
+    }
+
+    @Test public void hidingRowsAboveFlippedSubmenuUnflipsToMatchFresh() throws Exception {
+        // Pass 11 P1-3 #2: L0 has 10 filler rows + Row 10 "More" (L1 flipped above); hiding rows 0..9
+        // + remeasure(anchor) must un-flip L1 to Row 0 and match a fresh menu.
+        mount(1280, 800, false);
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.leftMargin = 24;
+            lp.topMargin = 64;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            for (int i = 0; i < 10; i++) popup.getMenu().add("Filler " + i);
+            android.view.SubMenu more = popup.getMenu().addSubMenu(0, 10, 0, "More");
+            for (int i = 0; i < 7; i++) more.add(LONG_LABEL + " " + i);
+            popup.show();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> assertTrue(popup.getMenu().performIdentifierAction(10, 0)));
+        settle();
+        int[] row10Loc = new int[2];
+        instrumentation.runOnMainSync(() -> {
+            ListView lv0 = windows.lists.get(0);
+            View r10 = lv0.getChildAt(10 - lv0.getFirstVisiblePosition());
+            if (r10 != null) r10.getLocationOnScreen(row10Loc);
+        });
+        Rect flipped1 = bounds(1);
+        assertTrue("L1 must open flipped above Row 10: flipped=" + flipped1 + " row10Y=" + row10Loc[1],
+                flipped1.top < row10Loc[1]);
+        instrumentation.runOnMainSync(() -> {
+            for (int i = 0; i < 10; i++) popup.getMenu().getItem(i).setVisible(false);
+            windows.remeasure(anchor);
+        });
+        settle();
+        Rect live1 = bounds(1);
+        instrumentation.runOnMainSync(() -> {
+            popup.getMenu().findItem(10).getSubMenu().close();
+            popup.dismiss();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            android.view.SubMenu more = popup.getMenu().addSubMenu(0, 10, 0, "More");
+            for (int i = 0; i < 7; i++) more.add(LONG_LABEL + " " + i);
+            popup.show();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> assertTrue(popup.getMenu().performIdentifierAction(10, 0)));
+        settle();
+        Rect fresh1 = bounds(1);
+        assertEquals("hiding rows 0..9 above flipped submenu must un-flip to match fresh: live="
+                + live1 + " fresh=" + fresh1, fresh1, live1);
+    }
 }

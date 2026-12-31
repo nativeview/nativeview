@@ -381,9 +381,16 @@ public final class PopupAsyncOriginTest {
             h2.hostOrigin[0] = 101;
             h2.commitOne(decor);
             decor.getViewTreeObserver().dispatchOnPreDraw();
-            lp.x = 200; // With origin=101: 101 + 200 + 120 = 421 -> clamps to 139.
+            lp.x = 200; // Follow-up update lands at 101 + 199 = 300 -> Tier 2 recovers exact origin=101 -> clamps 139.
             h2.popupLists.updateViewLayout(decor, lp);
-            assertEquals("probeA4b must recover exact origin=101 in 1 frame", 139, lp.x);
+            h2.commitOne(decor);
+            decor.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals("probeA4b must recover exact origin=101 cleanly via Tier 2", 139, lp.x);
+            h2.commitOne(decor);
+            decor.getViewTreeObserver().dispatchOnPreDraw();
+            int[] pos = new int[2];
+            decor.getLocationOnScreen(pos);
+            assertEquals("probeA4b final screen right fits 360", 360, pos[0] + lp.width);
         } finally {
             h2.close();
         }

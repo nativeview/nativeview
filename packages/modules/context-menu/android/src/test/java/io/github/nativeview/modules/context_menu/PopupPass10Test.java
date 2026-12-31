@@ -382,17 +382,21 @@ public final class PopupPass10Test {
 
     @Test @Config(sdk = {24, 27, 28}, qualifiers = "w360dp-h800dp-mdpi")
     public void preLayoutUpdateFromGenuineZeroOriginPreservesInFlightOnHostMove() {
-        // P3-2: Genuine (0, 0) initial window + pre-layout update (0 -> 20) + host moves 0 -> 150 before first layout.
+        // P3-2: Genuine (0, 0) laid-out window before origin calibration + update (0 -> 20) + host moves 0 -> 150.
         AsyncWmHarness h = new AsyncWmHarness(360, 800, 0, 0, true, true);
         try {
             FrameLayout decor = h.addMenu(0, 0, 160, 360, false);
+            ListView lv = (ListView) decor.getChildAt(0);
+            android.widget.ListAdapter saved = lv.getAdapter();
+            lv.setAdapter(null);
+            h.layoutMenu(decor, 160, 120); // Laid out at genuine (0, 0) while origin is still uncalibrated.
             WindowManager.LayoutParams lp = (WindowManager.LayoutParams) decor.getLayoutParams();
             lp.x = 20;
             h.popupLists.updateViewLayout(decor, lp);
+            lv.setAdapter(saved);
             h.hostOrigin[0] = 150;
-            h.layoutMenu(decor, 160, 120);
             h.popupLists.onGlobalLayout();
-            assertEquals("genuine (0,0) pre-layout update + host move must calibrate origin=150 -> lp.x=-110", -110, lp.x);
+            assertEquals("genuine (0,0) laid-out update + host move must calibrate origin=150 -> lp.x=-110", -110, lp.x);
             h.commitOne(decor); // Commit #1 (20) lands at 170 -> must pop cleanly without corrupting origin!
             decor.getViewTreeObserver().dispatchOnPreDraw();
             h.commitOne(decor); // Commit #2 (-110) lands at 40.

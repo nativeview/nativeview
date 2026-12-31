@@ -50,7 +50,7 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
     private static final class Track {
         long[] inFlight = new long[8];
         int inFlightCount, appliedX, appliedY, sentX, sentY, sentWidth;
-        int pendingLocX = Integer.MIN_VALUE, pendingLocY, uncertainLimit, prevDx, prevDy, ownerRowH;
+        int pendingLocX = Integer.MIN_VALUE, pendingLocY, prevDx, prevDy, pendingK = -1, ownerRowH, lastH, lastRowIdx = -1;
         boolean uncertain;
         Object ownerKey;
         Boolean flipAbove;
@@ -87,13 +87,11 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
             View window = list.getRootView();
             window.getLocationOnScreen(tmpLoc);
             Track t = tracks.get(list);
-            if (i > 0 && t != null && t.inFlightCount > 0
-                    && (tmpLoc[0] != t.pendingLocX || tmpLoc[1] != t.pendingLocY))
-                settleInFlight(t, tmpLoc[0], tmpLoc[1]);
+            if (i > 0 && t != null && t.inFlightCount > 0) checkInFlight(t, tmpLoc[0], tmpLoc[1]);
             boolean pending = t != null && t.inFlightCount > 0;
             boolean childDrift = i > 0 && list.isLaidOut() && lists.get(i - 1).isLaidOut()
                     && !isExiting(lists.get(i - 1)) && !frame.isEmpty()
-                    && alignedY(i, window, tmpLoc, 0) != lp.y;
+                    && alignedY(i, window, tmpLoc, 0, false) != lp.y;
             if ((!pending && (tmpLoc[0] != origin + lp.x || tmpLoc[1] != originY + lp.y)) || childDrift) {
                 reconcile(null);
                 break;
@@ -196,6 +194,7 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
     void remeasure(View anchor) {
         this.anchor = anchor;
         measured = null;
+        for (Track tr : tracks.values()) tr.flipAbove = null;
         onGlobalLayout();
     }
 
@@ -205,7 +204,9 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         View host = anchor != null && anchor.isAttachedToWindow() ? anchor : (lists.isEmpty() ? null : lists.get(0));
         if (host == null || measuring || !host.isAttachedToWindow()) return;
         measuring = true;
+        int prevX = origin, prevY = originY;
         try { layoutCascade(updating, host, 0); } finally { measuring = false; }
+        if (origin != prevX || originY != prevY) fixes = 0;
     }
 
     private void layoutCascade(View updating, View host, int depth) {
@@ -245,7 +246,8 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         if (naturalWidth <= 0) naturalWidth = root.width > 0 ? root.width : rootWindow.getWidth();
         readOrigin(app, rootWindow, rt);
         if (origin == Integer.MIN_VALUE) return;
-        int rootScreenY = originY + naturalY;
+        int rootY = alignedY(0, rootWindow, tmpLoc, 0, true);
+        int rootScreenY = originY + rootY;
         if (rootScreenY != lastRootScreenY || frame.top != lastFrameTop || frame.bottom != lastFrameBottom) {
             if (lastRootScreenY != Integer.MIN_VALUE) for (Track tr : tracks.values()) tr.flipAbove = null;
             lastRootScreenY = rootScreenY;
@@ -270,10 +272,8 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
             View window = list.getRootView();
             window.getLocationOnScreen(tmpLoc);
             Track t = tracks.get(list);
-            if (i > 0 && usingFallback && t != null && t.inFlightCount > 0
-                    && (tmpLoc[0] != t.pendingLocX || tmpLoc[1] != t.pendingLocY))
-                settleInFlight(t, tmpLoc[0], tmpLoc[1]);
-            int y = alignedY(i, window, tmpLoc, parentShift);
+            if (i > 0 && usingFallback && t != null && t.inFlightCount > 0) checkInFlight(t, tmpLoc[0], tmpLoc[1]);
+            int y = i == 0 ? rootY : alignedY(i, window, tmpLoc, parentShift, true);
             parentShift = (originY + y) - tmpLoc[1];
             boolean off = (t == null || t.inFlightCount == 0) && (tmpLoc[0] != origin + colX || tmpLoc[1] != originY + y);
             if (colX != lp.x || y != lp.y || widths[i] != lp.width || (off && fixes < 8)) {
@@ -288,7 +288,7 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
             }
         }
         if (recheck) {
-            if (depth < 7) layoutCascade(null, host, depth + 1);
+            if (depth < 7) layoutCascade(updating, host, depth + 1);
             return;
         }
         fixes = anyOff ? fixes + 1 : 0;
@@ -329,12 +329,12 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         }
     }
 
-    private int alignedY(int i, View window, int[] loc, int parentShift) {
+    private int alignedY(int i, View window, int[] loc, int parentShift, boolean latch) {
         int h = window.getHeight(), target = originY + naturalY;
         if (i > 0) {
             ListView list = lists.get(i), owner = lists.get(i - 1);
             Track t = tracks.get(list);
-            int rowIdx = owner.getChildCount() == 0 ? -1 : resolveOwnerRow(list, owner, t, h, loc);
+            int rowIdx = owner.getChildCount() == 0 ? -1 : resolveOwnerRow(list, owner, t, h, loc, latch);
             if (rowIdx < 0) target = originY + params(list).y;
             else {
                 owner.getLocationOnScreen(rowLoc);
@@ -342,8 +342,8 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
                 int cached = rowIdx - owner.getFirstVisiblePosition();
                 View row = cached >= 0 && cached < owner.getChildCount() ? owner.getChildAt(cached) : null;
                 int rowH = row != null ? row.getHeight() : 0;
-                if (rowH > 0 && t != null) t.ownerRowH = rowH;
-                else if (rowH <= 0) rowH = t != null && t.ownerRowH > 0 ? t.ownerRowH : owner.getChildAt(0).getHeight();
+                if (rowH <= 0) rowH = t != null && t.ownerRowH > 0 ? t.ownerRowH : owner.getChildAt(0).getHeight();
+                else if (latch && t != null) t.ownerRowH = rowH;
                 int overlap = Math.min(rowH > 0 ? rowH : h, Math.min(h, owner.getHeight()));
                 int maxTop = Math.max(ownerTop, ownerBot - overlap), minBot = Math.min(ownerBot, ownerTop + overlap);
                 if (row != null) row.getLocationOnScreen(rowLoc);
@@ -351,9 +351,15 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
                         : Math.max(ownerTop, Math.min(rowLoc[1] + parentShift, maxTop));
                 int bot = cached < 0 ? minBot : row == null ? ownerBot
                         : Math.max(minBot, Math.min(rowLoc[1] + parentShift + rowH, ownerBot));
-                boolean flip = t != null && t.flipAbove != null ? t.flipAbove
+                boolean reset = t != null && ((h > 0 && t.lastH > 0 && t.lastH != h)
+                        || (t.lastRowIdx >= 0 && t.lastRowIdx != rowIdx));
+                boolean flip = t != null && t.flipAbove != null && !reset ? t.flipAbove
                         : !(top + h <= frame.bottom || (bot - h < frame.top && frame.bottom - top >= bot - frame.top));
-                if (t != null && t.flipAbove == null && h > 0) t.flipAbove = flip;
+                if (latch && t != null && h > 0) {
+                    if (t.flipAbove == null || reset) t.flipAbove = flip;
+                    t.lastH = h;
+                    t.lastRowIdx = rowIdx;
+                }
                 target = flip ? bot - h : top;
             }
         }
@@ -361,7 +367,7 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         return target - originY;
     }
 
-    private int resolveOwnerRow(ListView list, ListView owner, Track t, int h, int[] loc) {
+    private int resolveOwnerRow(ListView list, ListView owner, Track t, int h, int[] loc, boolean latch) {
         Object key = t != null ? t.ownerKey : null;
         ListAdapter oa = owner.getAdapter();
         if (key instanceof MenuItem && oa != null)
@@ -378,7 +384,7 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
                 SubMenu sub = ((MenuItem) item).getSubMenu();
                 for (int s = 0, sc = sub.size(); s < sc; s++) {
                     if (sub.getItem(s) != firstChild) continue;
-                    if (t != null) t.ownerKey = item;
+                    if (latch && t != null) t.ownerKey = item;
                     return r;
                 }
             }
@@ -394,7 +400,7 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
                 bestIdx = first + r;
             }
         }
-        if (t != null) t.ownerKey = bestIdx;
+        if (latch && t != null) t.ownerKey = bestIdx;
         return bestIdx;
     }
 
@@ -437,37 +443,29 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         int dx = locX - t.pendingLocX, dy = locY - t.pendingLocY;
         t.pendingLocX = locX;
         t.pendingLocY = locY;
-        if (origin == Integer.MIN_VALUE) {
-            markUncertain(t, dx, dy);
-            return true;
-        }
-        if (t.uncertain && t.uncertainLimit > 1 && (dx != t.prevDx || dy != t.prevDy)) {
-            for (int k = 1, lim = Math.min(t.uncertainLimit, t.inFlightCount); k < lim; k++) {
+        if (origin != Integer.MIN_VALUE && t.uncertain) {
+            boolean ambig = (dx == t.prevDx && dy == t.prevDy) || (dx == -t.prevDx && dy == -t.prevDy);
+            int nextPending = -1;
+            for (int k = 1; k < t.inFlightCount; k++) {
                 int cx = (int) (t.inFlight[k] >> 32), cy = (int) t.inFlight[k];
                 for (int j = 0; j < k; j++) {
                     if (dx != cx - (int) (t.inFlight[j] >> 32) || dy != cy - (int) t.inFlight[j]) continue;
-                    popTo(t, k, cx, cy, locX, locY);
-                    return locX != origin + cx || locY != originY + cy;
+                    if (!ambig || j == t.pendingK) {
+                        popTo(t, k, cx, cy, locX, locY);
+                        return locX != origin + cx || locY != originY + cy;
+                    }
+                    if (nextPending < 0) nextPending = k;
                 }
             }
+            t.pendingK = nextPending;
         }
-        int dApplied = Math.abs(locX - (origin + t.appliedX)) + Math.abs(locY - (originY + t.appliedY));
-        int cx0 = (int) (t.inFlight[0] >> 32), cy0 = (int) t.inFlight[0];
-        if (Math.abs(locX - (origin + cx0)) + Math.abs(locY - (originY + cy0)) == 1 && dApplied >= 32) {
-            popTo(t, 0, cx0, cy0, locX, locY);
-            return true;
-        }
-        if (dApplied > 0) markUncertain(t, dx, dy);
-        return dApplied > 0;
-    }
-
-    private static void markUncertain(Track t, int dx, int dy) {
-        if (!t.uncertain) {
+        boolean shifted = origin == Integer.MIN_VALUE || locX != origin + t.appliedX || locY != originY + t.appliedY;
+        if (shifted) {
             t.uncertain = true;
-            t.uncertainLimit = t.inFlightCount;
+            t.prevDx = dx;
+            t.prevDy = dy;
         }
-        t.prevDx = dx;
-        t.prevDy = dy;
+        return shifted;
     }
 
     private static void popTo(Track t, int k, int cx, int cy, int locX, int locY) {
@@ -478,7 +476,7 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         t.pendingLocX = locX;
         t.pendingLocY = locY;
         t.uncertain = false;
-        t.uncertainLimit = 0;
+        t.pendingK = -1;
     }
 
     private void bindRoot(ListView list, WindowManager.LayoutParams lp) {
@@ -490,7 +488,7 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
 
     private boolean applyLayout(ListView list, View window, WindowManager.LayoutParams lp, int locX, int locY) {
         Track t = tracks.get(list);
-        if (t != null) recordCommit(t, lp, locX, locY);
+        if (t != null) recordCommit(t, window, lp, locX, locY);
         manager.updateViewLayout(window, lp);
         if (t != null && t.inFlightCount > 0) {
             window.getLocationOnScreen(tmpLoc);
@@ -509,9 +507,10 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
         return false;
     }
 
-    private void recordCommit(Track t, WindowManager.LayoutParams lp, int locX, int locY) {
+    private void recordCommit(Track t, View window, WindowManager.LayoutParams lp, int locX, int locY) {
         if (lp.x != t.sentX || lp.y != t.sentY) {
-            if (usingFallback || origin == Integer.MIN_VALUE) {
+            if ((usingFallback || origin == Integer.MIN_VALUE)
+                    && (window.isLaidOut() || window.getWidth() > 0 || window.getHeight() > 0 || locX != 0 || locY != 0)) {
                 if (t.inFlightCount == 0) {
                     t.pendingLocX = locX;
                     t.pendingLocY = locY;
@@ -520,7 +519,7 @@ final class PopupLists extends ContextWrapper implements WindowManager, View.OnA
                     if (t.inFlight.length < MAX_IN_FLIGHT) t.inFlight = Arrays.copyOf(t.inFlight, t.inFlight.length * 2);
                     else {
                         System.arraycopy(t.inFlight, 1, t.inFlight, 0, --t.inFlightCount);
-                        if (t.uncertainLimit > 0) t.uncertainLimit--;
+                        if (t.pendingK >= 0) t.pendingK--;
                     }
                 }
                 t.inFlight[t.inFlightCount++] = ((long) lp.x << 32) | (lp.y & 0xFFFFFFFFL);
