@@ -17,9 +17,9 @@ private final class SampleRecorder: NSObject {
 
     @objc var hasOpenTopLayerOverlay: Bool { false }
 
-    @objc(_dispatchPointerRawKind:point:pointerId:pointerType:button:buttons:pressure:timestampUs:)
+    @objc(_dispatchPointerRawKind:point:inView:pointerId:pointerType:button:buttons:pressure:timestampUs:)
     func dispatch(
-        kind: NvInteractionEvent.RawValue, point: CGPoint, pointerId: UInt32, pointerType: UInt8,
+        kind: NvInteractionEvent.RawValue, point: CGPoint, view: UIView?, pointerId: UInt32, pointerType: UInt8,
         button: UInt8, buttons: UInt16, pressure: Float, timestampUs: UInt64
     ) -> UInt32 {
         samples.append(Sample(kind: kind, id: pointerId, point: point))

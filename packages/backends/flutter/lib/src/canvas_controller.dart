@@ -266,8 +266,8 @@ class NvCanvasController extends ChangeNotifier {
     if (touchSlop == _touchSlop) return;
     session.setGestureSettings(
       touchSlopDp: touchSlop, mouseDragSlopPx: NvGesturePolicy.mouseDragSlopPx.toDouble(),
-      longPressMs: NvGesturePolicy.longPressMs, doubleTapMs: NvGesturePolicy.doubleTapMs,
-      minFlingDpS: NvGesturePolicy.minFlingDpS.toDouble(), maxPointers: NvGesturePolicy.maxActivePointers,
+      longPressMs: NvPressPolicy.longPressMs, doubleTapMs: NvGesturePolicy.doubleTapMs,
+      minFlingDpS: NvGesturePolicy.minFlingDpS.toDouble(), maxPointers: NvPressPolicy.maxActivePointers,
     );
     _touchSlop = touchSlop;
   }

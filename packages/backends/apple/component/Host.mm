@@ -138,6 +138,10 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
   [self _cancelTickPacing];
   [self _removeMemoryPressureObservers];
   [self _removeTopLayerInput];
+#if !TARGET_OS_OSX
+  _keyboardHolder.successor = nil;
+  [_keyboardHolder letGo];
+#endif
   if (_pairRequested) [self disconnectPaired];
   // Tear down all mounted views (including opt-in plugin observers/delegates) BEFORE resetting `_session`.
   [_reconciler setResourceSpanProvider:{}];
@@ -216,7 +220,8 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 - (BOOL)isAppAttached { return _appAttached; }
 - (BOOL)isPaired { return _pairRequested; }
 - (BOOL)isPairedConnected { return _session.pair_is_connected(); }
-- (BOOL)dispatchesSynchronously { return (_appAttached && !_pairRequested) ? YES : NO; }
+- (BOOL)dispatchesSynchronously { return (_appAttached && !_pairRequested && !_isLayoutHeld) ? YES : NO; }
+- (BOOL)isLayoutHeld { return _isLayoutHeld; }
 - (BOOL)isReconciling { return _reconciling; }
 - (BOOL)hasReplayedFrame0 { return _hasReplayedFrame0; }
 - (uint32_t)lastReconciledDirtyCount { return _reconciler.lastReconciledDirtyCount; }
@@ -315,7 +320,7 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 
 - (void)renderFrame {
   if (_tornDown) return;
-  if (_reconciling) {  // view updates re-entered us: tick after this reconcile finishes
+  if (_reconciling || _isLayoutHeld) {  // view updates or a press on a native control re-entered us: tick after them
     [self _schedulePump];
     return;
   }

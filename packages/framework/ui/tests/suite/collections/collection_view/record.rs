@@ -3,6 +3,8 @@
 use std::cell::RefCell;
 
 use nativeview_abi::PasteEventInput;
+use nativeview_engine::press_focus_target;
+use nativeview_engine::semantics::StaticSemanticOracle;
 use nativeview_style::StyleEnv;
 use nativeview_tables::tables::{AriaRole, CursorKind};
 use nativeview_view::ScopedTheme;
@@ -55,6 +57,21 @@ impl Sheet {
     fn paste_on_page(&mut self, text: &str) {
         let node = self.node("deals-grid");
         self.send(|batch, at| assert!(batch.push_paste(PasteEventInput::text(SurfaceId::ROOT, node, at, text))));
+    }
+
+    /// Clicks or taps a place on the screen while people edit in `editor`. Hosts move the focus as the core says, and the
+    /// views hear of that.
+    fn press_beside(&mut self, editor: &str, (x, y): (f32, f32)) {
+        let (store, field) = (self.surface.store(), self.node(editor));
+        let hit = self.skia().hit_test_any(store, x, y);
+        let target = press_focus_target(store, &StaticSemanticOracle, hit, Some(field));
+        if target == Some(field) {
+            return;
+        }
+        self.blur(editor);
+        if let Some(node) = target.filter(|node| self.surface.store().is_live(*node)) {
+            self.send(|batch, at| batch.push_focus(SurfaceId::ROOT, node, at));
+        }
     }
 
     /// The field that screen readers are at.
@@ -508,6 +525,28 @@ fn a_new_record_keeps_its_page_when_the_server_knows_it() {
     page.type_in(TITLE, "Oslo");
     page.key(TITLE, "Enter");
     assert_eq!(page.value("n", "title"), text("Oslo"));
+}
+
+/// A number pad has no key that ends the edit: people press beside the field.
+#[test]
+fn a_press_beside_the_field_keeps_what_was_typed() {
+    const AMOUNT: &str = "deals-field-3-editor-input";
+    for is_touch in [false, true] {
+        let mut page = on(480.0, is_touch, deals(), only("c", &ALL)).0;
+        let last = page.rect("deals-field-6");
+        let below = (last.x + last.width / 2.0, last.y + last.height + 60.0);
+        let edge = (2.0, page.rect("deals-field-3").y + 2.0);
+        for (amount, place) in [(45.0, below), (46.0, edge)] {
+            page.click("deals-field-3", 1, EventFlags::EMPTY);
+            page.type_in(AMOUNT, &amount.to_string());
+            // In the field, people only move the caret.
+            page.press_beside(AMOUNT, page.middle(AMOUNT));
+            assert!(page.is_editing(), "{is_touch} {place:?}");
+            page.press_beside(AMOUNT, place);
+            let found = (page.value("c", "amount"), page.is_editing(), page.has(AMOUNT));
+            assert_eq!(found, (EntityValue::Float(amount), false, false), "{is_touch} {place:?}");
+        }
+    }
 }
 
 #[test]

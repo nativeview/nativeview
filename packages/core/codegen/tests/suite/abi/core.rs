@@ -355,7 +355,7 @@ fn scroll_snap_vectors_reach_four_hosts_and_reject_malformed_scenes() {
 
 #[test]
 fn press_focus_vectors_reach_four_hosts_and_reject_malformed_cases() {
-    use nativeview_abi::NodeId;
+    use nativeview_abi::{DurationMs, NodeId, TimestampUs};
     use nativeview_codegen::abi::top_layer_vectors::F;
     use nativeview_codegen::{
         FocusPressStep, FocusPressVector, FocusTargetNode, FocusTargetPress, FocusTargetVector, generate_press_focus_vector_files,
@@ -368,10 +368,10 @@ fn press_focus_vectors_reach_four_hosts_and_reject_malformed_cases() {
         presses: vec![FocusTargetPress { hit: id(2), focused: NodeId::NULL, target: id(2) }],
     };
     let step = FocusPressStep {
-        event: 5, id: 0, pointer_type: 2, button: 0, x: F(1.0), y: F(-2.5), timestamp_us: 90_000_000, outcome: 256, before: true,
+        event: 5, id: 0, pointer_type: 2, button: 0, x: F(1.0), y: F(-2.5), timestamp_us: TimestampUs(90_000_000), outcome: 256, before: true,
         after: false,
     };
-    let press = FocusPressVector { name: "one tap", slop: F(8.0), long_press_ms: 500, samples: vec![step] };
+    let press = FocusPressVector { name: "one tap", slop: F(8.0), long_press_ms: DurationMs(500), samples: vec![step] };
     let files = generate_press_focus_vector_files(&[target.clone()], &[press.clone()]).expect("renders");
     let paths: Vec<_> = files.iter().map(|file| file.relative_path.as_str()).collect();
     assert_eq!(paths, [

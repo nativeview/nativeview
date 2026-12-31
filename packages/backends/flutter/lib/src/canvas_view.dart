@@ -28,6 +28,7 @@ import 'table_dispatch.dart' show NvTableLeaf;
 import 'table_overlay.dart';
 
 part 'canvas_arena.dart';
+part 'canvas_keyboard_holder.dart';
 part 'canvas_overlay_mount.dart';
 part 'canvas_press_focus.dart';
 part 'canvas_render_box.dart';

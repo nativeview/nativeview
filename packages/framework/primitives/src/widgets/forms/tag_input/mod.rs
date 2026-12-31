@@ -482,6 +482,7 @@ pub fn TagRemove(
         .disabled(disabled)
         .test_id(test_id)
         .data_slot("tag-input-remove")
+        .keep_focus_on_press(true)
         .accessibility_label(accessibility_label)
         .class(class)
         .nv_style(nv_style)

@@ -9,6 +9,7 @@
 use nativeview_app::use_direct_host;
 use nativeview_reactive::{Memo, ReadSignal};
 use nativeview_style::{cn, tw, StyleSpec, TypedStyle};
+use nativeview_ui::parts::InteractionProps;
 use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Image, ImageFit,
     Input, TabList, TabTrigger, TabsRoot,
@@ -199,6 +200,7 @@ pub(crate) fn BoardView() -> impl View {
                                 variant: ButtonVariant::Secondary,
                                 size: ButtonSize::Sm,
                                 test_id: "board-search-clear",
+                                with: || InteractionProps::new().keep_focus_on_press(true),
                                 class: cn((tw!("w-[48px]"), board_button_class(false))),
                                 nv_style: move || use_studio_style().xray_control(),
                                 on_press: move |()| store.update(|st| st.set_board_search_query("")),

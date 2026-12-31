@@ -74,17 +74,6 @@ uint64_t touch_fingerprint(const QTouchEvent& te) noexcept {
 
 }  // namespace
 
-uint16_t qt_buttons_mask(Qt::MouseButtons bs) noexcept {
-  return static_cast<uint16_t>((bs.testFlag(Qt::LeftButton) ? 1u : 0u) | (bs.testFlag(Qt::RightButton) ? 2u : 0u) |
-                               (bs.testFlag(Qt::MiddleButton) ? 4u : 0u) | (bs.testFlag(Qt::BackButton) ? 8u : 0u) |
-                               (bs.testFlag(Qt::ForwardButton) ? 16u : 0u));
-}
-
-uint8_t qt_button_code(Qt::MouseButton b) noexcept {
-  return b == Qt::MiddleButton ? 1u : b == Qt::RightButton ? 2u
-       : b == Qt::BackButton   ? 3u : b == Qt::ForwardButton ? 4u : 0u;
-}
-
 class NvQtWidget::Impl::PressFilter final : public QObject {
  public:
   explicit PressFilter(Impl* host) : host_(host) {}
@@ -236,32 +225,22 @@ void NvQtWidget::Impl::teardown_top_layer() {
   yielded_native_pointers_.clear();
 }
 
-bool NvQtWidget::Impl::owns_native_pointer_at(float x, float y, const QWidget* target_widget) const noexcept {
-    const auto check_chain = [&](const QWidget* start) noexcept -> bool {
-    for (const QWidget* cur = start; cur != nullptr && cur != owner_; cur = cur->parentWidget()) {
-      if (const QVariant id = cur->property(kNodeIdProperty); id.isValid()) {
-        if (const QtNodeView* v = const_cast<Impl*>(this)->find(static_cast<uint32_t>(id.toULongLong()));
-            v != nullptr && v->kind == NativeKind::NativeComponent &&
-            native_components_.owns_native_pointer(v->primary_slot, v->id, v->widget)) return true;
-      }
-    }
-    return false;
-  };
-  if (has_transformed_nodes()) { const QtNodeView* p = pick(QPointF(x, y)); return p != nullptr && check_chain(p->widget); }
-  if (target_widget != nullptr && target_widget != owner_ && target_widget != content_root_) return check_chain(target_widget);
-  uint32_t hit_id = 0u;
-  auto* self = const_cast<Impl*>(this);
-  if (self->session().runtime().hit_test_painted(x, y, &hit_id) == NV_RUNTIME_OK && hit_id != 0u) {
-    if (const QtNodeView* v = self->find(hit_id); v != nullptr && check_chain(v->widget)) return true;
-  }
-  return false;
-}
-
 uint32_t NvQtWidget::Impl::dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
                                                 uint8_t pointer_type, uint8_t button, uint16_t buttons,
                                                 const NvPointerExt* ext, uint64_t timestamp_us,
                                                 const QWidget* target_widget) {
   if (tearing_down_ || !is_loaded()) return 0u;
+  const host::FocusPress::Sample sample{static_cast<uint8_t>(kind), pointer_id, pointer_type, button, x, y, timestamp_us};
+  return host::dispatch_focus_press(
+      focus_press_, sample, session().runtime(), alive_token(), [this] { return focused_node(); },
+      [this](uint32_t node) { set_focused_node(node); },
+      [&] { return resolve_raw_pointer(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us, target_widget); });
+}
+
+uint32_t NvQtWidget::Impl::resolve_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
+                                               uint8_t pointer_type, uint8_t button, uint16_t buttons,
+                                               const NvPointerExt* ext, uint64_t timestamp_us,
+                                               const QWidget* target_widget) {
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u) {
     yielded_native_pointers_.erase(pointer_id);
     if (owns_native_pointer_at(x, y, target_widget)) {
@@ -617,21 +596,22 @@ bool NvQtWidget::Impl::trap_tab(bool next) {
   return true;  // the modal owns Tab even without focusable content
 }
 
-bool NvQtWidget::Impl::settle_overlay_focus() {
+void NvQtWidget::Impl::set_focused_node(uint32_t node) {
+  QtNodeView* v = node != 0u ? find(node) : nullptr;
+  if (node != 0u && v == nullptr) { (void)focus_virtual_node(node); return; }
   const auto alive = alive_token();
+  clear_virtual_focus();
+  if (!alive->load(std::memory_order_acquire)) return;
+  QtWidgetSyncContext ctx{owner_, this};
+  if (v != nullptr && v->kind == NativeKind::NativeComponent &&
+      native_components_.focus_native(v->primary_slot, ctx, v->widget)) return;
+  (v != nullptr ? v->widget : owner_)->setFocus(Qt::OtherFocusReason);
+}
+
+bool NvQtWidget::Impl::settle_overlay_focus() {
   return host::settle_overlay_focus(
-      alive, session().runtime(), modal_focus_, [&] { return focused_node(); },
-      [&](uint32_t node) {
-        QtNodeView* v = node != 0u ? find(node) : nullptr;
-        if (node != 0u && v == nullptr) { (void)focus_virtual_node(node); return; }
-        clear_virtual_focus();
-        if (!alive->load(std::memory_order_acquire)) return;
-        QtWidgetSyncContext ctx{owner_, this};
-        if (v != nullptr && v->kind == NativeKind::NativeComponent &&
-            native_components_.focus_native(v->primary_slot, ctx, v->widget)) return;
-        (v != nullptr ? v->widget : owner_)->setFocus(Qt::OtherFocusReason);  // owner: keys reach the root
-      },
-      [&] { (void)trap_tab(true); });
+      alive_token(), session().runtime(), modal_focus_, [&] { return focused_node(); },
+      [&](uint32_t node) { set_focused_node(node); }, [&] { (void)trap_tab(true); });
 }
 
 void NvQtWidget::Impl::resize_layers(const QSize& size) {

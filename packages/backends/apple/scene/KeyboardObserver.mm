@@ -161,6 +161,8 @@ NvDisplayCornerRadii mac_display_corners(NSView *view) noexcept {
   bool _showInFlight, _hideInFlight, _interactiveGuideActive, _interactiveDragActive, _needsInitialKeyboardSync;
   /// Height the runtime knows (`0`: hidden, also before the first notification).
   float _keyboardHeight;
+  /// Notices that wait for the next turn, because the layout was held. Later ones wait behind them: the last one is right.
+  uint32_t _waitingNotices;
   /// `true` when `Info.plist` `NVKeyboardMode` is `"resize"` (shrinks host surface height above IME).
   bool _resizeMode;
   nv::apple::WindowRecordSlot<NvKeyboardInsets> _keyboard;
@@ -348,6 +350,21 @@ static bool nv_ios_keyboard_mode_is_resize(void) {
 - (void)_handleKeyboardHideNotification:(NSNotification *)note { [self _processNotification:note isHide:true]; }
 
 - (void)_processNotification:(NSNotification *)note isHide:(bool)isHide {
+  if (!_host.isLayoutHeld && _waitingNotices == 0u) {
+    [self _applyNotification:note isHide:isHide];
+    return;
+  }
+  ++_waitingNotices;
+  __weak __typeof__(self) weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NvAppleKeyboardObserver *observer = weakSelf;
+    if (observer == nil) return;
+    --observer->_waitingNotices;
+    [observer _applyNotification:note isHide:isHide];
+  });
+}
+
+- (void)_applyNotification:(NSNotification *)note isHide:(bool)isHide {
   UIView *view = _view;
   if (view == nil || view.window == nil) return;
   _needsInitialKeyboardSync = false;

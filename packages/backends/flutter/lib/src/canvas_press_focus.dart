@@ -82,6 +82,7 @@ extension on _NvCanvasViewState {
       if (FocusManager.instance.primaryFocus case null || FocusScopeNode()) _focus.requestFocus();
       return;
     }
+    const _KeyboardHolder().hold();
     // An overlay that this press closed gives the focus back to what opened it. That comes first.
     if (hasOverlay) c.tick();
     c.focusOnPress(hit);

@@ -547,6 +547,7 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
   static void on_focus_leave(GtkEventControllerFocus*, gpointer data) {
     auto* e = static_cast<Entry*>(data);
     if (e == nullptr) return;
+    const NvGtkHost::FocusReport report(*e->host);
     if (e->is_fluid) {
       (void)cancel_fluid_drag(e->fluid);
       return;

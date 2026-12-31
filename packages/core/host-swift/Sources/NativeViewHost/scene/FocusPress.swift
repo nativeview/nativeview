@@ -69,9 +69,10 @@ public struct FocusPress: Sendable {
     private var down: Set<UInt32> = []
     private var candidate: Candidate?
 
-    public init(slop: Float = Float(NvGesturePolicy.touchSlopDp), longPressMs: UInt32 = UInt32(NvGesturePolicy.longPressMs)) {
+    public init(slop: Float = Float(NvPressPolicy.touchSlopDp), longPressMs: UInt32 = UInt32(NvPressPolicy.longPressMs)) {
         self.slop = slop
         longPressUs = UInt64(longPressMs) * 1_000
+        down.reserveCapacity(NvPressPolicy.maxActivePointers)
     }
 
     /// Whether `sample` ends the press of a finger or pen that moves the focus.

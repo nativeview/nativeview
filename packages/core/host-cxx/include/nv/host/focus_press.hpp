@@ -3,7 +3,7 @@
 // leaves the focus alone.
 #pragma once
 
-#include <nv/generated/nv_gesture_policy.generated.h>
+#include <nv/generated/nv_press_policy.generated.h>
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/bound_table.hpp>
 #include <nv/host/runtime_session.hpp>

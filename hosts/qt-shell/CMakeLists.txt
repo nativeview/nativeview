@@ -66,7 +66,7 @@ add_executable(nv_qt_shell_test
   tests/basic.cpp
   tests/lifecycle.cpp
   tests/rendering/input_scroll.cpp
-  tests/rendering/keep_focus.cpp
+  tests/rendering/press_focus.cpp
   tests/controls/text_input_spans.cpp
   tests/controls/text_input_selection.cpp
   tests/rendering/widget_top_layer.cpp
@@ -205,10 +205,11 @@ if(TARGET nv::backend_qt_quick)
   target_link_libraries(nv_qt_shell PRIVATE nv::backend_qt_quick)
   target_link_libraries(nv_qt_backend_consumer_check PRIVATE nv::backend_qt_quick)
 
+  find_package(Qt6 REQUIRED COMPONENTS Test)
   add_executable(nv_qt_quick_test
     tests/quick/core.cpp
     tests/quick/input.cpp
-    tests/quick/keep_focus.cpp
+    tests/quick/press_focus.cpp
     tests/quick/text_input_spans.cpp
     tests/quick/top_layer.cpp
     tests/quick/media_canvas.cpp
@@ -221,6 +222,7 @@ if(TARGET nv::backend_qt_quick)
   nv_set_desktop_warnings(nv_qt_quick_test QT_MSVC)
   nv_use_app_module_fixtures(nv_qt_quick_test nv_qt_fixture)
   target_link_libraries(nv_qt_quick_test PRIVATE
+    Qt6::Test
     nv::backend_qt_quick
     nv::image_cxx
     nv::text_input_cxx

@@ -561,6 +561,7 @@ void nv_test_gtk_segmented_color_picker();
 void nv_test_gtk_time_picker_stepper();
 void nv_test_gtk_leaf_measure_pointer_parity();
 void nv_test_gtk_input_parity();
+void nv_test_gtk_press_focus();
 void nv_test_gtk_text_input_spans();
 void nv_test_gtk_text_input_selection();
 void nv_test_gtk_top_layer();
@@ -596,6 +597,11 @@ int main(int argc, char** argv) {
     std::cout << "nv_gtk_shell_test (--only text_input_spans): ok\n";
     return 0;
   }
+  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "press_focus") {
+    nv_test_gtk_press_focus();
+    std::cout << "nv_gtk_shell_test (--only press_focus): ok\n";
+    return 0;
+  }
   if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "shadows") {
     nv_test_gtk_box_shadow();
     std::cout << "nv_gtk_shell_test (--only shadows): ok\n";
@@ -624,6 +630,7 @@ int main(int argc, char** argv) {
   nv_test_gtk_time_picker_stepper();
   nv_test_gtk_leaf_measure_pointer_parity();
   nv_test_gtk_input_parity();
+  nv_test_gtk_press_focus();
   nv_test_gtk_text_input_spans();
   nv_test_gtk_text_input_selection();
   nv_test_gtk_top_layer();

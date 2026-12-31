@@ -1,4 +1,4 @@
-//! Gesture policy defaults ([`GESTURE_POLICY`], `nv_policy!`) and the live OS values hosts report
+//! Gesture policy defaults ([`PRESS_POLICY`] and [`GESTURE_POLICY`], `nv_policy!`) and the live OS values hosts report
 //! through [`super::NvRuntimeApi::set_gesture_settings`] ([`NvGestureSettings`]).
 //!
 //! The policy is the fallback; hosts pass what their OS reports (Android `ViewConfiguration`,
@@ -14,10 +14,10 @@ use crate::id::DurationMs;
 use crate::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 
 crate::nv_policy! {
-    /// Gesture recognition defaults every host and the core pointer resolver share. The Flutter
-    /// canvas reports `MediaQuery.gestureSettings` over these defaults. The core gesture arena applies
-    /// them, and each host to the press that moves the focus (`nativeview_engine::press_focus`).
-    pub policy GESTURE_POLICY = "gesture" in PolicyHome::Core, consumers [
+    /// What makes a contact a press. The core gesture arena applies it, and each host to the press that
+    /// moves the focus (`nativeview_engine::press_focus`). The Flutter canvas reports
+    /// `MediaQuery.gestureSettings` over these defaults.
+    pub policy PRESS_POLICY = "press" in PolicyHome::Core, consumers [
         PolicyConsumer { lang: PolicyLang::C, path: "packages/core/host-cxx/include/nv/host/focus_press.hpp" },
         PolicyConsumer { lang: PolicyLang::Swift, path: "packages/core/host-swift/Sources/NativeViewHost/scene/FocusPress.swift" },
         PolicyConsumer { lang: PolicyLang::Java, path: "packages/core/host-java/src/main/java/io/github/nativeview/host/FocusPress.java" },
@@ -25,19 +25,27 @@ crate::nv_policy! {
     ];
     /// Touch / pen travel (logical px) before a contact stops being a tap (Android 8 dp).
     pub const TOUCH_SLOP_DP: u32 = 8;
-    /// Mouse travel (logical px) before a press becomes a drag (Win32 `SM_CXDRAG` / 2).
-    pub const MOUSE_DRAG_SLOP_PX: u32 = 4;
     /// Hold time (ms) before a touch contact requests a context menu.
     pub const LONG_PRESS_MS: u32 = 500;
-    /// Maximum gap (ms) between the taps of a double tap / click.
-    pub const DOUBLE_TAP_MS: u32 = 300;
-    /// Minimum release velocity (logical px/s) that starts a fling.
-    pub const MIN_FLING_DP_S: u32 = 50;
     /// Capacity of the core `PointerTable` (simultaneously tracked active pointers).
     pub const MAX_ACTIVE_POINTERS: usize = 10;
 }
 
-/// Live OS gesture settings (24 bytes); a `0` field keeps the [`GESTURE_POLICY`] default and
+crate::nv_policy! {
+    /// Defaults of the other gestures. The core gesture arena applies them. The Flutter canvas reports
+    /// them with its [`PRESS_POLICY`] values.
+    pub policy GESTURE_POLICY = "gesture" in PolicyHome::Core, consumers [
+        PolicyConsumer { lang: PolicyLang::Dart, path: "packages/backends/flutter/lib/" },
+    ];
+    /// Mouse travel (logical px) before a press becomes a drag (Win32 `SM_CXDRAG` / 2).
+    pub const MOUSE_DRAG_SLOP_PX: u32 = 4;
+    /// Maximum gap (ms) between the taps of a double tap / click.
+    pub const DOUBLE_TAP_MS: u32 = 300;
+    /// Minimum release velocity (logical px/s) that starts a fling.
+    pub const MIN_FLING_DP_S: u32 = 50;
+}
+
+/// Live OS gesture settings (24 bytes); a `0` field keeps the [`PRESS_POLICY`] or [`GESTURE_POLICY`] default and
 /// `max_pointers` is clamped to [`MAX_ACTIVE_POINTERS`].
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]

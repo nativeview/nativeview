@@ -1,6 +1,7 @@
 use crate::common;
 
 use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::Interaction;
 
 use crate::common::{MultiBackendHarness, register_studio_tables};
 use nativeview_abi::{
@@ -374,6 +375,22 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
     h.press("palette-item-0");
     assert!(h.find_by_test_id("command-palette").is_none());
     assert!(h.ascii().contains("Snapshot 1 / 2"));
+}
+
+/// What belongs to a field leaves the focus there, and on a phone the keyboard stays on the screen.
+#[test]
+fn clearing_a_search_and_sending_a_message_leave_the_focus_in_the_field() {
+    let mut h = MultiBackendHarness::new(960.0, 640.0);
+    let keeps_focus = |h: &MultiBackendHarness, test_id: &str| {
+        let node = h.find_by_test_id(test_id).unwrap_or_else(|| panic!("{test_id} is there"));
+        h.surface.surface().store().row::<Interaction>(node).keep_focus_on_press()
+    };
+    h.type_text("board-search-input", "AppKit");
+    assert!(keeps_focus(&h, "board-search-clear"));
+    h.press("nav-engineering");
+    for test_id in ["chat-composer-send", "reply-ship", "reply-bench", "reply-lgtm"] {
+        assert!(keeps_focus(&h, test_id), "{test_id}");
+    }
 }
 
 #[test]

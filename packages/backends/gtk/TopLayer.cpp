@@ -203,6 +203,7 @@ void NvGtkHost::report_gesture_settings() {
   if (dbl_ms > 0) gs.double_tap_ms = static_cast<NvDurationMs>(dbl_ms);
   if (lp_ms > 0) gs.long_press_ms = static_cast<NvDurationMs>(lp_ms);
   (void)session_->set_gesture_settings(&gs);
+  focus_press_.set_limits(gs);
   components_.set_reduced_motion(enable_anim == FALSE);
   update_live_paint_timer();
   (void)session_->set_reduced_motion(enable_anim == FALSE);
@@ -274,6 +275,15 @@ uint32_t NvGtkHost::dispatch_raw_pointer(NvInteractionEvent kind, float x, float
                                          uint8_t pointer_type, uint8_t button, uint16_t buttons,
                                          const NvPointerExt* ext, uint64_t timestamp_us) {
   if (syncing_ || !session_ || !session_->has_app()) return 0u;
+  const host::FocusPress::Sample sample{static_cast<uint8_t>(kind), pointer_id, pointer_type, button, x, y, timestamp_us};
+  return host::HostDispatchAccess::dispatch_focus_press(*this, focused_node_id_, sample, [&] {
+    return resolve_raw_pointer(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);
+  });
+}
+
+uint32_t NvGtkHost::resolve_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
+                                        uint8_t pointer_type, uint8_t button, uint16_t buttons,
+                                        const NvPointerExt* ext, uint64_t timestamp_us) {
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u) {
     yielded_native_pointers_.erase(pointer_id);
     if (owns_native_pointer_at(x, y)) {

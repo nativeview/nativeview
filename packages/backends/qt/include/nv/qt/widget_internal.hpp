@@ -287,18 +287,23 @@ class NvQtWidget::Impl final : public QtHost {
   class PressFilter;
   void install_top_layer();
   void teardown_top_layer();
-  /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`) and syncs; returns
-  /// `NV_POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER` swallows the Qt event).
+  /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`), syncs, and moves the focus if the sample is the press
+  /// that does (`host::FocusPress`); returns `NV_POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER` swallows
+  /// the Qt event).
   uint32_t dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
                                 uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us,
                                 const QWidget* target_widget = nullptr);
+  /// Gives the sample to the core, or answers 0 when a native component has the pointer.
+  uint32_t resolve_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                               uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us,
+                               const QWidget* target_widget);
   void handle_selection_pointer(NvInteractionEvent kind, QPointF pos, uint64_t ts_us, bool is_touch,
                                 bool shift_extend = false);
   bool handle_selection_key(const QKeyEvent& event);
-  [[nodiscard]] bool owns_native_pointer_at(float x, float y, const QWidget* target_widget = nullptr) const noexcept;
   /// Transformed picking, hover, wheel, and mouse retargeting (WidgetPicking.cpp).
   [[nodiscard]] bool has_transformed_nodes() const noexcept { return !transformed_nodes_.empty(); }
   [[nodiscard]] QtNodeView* pick(QPointF surface_pos, QPointF* out_local = nullptr) const;
+  [[nodiscard]] bool owns_native_pointer_at(float x, float y, const QWidget* target_widget = nullptr) const noexcept;
   [[nodiscard]] bool map_surface_to_view(const QtNodeView& view, QPointF surface_pos, QPointF& out_local) const noexcept;
   void update_transformed_hover(QPointF surface_pos);
   void clear_transformed_hover();
@@ -332,9 +337,11 @@ class NvQtWidget::Impl final : public QtHost {
   [[nodiscard]] uint32_t focused_node() const noexcept;
   void clear_virtual_focus();
   bool focus_virtual_node(uint32_t target_id);
+  /// 0: the owner gets the focus, so that keys still reach the root.
+  void set_focused_node(uint32_t node);
   bool trap_tab(bool next);
   /// After a sync: the shared `host::settle_overlay_focus` (opener restore, modal trap, blur out of
-  /// a closed modal; a blur focuses the owner so keys still reach the root).
+  /// a closed modal).
   bool settle_overlay_focus();  // `false`: a focus callback destroyed the host
   [[nodiscard]] std::optional<QColor> scrim_color(size_t index) const;
   void resize_layers(const QSize& size);

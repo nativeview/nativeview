@@ -4,7 +4,7 @@
 //! stays engine-free. The web leaves it to the browser, so there are none for TS.
 
 use askama::Template;
-use nativeview_abi::NodeId;
+use nativeview_abi::{DurationMs, NodeId, TimestampUs};
 
 use super::top_layer_vectors::F;
 use super::{CXX, DART, JAVA, SWIFT, render_with_cap};
@@ -51,8 +51,8 @@ pub struct FocusPressVector {
     pub name: &'static str,
     /// Slop in logical points.
     pub slop: F,
-    /// Time of a long press in milliseconds.
-    pub long_press_ms: u32,
+    /// Time of a long press.
+    pub long_press_ms: DurationMs,
     /// The samples, in order.
     pub samples: Vec<FocusPressStep>,
 }
@@ -72,8 +72,8 @@ pub struct FocusPressStep {
     pub x: F,
     /// Position from the top.
     pub y: F,
-    /// When it happened, in microseconds.
-    pub timestamp_us: u64,
+    /// When it happened.
+    pub timestamp_us: TimestampUs,
     /// `NV_POINTER_OUTCOME_*` of the core for it.
     pub outcome: u32,
     /// Whether the focus moves before the app hears of it.

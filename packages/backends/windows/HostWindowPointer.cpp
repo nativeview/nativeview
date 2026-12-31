@@ -2,7 +2,7 @@
 // pointer stage untargeted (`NvWinHost::pointer` -> `push_pointer_raw`), which alone runs the
 // top-layer press, hit testing, W3C capture, `:hover` / `:active`, `Press` and the gesture arena
 // (tap vs touch scroll drag vs long press). The window keeps only OS glue: mouse capture, leave
-// tracking, press focus, and the live OS gesture settings.
+// tracking, the OS focus, and the live OS gesture settings.
 #include <nv/windows/host_window.hpp>
 
 #include <nv/generated/nv_scene_facts.generated.hpp>
@@ -55,16 +55,11 @@ LRESULT NvWinHostWindow::on_mouse(UINT msg, WPARAM wparam, LPARAM lparam) {
     case WM_MBUTTONDOWN: {
       const uint8_t button = msg == WM_LBUTTONDOWN ? 0u : (msg == WM_RBUTTONDOWN ? 2u : 1u);
       const auto alive = alive_;
-      if (host_->focus_target(x, y).has_value()) {
-        ::SetFocus(hwnd_);  // clicking the surface blurs a focused text input (may destroy `this`)
-        if (!alive->load(std::memory_order_acquire)) return 0;
-      }
       ::SetCapture(hwnd_);  // the release arrives here even outside the window
-      const uint32_t outcome = host_->pointer(NV_INTERACTION_EVENT_POINTER_DOWN, x, y, 1u, NV_POINTER_TYPE_MOUSE,
-                                              button, buttons, nullptr, ts_us);
+      const uint32_t outcome = dispatch_pointer(NV_INTERACTION_EVENT_POINTER_DOWN, x, y, 1u, NV_POINTER_TYPE_MOUSE,
+                                                button, buttons, nullptr, ts_us);
       if (!alive->load(std::memory_order_acquire)) return 0;
       if (button == 0u && (outcome & (NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CONSUMED)) == 0u) {
-        press_focus(x, y);
         handle_selection_pointer(NV_INTERACTION_EVENT_POINTER_DOWN, x, y, ts_us, false);
       }
       return 0;
@@ -144,12 +139,11 @@ bool NvWinHostWindow::on_pointer(UINT msg, WPARAM wparam) {
   }
   const auto alive = alive_;
   const uint64_t ts_us = static_cast<uint64_t>(info.dwTime) * 1000ULL;
-  const uint32_t outcome = host_->pointer(kind, x, y, id, pointer_type, 0u, contact ? 1u : 0u,
-                                          type == PT_PEN || contact ? &ext : nullptr, ts_us);
+  const uint32_t outcome = dispatch_pointer(kind, x, y, id, pointer_type, 0u, contact ? 1u : 0u,
+                                            type == PT_PEN || contact ? &ext : nullptr, ts_us);
   if (!alive->load(std::memory_order_acquire)) return true;
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && IS_POINTER_PRIMARY_WPARAM(wparam) &&
       (outcome & (NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CONSUMED)) == 0u) {
-    press_focus(x, y);
     handle_selection_pointer(kind, x, y, ts_us, type == PT_TOUCH);
   } else if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && selection_.dragging() && contact &&
              (outcome & NV_POINTER_OUTCOME_CONSUMED) == 0u) {
@@ -175,12 +169,22 @@ void NvWinHostWindow::cancel_mouse_pointer() {
   (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_CANCEL, 0.0f, 0.0f, 1u, NV_POINTER_TYPE_MOUSE);
 }
 
-void NvWinHostWindow::press_focus(float x, float y) {
-  const std::optional<uint32_t> target = host_->focus_target(x, y);
-  if (!target) return;  // a `keep_focus_on_press` node: focus stays where it is
+uint32_t NvWinHostWindow::dispatch_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
+                                           uint8_t pointer_type, uint8_t button, uint16_t buttons,
+                                           const NvPointerExt* ext, uint64_t ts_us) {
   const auto alive = alive_;
-  const bool focus_changed = host_->set_focused_node(*target);
-  if (alive->load(std::memory_order_acquire) && focus_changed) sync_a11y_now();
+  const uint32_t before = host_->focused_node();
+  // Win32 gives a window the keys only when it asks for them. It does not for a press that leaves the focus alone.
+  const HWND keys = ::GetFocus();
+  const bool takes_keys = kind == NV_INTERACTION_EVENT_POINTER_DOWN && keys != hwnd_ && ::IsChild(hwnd_, keys) == FALSE &&
+                          host_->focus_target(x, y).has_value();
+  const uint32_t outcome = host_->pointer(kind, x, y, pointer_id, pointer_type, button, buttons, ext, ts_us);
+  if (!alive->load(std::memory_order_acquire)) return outcome;
+  const uint32_t focused = host_->focused_node();
+  if (focused == before && !takes_keys) return outcome;
+  sync_native_focus(focused);  // may destroy `this`
+  if (alive->load(std::memory_order_acquire) && focused != before) sync_a11y_now();
+  return outcome;
 }
 
 void NvWinHostWindow::sync_selection_visuals() {

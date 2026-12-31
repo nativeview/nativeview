@@ -26,11 +26,13 @@ constexpr uint32_t kPointerSwallow =
 #import <UIKit/UIGestureRecognizerSubclass.h>
 
 namespace {
-/// A contact core knows is down. `touch` is an identity key only, never dereferenced.
+/// A contact that is down. `touch` is an identity key only, never dereferenced.
 struct LiveContact {
   const void *touch;
   uint32_t id;
   uint8_t type;
+  /// A native control handles it, and core does not hear of it.
+  bool is_native;
   CGPoint last;
 };
 
@@ -52,7 +54,8 @@ static CGPoint touch_surface_point(UITouch *touch, UIView *root, CGPoint originO
 /// samples to core with OS `UITouch.timestamp` and force/pressure. Keeps the platform arena unless
 /// core returns `MODAL_BARRIER | CLAIMED | CONSUMED`, in which case it claims the gesture so
 /// enclosing `UIScrollView`s and native recognizers yield immediately. Every DOWN is balanced by
-/// one UP or CANCEL: a contact UIKit stops reporting is cancelled in `reset`.
+/// one UP or CANCEL: a contact UIKit stops reporting is cancelled in `reset`. A touch that a native
+/// control handles itself only counts for the focus (`+PressFocus`) and is never claimed.
 @interface NvAppleTopLayerPressRecognizer : UIGestureRecognizer
 @property (nonatomic, weak) NvAppleComponentHost *nvHost;
 @property (nonatomic, assign) CGPoint nvOriginOffset;
@@ -80,7 +83,7 @@ static CGPoint touch_surface_point(UITouch *touch, UIView *root, CGPoint originO
       if (kind != NV_INTERACTION_EVENT_POINTER_DOWN) continue;
       if (++lastContactId == 0u) lastContactId = 1u;
       const uint8_t type = touch.type == UITouchTypePencil ? NV_POINTER_TYPE_PEN : NV_POINTER_TYPE_TOUCH;
-      it = _contacts.insert(_contacts.end(), LiveContact{key, lastContactId, type, CGPointZero});
+      it = _contacts.insert(_contacts.end(), LiveContact{key, lastContactId, type, [self _isNativeTouch:touch], CGPointZero});
     }
     it->last = touch_surface_point(touch, root, self.nvOriginOffset);
     const LiveContact contact = *it;
@@ -88,8 +91,18 @@ static CGPoint touch_surface_point(UITouch *touch, UIView *root, CGPoint originO
     const float pressure =
         touch.maximumPossibleForce > 0.0 ? static_cast<float>(touch.force / touch.maximumPossibleForce) : 0.0f;
     const uint64_t tsUs = touch.timestamp > 0.0 ? static_cast<uint64_t>(touch.timestamp * 1e6) : 0u;
+    if (contact.is_native) {
+      [host _noteNativePointerKind:kind
+                             point:contact.last
+                            inView:touch.view
+                         pointerId:contact.id
+                       pointerType:contact.type
+                       timestampUs:tsUs];
+      continue;
+    }
     agg |= [host _dispatchPointerRawKind:kind
                                    point:contact.last
+                                  inView:touch.view
                                pointerId:contact.id
                              pointerType:contact.type
                                   button:0u
@@ -100,42 +113,47 @@ static CGPoint touch_surface_point(UITouch *touch, UIView *root, CGPoint originO
   return agg;
 }
 
+/// Whether the native control under `touch` handles it. A modal overlay in front of that control takes it away.
+- (bool)_isNativeTouch:(UITouch *)touch {
+  if (!nv::apple::owns_native_pointer(touch.view)) return false;
+  NvAppleComponentHost *host = self.nvHost;
+  const CGPoint point = touch_surface_point(touch, self.view, self.nvOriginOffset);
+  return !(host.hasOpenTopLayerOverlay && [host pressTopLayerAtPoint:point hitView:touch.view]);
+}
+
+/// Core has taken a contact: UIKit cancels the touches of this recognizer everywhere else, except those of native controls.
+- (void)_claimWithEvent:(UIEvent *)event {
+  _claimed = YES; self.cancelsTouchesInView = YES;
+  for (UITouch *touch in [event touchesForGestureRecognizer:self]) {
+    const void *key = (__bridge const void *)touch;
+    if (std::any_of(_contacts.begin(), _contacts.end(), [key](const LiveContact &c) { return c.touch == key && c.is_native; })) {
+      [self ignoreTouch:touch forEvent:event];
+    }
+  }
+  [self _cancelContactsWhere:[](const LiveContact &c) { return c.is_native; }];
+}
+
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
   [super touchesBegan:touches withEvent:event];
-  NvAppleComponentHost *host = self.nvHost;
-  if (host != nil) {
-    NSMutableSet<UITouch *> *keep = nil;
-    for (UITouch *touch in touches) {
-      if (nv::apple::owns_native_pointer(touch.view)) {
-        const CGPoint pt = touch_surface_point(touch, self.view, self.nvOriginOffset);
-        const BOOL blocked = host.hasOpenTopLayerOverlay && [host pressTopLayerAtPoint:pt hitView:touch.view];
-        if (!blocked) { [self ignoreTouch:touch forEvent:event]; continue; }
-      }
-      if (keep == nil) keep = [NSMutableSet setWithCapacity:touches.count];
-      [keep addObject:touch];
-    }
-    if (keep == nil) return;
-    touches = keep;
-  }
   const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_DOWN buttons:1u remove:NO];
   if (!_claimed && !_contacts.empty() && (outcome & kPointerSwallow) != 0u) {
-    _claimed = YES; self.cancelsTouchesInView = YES; self.state = UIGestureRecognizerStateBegan;
+    [self _claimWithEvent:event]; self.state = UIGestureRecognizerStateBegan;
   } else if (!_claimed) { self.cancelsTouchesInView = NO; }
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-  [super touchesMoved:touches withEvent:event]; (void)event;
+  [super touchesMoved:touches withEvent:event];
   const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_MOVE buttons:1u remove:NO];
   if (!_claimed && !_contacts.empty() && (outcome & kPointerSwallow) != 0u) {
-    _claimed = YES; self.cancelsTouchesInView = YES; self.state = UIGestureRecognizerStateBegan;
+    [self _claimWithEvent:event]; self.state = UIGestureRecognizerStateBegan;
   } else if (_claimed) { self.state = UIGestureRecognizerStateChanged; }
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-  [super touchesEnded:touches withEvent:event]; (void)event;
+  [super touchesEnded:touches withEvent:event];
   const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_UP buttons:0u remove:YES];
   if (!_claimed && (outcome & kPointerSwallow) != 0u) {
-    _claimed = YES; self.cancelsTouchesInView = YES;
+    [self _claimWithEvent:event];
     if (!_contacts.empty()) self.state = UIGestureRecognizerStateBegan;
   }
   if (_contacts.empty()) {
@@ -163,11 +181,25 @@ static CGPoint touch_surface_point(UITouch *touch, UIView *root, CGPoint originO
 }
 
 - (void)_cancelContacts {
-  while (!_contacts.empty()) {
-    const LiveContact contact = _contacts.back();
-    _contacts.pop_back();
+  [self _cancelContactsWhere:[](const LiveContact &) { return true; }];
+}
+
+- (void)_cancelContactsWhere:(bool (*)(const LiveContact &))is_over {
+  for (auto it = _contacts.end(); (it = std::find_if(_contacts.begin(), _contacts.end(), is_over)) != _contacts.end();) {
+    const LiveContact contact = *it;
+    _contacts.erase(it);
+    if (contact.is_native) {
+      [self.nvHost _noteNativePointerKind:NV_INTERACTION_EVENT_POINTER_CANCEL
+                                    point:contact.last
+                                   inView:nil
+                                pointerId:contact.id
+                              pointerType:contact.type
+                              timestampUs:0u];
+      continue;
+    }
     (void)[self.nvHost _dispatchPointerRawKind:NV_INTERACTION_EVENT_POINTER_CANCEL
                                          point:contact.last
+                                        inView:nil
                                      pointerId:contact.id
                                    pointerType:contact.type
                                         button:0u
@@ -212,6 +244,7 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
 
 - (uint32_t)_dispatchPointerRawKind:(NvInteractionEvent)kind
                               point:(CGPoint)point
+                             inView:(nullable NvPlatformView *)view
                           pointerId:(uint32_t)pointerId
                         pointerType:(uint8_t)pointerType
                              button:(uint8_t)button
@@ -228,19 +261,29 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
   }
   [self _drainPendingPointerCancels];
   if (_tornDown) return 0u;
+  const uint64_t ts = timestampUs != 0u ? timestampUs : nv::host::EventFactory::now_us();
+  const nv::host::FocusPress::Sample sample{static_cast<uint8_t>(kind), pointerId, pointerType, button,
+                                            static_cast<float>(point.x), static_cast<float>(point.y), ts};
+  return [self _dispatchFocusPress:sample inView:view send:^uint32_t {
+    return [self _dispatchPointerSample:sample buttons:buttons pressure:pressure];
+  }];
+}
+
+- (uint32_t)_dispatchPointerSample:(const nv::host::FocusPress::Sample &)sample
+                           buttons:(uint16_t)buttons
+                          pressure:(float)pressure {
+  const auto kind = static_cast<NvInteractionEvent>(sample.event);
   _rawPointerEvents.clear();
   const uint32_t flags =
-      (static_cast<uint32_t>(button & 7u) << NV_EVENT_FLAG_BUTTON_SHIFT) & NV_EVENT_FLAG_BUTTON_MASK;
-  const uint64_t ts = timestampUs != 0u ? timestampUs : nv::host::EventFactory::now_us();
+      (static_cast<uint32_t>(sample.button & 7u) << NV_EVENT_FLAG_BUTTON_SHIFT) & NV_EVENT_FLAG_BUTTON_MASK;
   NvPointerExt ext{};
   const NvPointerExt *extPtr = nullptr;
   if (pressure > 0.0f) {
     ext.pressure = std::clamp(pressure, 0.0f, 1.0f);
     extPtr = &ext;
   }
-  if (!_rawPointerEvents.push_pointer_raw(_surfaceId, ts, kind, static_cast<float>(point.x),
-                                          static_cast<float>(point.y), pointerId, flags, buttons, pointerType,
-                                          extPtr)) {
+  if (!_rawPointerEvents.push_pointer_raw(_surfaceId, sample.timestamp_us, kind, sample.x, sample.y, sample.id, flags,
+                                          buttons, sample.pointer_type, extPtr)) {
     return 0u;
   }
   bool changed = false;
@@ -255,7 +298,7 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
   // set_pointer_capture settles CLAIMED|PRESSED on touchesEnded; suppress _handleNodeTap:.
   const BOOL suppressNodePress = (outcome & (NV_POINTER_OUTCOME_PRESSED | kPointerSwallow)) != 0u;
 #endif
-  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u && suppressNodePress) {
+  if (kind == NV_INTERACTION_EVENT_POINTER_UP && sample.button == 0u && suppressNodePress) {
     _rawPointerHandledRelease = YES;
     const uint64_t gen = ++_rawReleaseGen;
     __weak NvAppleComponentHost *weakSelf = self;
@@ -267,6 +310,8 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
     _rawPointerHandledRelease = NO;
   }
   [self _finishRawDispatch:changed outcome:outcome];
+  // An overlay that the press closes gives the focus back to its opener. The press moves it on from there.
+  if (changed && kind == NV_INTERACTION_EVENT_POINTER_DOWN && !_tornDown && self.hasOpenTopLayerOverlay) [self renderFrame];
   return outcome;
 }
 
@@ -274,7 +319,7 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
   while (!_pendingPointerCancels.empty() && !_reconciling && !_tornDown) {
     const nv::apple::PendingPointerCancel c = _pendingPointerCancels.back();
     _pendingPointerCancels.pop_back();
-    (void)[self _dispatchPointerRawKind:NV_INTERACTION_EVENT_POINTER_CANCEL point:c.point pointerId:c.pointer_id
+    (void)[self _dispatchPointerRawKind:NV_INTERACTION_EVENT_POINTER_CANCEL point:c.point inView:nil pointerId:c.pointer_id
                             pointerType:c.pointer_type button:0u buttons:0u pressure:0.0f timestampUs:0u];
   }
 }
@@ -431,8 +476,11 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
   if (t == NSEventTypeLeftMouseDown) {
     _suppressPopoverClickUp = NO;
   }
-  if (inRootWindow && t == NSEventTypeLeftMouseDown && root.superview != nil) {
-    NSView *hit = [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]];
+  const BOOL isDown = t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown || t == NSEventTypeOtherMouseDown;
+  NSView *hit = isDown && hitRoot.superview != nil
+                    ? [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]]
+                    : nil;
+  if (inRootWindow && t == NSEventTypeLeftMouseDown) {
     int hops = 0;
     for (NSView *v = hit; v != nil && hops < 512; v = nv::apple::logical_parent_view(v) ?: v.superview, ++hops) {
       const uint32_t nid = [_reconciler nodeIdForNativeView:v];
@@ -444,11 +492,8 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
   }
 
   // Dismiss any active window-shared text selection editor on mouse-down outside it.
-  if ((t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown || t == NSEventTypeOtherMouseDown) &&
-      hitRoot.superview != nil) {
-    NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
-    (void)nv_apple_maybe_dismiss_selection_editor_for_hit(hitRoot.window, hit);
-  }
+  if (isDown && hitRoot.superview != nil) (void)nv_apple_maybe_dismiss_selection_editor_for_hit(hitRoot.window, hit);
+  const uint64_t tsUs = event.timestamp > 0.0 ? static_cast<uint64_t>(event.timestamp * 1e6) : 0u;
   // Latch native pointer ownership across LeftMouseDown -> LeftMouseDragged -> LeftMouseUp so
   // native drag gestures (sliders, selectable text) never send orphan move/up events to core.
   if (t == NSEventTypeLeftMouseDragged || t == NSEventTypeLeftMouseUp) {
@@ -460,7 +505,6 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
     }
   }
   if (t == NSEventTypeLeftMouseDown && hitRoot.superview != nil) {
-    NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
     const BOOL isPressableTextSelection =
         [hit isKindOfClass:[NvAppleStaticTextView class]] &&
         ((NvAppleStaticTextView *)hit).nvSelectable &&
@@ -471,6 +515,7 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
     if (nv::apple::owns_native_pointer(hit) || isPressableTextSelection) {
       if (inRootWindow && ![_reconciler topLayer].empty() && [self pressTopLayerAtPoint:p hitView:hit]) return YES;
       objc_setAssociatedObject(self, &kNvNativeDragOwnerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [self _noteNativePointerKind:kind point:p inView:hit pointerId:1u pointerType:NV_POINTER_TYPE_MOUSE timestampUs:tsUs];
       return NO;
     }
     objc_setAssociatedObject(self, &kNvNativeDragOwnerKey, nil, OBJC_ASSOCIATION_ASSIGN);
@@ -479,9 +524,9 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
   else if (kind == NV_INTERACTION_EVENT_POINTER_UP) { _mouseButtonsMask &= static_cast<uint16_t>(~nv::host::w3c_button_bit(button)); }
   const BOOL hasPressure = (t != NSEventTypeMouseMoved && t != NSEventTypeMouseExited);
   const float pressure = hasPressure ? event.pressure : 0.0f;
-  const uint64_t tsUs = event.timestamp > 0.0 ? static_cast<uint64_t>(event.timestamp * 1e6) : 0u;
   const uint32_t outcome = [self _dispatchPointerRawKind:kind
                                                    point:p
+                                                  inView:hit
                                                pointerId:1u
                                              pointerType:NV_POINTER_TYPE_MOUSE
                                                   button:button

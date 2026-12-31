@@ -53,6 +53,9 @@ using host::reveal_delta;
 
 /// `NV_EVENT_FLAG_MOD_*` bits of Qt keyboard modifiers `mods`.
 [[nodiscard]] uint32_t qt_modifier_flags(Qt::KeyboardModifiers mods) noexcept;
+/// W3C `button` of a Qt mouse button, and the W3C `buttons` bits of several.
+[[nodiscard]] uint8_t qt_button_code(Qt::MouseButton button) noexcept;
+[[nodiscard]] uint16_t qt_buttons_mask(Qt::MouseButtons buttons) noexcept;
 /// `Begin` / `Zoom` / `Rotate` / `EndNativeGesture`: the native gestures `QtHost` forwards.
 [[nodiscard]] bool is_trackpad_gesture(const QNativeGestureEvent& event) noexcept;
 [[nodiscard]] MappedQtKey map_qt_key(const QKeyEvent& event, bool composing = false);
@@ -348,6 +351,8 @@ class QtHost {
     (void)node_id;
     return true;
   }
+  /// Finds the press that moves the focus among the samples of the derived host (`host::dispatch_focus_press`).
+  host::FocusPress focus_press_;
   void clear_pending_scrolls() noexcept { pending_scrolls_.clear(); }
   void erase_pending_scroll(uint32_t node_id) { pending_scrolls_.erase(node_id); }
   [[nodiscard]] bool has_pending_scroll(uint32_t node_id) const noexcept { return pending_scrolls_.contains(node_id); }

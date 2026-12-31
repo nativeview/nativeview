@@ -1,5 +1,5 @@
 import '../generated/nv_abi_const.generated.dart';
-import '../generated/nv_gesture_policy.generated.dart';
+import '../generated/nv_press_policy.generated.dart';
 import '../generated/nv_tables.generated.dart';
 import 'reader.dart';
 
@@ -49,8 +49,8 @@ extension PressFocus on SceneReader {
 /// core count too, with an empty answer.
 final class FocusPress {
   FocusPress({double? slop, Duration? longPress})
-      : slop = slop ?? NvGesturePolicy.touchSlopDp.toDouble(),
-        longPress = longPress ?? const Duration(milliseconds: NvGesturePolicy.longPressMs);
+      : slop = slop ?? NvPressPolicy.touchSlopDp.toDouble(),
+        longPress = longPress ?? const Duration(milliseconds: NvPressPolicy.longPressMs);
 
   /// How far a finger can move and still press, in logical points.
   double slop;

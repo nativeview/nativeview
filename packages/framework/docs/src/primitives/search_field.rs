@@ -10,6 +10,7 @@ use std::rc::Rc;
 use nativeview_abi::FlexJustify;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, PointerEvents};
+use nativeview_ui::parts::InteractionProps;
 use nativeview_ui::{use_theme, with_input_states, NativeTextInput};
 use nativeview_view::{AriaProps, Node, Show};
 
@@ -124,6 +125,7 @@ impl SearchField {
                         .test_id(test_id.clone())
                         .aria(AriaProps::new().role(AriaRole::Button).label("Clear filter"))
                         .with(focusable_mod())
+                        .with(InteractionProps::new().keep_focus_on_press(true))
                         .style(move || {
                             let theme = use_theme();
                             quiet_row(&theme)

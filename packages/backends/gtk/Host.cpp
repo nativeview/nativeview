@@ -417,6 +417,8 @@ size_t NvGtkHost::pump() {
 
 void NvGtkHost::sync_views() {
   if (syncing_) return;
+  is_sync_late_ = focus_reports_ != 0u;
+  if (is_sync_late_) return;
   syncing_ = true;
   std::vector<NvScrollOffset> published_scrolls;
   for (int pass = 0; pass < 2; ++pass) {

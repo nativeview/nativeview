@@ -58,6 +58,7 @@ pub use focus::{
 /// get them without a hand-kept list.
 pub const CORE_POLICIES: &[&crate::policy::Policy] = &[
     &crate::display_corners::DISPLAY_CORNERS_POLICY,
+    &PRESS_POLICY,
     &GESTURE_POLICY,
     &VIEW_PREALLOC_POLICY,
 ];
@@ -65,7 +66,7 @@ pub const CORE_POLICIES: &[&crate::policy::Policy] = &[
 pub use crate::display_corners::DISPLAY_CORNERS_POLICY;
 pub use gesture::{
     NvGestureSettings, DOUBLE_TAP_MS, GESTURE_POLICY, LONG_PRESS_MS, MAX_ACTIVE_POINTERS,
-    MIN_FLING_DP_S, MOUSE_DRAG_SLOP_PX, TOUCH_SLOP_DP,
+    MIN_FLING_DP_S, MOUSE_DRAG_SLOP_PX, PRESS_POLICY, TOUCH_SLOP_DP,
 };
 pub use view_prealloc::{
     PREALLOC_MAX_CONTAINERS, PREALLOC_MAX_ITEMS_PER_SLICE, PREALLOC_MAX_SCROLLS,

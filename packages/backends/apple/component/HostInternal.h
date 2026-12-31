@@ -1,9 +1,11 @@
 #pragma once
 
 #import <nv/apple/component_host.h>
+#import "KeyboardHolder.h"
 
 #include <nv/host/clock.hpp>
 #include <nv/host/close_key_press.hpp>
+#include <nv/host/focus_press.hpp>
 #include <nv/host/owned_events.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/top_layer_policy.hpp>
@@ -94,6 +96,15 @@ NS_ASSUME_NONNULL_BEGIN
   /// (text, focus) defer to the next turn, while scroll/prepare/snap events coalesce into
   /// `_pendingScrollEvents` and drain synchronously inline inside the same `CATransaction`.
   BOOL _reconciling;
+  /// Finds the press that moves the focus among the samples of all contacts.
+  nv::host::FocusPress _focusPress;
+  /// `YES` from when a press on a native control has moved the focus until the control had the event: frames wait, so that the
+  /// control is still there.
+  BOOL _isLayoutHeld;
+#if !TARGET_OS_OSX
+  /// Has the keyboard from when a press ends an edit until the app has answered it.
+  NvAppleKeyboardHolder *_keyboardHolder;
+#endif
   /// Coalesced scroll / prepare / snap events queued during `_reconciling == YES` (per `(kind, nodeId)`).
   std::vector<nv::apple::PendingScrollEvent> _pendingScrollEvents;
   /// Reused scratch buffers for `_drainPendingScrollEvents` (capacity retained across drains).
@@ -206,7 +217,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Top-layer input and focus hooks, implemented by `NvAppleComponentHost (TopLayer)`.
 @interface NvAppleComponentHost (TopLayerInternal)
+/// Gives `view` the focus and brings VoiceOver there. `nil` takes the focus away.
 - (BOOL)_focusView:(nullable NvPlatformView *)view;
+/// The same, and VoiceOver stays where it is.
+- (BOOL)_giveFocusToView:(nullable NvPlatformView *)view;
+- (uint32_t)_nodeIdAtOrAbove:(nullable NvPlatformView *)view;
+#if !TARGET_OS_OSX
+/// Records the focused node that no plugin reports by itself, and tells the app.
+- (void)_setTrackedFocusNodeId:(uint32_t)nodeId;
+#endif
 /// YES when any top-layer overlay (modal or non-modal light-dismiss) is open.
 - (BOOL)hasOpenTopLayerOverlay;
 /// Installs zoom-transition and docked-sheet portal callbacks on `_reconciler`.
@@ -233,12 +252,33 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_handleDockedSheetOsDismissForNodeId:(uint32_t)nodeId docked:(BOOL)docked;
 @end
 
+/// The press that moves the focus, implemented by `NvAppleComponentHost (PressFocus)`.
+@interface NvAppleComponentHost (PressFocusInternal)
+/// Runs `send`, which gives `sample` to the core (`nil`: only a native control gets it), and moves the focus if this is the
+/// press that does. `view` is what the OS hit. Returns the answer of `send`.
+- (uint32_t)_dispatchFocusPress:(const nv::host::FocusPress::Sample &)sample
+                         inView:(nullable NvPlatformView *)view
+                           send:(uint32_t (^_Nullable)(void))send;
+/// A sample on a native control that handles its pointers itself, so that the core does not get it.
+- (void)_noteNativePointerKind:(NvInteractionEvent)kind
+                         point:(CGPoint)point
+                        inView:(nullable NvPlatformView *)view
+                     pointerId:(uint32_t)pointerId
+                   pointerType:(uint8_t)pointerType
+                   timestampUs:(uint64_t)timestampUs;
+#if !TARGET_OS_OSX
+/// Makes `view` the first responder. While the keyboard is held, it becomes that only when the app has answered the press.
+- (BOOL)_makeFirstResponder:(UIView *)view;
+#endif
+@end
+
 /// Raw pointer hooks, implemented by `NvAppleComponentHost (Pointer)`.
 @interface NvAppleComponentHost (PointerInternal)
 /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`) to the core pointer stage and
-/// returns `NV_POINTER_OUTCOME_*` bits.
+/// returns `NV_POINTER_OUTCOME_*` bits. `view` is what the OS hit.
 - (uint32_t)_dispatchPointerRawKind:(NvInteractionEvent)kind
                               point:(CGPoint)point
+                             inView:(nullable NvPlatformView *)view
                           pointerId:(uint32_t)pointerId
                         pointerType:(uint8_t)pointerType
                              button:(uint8_t)button

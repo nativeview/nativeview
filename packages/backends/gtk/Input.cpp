@@ -197,6 +197,20 @@ bool NvGtkHost::is_composing_node(uint32_t node_id) const noexcept {
 
 // --- Focus & keyboard --------------------------------------------------------------------------
 
+NvGtkHost::FocusReport::FocusReport(NvGtkHost& host) noexcept : host_(host), alive_(host.alive_) { ++host.focus_reports_; }
+
+NvGtkHost::FocusReport::~FocusReport() {
+  if (!alive_->load(std::memory_order_acquire) || --host_.focus_reports_ != 0u || !host_.is_sync_late_) return;
+  g_idle_add_full(
+      G_PRIORITY_HIGH,
+      [](gpointer data) -> gboolean {
+        const auto& late = *static_cast<LateSync*>(data);
+        if (late.alive->load(std::memory_order_acquire) && late.host->is_sync_late_) late.host->sync_views();
+        return G_SOURCE_REMOVE;
+      },
+      new LateSync{&host_, alive_}, [](gpointer data) { delete static_cast<LateSync*>(data); });
+}
+
 void NvGtkHost::on_widget_focus_change(GtkNodeView& view, bool focused) {
   const uint32_t id = view.id;
   const auto alive = alive_;
@@ -274,6 +288,12 @@ bool NvGtkHost::set_focused_node(uint32_t node_id) {
       focused_native = components_.focus_native(target->primary_slot, ctx, target->widget);
     }
     if (!focused_native) (void)gtk_widget_grab_focus(target->widget);
+  } else if (GtkRoot* root = gtk_widget_get_root(overlay_wrapper_); root != nullptr) {
+    // GTK leaves the focus where it is until another widget takes it. The page gets it, so that keys still reach the app.
+    if (GtkWidget* owner = gtk_root_get_focus(root); owner != nullptr && gtk_widget_is_ancestor(owner, overlay_wrapper_)) {
+      gtk_widget_set_focusable(root_widget_, TRUE);
+      if (!gtk_widget_grab_focus(root_widget_)) gtk_root_set_focus(root, nullptr);
+    }
   }
   if (!alive->load(std::memory_order_acquire)) return false;
 
@@ -290,7 +310,12 @@ bool NvGtkHost::set_focused_node(uint32_t node_id) {
   if (node_id != 0u && focused_node_id_ != node_id) {
     if (GtkNodeView* const* now = tree_.find(node_id); now != nullptr && *now != nullptr) {
       on_widget_focus_change(**now, true);
+      if (!alive->load(std::memory_order_acquire)) return false;
     }
+  }
+  if (is_sync_late_) {
+    sync_views();
+    if (!alive->load(std::memory_order_acquire)) return false;
   }
   return node_id == 0u ? (focused_node_id_ == 0u) : (focused_node_id_ == node_id);
 }

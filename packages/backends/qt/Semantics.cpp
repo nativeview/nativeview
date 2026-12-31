@@ -398,6 +398,17 @@ void install_accessible_factory() {
   std::call_once(once, [] { QAccessible::installFactory(&accessible_factory); });
 }
 
+uint16_t qt_buttons_mask(Qt::MouseButtons bs) noexcept {
+  return static_cast<uint16_t>((bs.testFlag(Qt::LeftButton) ? 1u : 0u) | (bs.testFlag(Qt::RightButton) ? 2u : 0u) |
+                               (bs.testFlag(Qt::MiddleButton) ? 4u : 0u) | (bs.testFlag(Qt::BackButton) ? 8u : 0u) |
+                               (bs.testFlag(Qt::ForwardButton) ? 16u : 0u));
+}
+
+uint8_t qt_button_code(Qt::MouseButton b) noexcept {
+  return b == Qt::MiddleButton ? 1u : b == Qt::RightButton ? 2u
+       : b == Qt::BackButton   ? 3u : b == Qt::ForwardButton ? 4u : 0u;
+}
+
 uint32_t qt_modifier_flags(Qt::KeyboardModifiers mods) noexcept {
   uint32_t flags = 0u;
   if ((mods & Qt::MetaModifier) != 0) flags |= NV_EVENT_FLAG_MOD_META;

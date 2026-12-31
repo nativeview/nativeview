@@ -1,7 +1,7 @@
 package io.github.nativeview.host;
 
 import io.github.nativeview.host.generated.NvAbi;
-import io.github.nativeview.host.generated.NvGesturePolicy;
+import io.github.nativeview.host.generated.NvPressPolicy;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
@@ -25,7 +25,7 @@ public final class FocusPress {
     private final float slop;
     private final long longPressUs;
     /** Contacts that are down. */
-    private final int[] down = new int[NvGesturePolicy.MAX_ACTIVE_POINTERS];
+    private final int[] down = new int[NvPressPolicy.MAX_ACTIVE_POINTERS];
     private int count;
 
     /** A finger that can still turn out to be a press. */
@@ -38,10 +38,10 @@ public final class FocusPress {
     private boolean isAnswered;
     private boolean isCaptured;
 
-    /** What the OS calls a tap: {@code slop} in logical points, and the time of a long press. */
+    /** What the OS calls a tap: {@code slop} in logical points, and the time of a long press. {@code 0} keeps the default. */
     public FocusPress(float slop, int longPressMs) {
-        this.slop = slop;
-        this.longPressUs = longPressMs * 1000L;
+        this.slop = slop > 0f ? slop : NvPressPolicy.TOUCH_SLOP_DP;
+        this.longPressUs = (longPressMs > 0 ? longPressMs : NvPressPolicy.LONG_PRESS_MS) * 1000L;
     }
 
     /**

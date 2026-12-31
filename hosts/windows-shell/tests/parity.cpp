@@ -393,16 +393,17 @@ void test_display_corners_push_and_dedup() {
   NvWinHost& host = *host_owner;
   struct Capture {
     int count = 0;
-    uint32_t last_svc = 0u;
     uint32_t last_ev = 0u;
     std::vector<uint8_t> last_payload;
   } cap;
+  // Whoever starts to listen first hears the last state of other services, such as the colors of the system.
   auto on_event = [](void* ctx, NvHostServiceId svc, uint32_t ev, uint32_t, NvOwnedBuf payload) {
-    auto* c = static_cast<Capture*>(ctx);
-    ++c->count;
-    c->last_svc = svc;
-    c->last_ev = ev;
-    c->last_payload.assign(payload.ptr, payload.ptr + payload.len);
+    if (svc == NV_SERVICE_WINDOW) {
+      auto* c = static_cast<Capture*>(ctx);
+      ++c->count;
+      c->last_ev = ev;
+      c->last_payload.assign(payload.ptr, payload.ptr + payload.len);
+    }
     if (payload.release != nullptr) payload.release(payload.release_ctx);
   };
   NV_CHECK(host.session().runtime().set_host_event_callback(on_event, &cap) == NV_RUNTIME_OK);
@@ -413,7 +414,7 @@ void test_display_corners_push_and_dedup() {
 
   // Non-zero push delivers canonical 20-byte LE payload on NV_SERVICE_WINDOW.
   NV_CHECK(host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 8.0f, 8.0f, 0u}));
-  NV_CHECK(cap.count == 1 && cap.last_svc == NV_SERVICE_WINDOW && cap.last_ev == NV_EVENT_WINDOW_DISPLAY_CORNERS &&
+  NV_CHECK(cap.count == 1 && cap.last_ev == NV_EVENT_WINDOW_DISPLAY_CORNERS &&
            cap.last_payload.size() == NV_WINDOW_DISPLAY_CORNERS_BYTES);
   float tl = 0.0f, tr = 0.0f, br = 0.0f, bl = 0.0f;
   uint32_t cont = 99u;

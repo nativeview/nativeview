@@ -51,6 +51,19 @@ fn assert_mounts(f: impl Fn() -> AnyView + 'static) {
     assert!(surface.store().live_nodes().count() > 0);
 }
 
+/// Whoever sends a message goes on with the next one: the keyboard stays on the screen.
+#[test]
+fn sending_a_chat_message_leaves_the_focus_in_the_field() {
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        AnyView::new(AiChatThread::builder().messages(Vec::<ChatMessage>::new()).build())
+    });
+    surface
+        .commit_to(FrameId(1), &mut HeadlessBackend::new())
+        .expect("surface commit succeeds");
+    let send = surface.store().get_by_test_id("ai-chat-send").expect("the button");
+    assert!(surface.store().row::<Interaction>(send).keep_focus_on_press());
+}
+
 #[test]
 fn all_nine_starter_blocks_mount_cleanly_over_real_nativeview_ui() {
     assert_mounts(|| AnyView::new(AuthCard::builder().build()));

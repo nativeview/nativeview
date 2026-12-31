@@ -10,6 +10,7 @@ use nativeview_app::use_direct_host;
 use nativeview_haptics::ImpactStyle;
 use nativeview_reactive::ReadSignal;
 use nativeview_style::{cn, tw, TypedStyle};
+use nativeview_ui::parts::InteractionProps;
 use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, Card, CardVariant, Image, ImageFit, Input, Separator,
 };
@@ -72,6 +73,7 @@ fn ChannelComposer(ch: ChannelKind) -> impl View {
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: tid,
+                with: || InteractionProps::new().keep_focus_on_press(true),
                 class: cls,
                 nv_style: move || use_studio_style().xray_control(),
                 on_press: move |()| {
@@ -130,6 +132,7 @@ fn ChannelComposer(ch: ChannelKind) -> impl View {
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     test_id: "chat-composer-send",
+                    with: || InteractionProps::new().keep_focus_on_press(true),
                     class: "w-[54px] h-[34px] min-h-[34px] shrink-0 px-0.5 rounded-md",
                     on_press: move |()| {
                         if store.update(|st| st.submit_channel_draft(ch)) {

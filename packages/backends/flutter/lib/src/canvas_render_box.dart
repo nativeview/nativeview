@@ -4,7 +4,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   RenderNvCanvas({required NvCanvasController controller, double devicePixelRatio = 1, double? touchSlop, Color? backgroundColor, NvScenePainter? painter, List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, Set<int>? chromeOwnedOverlayNodes, Set<int>? nativePointerOverlayNodes, this.onFocusPress})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.'),
         _controller = controller, _dpr = devicePixelRatio, _background = backgroundColor,
-        _touchSlop = touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble(),
+        _touchSlop = touchSlop ?? NvPressPolicy.touchSlopDp.toDouble(),
         _suppressedOverlayNodes = suppressedOverlayNodes, _chromeOwnedOverlayNodes = chromeOwnedOverlayNodes,
         _nativePointerOverlayNodes = nativePointerOverlayNodes,
         _painter = painter ?? NvScenePainter(tablePainters: tablePainters, layerPainters: layerPainters),

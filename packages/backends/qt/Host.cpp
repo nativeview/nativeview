@@ -110,6 +110,7 @@ void QtHost::create_session() {
       s.double_tap_ms = static_cast<NvDurationMs>(std::max(0, hints->mouseDoubleClickInterval()));
       s.long_press_ms = static_cast<NvDurationMs>(std::max(0, hints->mousePressAndHoldInterval()));
       (void)session_->set_gesture_settings(&s);
+      focus_press_.set_limits(s);
     }
     const bool reduced = query_reduced_motion(hints);
     paint_components_.set_reduced_motion(reduced);

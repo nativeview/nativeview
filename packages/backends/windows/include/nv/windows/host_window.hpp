@@ -347,7 +347,9 @@ class NvWinHostWindow {
   void cancel_pointers();
   /// Unexpected Win32 mouse capture loss (`WM_CAPTURECHANGED`): cancels only the mouse pointer.
   void cancel_mouse_pointer();
-  void press_focus(float x, float y);
+  /// Lets the host have a sample. The OS focus follows the press, so that keys go to what people see focused.
+  uint32_t dispatch_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                            uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t ts_us);
   void handle_selection_pointer(NvInteractionEvent kind, float x, float y, uint64_t ts_us, bool is_touch);
   bool handle_selection_key(std::string_view key, uint32_t flags);
   bool handle_paste_clipboard(uint32_t flags);

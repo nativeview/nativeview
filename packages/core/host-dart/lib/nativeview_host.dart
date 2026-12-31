@@ -26,6 +26,7 @@ export 'src/generated/nv_box_shadows.generated.dart';
 export 'src/generated/nv_display_corners_policy.generated.dart';
 export 'src/generated/nv_filter_list.generated.dart';
 export 'src/generated/nv_gesture_policy.generated.dart';
+export 'src/generated/nv_press_policy.generated.dart';
 export 'src/generated/nv_mask_image.generated.dart';
 export 'src/generated/nv_tables.generated.dart';
 export 'src/generated/scene_facts.generated.dart';

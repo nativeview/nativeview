@@ -506,6 +506,7 @@ void test_win_pressable_semantics_input_and_disabled() {
   sized(w, kPress, 140.0f, 40.0f);
   w.set(kPress, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(37, 99, 235));
   w.set(kPress, NV_TABLE_PRESSABLE_DESC, NV_TABLE_PRESSABLE_ROLE, NV_BUTTON_ROLE_SUBMIT);
+  w.set_bool(kPress, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_FOCUSABLE, true);
   w.set_events(kPress, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
                h::event_set_bit(NV_INTERACTION_EVENT_PRESS));
   w.create(kChild);
@@ -575,7 +576,6 @@ void test_win_pressable_semantics_input_and_disabled() {
   w.set(kPress, NV_TABLE_PRESSABLE_DESC, NV_TABLE_PRESSABLE_DISABLED, 1u);
   flush(host);
   NV_CHECK(host.is_node_disabled(kPress));
-  NV_CHECK(host.focus_target(20.0f, 20.0f) == 0u);
   (void)host.set_focused_node(0u);
   NV_CHECK(!host.set_focused_node(kPress));
   ev0 = app.events.size();

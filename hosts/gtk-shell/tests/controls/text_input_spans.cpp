@@ -301,6 +301,7 @@ void test_key_down_prevent_default_and_ime_composing() {
   w.create(1u);
   w.create(kEntry);
   (void)w.set_str(kEntry, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "hello");
+  (void)w.set_bool(kEntry, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, true);
   w.set_events(kEntry, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
                NV_INTERACTION_EVENT_SET_KEY_DOWN | NV_INTERACTION_EVENT_SET_KEY_UP);
   w.set_events(kEntry, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_EVENTS_WORD,

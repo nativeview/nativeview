@@ -19,6 +19,7 @@
 - (BOOL)_consumeRawPointerRelease;
 - (uint32_t)_dispatchPointerRawKind:(NvInteractionEvent)kind
                               point:(CGPoint)point
+                             inView:(nullable NSView *)view
                           pointerId:(uint32_t)pointerId
                         pointerType:(uint8_t)pointerType
                              button:(uint8_t)button
@@ -224,7 +225,7 @@ int main() {
     // 7. A touch cancelled while views reconcile ends before the next one, which stays primary and presses.
     RawPointerTestApp::g_events.clear();
     auto touch = [&](NvInteractionEvent kind, uint32_t id, uint16_t buttons, uint64_t ts) {
-      (void)[host _dispatchPointerRawKind:kind point:CGPointMake(25, 75) pointerId:id pointerType:NV_POINTER_TYPE_TOUCH
+      (void)[host _dispatchPointerRawKind:kind point:CGPointMake(25, 75) inView:nil pointerId:id pointerType:NV_POINTER_TYPE_TOUCH
                                    button:0u buttons:buttons pressure:0.0f timestampUs:ts];
     };
     touch(NV_INTERACTION_EVENT_POINTER_DOWN, 41u, 1u, 5000000u);

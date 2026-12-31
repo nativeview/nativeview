@@ -3,6 +3,7 @@
 
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_style::tw;
+use nativeview_ui::parts::InteractionProps;
 use nativeview_ui::{Badge, Button, Card, CardContent, CardFooter, CardHeader, CardTitle, Input};
 use nativeview_view::{component, AnyView, For, Node, Prop, Text, View};
 
@@ -54,6 +55,8 @@ pub fn AiChatThread(
                 draft.set(String::new());
             }
         }))
+        .test_id("ai-chat-send")
+        .with(|| InteractionProps::new().keep_focus_on_press(true))
         .children(AnyView::new(Text("Send")))
         .build();
 

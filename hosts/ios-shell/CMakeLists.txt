@@ -54,7 +54,7 @@ set(NV_IOS_SHELL_SOURCES
   SceneDelegate.mm
 )
 if(NV_ENABLE_E2E_PROBE)
-  list(APPEND NV_IOS_SHELL_SOURCES e2e/probe.mm e2e/probe_accessibility.mm e2e/probe_keyboard.mm e2e/probe_native_component.mm)
+  list(APPEND NV_IOS_SHELL_SOURCES e2e/probe.mm e2e/probe_accessibility.mm e2e/probe_keyboard.mm e2e/probe_native_component.mm e2e/probe_press_focus.mm)
 endif()
 if(NV_IOS_BUILD_STATIC_HOST)
   add_library(nv_ios_shell_objects OBJECT ${NV_IOS_SHELL_SOURCES})
@@ -76,6 +76,9 @@ target_compile_definitions(${_nv_ios_target} PRIVATE
 )
 target_compile_options(${_nv_ios_target} PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(${_nv_ios_target} PRIVATE nv::backend_apple)
+if(NV_ENABLE_E2E_PROBE)
+  target_link_libraries(${_nv_ios_target} PRIVATE nv::host_test_support)
+endif()
 if(NV_ENABLE_OS_MODULES)
   target_link_libraries(${_nv_ios_target} PRIVATE ${NV_APPLE_OS_MODULE_TARGETS})
 endif()

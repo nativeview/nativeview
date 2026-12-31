@@ -30,6 +30,9 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 @property (nonatomic, readonly) BOOL isPaired;
 @property (nonatomic, readonly) BOOL isPairedConnected;
 @property (nonatomic, readonly) BOOL dispatchesSynchronously;
+/// `YES` while a native control that people press must stay where it is, because it has not had the event yet: what moves the page,
+/// such as a keyboard that goes, waits for the next turn of the main queue.
+@property (nonatomic, readonly) BOOL isLayoutHeld;
 @property (nonatomic, readonly) BOOL isReconciling;
 @property (nonatomic, readonly) BOOL hasReplayedFrame0;
 

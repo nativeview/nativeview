@@ -470,6 +470,7 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                             }
                             Button(
                                 test_id: "ks-chat-send",
+                                with: || nativeview_ui::parts::InteractionProps::new().keep_focus_on_press(true),
                                 variant: ButtonVariant::Primary,
                                 size: ButtonSize::Sm,
                                 on_press: move |()| {

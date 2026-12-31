@@ -32,7 +32,7 @@ pub(crate) fn focus_press_vectors() -> Vec<FocusPressVector> {
         .map(|case| FocusPressVector {
             name: case.name,
             slop: F(case.settings.touch_slop_dp),
-            long_press_ms: case.settings.long_press_ms.0,
+            long_press_ms: case.settings.long_press_ms,
             samples: case
                 .samples
                 .iter()
@@ -44,7 +44,7 @@ pub(crate) fn focus_press_vectors() -> Vec<FocusPressVector> {
                     button: sample.button,
                     x: F(sample.at[0]),
                     y: F(sample.at[1]),
-                    timestamp_us: sample.timestamp.0,
+                    timestamp_us: sample.timestamp,
                     outcome: outcome.bits(),
                     before,
                     after,

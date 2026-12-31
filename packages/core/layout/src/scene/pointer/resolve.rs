@@ -455,7 +455,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let leave = self.interaction.pointers().get(p.key)
             .filter(|_| em.boundary_from_down_chain())
             .map(|slot| self.press_chain_target(store, &em, slot));
-        let end = self.interaction.pointer_up_with(p.key, p.hit, |id| store.parent(id));
+        let released_on = self.released_on(store, p);
+        let end = self.interaction.pointer_up_with(p.key, released_on, |id| store.parent(id));
         self.emit_transitions(&em, out);
         if let Some(target) = leave {
             self.emit_down_chain(store, &em, out, target, InteractionEvent::PointerLeave);
@@ -468,6 +469,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             r.outcome.insert(PointerOutcomeFlags::PRESSED);
         }
         true
+    }
+
+    /// What a release is on for the press. A finger or pen that stays where it went down is still on what was there then (it
+    /// captures that, W3C), also when the page has moved under it: a blur has closed the keyboard, or a list has loaded above.
+    fn released_on(&self, store: &NodeStore, p: &PointerProbe) -> Option<NodeId> {
+        let slot = self.interaction.pointers().get(p.key).filter(|_| p.key.kind.captures_implicitly());
+        slot.filter(|slot| {
+            let [dx, dy] = [p.x - slot.down_xy[0], p.y - slot.down_xy[1]];
+            dx.hypot(dy) <= self.gesture.touch_slop_dp
+        })
+        .map(|slot| slot.down_target)
+        .filter(|&on| !on.is_null() && store.is_connected(on) && !self.is_hidden(store, on) && !self.is_inert_under_modal(store, on))
+        .or(p.hit)
     }
 
     pub(super) fn apply_cancel(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) -> bool {

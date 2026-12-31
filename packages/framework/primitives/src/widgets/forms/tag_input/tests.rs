@@ -83,6 +83,7 @@ fn tag_input_headless_enter_comma_backspace_and_keyed_value_remove() {
 
     // 1. Keyed For removal by value stays accurate after earlier items are removed.
     let rm_rust = surface.store().get_by_test_id("ti-rm-rust").unwrap();
+    assert!(surface.store().row::<Interaction>(rm_rust).keep_focus_on_press(), "people go on typing tags");
     let mut batch = EventBatchBuf::new();
     batch.push_press(SurfaceId::ROOT, rm_rust, TimestampUs(1), 0.0, 0.0);
     surface.dispatch_events(batch.as_validated());

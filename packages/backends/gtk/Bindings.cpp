@@ -22,11 +22,13 @@ void remove_controller(GtkNodeView& v, GtkEventController* controller) {
 
 void on_focus_enter(GtkEventControllerFocus*, gpointer data) {
   auto* v = static_cast<GtkNodeView*>(data);
+  const NvGtkHost::FocusReport report(*v->host);
   v->host->on_widget_focus_change(*v, true);
 }
 
 void on_focus_leave(GtkEventControllerFocus*, gpointer data) {
   auto* v = static_cast<GtkNodeView*>(data);
+  const NvGtkHost::FocusReport report(*v->host);
   v->host->on_widget_focus_change(*v, false);
 }
 

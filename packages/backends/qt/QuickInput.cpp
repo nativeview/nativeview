@@ -111,10 +111,6 @@ void collect_selectable_text(QuickNodeView* root, std::optional<uint32_t> scope_
   nodes.resize(count);
 }
 
-uint8_t w3c_button(Qt::MouseButton b) { return b == Qt::RightButton ? 2u : (b == Qt::MiddleButton ? 1u : 0u); }
-uint16_t w3c_buttons(Qt::MouseButtons b) {
-  return static_cast<uint16_t>((b & Qt::LeftButton ? 1u : 0u) | (b & Qt::RightButton ? 2u : 0u) | (b & Qt::MiddleButton ? 4u : 0u));
-}
 uint64_t qt_timestamp_us(const QInputEvent* e) noexcept { return e != nullptr ? static_cast<uint64_t>(e->timestamp()) * 1000ULL : 0u; }
 
 constexpr uint32_t kMouseId = 1u;
@@ -163,6 +159,16 @@ struct PagingBefore { uint32_t id = 0u; QPointF offset; uint32_t requested_seq =
 
 uint32_t NvQtQuickItem::Impl::pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type,
                                       uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
+  const host::FocusPress::Sample sample{static_cast<uint8_t>(kind), id, type, button, static_cast<float>(pos.x()),
+                                        static_cast<float>(pos.y()), timestamp_us};
+  return host::dispatch_focus_press(
+      focus_press_, sample, session().runtime(), alive_token(), [this] { return focused_; },
+      [this](uint32_t node) { set_focus(node); },
+      [&] { return resolve_pointer(kind, pos, id, type, button, buttons, timestamp_us); });
+}
+
+uint32_t NvQtQuickItem::Impl::resolve_pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type,
+                                              uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u) {
     yielded_native_pointers_.erase(id);
     QuickNodeView* hit = pick(pos);
@@ -205,12 +211,6 @@ uint32_t NvQtQuickItem::Impl::pointer(NvInteractionEvent kind, QPointF pos, uint
     settle_scroll_snap(std::exchange(drag_snap_node_, 0u));
   }
   return outcome;
-}
-
-void NvQtQuickItem::Impl::press_focus(QPointF pos) {
-  QuickNodeView* focus = nearest(pick(pos), [this](const QuickNodeView& v) { return v.keep_focus_on_press || is_node_focusable(v); });
-  if (focus != nullptr && focus->keep_focus_on_press) return;
-  set_focus(focus != nullptr ? focus->id : 0u);
 }
 
 void NvQtQuickItem::Impl::cancel_touches() {
@@ -504,18 +504,15 @@ bool NvQtQuickItem::Impl::handle_selection_key(const QKeyEvent& event) {
 void NvQtQuickItem::mousePressEvent(QMouseEvent* event) {
   event->accept(); impl_->mouse_pressed_ = true;
   const uint32_t outcome = impl_->pointer(NV_INTERACTION_EVENT_POINTER_DOWN, event->position(), kMouseId, NV_POINTER_TYPE_MOUSE,
-                                          w3c_button(event->button()), w3c_buttons(event->buttons()), qt_timestamp_us(event));
-  if (event->button() == Qt::LeftButton && (outcome & NV_POINTER_OUTCOME_MODAL_BARRIER) == 0u) {
-    impl_->press_focus(event->position());
-    if ((outcome & NV_POINTER_OUTCOME_CONSUMED) == 0u)
-      impl_->handle_selection_pointer(NV_INTERACTION_EVENT_POINTER_DOWN, event->position(), qt_timestamp_us(event), false, (event->modifiers() & Qt::ShiftModifier) != 0);
-  }
+                                          qt_button_code(event->button()), qt_buttons_mask(event->buttons()), qt_timestamp_us(event));
+  if (event->button() == Qt::LeftButton && (outcome & (NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CONSUMED)) == 0u)
+    impl_->handle_selection_pointer(NV_INTERACTION_EVENT_POINTER_DOWN, event->position(), qt_timestamp_us(event), false, (event->modifiers() & Qt::ShiftModifier) != 0);
   setKeepMouseGrab((outcome & kKeepStream) != 0u || impl_->selection_.dragging());
 }
 
 void NvQtQuickItem::mouseMoveEvent(QMouseEvent* event) {
   const uint32_t outcome = impl_->pointer(NV_INTERACTION_EVENT_POINTER_MOVE, event->position(), kMouseId, NV_POINTER_TYPE_MOUSE,
-                                          0u, w3c_buttons(event->buttons()), qt_timestamp_us(event));
+                                          0u, qt_buttons_mask(event->buttons()), qt_timestamp_us(event));
   if (impl_->selection_.dragging() && (event->buttons() & Qt::LeftButton) != 0)
     impl_->handle_selection_pointer(NV_INTERACTION_EVENT_POINTER_MOVE, event->position(), qt_timestamp_us(event), false);
   if ((outcome & kKeepStream) != 0u || impl_->selection_.dragging()) setKeepMouseGrab(true);
@@ -525,7 +522,7 @@ void NvQtQuickItem::mouseMoveEvent(QMouseEvent* event) {
 void NvQtQuickItem::mouseReleaseEvent(QMouseEvent* event) {
   event->accept(); impl_->mouse_pressed_ = event->buttons() != Qt::NoButton;
   (void)impl_->pointer(NV_INTERACTION_EVENT_POINTER_UP, event->position(), kMouseId, NV_POINTER_TYPE_MOUSE,
-                       w3c_button(event->button()), w3c_buttons(event->buttons()), qt_timestamp_us(event));
+                       qt_button_code(event->button()), qt_buttons_mask(event->buttons()), qt_timestamp_us(event));
   if (impl_->selection_.dragging()) impl_->handle_selection_pointer(NV_INTERACTION_EVENT_POINTER_UP, event->position(), qt_timestamp_us(event), false);
   setKeepMouseGrab(false);
 }
@@ -563,9 +560,8 @@ void NvQtQuickItem::touchEvent(QTouchEvent* event) {
     if (kind == NV_INTERACTION_EVENT_POINTER_UP) std::erase_if(impl_->touches_, [id](auto t) { return t.first == id; });
     const uint64_t pt_ts = p.timestamp() != 0u ? static_cast<uint64_t>(p.timestamp()) * 1000ULL : ts;
     const uint32_t o = impl_->pointer(kind, p.position(), id, type, 0u, kind == NV_INTERACTION_EVENT_POINTER_UP ? 0u : 1u, pt_ts);
-    if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && first && (o & NV_POINTER_OUTCOME_MODAL_BARRIER) == 0u) {
-      impl_->press_focus(p.position());
-      if ((o & NV_POINTER_OUTCOME_CONSUMED) == 0u) impl_->handle_selection_pointer(kind, p.position(), pt_ts, true);
+    if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && first && (o & (NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CONSUMED)) == 0u) {
+      impl_->handle_selection_pointer(kind, p.position(), pt_ts, true);
     } else if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && impl_->selection_.dragging() && (o & NV_POINTER_OUTCOME_CONSUMED) == 0u) {
       impl_->handle_selection_pointer(kind, p.position(), pt_ts, true);
     } else if (kind == NV_INTERACTION_EVENT_POINTER_UP && impl_->selection_.dragging()) {

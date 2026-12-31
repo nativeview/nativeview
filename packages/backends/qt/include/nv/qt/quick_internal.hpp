@@ -293,12 +293,13 @@ class NvQtQuickItem::Impl final : public QtHost {
   [[nodiscard]] QuickNodeView* pick(QPointF item_pos);
 
   // --- Input (QuickInput.cpp) -----------------------------------------------------------
-  /// Forwards one OS sample to the core pointer stage as an untargeted raw sample; returns the
-  /// `NV_POINTER_OUTCOME_*` bits.
+  /// Forwards one OS sample to the core pointer stage as an untargeted raw sample, and moves the focus if it is the
+  /// press that does (`host::FocusPress`); returns the `NV_POINTER_OUTCOME_*` bits.
   uint32_t pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type, uint8_t button,
                    uint16_t buttons, uint64_t timestamp_us = 0u);
-  /// Press focus of a primary press the core did not stop at a modal.
-  void press_focus(QPointF pos);
+  /// Gives the sample to the core, or answers 0 when a native component has the pointer.
+  uint32_t resolve_pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type, uint8_t button,
+                           uint16_t buttons, uint64_t timestamp_us);
   /// Cancels every active touch in the core (the OS cancelled or another item took the grab).
   void cancel_touches();
   void update_cursor(QPointF pos, bool inside);

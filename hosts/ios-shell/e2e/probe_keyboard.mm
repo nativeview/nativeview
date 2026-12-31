@@ -2,9 +2,12 @@
 
 #if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
 
+#import <nv/apple/component_host.h>
+#import <nv/apple/keyboard_observer.h>
 #import <nv/apple/keyboard_reveal.h>
 
 #include <cmath>
+#include <cstring>
 
 /// Has the focus like a text field, and no keyboard comes with it.
 @interface NvProbeField : UIView
@@ -12,6 +15,27 @@
 
 @implementation NvProbeField
 - (BOOL)canBecomeFirstResponder { return YES; }
+@end
+
+/// As much of a host as the observer of the keyboard asks for.
+@interface NvProbeKeyboardHost : NSObject
+@property (nonatomic) BOOL isLayoutHeld;
+/// The heights of the keyboard that the app heard of.
+@property (nonatomic, readonly) NSMutableArray<NSNumber *> *heights;
+@end
+
+@implementation NvProbeKeyboardHost
+- (instancetype)init {
+  if ((self = [super init])) _heights = [NSMutableArray array];
+  return self;
+}
+- (BOOL)pushHostEvent:(uint32_t)eventId serviceId:(uint32_t)serviceId bytes:(const uint8_t *)bytes length:(NSUInteger)length {
+  if (serviceId != NV_SERVICE_WINDOW || eventId != NV_EVENT_WINDOW_KEYBOARD_INSETS || length != sizeof(NvKeyboardInsets)) return YES;
+  NvKeyboardInsets insets{};
+  std::memcpy(&insets, bytes, sizeof(insets));
+  [_heights addObject:@(insets.height)];
+  return YES;
+}
 @end
 
 namespace nv::ios::e2e {
@@ -173,6 +197,29 @@ bool run_keyboard_probe(UIWindow *window, std::string &outFailReason) {
   same(list.contentInset.bottom, 0, @"a surface that ends above the keyboard");
   begin();
   [root removeFromSuperview];
+
+  // While a press on a native control holds the layout, notices of the keyboard wait. Those after them do not overtake them.
+  UIView *surface = [[UIView alloc] initWithFrame:window.bounds];
+  [window addSubview:surface];
+  NvProbeKeyboardHost *host = [[NvProbeKeyboardHost alloc] init];
+  NvAppleKeyboardObserver *observer = [[NvAppleKeyboardObserver alloc] initWithView:surface host:(NvAppleComponentHost *)host];
+  const CGRect screen = window.screen.bounds;
+  const auto notice = [&](NSNotificationName name, CGFloat height) {
+    const CGRect end = CGRectMake(0, CGRectGetMaxY(screen) - height, CGRectGetWidth(screen), kKeyboard);
+    [NSNotificationCenter.defaultCenter postNotificationName:name object:nil userInfo:@{UIKeyboardFrameEndUserInfoKey : @(end)}];
+  };
+  host.isLayoutHeld = YES;
+  notice(UIKeyboardWillShowNotification, kKeyboard);
+  expect(host.heights.count == 0, @"a notice while the layout is held");
+  host.isLayoutHeld = NO;
+  notice(UIKeyboardWillHideNotification, 0);
+  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+  expect([host.heights isEqualToArray:@[@(kKeyboard), @0]], @"the order of the notices");
+  notice(UIKeyboardWillShowNotification, kKeyboard);
+  expect(host.heights.lastObject.doubleValue == kKeyboard, @"a notice comes at once again");
+  notice(UIKeyboardWillHideNotification, 0);
+  [observer invalidate];
+  [surface removeFromSuperview];
   return outFailReason.empty();
 }
 

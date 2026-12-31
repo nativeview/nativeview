@@ -230,6 +230,15 @@ fn main() {
 
 </LangOnly>
 
+## Focus & the On-Screen Keyboard
+
+A press moves the focus the way it does in a browser, on every platform:
+
+- A press on another field or button gives it the focus. A press on an empty place or a label takes the focus from the field. The app gets `Blur` for the old node, then `Focus` for the new one, and the on-screen keyboard closes. It stays open if the new node is a text field, or if your app opens one in answer to the press.
+- A mouse counts when its button goes down. A finger or a pen counts when it lifts, so scrolling, dragging or a long press leaves the field as it is.
+
+Some controls belong to the field: a send button beside a message, a clear button, a toolbar, a list of suggestions. Set `keep_focus_on_press(true)` in the `Interaction` table of such a control, and a press on it or anything inside it leaves the focus and the keyboard alone. `Pressable` has it as a prop. A `Button` of `nativeview-ui` takes `with: || InteractionProps::new().keep_focus_on_press(true)`.
+
 ## Validation, Read-Only & Controlled Resets
 
 `TextInput` stores `required`, `read_only`, `min_length`, `max_length`, `pattern`, and `value_gen` directly in the table row:

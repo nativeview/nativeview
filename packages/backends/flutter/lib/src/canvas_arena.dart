@@ -23,7 +23,7 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
   final void Function(int hit)? onFocusPress;
 
   static double _touchSlop(BuildContext context) =>
-      MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble();
+      MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? NvPressPolicy.touchSlopDp.toDouble();
 
   void _syncMotion(BuildContext context) {
     final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;

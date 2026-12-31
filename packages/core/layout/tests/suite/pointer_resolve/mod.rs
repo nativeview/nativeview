@@ -14,7 +14,7 @@ use nativeview_layout::{LaidOutScene, PointerOutcomeFlags as O, PointerResolutio
 use nativeview_store::{ChangeSet, Length, NodeStore};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::tables::{
-    Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, PointerCaptureMode, Position,
+    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, PointerCaptureMode, Position,
     core_realization_order,
 };
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
@@ -292,6 +292,61 @@ fn touch_captures_implicitly_has_no_sticky_hover_and_releases_per_pointer() {
         "touch leaves its down chain after lostpointercapture, before the click"
     );
     assert!(f.scene.interaction_tracker().pointers().is_empty());
+}
+
+/// A blur closes the keyboard or a list loads above it, and the page moves under a finger that rests.
+#[test]
+fn a_finger_presses_what_it_went_down_on_after_the_page_has_moved() {
+    fn moved(f: &mut Fx, edit: impl FnOnce(&mut nativeview_store::Transaction<'_>)) {
+        let mut changes = ChangeSet::default();
+        let mut tx = f.store.tx();
+        edit(&mut tx);
+        tx.commit_into(&mut changes);
+        f.scene.commit_frame(&f.store, &changes);
+    }
+    for ty in [NV_POINTER_TYPE_TOUCH, NV_POINTER_TYPE_PEN] {
+        let mut f = Fx::new(None);
+        let (a, b) = (f.a, f.b);
+        let swap = |tx: &mut nativeview_store::Transaction<'_>| {
+            tx.edit::<Layout>(a).inset_top(Length::points(300.0));
+            tx.edit::<Layout>(b).inset_left(Length::points(0.0));
+        };
+        let _ = f.send(Down, ty, 5, 0, 10.0, 10.0);
+        moved(&mut f, swap);
+        let r = f.send(Up, ty, 5, 0, 12.0, 10.0);
+        assert_eq!(r.clicked, Some(a), "pointer type {ty}: not what has moved under the finger");
+        assert_eq!(f.kinds().last(), Some(&(Some(Press), a)));
+    }
+
+    // A mouse presses what the places have in common where it went down and up.
+    let mut f = Fx::new(None);
+    let (a, b) = (f.a, f.b);
+    let _ = f.mouse(Down, 10.0, 10.0);
+    moved(&mut f, |tx| {
+        tx.edit::<Layout>(a).inset_top(Length::points(300.0));
+        tx.edit::<Layout>(b).inset_left(Length::points(0.0));
+    });
+    assert_eq!(f.mouse(Up, 10.0, 10.0).clicked, Some(NodeId::ROOT));
+
+    // What is hidden, disabled, behind a modal, or gone by then gets no press, and neither does what took its place.
+    type Edit = fn(&mut nativeview_store::Transaction<'_>, &[NodeId; 4]);
+    let gone: [(&str, Edit); 4] = [
+        ("hidden", |tx, [a, ..]| { tx.edit::<Layout>(*a).display(Display::None); }),
+        ("disabled", |tx, [a, ..]| { tx.edit::<Interaction>(*a).disabled(true); }),
+        ("behind a modal", |tx, [.., overlay]| {
+            tx.edit::<Overlay>(*overlay).layer(OverlayLayer::Modal).options(OverlayFlags::OPEN);
+        }),
+        ("removed", |tx, [_, b, slider, overlay]| tx.set_children(NodeId::ROOT, &[*b, *slider, *overlay])),
+    ];
+    for (what, edit) in gone {
+        let mut f = Fx::new(None);
+        let nodes = [f.a, f.b, f.slider, f.overlay];
+        let _ = f.touch(Down, 5, 10.0, 10.0);
+        moved(&mut f, |tx| edit(tx, &nodes));
+        let r = f.touch(Up, 5, 10.0, 10.0);
+        assert!(r.clicked.is_none_or(|on| on == NodeId::ROOT), "{what}: {:?}", r.clicked);
+        assert!(f.kinds().iter().all(|&(kind, on)| kind != Some(Press) || on == NodeId::ROOT), "{what}");
+    }
 }
 
 #[test]

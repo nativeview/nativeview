@@ -85,6 +85,7 @@ add_executable(nv_gtk_shell_test
   tests/controls/time_picker_stepper.cpp
   tests/rendering/leaf_measure_pointer_parity.cpp
   tests/rendering/input_parity.cpp
+  tests/rendering/press_focus.cpp
   tests/controls/text_input_spans.cpp
   tests/controls/text_input_selection.cpp
   tests/rendering/top_layer.cpp

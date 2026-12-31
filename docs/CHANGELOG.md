@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Press Outside of a Field Ends the Edit on Every Native Host
+
+- **All native hosts** ([INV:press-focus-conformance]): a press on an empty place, a label or a button takes the focus from the field that has it, as in a browser, and the on-screen keyboard goes. On an iPhone, a number pad had no way to close, and what was typed in a `CollectionView` was not saved. A mouse counts on the way down; a finger or a pen counts when it lifts, unless it scrolled, dragged, rested, or was not alone. From one field to another, the keyboard stays where it is, also if the app opens the next field in answer to the press, as a cell that becomes its editor. `keep_focus_on_press` leaves the focus alone, for the node and all that is in it.
+- **One reference, generated cases**: `nativeview_engine::press_focus` is the reference. `nv codegen abi` computes the cases from it, and the C++, Java, Dart and Swift core hosts run them against their own `FocusPress`. The rules that Windows, Qt, Flutter and SwiftUI had of their own are gone. On Windows, a press listener alone no longer takes the focus.
+- **Native controls** (buttons, switches, segmented controls) end an edit as well. On iOS and macOS, the layout waits for the turn in which the control reports its press, so that it does not move away from under the finger when the keyboard goes.
+- **A finger presses what it went down on**: if the page moves under a finger that rests, the press still goes to the node it began on.
+- **Sending keeps the keyboard**: the send buttons of the chat examples, the button that removes a tag, and the one that clears a search leave the focus in their field.
+- **GTK**: a field that the app removes as soon as it loses the focus no longer crashes the host. **Flutter**: a tap from one text field to another gives the second one the focus; both had lost it.
+
 ## Wave 12E-1 — `ContextMenu` Hover-Opened Submenu `ArrowLeft`, `menu` Parity & Public-Import Cleanups
 
 - **Shared submenu key helpers, live roving focus & hover-back parity (`packages/framework/primitives/src/{focus/roving.rs,widgets/{menu/,overlays/context_menu/}}`)**: factored `is_rtl_locale`, `submenu_arrow_keys`, and `is_submenu_close_key` into `menu/panel.rs` and extracted `menu/dispatch.rs`; fixed `ArrowLeft` (LTR) / `ArrowRight` (RTL) closing hover-opened submenus cleanly across both `ContextMenu` and `DropdownMenu`/`menu::SubTrigger` (including `Enter`/`Space` interception, repeat-key close prevention, grandchild collapse, and `returning_to` focus-return preservation across sibling switches and programmatic `MenuLevel::open_submenu`); unified `ContextMenu` `sync_roving` on untracked live `is_inactive` evaluation with zero-write drift guards and cleared disabled/unmounted `active_index` / `!is_cleared()` states in `clear_active` / `clear_active_of`; hardened `HoverCorridorController` with fallible `try_with`/`try_write` and strictly scoped `RefCell` borrows before callbacks/signal writes.

@@ -116,6 +116,27 @@ QWidget* resolve_dest_widget(QtNodeView* picked, QPointF local, bool for_wheel, 
 
 }  // namespace
 
+bool NvQtWidget::Impl::owns_native_pointer_at(float x, float y, const QWidget* target_widget) const noexcept {
+  const auto check_chain = [&](const QWidget* start) noexcept -> bool {
+    for (const QWidget* cur = start; cur != nullptr && cur != owner_; cur = cur->parentWidget()) {
+      if (const QVariant id = cur->property(kNodeIdProperty); id.isValid()) {
+        if (const QtNodeView* v = const_cast<Impl*>(this)->find(static_cast<uint32_t>(id.toULongLong()));
+            v != nullptr && v->kind == NativeKind::NativeComponent &&
+            native_components_.owns_native_pointer(v->primary_slot, v->id, v->widget)) return true;
+      }
+    }
+    return false;
+  };
+  if (has_transformed_nodes()) { const QtNodeView* p = pick(QPointF(x, y)); return p != nullptr && check_chain(p->widget); }
+  if (target_widget != nullptr && target_widget != owner_ && target_widget != content_root_) return check_chain(target_widget);
+  uint32_t hit_id = 0u;
+  auto* self = const_cast<Impl*>(this);
+  if (self->session().runtime().hit_test_painted(x, y, &hit_id) == NV_RUNTIME_OK && hit_id != 0u) {
+    if (const QtNodeView* v = self->find(hit_id); v != nullptr && check_chain(v->widget)) return true;
+  }
+  return false;
+}
+
 bool NvQtWidget::Impl::map_surface_to_view(const QtNodeView& target, QPointF surface_pos,
                                            QPointF& out_local) const noexcept {
   if (target.widget == nullptr || owner_ == nullptr) return false;

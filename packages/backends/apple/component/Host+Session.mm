@@ -377,6 +377,9 @@
   const uint32_t prev = _virtualFocusedNodeId;
   if (prev == 0u) return;
   _virtualFocusedNodeId = 0u;
+#if !TARGET_OS_OSX
+  if (_trackedFocusedNodeId == prev) _trackedFocusedNodeId = 0u;
+#endif
   _keyEvents.clear();
   if (_keyEvents.push_blur(_surfaceId, prev, nv::host::EventFactory::now_us())) {
     [self _dispatchBatch:_keyEvents.batch()];
@@ -422,7 +425,7 @@
     if (![owner.window makeFirstResponder:owner]) [owner.window makeFirstResponder:[_adapter nvHostRootView]];
   }
 #else
-  if (owner != nil && owner.canBecomeFirstResponder) (void)[owner becomeFirstResponder];
+  if (owner != nil) (void)[self _makeFirstResponder:owner];
   _trackedFocusedNodeId = targetId;
 #endif
   _reconciling = wasReconciling;

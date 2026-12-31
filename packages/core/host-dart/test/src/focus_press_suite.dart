@@ -43,7 +43,7 @@ void _hasDefaultsAndForgets(Check c) {
   bool finger(NvInteractionEvent event, double x, int ms) =>
       press.before(event, id: 7, pointerType: nvPointerTypeTouch, x: x, y: 0, timestampUs: ms * 1000);
   finger(NvInteractionEvent.pointerDown, 0, 0);
-  c.eq(finger(NvInteractionEvent.pointerUp, NvGesturePolicy.touchSlopDp.toDouble(), NvGesturePolicy.longPressMs - 1), true,
+  c.eq(finger(NvInteractionEvent.pointerUp, NvPressPolicy.touchSlopDp.toDouble(), NvPressPolicy.longPressMs - 1), true,
       'the limits of the engine');
   finger(NvInteractionEvent.pointerDown, 0, 0);
   press.clear();

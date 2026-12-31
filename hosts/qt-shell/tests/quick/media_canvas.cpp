@@ -263,6 +263,7 @@ void test_typography_and_accessibility() {
   w.create(kSecret);
   size_node(w, kSecret, 100.0f, 20.0f);
   w.set_bool(kSecret, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SECURE, true);
+  (void)w.set_bool(kSecret, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, true);
   (void)w.set_str(kSecret, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "pass");
   const uint32_t kids[] = {kHeading, kButton, kCheck, kSlider, kHidden, kDisabled, kGroup, kSecret};
   w.set_children(1u, kids);
@@ -327,8 +328,6 @@ void test_typography_and_accessibility() {
   NV_CHECK(secret->role() == QAccessible::EditableText && secret->text(QAccessible::Value) == "••••");
   NV_CHECK(item.accessibilityInfoForNodeId(kSecret)->secure && !item.accessibilityInfoForNodeId(999u));
 #else
-  w.set_bool(kSecret, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_FOCUSABLE, true);
-  flush(item.host());
   NV_CHECK(!item.accessibilityInfoForNodeId(999u));
 #endif
 

@@ -3,6 +3,7 @@ package io.github.nativeview.modules.textinput
 import android.app.Activity
 import android.app.Instrumentation
 import android.os.Looper
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -15,6 +16,7 @@ import io.github.nativeview.android.isEvent
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,6 +26,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 
 /** A text field that the app or the engine gives the focus to takes it, and on a touch screen it opens the keyboard. */
 @RunWith(RobolectricTestRunner::class)
@@ -108,6 +111,30 @@ class NvTextInputAndroidFocusTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(field(s, 3).isFocused)
         assertFalse(keyboard.isSoftInputVisible)
+    }
+
+    /** The app answers a press with a field that it draws in the next frame: the cell of a table becomes its editor. */
+    @Test
+    fun theKeyboardStaysForAFieldInTheNextFrame() {
+        touchMode(true)
+        val s = frame(1, 3, 3)
+        apply(s)
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        val main = shadowOf(Looper.getMainLooper())
+
+        renderer.blurNode(s.id(3))
+        Choreographer.getInstance().postFrameCallback { renderer.apply(frame(2, 4, 5).reader(), host) }
+        main.idle()
+        assertFalse(field(s, 3).isFocused || field(s, 4).isFocused)
+        assertTrue("the keyboard goes before the app has answered", keyboard.isSoftInputVisible)
+        main.idleFor(Duration.ofMillis(32))
+        assertTrue(field(s, 4).isFocused)
+        assertTrue(keyboard.isSoftInputVisible)
+
+        renderer.blurNode(s.id(4))
+        main.idleFor(Duration.ofMillis(32))
+        assertFalse("nobody opened a field", keyboard.isSoftInputVisible)
     }
 
     /** On a touch screen, a button takes no native focus. The field that had it does not keep it, and the screen stays one. */

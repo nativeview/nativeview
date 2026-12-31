@@ -14,16 +14,17 @@ SIM_RUNTIME=""
 WE_BOOTED_SIM=0
 ACTIVE_CHILD_PID=""
 
-# Discovers an available iPhone Simulator (preferring an already-booted iPhone, else newest).
+# Discovers an available iPhone Simulator: `NV_IOS_SIM_UDID` if set (others may be in use), else an already-booted iPhone,
+# else the newest.
 nv_ios_sim_discover() {
   local sim_info
-  sim_info="$(xcrun simctl list devices available -j | jq -r '
+  sim_info="$(xcrun simctl list devices available -j | jq -r --arg udid "${NV_IOS_SIM_UDID:-}" '
     [
       .devices | to_entries[]
       | select(.key | contains("iOS"))
       | .key as $rt
       | .value[]
-      | select(.isAvailable == true and ((.name // "") | contains("iPhone")))
+      | select(.isAvailable == true and ((.name // "") | contains("iPhone")) and ($udid == "" or .udid == $udid))
       | { rt: $rt, name: .name, udid: .udid, state: (.state // "") }
     ]
     | ([ .[] | select(.state == "Booted") ] | last)

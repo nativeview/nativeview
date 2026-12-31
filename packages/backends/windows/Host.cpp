@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <initializer_list>
 #include <optional>
 #include <utility>
@@ -18,14 +19,6 @@ using host::positive_or;
 
 bool has_scroll_snap(const host::ScrollData& s) noexcept {
   return s.paging || s.scroll_snap_axis != NV_SCROLL_SNAP_AXIS_NONE;
-}
-
-bool is_click_focusable(const NvWinVisualTree& tree, const WinNodeVisual& v) noexcept {
-  if (v.interaction.disabled || v.native_semantics.disabled) return false;
-  return v.native_semantics.focusable.value_or(false) || tree.is_scene_focusable(v.id) || tree.captures_text_keys(v) ||
-         v.interaction.focusable || v.interaction.tab_index.has_value() || v.wants(NV_INTERACTION_EVENT_PRESS) ||
-         v.wants(NV_INTERACTION_EVENT_FOCUS) || v.wants(NV_INTERACTION_EVENT_KEY_DOWN) ||
-         v.wants(NV_INTERACTION_EVENT_KEY_UP);
 }
 
 }  // namespace
@@ -234,6 +227,14 @@ bool NvWinHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint
 uint32_t NvWinHost::pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
                             uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us) {
   if (syncing_) return 0u;
+  const host::FocusPress::Sample sample{static_cast<uint8_t>(kind), pointer_id, pointer_type, button, x, y, timestamp_us};
+  return host::HostDispatchAccess::dispatch_focus_press(*this, focused_, sample, [&] {
+    return resolve_pointer(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);
+  });
+}
+
+uint32_t NvWinHost::resolve_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                                    uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us) {
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
     drag_snap_candidates_.clear();
     drag_snap_node_ = 0u;
@@ -310,13 +311,12 @@ bool NvWinHost::simulate_press(uint32_t node_id, float x, float y) {
 }
 
 std::optional<uint32_t> NvWinHost::focus_target(float x, float y) const {
-  uint32_t target = 0u;
-  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
-    if (target == 0u && v->interaction.keep_focus_on_press) return std::nullopt;
-    if (v->interaction.disabled || v->native_semantics.disabled) return 0u;
-    if (target == 0u && is_click_focusable(tree_, *v)) target = v->id;
-  }
-  return target;
+  constexpr uint32_t kStays = std::numeric_limits<uint32_t>::max();  // no node has this id
+  uint32_t hit = 0u;
+  (void)session_->runtime().hit_test_painted(x, y, &hit);
+  const auto scene = session_->runtime().acquire_scene();
+  const uint32_t target = scene ? host::press_focus_target(scene->reader(), hit, kStays) : kStays;
+  return target != kStays ? std::optional(target) : std::nullopt;
 }
 
 bool NvWinHost::scrolled(const WinNodeVisual& node, float x, float y) {

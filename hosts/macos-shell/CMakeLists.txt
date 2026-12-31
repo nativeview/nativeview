@@ -191,7 +191,7 @@ target_link_libraries(nv_macos_canvas_parity_test PRIVATE nv::canvas_apple nv::c
 target_link_libraries(nv_macos_svg_test PRIVATE nv::svg_apple nv::svg_cxx_fixture)
 target_link_libraries(nv_macos_top_layer_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_shortcuts_test PRIVATE nv::text_input_apple)
-target_link_libraries(nv_macos_press_focus_test PRIVATE nv::text_input_apple)
+target_link_libraries(nv_macos_press_focus_test PRIVATE nv::text_input_apple nv::toggle_apple nv::host_test_support)
 target_link_libraries(nv_macos_markdown_editor_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple)
 target_link_libraries(nv_macos_motion_card_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple "-framework QuartzCore")
 target_link_libraries(nv_macos_rolling_balance_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple "-framework QuartzCore")

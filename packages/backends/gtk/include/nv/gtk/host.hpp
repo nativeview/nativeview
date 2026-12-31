@@ -202,6 +202,24 @@ class NvGtkHost {
                                 GdkModifierType state, bool composing, GdkEvent* current_event);
   /// Moves focus to `node_id` (`0` blurs), syncing GTK focus and dispatching Blur/Focus events.
   bool set_focused_node(uint32_t node_id);
+  /// Every handler of a `GtkEventControllerFocus` holds one while it runs. GTK walks from the old focus and from the new one
+  /// up to the box around both, and never ends if one of them leaves the tree on the way: the views show what the app
+  /// changes in answer as soon as GTK is done.
+  class FocusReport {
+   public:
+    explicit FocusReport(NvGtkHost& host) noexcept;
+    ~FocusReport();
+    FocusReport(const FocusReport&) = delete;
+    FocusReport& operator=(const FocusReport&) = delete;
+
+   private:
+    struct LateSync {
+      NvGtkHost* host;
+      std::shared_ptr<std::atomic<bool>> alive;
+    };
+    NvGtkHost& host_;
+    std::shared_ptr<std::atomic<bool>> alive_;
+  };
   void on_widget_focus_change(GtkNodeView& view, bool focused);
   bool dispatch_focus(uint32_t node_id, bool focused);
   /// Queues a callback to run immediately after the current `sync_views` pass releases its guard.
@@ -284,8 +302,9 @@ class NvGtkHost {
   /// `true` when the painted widget/node at host-widget `(x, y)` (or an ancestor) is a native
   /// component owning primary pointer handling directly.
   [[nodiscard]] bool owns_native_pointer_at(float x, float y) const noexcept;
-  /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`) and syncs views; returns
-  /// `NV_POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER` stops GTK propagation).
+  /// Dispatches one untargeted OS pointer sample (`RAW_POINTER`), syncs views, and moves the focus if the sample is the
+  /// press that does (`host::FocusPress`); returns `NV_POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER`
+  /// stops GTK propagation).
   uint32_t dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
                                 uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us);
   /// Dispatches one GDK touchpad pinch event (`GDK_TOUCHPAD_PINCH`) at host-widget `(x, y)` as raw
@@ -394,6 +413,9 @@ class NvGtkHost {
   /// every app it attaches: controls choose their OS-native leaf only for declared tables.
   void push_host_environment() const;
   void report_gesture_settings();
+  /// Gives the sample to the core, or answers 0 when a native component has the pointer.
+  uint32_t resolve_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                               uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us);
   [[nodiscard]] GtkScrimSlot& scrim_slot(size_t index);
   void set_overlay_inert(GtkNodeView& view, bool inert);
   void set_background_inert(bool inert);
@@ -536,6 +558,9 @@ class NvGtkHost {
   guint live_paint_timer_id_ = 0u;
   guint live_paint_interval_ms_ = 0u;
   uint32_t focused_node_id_ = 0u;
+  uint32_t focus_reports_ = 0u;
+  bool is_sync_late_ = false;
+  host::FocusPress focus_press_;
   uint32_t pending_blur_id_ = 0u;
   std::vector<uint8_t> focusable_facts_;
   std::vector<std::function<void()>> post_sync_actions_;

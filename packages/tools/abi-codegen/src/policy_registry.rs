@@ -8,6 +8,7 @@ use nativeview_abi::policy::Policy;
 
 /// The registered policy families.
 pub const POLICIES: &[&Policy] = &[
+    &nativeview_abi::runtime::PRESS_POLICY,
     &nativeview_abi::runtime::GESTURE_POLICY,
     &nativeview_abi::runtime::VIEW_PREALLOC_POLICY,
     &nativeview_abi::runtime::DISPLAY_CORNERS_POLICY,

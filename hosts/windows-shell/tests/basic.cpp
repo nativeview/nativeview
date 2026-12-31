@@ -531,6 +531,7 @@ void nv_test_win_time_picker_stepper();
 void nv_test_win_leaf_measure_pointer_parity();
 void nv_test_win_keyboard_ime_and_frame0();
 void nv_test_win_text_input_spans();
+void nv_test_win_press_focus();
 void nv_test_win_top_layer();
 void nv_test_win_direct_modules();
 void nv_test_win_webview_video();
@@ -582,6 +583,7 @@ int main(int argc, char** argv) {
       NV_SUITE(leaf_measure_pointer_parity),
       NV_SUITE(keyboard_ime_and_frame0),
       NV_SUITE(text_input_spans),
+      NV_SUITE(press_focus),
       NV_SUITE(top_layer),
       NV_SUITE(direct_modules),
       NV_SUITE(webview_video),

@@ -117,6 +117,7 @@ void test_ime_preedit_and_controlled_text_guard() {
   w.create(1u);
   w.create(kEntry);
   (void)w.set_str(kEntry, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "hi");
+  (void)w.set_bool(kEntry, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, true);
   w.set_events(kEntry, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_EVENTS_WORD,
                NV_TEXT_INPUT_EVENT_SET_CHANGE | NV_TEXT_INPUT_EVENT_SET_COMPOSITION_START |
                    NV_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE | NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
@@ -417,6 +418,7 @@ void test_text_input_chrome_only_updates_and_preedit_end_key_flush() {
   w.set(kWrap, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, h::rgba(10, 20, 30));
   w.create(kEntry);
   (void)w.set_str(kEntry, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "hi");
+  (void)w.set_bool(kEntry, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, true);
   (void)w.set_str(kEntry, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_PLACEHOLDER, "Search");
   w.set_bool(kEntry, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SECURE, true);
   w.set_events(kEntry, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_EVENTS_WORD,

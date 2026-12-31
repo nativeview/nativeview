@@ -155,6 +155,7 @@ void test_scroll_containers() {
   NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kButton) == 0u);
 
   // Wheel -> the runtime offset, the painted shift, a Scroll event with the content size.
+  app.events.clear();  // a new listener has heard where the container is
   const int before = changes;
   NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, 120.0f));
   NV_CHECK(changes > before && approx(node(host, kScroll).scroll_y, 120.0, 0.5));
@@ -347,6 +348,7 @@ void test_scrollbar_thumbs() {
   NV_CHECK(approx(t.vertical.x, 191.0, 0.01) && approx(t.vertical.y, 3.0, 0.01) &&
             approx(t.vertical.width, 6.0, 0.01) && approx(t.vertical.height, 23.5, 0.01));
 
+  app.events.clear();  // a new listener has heard where the container is
   auto mouse = [&](NvInteractionEvent kind, float x, float y, uint16_t buttons) -> uint32_t {
     return host.pointer(kind, x, y, 1u, NV_POINTER_TYPE_MOUSE, 0u, buttons);
   };

@@ -176,14 +176,13 @@ class NvWinHost {
   /// One untargeted OS pointer sample at surface `(x, y)` through the core pointer stage
   /// (`HostSession::dispatch_pointer_raw`): the core runs the top-layer press, hit testing, W3C
   /// capture, `:hover` / `:active`, `Press` and the gesture arena (tap vs touch scroll drag vs
-  /// long press). `pointer_id` is 1 for the mouse, the `WM_POINTER` id for touch / pen. Returns
-  /// the `NV_POINTER_OUTCOME_*` bits.
+  /// long press), and moves the focus if the sample is the press that does (`host::FocusPress`). `pointer_id` is 1 for
+  /// the mouse, the `WM_POINTER` id for touch / pen. Returns the `NV_POINTER_OUTCOME_*` bits.
   uint32_t pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id = 1u,
                    uint8_t pointer_type = NV_POINTER_TYPE_MOUSE, uint8_t button = 0u, uint16_t buttons = 0u,
                    const NvPointerExt* ext = nullptr, uint64_t timestamp_us = 0u);
-  /// Node a primary press at `(x, y)` focuses: the nearest non-disabled focusable
-  /// ancestor-or-self, 0 to blur, or `nullopt` when an `Interaction.keep_focus_on_press` node is met
-  /// first (focus, a native edit control's included, stays where it is).
+  /// Node a primary press at `(x, y)` focuses (`host::press_focus_target`), 0 to blur, or `nullopt` when the press leaves
+  /// the focus where it is.
   [[nodiscard]] std::optional<uint32_t> focus_target(float x, float y) const;
   /// True when `node_id` or any of its ancestors is disabled.
   [[nodiscard]] bool is_node_disabled(uint32_t node_id) const noexcept;
@@ -299,6 +298,9 @@ class NvWinHost {
 #endif
 
  private:
+  /// Gives the sample to the core, or answers 0 when a native component has the pointer.
+  uint32_t resolve_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                           uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us);
   NvWinHost(WinHostConfig config, std::unique_ptr<host::HostSession> session);
   bool dispatch(const NvEvent& ev);
   /// The app source changed (a new `scene_epoch`): the next sync is a full
@@ -341,6 +343,7 @@ class NvWinHost {
   uint32_t drag_snap_node_ = 0u;
   std::vector<uint32_t> drag_snap_candidates_;
   std::unordered_set<uint32_t> yielded_native_pointers_;
+  host::FocusPress focus_press_;
   std::vector<std::string> active_drag_files_;
   std::string active_drag_text_;
   host::TrackpadPinch wheel_pinch_;  // the Ctrl+wheel pinch burst in progress

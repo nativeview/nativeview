@@ -227,6 +227,7 @@ add_executable(nv_windows_shell_test
   tests/rendering/leaf_measure_pointer_parity.cpp
   tests/parity.cpp
   tests/controls/text_input_spans.cpp
+  tests/rendering/press_focus.cpp
   tests/rendering/top_layer.cpp
   tests/direct_modules.cpp
   tests/platform/webview_video.cpp

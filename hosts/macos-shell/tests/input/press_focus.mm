@@ -2,11 +2,17 @@
 // like the run loop does, so `NSApp.currentEvent` is the click) on an `Interaction.keep_focus_on_press` button (a toolbar button) leaves the text field's field
 // editor (`NSTextView`) first responder, while Tab and programmatic focus still reach the button;
 // a plain focusable button, and the same button once the flag is cleared, take focus on click.
+// Then the form of every native host: a click outside of a field ends the edit ([INV:press-focus-conformance]).
 #include <nv/text_input/nv_text_input_tables.generated.h>
+#include <nv/toggle/nv_toggle_tables.generated.h>
+
+#include <nv/host/testing/press_focus_scene.hpp>
 
 #include <nv/macos_shell/testing/harness.hpp>
 
+#import <nv/apple/table_plugin.h>
 #import <nv/text_input/apple/plugin.h>
+#import <nv/toggle/apple/plugin.h>
 
 #include <vector>
 
@@ -23,6 +29,11 @@ constexpr uint32_t kRoot = 1u, kField = 2u, kKeeper = 3u, kPlain = 4u;
 std::vector<uint32_t> *g_presses = nullptr;
 
 }  // namespace
+
+@interface NvAppleComponentHost (PressFocusTesting)
+- (BOOL)_forwardMouseEvent:(NSEvent *)event;
+- (BOOL)hasOpenTopLayerOverlay;
+@end
 
 @interface NvPressFocusMacView : RCTNvMacComponentView
 @end
@@ -161,12 +172,119 @@ void test_keep_focus_on_press_click() {
   g_presses = nullptr;
 }
 
+// --- The form every native host runs ------------------------------------------------------------
+
+using nv::host::testing::PressFocusScene;
+using nv::host::testing::ScriptedApp;
+
+/// A window with a scripted app in it, off screen and pressed with real clicks.
+struct Form {
+  static constexpr bool kFocusesReadOnly = true;
+  ScriptedApp app;
+  RCTNvMacComponentView *view;
+  NSWindow *window;
+
+  explicit Form(void (^extend)(Nv02Writer &) = nil) {
+    const NSRect frame = NSMakeRect(0, 0, PressFocusScene::kWidth, PressFocusScene::kHeight);
+    view = [[RCTNvMacComponentView alloc] initWithFrame:frame];
+    [view registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
+    [view registerTablePlugin:nv::toggle::apple::make_toggle_view_component()];
+    window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+                                           backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.contentView = view;
+    [window setFrameOrigin:NSMakePoint(-20000, -20000)];
+    [window orderFrontRegardless];
+    PressFocusScene::build(app.w);
+    if (extend != nil) extend(app.w);
+    CHECK([view attachNvInterface:&ScriptedApp::get_interface surfaceId:1u]);
+    [view renderNvFrame];
+  }
+  ~Form() {
+    [view teardownNvSession];
+    [window close];
+  }
+
+  [[nodiscard]] NSView *native(uint32_t node) const { return [view nativeViewForNodeId:node]; }
+  void focus(uint32_t node) { CHECK([window makeFirstResponder:native(node)]); }
+  [[nodiscard]] uint32_t focused() const {
+    NSView *fv = ::focused(window);
+    for (uint32_t node = PressFocusScene::kField; fv != nil && node <= kLast; ++node) {
+      if (native(node) == fv) return node;
+    }
+    return 0u;
+  }
+  [[nodiscard]] bool is_editing(uint32_t node) const { return editing(window, native(node)); }
+  void press(float x, float y, NSEventType down = NSEventTypeLeftMouseDown, NSEventType up = NSEventTypeLeftMouseUp) {
+    const NSPoint at = [view convertPoint:NSMakePoint(x, y) toView:nil];
+    for (const NSEventType type : {down, up}) {
+      deliver([NSEvent mouseEventWithType:type location:at modifierFlags:0
+                                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                                  context:nil eventNumber:0 clickCount:1 pressure:type == down ? 1.0f : 0.0f]);
+    }
+  }
+  void press(uint32_t node) { press(PressFocusScene::box(node).mid_x(), PressFocusScene::box(node).mid_y()); }
+  void flush() {
+    [view.nvHost dispatchCustomEvent:@"render" onNodeId:PressFocusScene::kRoot];
+    [view renderNvFrame];
+  }
+  [[nodiscard]] bool has_overlay() const { return view.nvHost.hasOpenTopLayerOverlay; }
+
+  static constexpr uint32_t kSwitch = PressFocusScene::kPopover + 1u, kLast = kSwitch;
+};
+
+void test_every_press_on_a_form() {
+  Form form;
+  const auto expect = [](bool is_true, const std::string &what) {
+    if (!is_true) std::fprintf(stderr, "press focus: %s\n", what.c_str());
+    CHECK(is_true);
+  };
+  PressFocusScene::check(form.app, form, expect);
+  PressFocusScene::check_popover(form.app, form, expect);
+  PressFocusScene::check_removal(form.app, form, expect);
+}
+
+void test_only_the_primary_button_ends_the_edit() {
+  Form form;
+  form.focus(PressFocusScene::kField);
+  const auto empty = PressFocusScene::box(PressFocusScene::kEmpty);
+  form.press(empty.mid_x(), empty.mid_y(), NSEventTypeRightMouseDown, NSEventTypeRightMouseUp);
+  CHECK(form.is_editing(PressFocusScene::kField));
+  form.press(PressFocusScene::kEmpty);
+  CHECK(form.focused() == 0u);
+}
+
+/// AppKit gives a switch the focus only with full keyboard access. The edit ends in any case.
+void test_a_native_control_ends_the_edit() {
+  const auto empty = PressFocusScene::box(PressFocusScene::kEmpty);
+  Form form(^(Nv02Writer &w) {
+    w.create(Form::kSwitch);
+    w.set_children(PressFocusScene::kEmpty, std::vector<uint32_t>{Form::kSwitch});
+    size(w, Form::kSwitch, 60.0f, 30.0f);
+    CHECK(w.set_bool(Form::kSwitch, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_CHECKED, false));
+  });
+  form.focus(PressFocusScene::kField);
+  NSView *toggle = form.native(Form::kSwitch);
+  CHECK(toggle != nil && nv::apple::owns_native_pointer([toggle hitTest:NSMakePoint(NSMinX(toggle.frame) + 20, NSMinY(toggle.frame) + 12)]));
+  // A switch follows the mouse in a loop of its own, so its events do not go through the window here.
+  NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                     location:[form.view convertPoint:NSMakePoint(empty.x + 20, empty.y + 12) toView:nil]
+                                modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                                 windowNumber:form.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1.0f];
+  CHECK(![form.view.nvHost _forwardMouseEvent:down]);
+  CHECK(!form.is_editing(PressFocusScene::kField));
+  CHECK(form.app.count(NV_INTERACTION_EVENT_BLUR, PressFocusScene::kField) == 1u);
+}
+
 }  // namespace
 
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
     test_keep_focus_on_press_click();
+    test_every_press_on_a_form();
+    test_only_the_primary_button_ends_the_edit();
+    test_a_native_control_ends_the_edit();
   }
   std::printf("macos_press_focus_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   return g_failures == 0 ? 0 : 1;

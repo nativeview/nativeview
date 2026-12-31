@@ -169,7 +169,7 @@ final class RuntimeSession {
       api.check(api.setViewport(_live, width, height, scaleFactor), 'set_viewport');
 
   /// Installs the OS gesture settings (`set_gesture_settings`); a `0` keeps the
-  /// `NvGesturePolicy` default and `maxPointers` is clamped to `NvGesturePolicy.maxActivePointers`.
+  /// `NvPressPolicy` or `NvGesturePolicy` default and `maxPointers` is clamped to `NvPressPolicy.maxActivePointers`.
   /// Call once and again whenever the OS value changes; [resetGestureSettings] restores defaults.
   void setGestureSettings({
     double touchSlopDp = 0,
@@ -189,7 +189,7 @@ final class RuntimeSession {
     api.check(api.setGestureSettings(_live, _gesture), 'set_gesture_settings');
   }
 
-  /// Restores every `NvGesturePolicy` default.
+  /// Restores every `NvPressPolicy` and `NvGesturePolicy` default.
   void resetGestureSettings() =>
       api.check(api.setGestureSettings(_live, ffi.nullptr), 'set_gesture_settings');
 

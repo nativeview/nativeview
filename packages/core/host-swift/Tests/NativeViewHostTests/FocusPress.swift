@@ -46,7 +46,7 @@ final class FocusPressTests: XCTestCase {
         }
         var press = FocusPress()
         XCTAssertFalse(press.before(finger(.pointerDown, 0, 0)))
-        XCTAssertTrue(press.before(finger(.pointerUp, Float(NvGesturePolicy.touchSlopDp), UInt64(NvGesturePolicy.longPressMs) - 1)))
+        XCTAssertTrue(press.before(finger(.pointerUp, Float(NvPressPolicy.touchSlopDp), UInt64(NvPressPolicy.longPressMs) - 1)))
         XCTAssertFalse(press.before(finger(.pointerDown, 0, 0)))
         press.clear()
         XCTAssertFalse(press.before(finger(.pointerUp, 0, 10)))

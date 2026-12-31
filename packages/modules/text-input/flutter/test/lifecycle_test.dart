@@ -19,6 +19,7 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
   bool synchronous;
   final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
   void Function(List<RuntimeEvent>)? onDispatch;
+  void Function()? onPress;
   final ValueNotifier<int> _closeTarget = ValueNotifier<int>(0);
   final ValueNotifier<int> _focused = ValueNotifier<int>(0);
   bool _disposed = false;
@@ -80,7 +81,9 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
   @override
   int? pressHit(Offset point) => 0;
   @override
-  void focusOnPress(int hit) {}
+  int dispatchPointer(RuntimeEvent event) => 0;
+  @override
+  void focusOnPress(int hit) => onPress?.call();
   @override
   int? scrollableAt(Offset point) => null;
   @override
@@ -350,6 +353,48 @@ void main() {
     expect(identical(secondAfter.focusNode, secondFocus), isTrue);
     expect(secondAfter.focusNode.hasFocus, isTrue);
     expect(secondAfter.controller.text, 'edited-second');
+  });
+
+  testWidgets('the keyboard stays for a field that the app opens in answer to a press', (tester) async {
+    const first = 2, second = 3, empty = Offset(290, 150);
+    final c = _FakeController(_twoInputsScene(includeFirst: false), synchronous: false);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_wrapCanvas(c));
+    await tester.pump();
+    Future<void> press(Offset at) async {
+      await tester.tapAt(at);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    bool isEditing(int at) => tester.widget<EditableText>(find.byType(EditableText).at(at)).focusNode.hasPrimaryFocus;
+    await press(const Offset(100, 90));
+    expect((c.focusedNodeId, isEditing(0), tester.testTextInput.isVisible), (second, true, true));
+    tester.testTextInput.log.clear();
+
+    // A cell of a table becomes its editor, in the next frame.
+    c.onPress = () {
+      c.setFocusedNodeForTest(0);
+      WidgetsBinding.instance.scheduleFrameCallback((_) {
+        c
+          ..publish(_twoInputsScene(frameId: 2))
+          ..setFocusedNodeForTest(first);
+      });
+    };
+    await press(empty);
+    expect((c.focusedNodeId, isEditing(0), isEditing(1)), (first, true, false));
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect([for (final call in tester.testTextInput.log) call.method], isNot(contains('TextInput.hide')));
+    tester.testTextInput.enterText('typed');
+    await tester.pump();
+    expect(tester.widget<EditableText>(find.byType(EditableText).at(0)).controller.text, 'typed');
+
+    // Nothing opens: the keyboard goes.
+    c.onPress = () => c.setFocusedNodeForTest(0);
+    await press(empty);
+    expect((c.focusedNodeId, isEditing(0), tester.testTextInput.isVisible), (0, false, false));
+    expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
   testWidgets('scroll clip hide->show preserves RenderNvCanvas identity and scene epoch reset remounts fresh state',

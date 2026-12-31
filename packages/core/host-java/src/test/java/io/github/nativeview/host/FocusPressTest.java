@@ -1,6 +1,7 @@
 package io.github.nativeview.host;
 
 import io.github.nativeview.host.generated.NvAbi;
+import io.github.nativeview.host.generated.NvPressPolicy;
 import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.host.generated.PressFocusVectors;
 
@@ -55,12 +56,15 @@ final class FocusPressTest {
     }
 
     private static void forgets(Check c) {
-        final FocusPress press = new FocusPress(8f, 500);
+        final FocusPress press = new FocusPress(0f, 0);
         final int touch = NvAbi.POINTER_TYPE_TOUCH;
         press.before(NvAbi.INTERACTION_EVENT_POINTER_DOWN, 1, touch, 0f, 0f, 0L);
         press.clear();
         c.that(!press.before(NvAbi.INTERACTION_EVENT_POINTER_UP, 1, touch, 0f, 0f, 1000L), "a cleared contact is no press");
         press.before(NvAbi.INTERACTION_EVENT_POINTER_DOWN, 2, touch, 0f, 0f, 2000L);
         c.that(press.before(NvAbi.INTERACTION_EVENT_POINTER_UP, 2, touch, 0f, 0f, 3000L), "the next one is");
+        press.before(NvAbi.INTERACTION_EVENT_POINTER_DOWN, 3, touch, 0f, 0f, 0L);
+        c.that(!press.before(NvAbi.INTERACTION_EVENT_POINTER_UP, 3, touch, 0f, 0f, NvPressPolicy.LONG_PRESS_MS * 1000L),
+                "without a time of the OS, the default says what a long press is");
     }
 }

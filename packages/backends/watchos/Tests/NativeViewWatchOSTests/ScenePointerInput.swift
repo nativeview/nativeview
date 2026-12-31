@@ -213,7 +213,7 @@ final class NvScenePointerInputTests: XCTestCase {
             let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api, components: registry)
             controller.store.sync()
             controller.setFocusedNode(field.raw)
-            let p = controller.scenePointers, at = CGPoint(x: 60, y: 40), hold = UInt64(NvGesturePolicy.longPressMs) * 1_000
+            let p = controller.scenePointers, at = CGPoint(x: 60, y: 40), hold = UInt64(NvPressPolicy.longPressMs) * 1_000
             var now: UInt64 = 1_000_000
             func touch(_ key: String, _ at: CGPoint, ended: Bool = false, cancelled: Bool = false, after: UInt64 = 10_000) {
                 now += after
