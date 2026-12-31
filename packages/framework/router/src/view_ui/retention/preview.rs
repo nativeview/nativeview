@@ -1,14 +1,18 @@
 //! A signal-owned page has just two roles. It uses the same keyed slide, style
 //! and release clock as a retained outlet without manufacturing history entries.
+use std::borrow::Cow;
+
 use nativeview_reactive::{
     Callback, CopyProp, LocalSignal, ScopeActivity, StoredValue, create_child_scope,
     create_effect, create_effect_with_payload, current_scope_id, in_scope, on_deactivate,
     provide_context, set_scope_activity, untrack,
 };
-use nativeview_view::{AnyView, AriaProps, ChildTarget, MountCx, Node, View, with_mount_cx};
+use nativeview_view::{
+    AnyView, AriaProps, ChildTarget, MountCx, Node, OptTextProp, Show, View, with_mount_cx,
+};
 
 use super::slide::{Motion, Slide};
-use super::style::{SlotDisplayMode, slot_style, underlay_scrim};
+use super::style::{SlotDisplayMode, card_peek_strip_view, slot_style, underlay_scrim};
 use crate::view_ui::back::Preview;
 use crate::view_ui::contact::Recognizer;
 use crate::{BackGestureState, RoutePresentation, RouteTransition};
@@ -21,6 +25,7 @@ enum Page {
 
 struct Background {
     slide: Slide<Page>,
+    keep_visible: CopyProp<bool>,
     view: AnyView,
 }
 
@@ -37,7 +42,7 @@ impl View for Background {
         });
         set_scope_activity(scope, ScopeActivity::Suspended);
         create_effect_with_payload(move |payload| {
-            let shown = self.slide.has_layers();
+            let shown = self.slide.has_layers() || self.keep_visible.get();
             let activity = if shown { ScopeActivity::Active } else { ScopeActivity::Suspended };
             set_scope_activity(scope, activity);
             let _ = with_mount_cx(payload, |cx| {
@@ -52,6 +57,7 @@ impl View for Background {
 #[derive(Clone, Copy)]
 pub(in crate::view_ui) struct PageMotion {
     motion: StoredValue<Motion<Page>>,
+    presentation: RoutePresentation,
     exiting: LocalSignal<bool>,
     can_go_back: CopyProp<bool>,
     on_back: Callback<()>,
@@ -63,7 +69,7 @@ impl PageMotion {
         self.motion.with_mut(|motion| {
             motion.update(
                 Some(Page::Current), active, Some(Page::Previous),
-                RoutePresentation::Push, None, RouteTransition::Default, false,
+                self.presentation, None, RouteTransition::Default, false,
             ).0.is_some()
         })
     }
@@ -117,6 +123,7 @@ impl PageMotion {
 
 pub(in crate::view_ui) fn preview(
     gesture: BackGestureState,
+    presentation: RoutePresentation,
     previous: Option<AnyView>,
     child: AnyView,
     can_go_back: CopyProp<bool>,
@@ -124,12 +131,14 @@ pub(in crate::view_ui) fn preview(
 ) -> (PageMotion, AnyView) {
     let motion = Motion::new(gesture);
     let slide = motion.slide;
+    let has_preview = previous.is_some();
     let pages = PageMotion {
         motion: StoredValue::new(motion),
+        presentation,
         exiting: LocalSignal::new(false),
         can_go_back,
         on_back,
-        has_preview: previous.is_some(),
+        has_preview,
     };
     if pages.has_preview {
         gesture.before_preview(move || {
@@ -157,30 +166,64 @@ pub(in crate::view_ui) fn preview(
         });
     });
 
+    let card_stack_geometry = match presentation {
+        RoutePresentation::CardStack { peek_px, radius_px } if has_preview => {
+            Some((peek_px, radius_px))
+        }
+        _ => None,
+    };
+    let card_stack_active = CopyProp::from_derived(move || {
+        card_stack_geometry.is_some() && can_go_back.get()
+    });
+    let bg_mode = move || {
+        if let Some((peek_px, radius_px)) = card_stack_geometry
+            && can_go_back.get()
+        {
+            SlotDisplayMode::CardUnderlay { peek_px, radius_px }
+        } else if slide.has_layers() {
+            SlotDisplayMode::SwipeUnderlay
+        } else {
+            SlotDisplayMode::Suspended
+        }
+    };
+
+    let peek_strip = Show::new(
+        move || card_stack_active.get(),
+        move || {
+            card_peek_strip_view(
+                move || card_stack_geometry.map_or(10, |(peek_px, _)| peek_px),
+                OptTextProp::Static(Some(Cow::Borrowed("Back"))),
+                move || { pages.commit(false); },
+            )
+        },
+    );
+
     let background = Node::new()
         .inert(true)
         .aria(AriaProps::new().hidden(true))
-        .style(move || {
-            let mode = if slide.has_layers() {
-                SlotDisplayMode::SwipeUnderlay
-            } else {
-                SlotDisplayMode::Suspended
-            };
-            slot_style(mode, false, Page::Previous, slide)
-        })
-        .child(previous.map(|view| Background { slide, view }))
+        .style(move || slot_style(bg_mode(), false, Page::Previous, slide))
+        .child(previous.map(|view| Background {
+            slide,
+            keep_visible: card_stack_active,
+            view,
+        }))
         .child(Node::new().style(move || {
-            underlay_scrim(slide.scrim(Page::Previous, SlotDisplayMode::SwipeUnderlay), false)
+            let m = bg_mode();
+            underlay_scrim(slide.scrim(Page::Previous, m), false)
         }));
     let front = Node::new()
         .style(move || {
             let mode = if pages.exiting.get() {
                 SlotDisplayMode::Departing
+            } else if let Some((peek_px, radius_px)) = card_stack_geometry
+                && can_go_back.get()
+            {
+                SlotDisplayMode::CardActive { peek_px, radius_px }
             } else {
                 SlotDisplayMode::Active
             };
             slot_style(mode, false, Page::Current, slide)
         })
         .child(child);
-    (pages, AnyView::new((background, front)))
+    (pages, AnyView::new((background, peek_strip, front)))
 }

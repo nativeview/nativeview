@@ -353,7 +353,8 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
                                     crate::RoutePresentation::Split => {
                                         w < crate::view_ui::retention::SPLIT_BREAKPOINT_PX
                                     }
-                                    crate::RoutePresentation::Push => true,
+                                    crate::RoutePresentation::Push
+                                    | crate::RoutePresentation::CardStack { .. } => true,
                                 }
                         })
                     })

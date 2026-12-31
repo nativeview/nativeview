@@ -1,14 +1,119 @@
 //! One measured, clipped viewport and one recognizer for all back destinations.
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{InteractionEvent, ValidatedEvent};
+use nativeview_store::{MAX_TREE_DEPTH, NodeId, NodeStore};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::Overflow;
-use nativeview_view::{AnyView, Node, table_fn};
+use nativeview_tables::tables::{
+    Interaction, Overflow, Overlay, OverlayFlags, PointerCaptureMode, Scroll, ScrollAxes,
+    TEXT_HIGHLIGHT_FLAG_END_HANDLE, TEXT_HIGHLIGHT_FLAG_START_HANDLE, TextHighlightKind,
+    TextHighlights, Visual,
+};
+use nativeview_view::{AnyView, EventCx, Node, table_fn};
 
-use crate::gesture::{DragAxis, EdgeSwipeOutcome};
+use crate::gesture::{DragAxis, EdgeSwipeBlockers, EdgeSwipeOutcome};
 use crate::RoutePresentation;
 use crate::view_ui::contact::{Contact, Recognizer};
 use crate::view_ui::retention::SPLIT_BREAKPOINT_PX;
 use super::BackGestureState;
+
+/// Returns `true` when `node` carries an active user text selection (`TextHighlightKind::Selection`)
+/// with visible touch drag handles or a non-empty selected range.
+fn node_has_active_text_selection(store: &NodeStore, node: NodeId) -> bool {
+    let Some(vis) = store.try_row::<Visual>(node) else {
+        return false;
+    };
+    let res = vis.text_highlights();
+    if res.is_none() {
+        return false;
+    }
+    let Some(view) = store.resource::<TextHighlights>(res) else {
+        return false;
+    };
+    const HANDLE_FLAGS: u8 = TEXT_HIGHLIGHT_FLAG_START_HANDLE | TEXT_HIGHLIGHT_FLAG_END_HANDLE;
+    view.iter().any(|span| {
+        span.kind == TextHighlightKind::Selection
+            && ((span.flags & HANDLE_FLAGS) != 0 || span.end_byte > span.start_byte)
+    })
+}
+
+/// Checks inner responders between `ev_cx.target()` and `ev_cx.current_target()` so nested
+/// horizontal scrollers (`scroll_x > 0`), active text-selection handles, and open non-modal
+/// overlays (e.g. non-modal bottom sheets) win over leading-edge back-swipes.
+fn detect_back_swipe_blockers(
+    ev_cx: &EventCx<'_, ValidatedEvent<'_>>,
+    rtl: bool,
+) -> EdgeSwipeBlockers {
+    let store = ev_cx.store();
+    let target = ev_cx.target();
+    let boundary = ev_cx.current_target();
+    let mut blockers = EdgeSwipeBlockers::NONE;
+
+    if target.is_null() || !store.is_live(target) {
+        return blockers;
+    }
+
+    let mut cur = target;
+    for _ in 0..MAX_TREE_DEPTH {
+        if !store.is_live(cur) || cur == boundary {
+            break;
+        }
+        if !blockers.pointer_in_non_modal_overlay
+            && store
+                .try_row::<Overlay>(cur)
+                .is_some_and(|ov| ov.options().contains(OverlayFlags::OPEN))
+        {
+            blockers.pointer_in_non_modal_overlay = true;
+        }
+        if !blockers.active_text_selection_handle {
+            if node_has_active_text_selection(store, cur) {
+                blockers.active_text_selection_handle = true;
+            } else if store
+                .try_row::<Interaction>(cur)
+                .is_some_and(|i| i.capture_mode() == PointerCaptureMode::OnPrimaryDown)
+            {
+                blockers.active_text_selection_handle = true;
+            }
+        }
+        if !blockers.nested_horizontal_scroll_can_consume {
+            let allows_horiz = store
+                .try_row::<Scroll>(cur)
+                .is_some_and(|s| s.axes().allow().0)
+                || store.try_row::<Visual>(cur).is_some_and(|v| {
+                    ScrollAxes::from_overflow(v.overflow_x(), v.overflow_y())
+                        .is_some_and(|axes| axes.allow().0)
+                });
+            if allows_horiz {
+                let offset_x = ev_cx
+                    .last_scroll_offset(cur)
+                    .map(|(x, _)| x)
+                    .or_else(|| {
+                        store
+                            .try_row::<Scroll>(cur)
+                            .and_then(|s| s.requested_scroll_x())
+                    })
+                    .unwrap_or(0.0);
+                let can_consume = if rtl {
+                    offset_x < -0.5
+                } else {
+                    offset_x > 0.5
+                };
+                if can_consume {
+                    blockers.nested_horizontal_scroll_can_consume = true;
+                }
+            }
+        }
+        if blockers.pointer_in_non_modal_overlay
+            && blockers.active_text_selection_handle
+            && blockers.nested_horizontal_scroll_can_consume
+        {
+            break;
+        }
+        match store.parent(cur) {
+            Some(p) if p != cur => cur = p,
+            _ => break,
+        }
+    }
+    blockers
+}
 
 pub(in crate::view_ui) fn container(
     gesture: BackGestureState,
@@ -59,18 +164,27 @@ pub(in crate::view_ui) fn container(
             let (id, us) = (ev.pointer_id(), ev.timestamp().0);
             let pres = gesture.presentation.peek();
             let config = gesture.config.peek();
+            let blockers = detect_back_swipe_blockers(ev_cx, config.rtl);
             let outcome = gesture.tracking.with_mut(|t| match pres {
                 RoutePresentation::Split if width >= SPLIT_BREAKPOINT_PX => EdgeSwipeOutcome::Ignored,
                 RoutePresentation::Sheet => {
+                    if blockers.blocks_back_swipe() {
+                        return EdgeSwipeOutcome::Ignored;
+                    }
                     let span = if height > 0.0 { height } else { width };
                     t.presentation.down(DragAxis::SheetDown, id, x, y, span, us, true)
                 }
                 RoutePresentation::Drawer => {
+                    if blockers.blocks_back_swipe() {
+                        return EdgeSwipeOutcome::Ignored;
+                    }
                     let axis = DragAxis::DrawerLeading { rtl: config.rtl };
                     t.presentation.down(axis, id, x, y, width, us, true)
                 }
-                RoutePresentation::Push | RoutePresentation::Split => {
-                    t.swipe.pointer_down_at_progress(id, x, y, width, us, true, t.inflight)
+                RoutePresentation::Push
+                | RoutePresentation::Split
+                | RoutePresentation::CardStack { .. } => {
+                    t.swipe.pointer_down_coordinated(id, x, y, width, us, true, t.inflight, blockers)
                 }
             });
             if outcome == EdgeSwipeOutcome::Pending {

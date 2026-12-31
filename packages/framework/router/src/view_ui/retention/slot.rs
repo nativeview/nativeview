@@ -178,7 +178,8 @@ impl Modifier for SlotFocusRestore {
             }
             let entered_dialog = cur_dialog && !prev_dialog;
             let left_dialog = !cur_dialog && prev_dialog;
-            let returned = cur_mode == SlotDisplayMode::Active && was_covered_by_dialog;
+            let returned =
+                cur_mode.is_foreground_active() && was_covered_by_dialog;
             if returned {
                 was_covered_by_dialog = false;
             }
@@ -319,7 +320,12 @@ pub(super) fn mount_route_slot<R: Routable>(
                 let mode = mode.get();
                 let style = slot_style(mode, is_dialog(), view_sig.get(), slide);
                 if let Some(bar) = bar
-                    && matches!(mode, SlotDisplayMode::Active | SlotDisplayMode::Page)
+                    && matches!(
+                        mode,
+                        SlotDisplayMode::Active
+                            | SlotDisplayMode::CardActive { .. }
+                            | SlotDisplayMode::Page
+                    )
                 {
                     let x = bar.translation(mode == SlotDisplayMode::Page);
                     if x != 0. {
@@ -329,7 +335,8 @@ pub(super) fn mount_route_slot<R: Routable>(
                 style
             })
             .with(ReactiveSharedTransition(move || {
-                (mode.get() == SlotDisplayMode::Active)
+                mode.get()
+                    .is_foreground_active()
                     .then(|| zoom_slot.tag())
                     .flatten()
                     .map(|tag| {
@@ -347,7 +354,7 @@ pub(super) fn mount_route_slot<R: Routable>(
                 last_focused: Rc::clone(&last_focused),
             })
             .on_focus(move |ev_cx| {
-                if mode.peek() == SlotDisplayMode::Active {
+                if mode.peek().is_foreground_active() {
                     focus_track.set(Some(ev_cx.target()));
                 }
             })
@@ -359,6 +366,7 @@ pub(super) fn mount_route_slot<R: Routable>(
                         !matches!(
                             mode.get(),
                             SlotDisplayMode::Active
+                                | SlotDisplayMode::CardActive { .. }
                                 | SlotDisplayMode::SplitPrimary { .. }
                                 | SlotDisplayMode::SplitDetail { .. }
                         )

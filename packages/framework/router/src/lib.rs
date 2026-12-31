@@ -146,7 +146,8 @@ pub use devtools::{
     RouterSnapshotData, TabInfoSnapshot, DEFAULT_EVENT_LOG_CAPACITY, ROUTER_PLUGIN_ID,
 };
 pub use gesture::{
-    EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
+    EdgeSwipeBlockers, EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual,
+    InteractiveBackGesture,
 };
 pub use hero::{
     FlipFlight4D, FlipTransform, HeroRect, HeroStore, HeroTag,
@@ -238,7 +239,8 @@ pub mod prelude {
         RouterHistoryEvent, RouterNodeKind, ROUTER_PLUGIN_ID,
     };
     pub use crate::gesture::{
-        EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
+        EdgeSwipeBlockers, EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual,
+        InteractiveBackGesture,
     };
     pub use crate::hero::{
         FlipFlight4D, FlipTransform, HeroRect, HeroStore, HeroTag,

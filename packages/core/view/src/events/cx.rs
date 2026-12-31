@@ -7,6 +7,7 @@ use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_store::{NodeId, NodeStore};
 
 use super::{EventRegistry, PostDispatchHookId, capture, post_dispatch};
+use crate::context::NodeRectRegistry;
 
 /// Zero-alloc borrowed view over a decoded [`DragPayload`] backed by [`EventRegistry`]'s reusable
 /// scratch buffer.
@@ -59,6 +60,7 @@ pub struct EventCx<'a, E> {
     pub(super) target: NodeId,
     pub(super) current_target: NodeId,
     pub(super) store: &'a NodeStore,
+    pub(super) node_rects: &'a NodeRectRegistry,
     pub(super) propagation_stopped: bool,
     pub(super) default_prevented: bool,
     pub(super) drag_scratch: &'a mut DragPayload,
@@ -76,6 +78,7 @@ impl<'a, E> EventCx<'a, E> {
         target: NodeId,
         current_target: NodeId,
         store: &'a NodeStore,
+        node_rects: &'a NodeRectRegistry,
         registry: &'a mut EventRegistry,
     ) -> Self {
         Self {
@@ -83,6 +86,7 @@ impl<'a, E> EventCx<'a, E> {
             target,
             current_target,
             store,
+            node_rects,
             propagation_stopped: false,
             default_prevented: false,
             drag_scratch: &mut registry.drag_scratch,
@@ -109,6 +113,13 @@ impl<'a, E> EventCx<'a, E> {
     #[inline]
     pub fn store(&self) -> &'a NodeStore {
         self.store
+    }
+
+    /// Returns the last host-delivered `(scroll_x, scroll_y)` offset observed for `node` via
+    /// [`nativeview_abi::ScrollEvent::Scroll`], if any.
+    #[inline]
+    pub fn last_scroll_offset(&self, node: NodeId) -> Option<(f32, f32)> {
+        self.node_rects.scrolls.at(node)
     }
 
     /// Borrows the underlying event payload.

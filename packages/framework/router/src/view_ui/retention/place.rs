@@ -55,8 +55,14 @@ impl CurrentPlace {
             let place = match mode.get() {
                 SlotDisplayMode::SplitPrimary { .. } => ScreenPlace::Primary,
                 SlotDisplayMode::SplitDetail { .. } => ScreenPlace::Detail,
-                SlotDisplayMode::Active if slide.width() >= SPLIT_BREAKPOINT_PX => ScreenPlace::Alone,
-                SlotDisplayMode::Active => ScreenPlace::Compact,
+                SlotDisplayMode::Active | SlotDisplayMode::CardActive { .. }
+                    if slide.width() >= SPLIT_BREAKPOINT_PX =>
+                {
+                    ScreenPlace::Alone
+                }
+                SlotDisplayMode::Active | SlotDisplayMode::CardActive { .. } => {
+                    ScreenPlace::Compact
+                }
                 // While it leaves or waits, nothing in it changes.
                 _ => last.get(),
             };

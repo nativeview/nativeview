@@ -148,6 +148,7 @@ fn capture_is_scoped_to_each_pointer_and_clears_on_termination_or_reuse() {
     surface.reconcile(FrameId(1));
     let node = surface.store().children(NodeId::ROOT)[0];
     let mut registry = EventRegistry::new();
+    let rects = crate::context::NodeRectRegistry::default();
     let active = PointerKey::new(PointerType::Touch, 1);
     let pen = PointerKey::new(PointerType::Pen, 1);
     for end in [PointerUp, PointerCancel, LostPointerCapture, PointerDown] {
@@ -191,7 +192,7 @@ fn capture_is_scoped_to_each_pointer_and_clears_on_termination_or_reuse() {
         for (index, ev) in batch.as_validated().iter().enumerate() {
             registry.pointer_captures.observe(surface.store(), &ev);
             if index < 2 {
-                let mut cx = EventCx::new(ev, node, node, surface.store(), &mut registry);
+                let mut cx = EventCx::new(ev, node, node, surface.store(), &rects, &mut registry);
                 assert!(cx.explicit_pointer_capture_target() != Some(node));
                 assert!(cx.set_pointer_capture(node));
             }
@@ -284,6 +285,7 @@ fn a_request_outlives_the_later_events_of_its_sample() {
             let owner = surface.store().children(NodeId::ROOT)[0];
             let hit = surface.store().children(owner)[0];
             let mut registry = EventRegistry::new();
+    let rects = crate::context::NodeRectRegistry::default();
             let mut batch = EventBatchBuf::new();
             for &(kind, flags) in &sample_events {
                 sample(&mut batch, hit, kind, device, 1, flags);
@@ -291,7 +293,7 @@ fn a_request_outlives_the_later_events_of_its_sample() {
             let asked = if capture { owner } else { hit };
             for (index, ev) in batch.as_validated().iter().enumerate() {
                 registry.pointer_captures.observe(surface.store(), &ev);
-                let mut cx = EventCx::new(ev, hit, hit, surface.store(), &mut registry);
+                let mut cx = EventCx::new(ev, hit, hit, surface.store(), &rects, &mut registry);
                 if index == 0 {
                     assert!(cx.request_capture(asked, capture));
                 }
@@ -307,7 +309,7 @@ fn a_request_outlives_the_later_events_of_its_sample() {
             sample(&mut next, hit, PointerMove, device, 1, plain);
             for ev in next.as_validated().iter() {
                 registry.pointer_captures.observe(surface.store(), &ev);
-                let cx = EventCx::new(ev, hit, hit, surface.store(), &mut registry);
+                let cx = EventCx::new(ev, hit, hit, surface.store(), &rects, &mut registry);
                 assert!(!cx.has_pointer_capture(owner) && !cx.has_pointer_capture(hit));
             }
         }
@@ -321,6 +323,7 @@ fn a_request_ends_with_its_contact() {
         surface.reconcile(FrameId(1));
         let node = surface.store().children(NodeId::ROOT)[0];
         let mut registry = EventRegistry::new();
+    let rects = crate::context::NodeRectRegistry::default();
         let mut batch = EventBatchBuf::new();
         let touch = NV_POINTER_TYPE_TOUCH;
         sample(&mut batch, node, PointerDown, touch, 1, EventFlags::CAPTURE);
@@ -328,7 +331,7 @@ fn a_request_ends_with_its_contact() {
         sample(&mut batch, node, PointerDown, touch, 1, EventFlags::CAPTURE);
         for (index, ev) in batch.as_validated().iter().enumerate() {
             registry.pointer_captures.observe(surface.store(), &ev);
-            let mut cx = EventCx::new(ev, node, node, surface.store(), &mut registry);
+            let mut cx = EventCx::new(ev, node, node, surface.store(), &rects, &mut registry);
             match index {
                 0 => assert!(cx.set_pointer_capture(node)),
                 1 => assert!(cx.explicit_pointer_capture_target() == Some(node)),

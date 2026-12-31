@@ -3,10 +3,11 @@
 //! `preload()` warming/promotion, screen focus/transition lifecycle hooks, and interactive
 //! direction-aware transitions & edge-swipe underlays.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    create_effect_with_payload_in_scope, current_scope_id, untrack, ReadSignal,
+    create_effect_with_payload_in_scope, current_scope_id, untrack, LocalSignal, ReadSignal,
     ScopeId,
 };
 use nativeview_view::{
@@ -25,7 +26,7 @@ use crate::view_ui::nav::{
 
 use super::slide::{Motion, TransitionNotice};
 use super::slot::{mount_route_slot, MountedSlot, ScreenBuilder, SlotMountEnv};
-use super::style::SlotDisplayMode;
+use super::style::{card_peek_label, card_peek_overlay, SlotDisplayMode};
 use super::RetentionPolicy;
 
 /// Optional per-route transition override closure configured on a navigator/outlet.
@@ -115,21 +116,23 @@ pub(crate) struct RetainedOutlet<R: Routable> {
 impl<R: Routable> View for RetainedOutlet<R> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let gesture = self.gesture;
+        let outlet_scope = current_scope_id();
+        let card_peek: LocalSignal<Option<(u16, Cow<'static, str>)>> =
+            LocalSignal::new_in_scope(outlet_scope, None);
         let slots_view = RetainedStackSlots {
-            outlet_scope: current_scope_id(),
+            outlet_scope,
             source: self.source,
             screens: self.screens,
             policy: self.policy,
             gesture,
+            card_peek,
         };
         let can_pop = self.can_pop;
         let commit = self.commit;
-        container(
-            gesture,
-            move || can_pop.get(),
-            move || { let _ = commit.try_call(()); },
-            AnyView::new(slots_view),
-        ).mount(cx, target);
+        let pop = move || { let _ = commit.try_call(()); };
+        let peek_strip = card_peek_overlay(card_peek, pop);
+        container(gesture, move || can_pop.get(), pop, AnyView::new((slots_view, peek_strip)))
+            .mount(cx, target);
     }
 }
 
@@ -139,12 +142,14 @@ struct RetainedStackSlots<R: Routable> {
     screens: ScreenBuilder<R>,
     policy: RetentionPolicy,
     gesture: BackGestureState,
+    card_peek: LocalSignal<Option<(u16, Cow<'static, str>)>>,
 }
 
 impl<R: Routable> View for RetainedStackSlots<R> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let outlet_scope = self.outlet_scope;
         let source = self.source;
+        let card_peek = self.card_peek;
         let pager = nativeview_reactive::try_use_context::<crate::view_ui::navigation::Pager<R>>()
             .filter(|p| source.scroll.is_some() && p.owner == self.gesture.progress_signal());
         let mut st = StackSlots {
@@ -175,12 +180,7 @@ impl<R: Routable> View for RetainedStackSlots<R> {
             let native_zoom = host_supports_native_zoom();
             let active_has_zoom = native_zoom && st.zoom_tag_of(&active);
             let previous = (source.previous)().filter(|p| p.views[0] != active.views[0]);
-            let old = st.shown.iter().find(|s| {
-                matches!(
-                    s.mode.peek(),
-                    SlotDisplayMode::Active | SlotDisplayMode::SplitDetail { .. }
-                )
-            });
+            let old = st.shown.iter().find(|s| s.mode.peek().is_foreground_active());
             let active_pres = RoutePresentation::of(&active.route);
             st.motion.slide.gesture.set_presentation(active_pres);
             let old_pres = old.map(|s| RoutePresentation::of(&s.route.entry.peek().route));
@@ -214,8 +214,19 @@ impl<R: Routable> View for RetainedStackSlots<R> {
                 requested_transition,
                 zoom || split_wide || leaves_split,
             );
+            let card_stack = match active_pres {
+                RoutePresentation::CardStack { peek_px, radius_px } if !zoom && previous.is_some() => {
+                    Some((peek_px, radius_px))
+                }
+                _ => None,
+            };
+            card_peek.set_if_changed(card_stack.and_then(|(px, _)| {
+                previous.as_ref().map(|p| (px, card_peek_label(p.route.title())))
+            }));
             let active_mode = if split_wide {
                 SlotDisplayMode::SplitDetail { rtl, detail_pct }
+            } else if let Some((peek_px, radius_px)) = card_stack {
+                SlotDisplayMode::CardActive { peek_px, radius_px }
             } else {
                 SlotDisplayMode::Active
             };
@@ -228,6 +239,8 @@ impl<R: Routable> View for RetainedStackSlots<R> {
             } else if let Some((view, departing)) = motion {
                 let mode = if departing {
                     SlotDisplayMode::Departing
+                } else if let Some((peek_px, radius_px)) = card_stack {
+                    SlotDisplayMode::CardUnderlay { peek_px, radius_px }
                 } else {
                     SlotDisplayMode::SwipeUnderlay
                 };
@@ -239,6 +252,10 @@ impl<R: Routable> View for RetainedStackSlots<R> {
                     .map(|entry| (entry, mode))
             } else if active_has_zoom {
                 previous.clone().map(|p| (p, SlotDisplayMode::ZoomUnderlay))
+            } else if let Some((peek_px, radius_px)) = card_stack {
+                previous
+                    .clone()
+                    .map(|p| (p, SlotDisplayMode::CardUnderlay { peek_px, radius_px }))
             } else if is_modal_pres {
                 previous.clone().map(|p| (p, SlotDisplayMode::Backdrop))
             } else {
@@ -427,6 +444,7 @@ impl<R: Routable> StackSlots<R> {
                 && matches!(
                     mode,
                     SlotDisplayMode::Active
+                        | SlotDisplayMode::CardActive { .. }
                         | SlotDisplayMode::SplitDetail { .. }
                         | SlotDisplayMode::SplitPrimary { .. }
                 );
@@ -522,6 +540,7 @@ impl<R: Routable> StackSlots<R> {
         let is_underlay = !matches!(
             mode,
             SlotDisplayMode::Active
+                | SlotDisplayMode::CardActive { .. }
                 | SlotDisplayMode::SplitDetail { .. }
                 | SlotDisplayMode::SplitPrimary { .. }
         );
@@ -529,7 +548,7 @@ impl<R: Routable> StackSlots<R> {
         if let Some(slot) = self.shown.iter_mut().find(|s| s.view == view) {
             slot.route.show(entry);
             slot.mode.set_if_changed(mode);
-            slot.ephemeral_underlay &= is_underlay;
+            slot.ephemeral_underlay &= is_underlay && !mode.is_card_underlay();
             return;
         }
         let mut slot = self.hidden.show(&view).inspect(|slot| slot.route.show(entry));
@@ -554,7 +573,10 @@ impl<R: Routable> StackSlots<R> {
             } else {
                 self.hidden.take_snapshot(&view)
             };
-            self.mount_slot(cx, entry, mode, is_underlay && mode != SlotDisplayMode::Page, initial_focused, snapshot, positions)
+            let ephemeral = is_underlay
+                && mode != SlotDisplayMode::Page
+                && !mode.is_card_underlay();
+            self.mount_slot(cx, entry, mode, ephemeral, initial_focused, snapshot, positions)
         });
         if let Some(slot) = slot {
             slot.mode.set(mode);
@@ -568,9 +590,14 @@ impl<R: Routable> StackSlots<R> {
             .extend(self.hidden.iter().map(|(_, s)| RegionChild::Group(s.region)));
         let order_rank = |m: SlotDisplayMode| match m {
             SlotDisplayMode::ZoomUnderlay => 0u8,
-            SlotDisplayMode::Page | SlotDisplayMode::SwipeUnderlay | SlotDisplayMode::Backdrop => 1,
+            SlotDisplayMode::Page
+            | SlotDisplayMode::SwipeUnderlay
+            | SlotDisplayMode::Backdrop
+            | SlotDisplayMode::CardUnderlay { .. } => 1,
             SlotDisplayMode::SplitPrimary { .. } => 2,
-            SlotDisplayMode::Active | SlotDisplayMode::SplitDetail { .. } => 3,
+            SlotDisplayMode::Active
+            | SlotDisplayMode::CardActive { .. }
+            | SlotDisplayMode::SplitDetail { .. } => 3,
             SlotDisplayMode::Departing => 4,
             SlotDisplayMode::Suspended => 5,
         };

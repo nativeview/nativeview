@@ -343,8 +343,15 @@ impl EventRegistry {
                 if matched.is_empty() {
                     continue;
                 }
-                let (ran_any, stopped, prevented) =
-                    self.invoke_matched(store, target, nid, ev, &matched, default_prevented);
+                let (ran_any, stopped, prevented) = self.invoke_matched(
+                    store,
+                    node_rects,
+                    target,
+                    nid,
+                    ev,
+                    &matched,
+                    default_prevented,
+                );
                 if ran_any {
                     invoked = true;
                     propagation_stopped |= stopped;
@@ -403,8 +410,15 @@ impl EventRegistry {
                     if matched.is_empty() {
                         continue;
                     }
-                    let (ran_any, stopped, prevented) =
-                        self.invoke_matched(store, target, gid, ev, &matched, default_prevented);
+                    let (ran_any, stopped, prevented) = self.invoke_matched(
+                        store,
+                        node_rects,
+                        target,
+                        gid,
+                        ev,
+                        &matched,
+                        default_prevented,
+                    );
                     if ran_any {
                         invoked = true;
                         propagation_stopped |= stopped;
@@ -477,16 +491,18 @@ impl EventRegistry {
         out
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn invoke_matched(
         &mut self,
         store: &NodeStore,
+        node_rects: &NodeRectRegistry,
         target: NodeId,
         current_target: NodeId,
         ev: ValidatedEvent<'_>,
         matched: &[(ScopeId, EventListener)],
         already_default_prevented: bool,
     ) -> (bool, bool, bool) {
-        let mut cx = EventCx::new(ev, target, current_target, store, self);
+        let mut cx = EventCx::new(ev, target, current_target, store, node_rects, self);
         if already_default_prevented {
             cx.prevent_default();
         }

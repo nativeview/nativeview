@@ -5,7 +5,7 @@ use nativeview_reactive::{
 use nativeview_view::{AnyView, ChildTarget, IntoProp, MountCx, View};
 
 use super::{BackGestureState, SystemBackBridge, container};
-use crate::EdgeSwipeConfig;
+use crate::{EdgeSwipeConfig, RoutePresentation};
 use crate::view_ui::retention::preview;
 
 /// Gives a signal-driven screen the stack's interactive back gesture and system Back action.
@@ -22,6 +22,7 @@ pub struct EdgeSwipeBack {
     can_go_back: CopyProp<bool>,
     on_back: Callback<()>,
     config: EdgeSwipeConfig,
+    presentation: RoutePresentation,
     system: bool,
     previous: Option<AnyView>,
     child: AnyView,
@@ -34,6 +35,7 @@ impl EdgeSwipeBack {
             can_go_back: can_go_back.into_prop().into_copy(),
             on_back: on_back.into(),
             config: EdgeSwipeConfig::default(),
+            presentation: RoutePresentation::Push,
             system: true,
             previous: None,
             child: AnyView::empty(),
@@ -44,6 +46,13 @@ impl EdgeSwipeBack {
     /// [`EdgeSwipeConfig::rtl`] explicitly selects one.
     pub fn config(mut self, config: EdgeSwipeConfig) -> Self {
         self.config = config;
+        self
+    }
+
+    /// Configures the visual presentation (e.g. [`RoutePresentation::CardStack`] to keep the
+    /// underlying card's top edge visible and tappable at rest).
+    pub fn presentation(mut self, presentation: RoutePresentation) -> Self {
+        self.presentation = presentation;
         self
     }
 
@@ -71,10 +80,18 @@ impl View for EdgeSwipeBack {
         let Some(scope) = create_child_scope(current_scope_id()) else { return };
         in_scope(scope, || {
             let gesture = BackGestureState::standalone(scope, self.config, true);
+            gesture.set_presentation(self.presentation);
             gesture.follow_config(scope, self.config);
             provide_context(gesture);
             let can_go_back = self.can_go_back;
-            let (motion, pages) = preview(gesture, self.previous, self.child, can_go_back, self.on_back);
+            let (motion, pages) = preview(
+                gesture,
+                self.presentation,
+                self.previous,
+                self.child,
+                can_go_back,
+                self.on_back,
+            );
             SystemBackBridge::new(
                 gesture, self.system, move || can_go_back.get(), move |drag| motion.commit(drag),
             ).mount(cx, target);

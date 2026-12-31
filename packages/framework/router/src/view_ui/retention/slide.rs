@@ -60,9 +60,12 @@ fn is_horizontally_scrubbable(
 ) -> bool {
     match transition {
         RouteTransition::SlideHorizontal | RouteTransition::Spring(_) => true,
-        RouteTransition::Default => {
-            matches!(presentation, RoutePresentation::Push | RoutePresentation::Split)
-        }
+        RouteTransition::Default => matches!(
+            presentation,
+            RoutePresentation::Push
+                | RoutePresentation::Split
+                | RoutePresentation::CardStack { .. }
+        ),
         RouteTransition::SlideFromBottom
         | RouteTransition::Fade
         | RouteTransition::Flip
@@ -449,6 +452,22 @@ impl<K: Copy + Eq + 'static> Slide<K> {
         self.layers.get().is_some()
     }
 
+    pub(super) fn is_reduced_motion(self) -> bool {
+        self.gesture.config.get().reduced_motion
+    }
+
+    /// Progress in `0.0..=1.0` used to scale and un-round a resting/scrubbed `CardUnderlay`
+    /// (`0.0` at rest when no transition or drag is active).
+    pub(super) fn card_progress(self) -> f32 {
+        if self.gesture.is_active() {
+            self.gesture.progress().clamp(0.0, 1.0)
+        } else if self.layers.get().is_some() {
+            self.spring.get().value.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
     pub(super) fn width(self) -> f32 {
         self.gesture.measured.get()
     }
@@ -542,6 +561,12 @@ impl<K: Copy + Eq + 'static> Slide<K> {
             }
             RouteTransition::Default => match pair.presentation {
                 RoutePresentation::Push | RoutePresentation::Split => self.horizontal(view, pair),
+                RoutePresentation::CardStack { .. } => {
+                    if pair.front != view {
+                        return None;
+                    }
+                    self.horizontal(view, pair)
+                }
                 RoutePresentation::Sheet => {
                     if pair.front != view {
                         return None;
@@ -601,14 +626,17 @@ impl<K: Copy + Eq + 'static> Slide<K> {
                     RoutePresentation::Sheet | RoutePresentation::Drawer => {
                         (1.0 - self.progress().clamp(0.0, 1.0)) * max_alpha
                     }
+                    RoutePresentation::CardStack { .. } => {
+                        (1.0 - self.progress().clamp(0.0, 1.0)) * max_alpha * 0.45
+                    }
                     RoutePresentation::Push | RoutePresentation::Split => self.sample().scrim_alpha,
                 },
             };
         }
-        if mode == SlotDisplayMode::Backdrop {
-            max_alpha
-        } else {
-            0.0
+        match mode {
+            SlotDisplayMode::Backdrop => max_alpha,
+            SlotDisplayMode::CardUnderlay { .. } => max_alpha * 0.45,
+            _ => 0.0,
         }
     }
 }

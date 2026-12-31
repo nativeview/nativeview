@@ -177,6 +177,40 @@ pub enum EdgeSwipeOutcome {
     Cancelled,
 }
 
+/// Active inner responders inspected on `PointerDown` so inner interactive surfaces win over a
+/// leading-edge back-swipe while outer/unobstructed content still pops the top stack layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EdgeSwipeBlockers {
+    /// A nested horizontal scroll container between the hit target and the router viewport still
+    /// has scroll room in the back-swipe direction (`scroll_x > 0` in LTR, or remaining scroll
+    /// toward the leading edge in RTL).
+    pub nested_horizontal_scroll_can_consume: bool,
+    /// Pointer landed on an active text-selection handle, active selection range, or an explicit
+    /// primary-down drag capture control (slider, splitter, scrubber).
+    pub active_text_selection_handle: bool,
+    /// Pointer landed inside an open non-modal overlay (e.g. a non-modal `BottomSheet`).
+    /// Touches above/outside the non-modal overlay leave this `false` so the top stack layer can
+    /// still be swiped back.
+    pub pointer_in_non_modal_overlay: bool,
+}
+
+impl EdgeSwipeBlockers {
+    /// No inner responder blocks leading-edge back-swipe recognition.
+    pub const NONE: Self = Self {
+        nested_horizontal_scroll_can_consume: false,
+        active_text_selection_handle: false,
+        pointer_in_non_modal_overlay: false,
+    };
+
+    /// Returns `true` when any inner responder must take precedence over the leading-edge swipe.
+    #[inline]
+    pub const fn blocks_back_swipe(self) -> bool {
+        self.nested_horizontal_scroll_can_consume
+            || self.active_text_selection_handle
+            || self.pointer_in_non_modal_overlay
+    }
+}
+
 /// Zero-allocation stack state machine tracking an interactive leading-edge swipe-back gesture
 /// (iOS `UIScreenEdgePanGestureRecognizer` semantics) and external predictive-back progress
 /// (Android 14+ `OnBackAnimationCallback`).
@@ -329,6 +363,36 @@ impl InteractiveBackGesture {
         can_pop: bool,
         initial_progress: f32,
     ) -> EdgeSwipeOutcome {
+        self.pointer_down_coordinated(
+            pointer_id,
+            x,
+            y,
+            viewport_width,
+            timestamp_us,
+            can_pop,
+            initial_progress,
+            EdgeSwipeBlockers::NONE,
+        )
+    }
+
+    /// Coordinated `PointerDown` handler yielding immediately (`EdgeSwipeOutcome::Ignored`) when
+    /// any inner responder in `blockers` (nested horizontal scroller with `scroll_x > 0`, active
+    /// text-selection handle, or open non-modal overlay containing the pointer) must win.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pointer_down_coordinated(
+        &mut self,
+        pointer_id: u32,
+        x: f32,
+        y: f32,
+        viewport_width: f32,
+        timestamp_us: u64,
+        can_pop: bool,
+        initial_progress: f32,
+        blockers: EdgeSwipeBlockers,
+    ) -> EdgeSwipeOutcome {
+        if blockers.blocks_back_swipe() {
+            return EdgeSwipeOutcome::Ignored;
+        }
         if !can_pop
             || self.phase != EdgeSwipePhase::Idle
             || !x.is_finite()

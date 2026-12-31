@@ -216,9 +216,36 @@ pub enum RoutePresentation {
     Split,
     /// Leading-edge drawer (trailing-edge in RTL) sliding in over a dimmed underlay.
     Drawer,
+    /// Stacked card presentation keeping the immediate previous route mounted and visible at rest
+    /// with a peeking top edge (`peek_px` dp) and rounded top corners (`radius_px` dp), preserving
+    /// its scroll state while evicting deeper hidden cards LRU under memory pressure.
+    CardStack {
+        /// Visible top-edge height (dp) of the underlying card at rest (e.g. `10`).
+        peek_px: u16,
+        /// Top corner radius (dp) of stacked cards (e.g. `14`).
+        radius_px: u16,
+    },
 }
 
 impl RoutePresentation {
+    /// Default stacked-card geometry (`10 dp` peeking edge, `14 dp` top corner radius).
+    pub const CARD_STACK_DEFAULT: Self = Self::CardStack {
+        peek_px: 10,
+        radius_px: 14,
+    };
+
+    /// Constructs a [`Self::CardStack`] presentation with explicit `peek_px` and `radius_px`.
+    #[inline]
+    pub const fn card_stack(peek_px: u16, radius_px: u16) -> Self {
+        Self::CardStack { peek_px, radius_px }
+    }
+
+    /// Returns `true` when this presentation is [`Self::CardStack`].
+    #[inline]
+    pub const fn is_card_stack(self) -> bool {
+        matches!(self, Self::CardStack { .. })
+    }
+
     /// How a route is shown. A detail that has all of the width covers what is below it, as any other page does.
     pub(crate) fn of<R: Routable>(route: &R) -> Self {
         match route.presentation() {
