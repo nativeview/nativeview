@@ -41,6 +41,9 @@ pub fn should_dismiss_island_swipe(dy: f32, vy_pt_s: f32) -> bool {
 
 #[inline]
 fn island_drag_visual(raw_dy: f32) -> f32 {
+    if !raw_dy.is_finite() {
+        return 0.0;
+    }
     if raw_dy <= 0.0 {
         raw_dy
     } else {
@@ -130,13 +133,13 @@ impl IslandToastPhysics {
                 }
             }
             IslandToastPhase::Collapsing => {
-                self.snap_geometry_to(self.geom.expanded);
                 if self.opacity.is_settled(&self.fade_spring)
                     && self.content_opacity.is_settled(&self.fade_spring)
                 {
-                    self.opacity.snap_to_target();
-                    self.content_opacity.snap_to_target();
+                    self.snap_to_rect(self.geom.collapsed, 0.0, 0.0);
                     self.phase = IslandToastPhase::Hidden;
+                } else {
+                    self.freeze_geometry();
                 }
             }
             IslandToastPhase::Dragging => {
@@ -223,11 +226,7 @@ impl IslandToastPhysics {
             self.snap_to_rect(geom.collapsed, start_opacity, 0.0);
         }
 
-        self.center_x.retarget(geom.expanded.center_x());
-        self.top_y.retarget(geom.expanded.y);
-        self.width.retarget(geom.expanded.width);
-        self.height.retarget(geom.expanded.height);
-        self.corner_radius.retarget(geom.expanded.corner_radius);
+        self.retarget_geometry_to(geom.expanded);
         self.opacity.retarget(1.0);
         self.content_opacity.retarget(1.0);
         self.drag_y.retarget(0.0);
@@ -252,19 +251,15 @@ impl IslandToastPhysics {
                 self.snap_to_rect(geom.expanded, 1.0, 1.0);
             }
             IslandToastPhase::Expanding => {
-                self.center_x.retarget(geom.expanded.center_x());
-                self.top_y.retarget(geom.expanded.y);
-                self.width.retarget(geom.expanded.width);
-                self.height.retarget(geom.expanded.height);
-                self.corner_radius.retarget(geom.expanded.corner_radius);
+                if self.reduced_motion {
+                    self.snap_geometry_to(geom.expanded);
+                } else {
+                    self.retarget_geometry_to(geom.expanded);
+                }
             }
             IslandToastPhase::Collapsing => {
                 if !self.reduced_motion {
-                    self.center_x.retarget(geom.collapsed.center_x());
-                    self.top_y.retarget(geom.collapsed.y);
-                    self.width.retarget(geom.collapsed.width);
-                    self.height.retarget(geom.collapsed.height);
-                    self.corner_radius.retarget(geom.collapsed.corner_radius);
+                    self.retarget_geometry_to(geom.collapsed);
                 }
             }
             IslandToastPhase::Hidden | IslandToastPhase::Dragging => {}
@@ -306,12 +301,7 @@ impl IslandToastPhysics {
             self.top_y.velocity += release_velocity_y.clamp(-2400.0, 600.0);
         }
 
-        self.center_x.retarget(self.geom.collapsed.center_x());
-        self.top_y.retarget(self.geom.collapsed.y);
-        self.width.retarget(self.geom.collapsed.width);
-        self.height.retarget(self.geom.collapsed.height);
-        self.corner_radius
-            .retarget(self.geom.collapsed.corner_radius);
+        self.retarget_geometry_to(self.geom.collapsed);
         self.opacity.retarget(0.0);
         self.content_opacity.retarget(0.0);
         self.phase = IslandToastPhase::Collapsing;
@@ -352,12 +342,21 @@ impl IslandToastPhysics {
         }
         let effective_dy = self.drag_origin_raw + dy;
         let step_dy = effective_dy - self.raw_drag_y;
+        if !effective_dy.is_finite() || !step_dy.is_finite() {
+            return;
+        }
         self.velocity_tracker.record_at(step_dy, now_ms);
         self.raw_drag_y = effective_dy;
         self.drag_y = SpringState::settled(island_drag_visual(effective_dy));
     }
 
-    fn end_drag_effective(&mut self, effective_dy: f32, vy_pt_s: f32, animated: bool) -> bool {
+    fn end_drag_effective(
+        &mut self,
+        effective_dy: f32,
+        vy_pt_s: f32,
+        animated: bool,
+        commit: impl FnOnce() -> bool,
+    ) -> bool {
         if !matches!(self.phase, IslandToastPhase::Dragging) {
             return false;
         }
@@ -369,8 +368,13 @@ impl IslandToastPhysics {
         self.drag_y = SpringState::settled(island_drag_visual(effective_dy));
         let vy = if vy_pt_s.is_finite() { vy_pt_s } else { 0.0 };
         if should_dismiss_island_swipe(self.raw_drag_y, vy) {
-            self.dismiss(vy, animated);
-            true
+            if commit() {
+                self.dismiss(vy, animated);
+                true
+            } else {
+                self.finish_drag_return(0.0, animated);
+                false
+            }
         } else {
             self.finish_drag_return(vy, animated);
             false
@@ -378,22 +382,42 @@ impl IslandToastPhysics {
     }
 
     /// Ends an active vertical swipe gesture using caller-supplied cumulative delta `dy` and
-    /// release velocity `vy_pt_s` (e.g. OS event-clock velocity from `PanEvent`). Returns `true`
-    /// when swipe-up dismissal commits; otherwise springs back to `Open` (or snaps immediately
-    /// when `!animated`, `reduced_motion`, or already at rest).
-    pub fn end_drag_with_velocity(&mut self, dy: f32, vy_pt_s: f32, animated: bool) -> bool {
+    /// release velocity `vy_pt_s`, invoking `commit` only when swipe-up dismissal thresholds are
+    /// met. If `commit()` returns `false` (e.g. a stale toast revision was rejected), dismissal
+    /// is aborted without entering `Collapsing` or injecting upward fling velocity, returning
+    /// smoothly to rest instead.
+    pub fn end_drag_with_velocity_if(
+        &mut self,
+        dy: f32,
+        vy_pt_s: f32,
+        animated: bool,
+        commit: impl FnOnce() -> bool,
+    ) -> bool {
         let effective_dy = if dy.is_finite() {
             self.drag_origin_raw + dy
         } else {
             f32::NAN
         };
-        self.end_drag_effective(effective_dy, vy_pt_s, animated)
+        self.end_drag_effective(effective_dy, vy_pt_s, animated, commit)
+    }
+
+    /// Ends an active vertical swipe gesture using caller-supplied cumulative delta `dy` and
+    /// release velocity `vy_pt_s` (e.g. OS event-clock velocity from `PanEvent`). Returns `true`
+    /// when swipe-up dismissal commits; otherwise springs back to `Open` (or snaps immediately
+    /// when `!animated`, `reduced_motion`, or already at rest).
+    pub fn end_drag_with_velocity(&mut self, dy: f32, vy_pt_s: f32, animated: bool) -> bool {
+        self.end_drag_with_velocity_if(dy, vy_pt_s, animated, || true)
     }
 
     /// Ends an active vertical swipe gesture. Returns `true` when the gesture commits swipe-up
     /// dismissal (launching collapse with release velocity); otherwise springs back to `Open`.
     pub fn end_drag(&mut self) -> bool {
-        self.end_drag_effective(self.raw_drag_y, self.velocity_tracker.velocity(), true)
+        self.end_drag_effective(
+            self.raw_drag_y,
+            self.velocity_tracker.velocity(),
+            true,
+            || true,
+        )
     }
 
     /// Cancels an active vertical swipe gesture, always returning to `Open` without evaluating
@@ -422,23 +446,27 @@ impl IslandToastPhysics {
     fn finish_drag_return(&mut self, velocity_y: f32, animated: bool) {
         self.raw_drag_y = 0.0;
         self.drag_origin_raw = 0.0;
+        if !animated {
+            self.drag_y = SpringState::settled(0.0);
+            self.snap_to_rect(self.geom.expanded, 1.0, 1.0);
+            self.phase = IslandToastPhase::Open;
+            return;
+        }
+        if self.reduced_motion {
+            self.snap_geometry_to(self.geom.expanded);
+        } else {
+            self.retarget_geometry_to(self.geom.expanded);
+        }
         let y0 = self.drag_y.value;
-        let snap_drag = !animated
-            || self.reduced_motion
-            || !y0.is_finite()
-            || y0.abs() <= TOAST_RETURN_SETTLE_PX;
+        let snap_drag =
+            self.reduced_motion || !y0.is_finite() || y0.abs() <= TOAST_RETURN_SETTLE_PX;
         if snap_drag {
             self.drag_y = SpringState::settled(0.0);
-            if !animated {
-                self.snap_to_rect(self.geom.expanded, 1.0, 1.0);
-                self.phase = IslandToastPhase::Open;
+            self.phase = if self.is_non_drag_settled() {
+                IslandToastPhase::Open
             } else {
-                self.phase = if self.is_non_drag_settled() {
-                    IslandToastPhase::Open
-                } else {
-                    IslandToastPhase::Expanding
-                };
-            }
+                IslandToastPhase::Expanding
+            };
         } else {
             let reverse_band =
                 (y0 > 0.0).then_some((RubberBandSpec::APPLE, ISLAND_RUBBER_BAND_VP_PT));
@@ -521,6 +549,24 @@ impl IslandToastPhysics {
     }
 
     #[inline]
+    fn retarget_geometry_to(&mut self, r: IslandToastRect) {
+        self.center_x.retarget(r.center_x());
+        self.top_y.retarget(r.y);
+        self.width.retarget(r.width);
+        self.height.retarget(r.height);
+        self.corner_radius.retarget(r.corner_radius);
+    }
+
+    #[inline]
+    fn freeze_geometry(&mut self) {
+        self.center_x = SpringState::settled(self.center_x.value);
+        self.top_y = SpringState::settled(self.top_y.value);
+        self.width = SpringState::settled(self.width.value);
+        self.height = SpringState::settled(self.height.value);
+        self.corner_radius = SpringState::settled(self.corner_radius.value);
+    }
+
+    #[inline]
     fn snap_geometry_to(&mut self, r: IslandToastRect) {
         self.center_x = SpringState::settled(r.center_x());
         self.top_y = SpringState::settled(r.y);
@@ -537,5 +583,7 @@ impl IslandToastPhysics {
     }
 }
 
+#[cfg(test)]
+mod edge_tests;
 #[cfg(test)]
 mod tests;

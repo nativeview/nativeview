@@ -46,6 +46,14 @@ fn is_obsidian_anchor(anchor: IslandToastAnchor, glass: bool) -> bool {
         )
 }
 
+#[inline]
+fn stop_press_modifier() -> ModifierList {
+    ModifierList::new().with(TypedEventModifier::<Interaction> {
+        event: InteractionEvent::Press,
+        listener: Rc::new(|cx| cx.stop_propagation()),
+    })
+}
+
 fn island_action_button(
     display_item: LocalSignal<Option<ToastItem>>,
     ctrl: ToastController,
@@ -57,15 +65,10 @@ fn island_action_button(
     Show::new(
         move || display_item.with(|d| d.as_ref().is_some_and(|it| get_action(it).is_some())),
         move || {
-            let tid = tid.clone();
-            let stop_press = ModifierList::new().with(TypedEventModifier::<Interaction> {
-                event: InteractionEvent::Press,
-                listener: Rc::new(|cx| cx.stop_propagation()),
-            });
             prim_toast::Action::builder()
                 .dismiss_on_press(false)
-                .test_id(tid)
-                .with(stop_press)
+                .test_id(tid.clone())
+                .with(stop_press_modifier())
                 .nv_style(OptProp::Derived(Box::new(move || {
                     let theme = use_theme();
                     let px = if primary { 10.0 } else { 8.0 };
@@ -253,7 +256,7 @@ pub fn IslandToastViewport(
 
         if active.is_some() {
             display_item.set(active);
-        } else if !is_live {
+        } else if !is_live || !physics.with_untracked(IslandToastPhysics::is_mounted) {
             display_item.set(None);
         }
         if is_live && physics.with_untracked(IslandToastPhysics::is_animating) {
@@ -392,21 +395,35 @@ pub fn IslandToastViewport(
                 }
                 PanPhase::End => {
                     let started = release_drag_pause();
-                    if started.is_none() || started != cur_target {
+                    let Some((id, rev)) = started.filter(|s| Some(*s) == cur_target) else {
                         physics.with_mut(|p| p.cancel_drag(is_live));
                         ensure_anim_loop();
                         return;
-                    }
-                    let dismissed = physics
-                        .with_mut(|p| p.end_drag_with_velocity(ev.total_dy, ev.vy, is_live));
-                    if dismissed
-                        && let Some((id, rev)) = started
-                        && !ctrl.dismiss_if_revision(id, rev)
-                        && let Some(active) = untrack(|| ctrl.items().last().cloned())
-                    {
+                    };
+                    let mut rejected = false;
+                    let dismissed = physics.with_mut(|p| {
+                        p.end_drag_with_velocity_if(ev.total_dy, ev.vy, is_live, || {
+                            let ok =
+                                ctrl.dismiss_if_revision(id, rev) || untrack(|| ctrl.is_empty());
+                            rejected = !ok;
+                            ok
+                        })
+                    });
+                    if rejected && let Some(active) = untrack(|| ctrl.items().last().cloned()) {
                         let geom = untrack(|| resolve_geom(Some(&active)));
-                        physics.with_mut(|p| p.present(active.id, geom, is_live));
+                        physics.with_mut(|p| {
+                            if p.active_id() == Some(active.id) {
+                                p.sync_geometry(geom);
+                            } else {
+                                p.present(active.id, geom, is_live);
+                            }
+                        });
                         display_item.set(Some(active));
+                    } else if dismissed
+                        && (!is_live || !physics.with_untracked(IslandToastPhysics::is_mounted))
+                        && untrack(|| ctrl.is_empty())
+                    {
+                        display_item.set(None);
                     }
                     ensure_anim_loop();
                 }
@@ -515,13 +532,6 @@ pub fn IslandToastViewport(
             },
         );
 
-        let stop_press = || {
-            ModifierList::new().with(TypedEventModifier::<Interaction> {
-                event: InteractionEvent::Press,
-                listener: Rc::new(|cx| cx.stop_propagation()),
-            })
-        };
-
         let action_btn = island_action_button(
             display_item,
             ctrl,
@@ -544,7 +554,7 @@ pub fn IslandToastViewport(
             .toast_id(0)
             .test_id(dismiss_tid)
             .accessibility_label("Dismiss notification")
-            .with(stop_press())
+            .with(stop_press_modifier())
             .nv_style(OptProp::Derived(Box::new(move || {
                 let theme = use_theme();
                 let dim = theme.scaled_control_px(22.0);

@@ -288,7 +288,7 @@ fn island_toast_viewport_downward_pull_upward_snap_back_does_not_dismiss() {
     );
 }
 
-fn island_harness() -> (UiHarness, ToastController) {
+pub(super) fn island_harness() -> (UiHarness, ToastController) {
     let ctrl_slot: Rc<Cell<Option<ToastController>>> = Rc::new(Cell::new(None));
     let ctrl_cb = Rc::clone(&ctrl_slot);
     let mut h = UiHarness::new(move || {
@@ -316,7 +316,7 @@ fn island_harness() -> (UiHarness, ToastController) {
     (h, ctrl)
 }
 
-fn island_top(h: &UiHarness) -> f32 {
+pub(super) fn island_top(h: &UiHarness) -> f32 {
     h.surface
         .store()
         .try_row::<Layout>(h.find("ivp-shell"))
@@ -325,7 +325,7 @@ fn island_top(h: &UiHarness) -> f32 {
         .value()
 }
 
-fn island_ptr(h: &mut UiHarness, ev: InteractionEvent, y: f32, buttons: u16) {
+pub(super) fn island_ptr(h: &mut UiHarness, ev: InteractionEvent, y: f32, buttons: u16) {
     let pan_node = h.children_of(h.find("ivp-shell"))[0];
     let ts = TimestampUs(h.next_ts());
     let mut batch = EventBatchBuf::new();

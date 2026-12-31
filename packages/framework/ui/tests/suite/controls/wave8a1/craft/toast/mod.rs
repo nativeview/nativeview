@@ -1,6 +1,7 @@
 //! Swiping a toast away in `ToastViewport`.
 
 mod edge_cases;
+mod island_edge_cases;
 
 use std::cell::Cell;
 use std::rc::Rc;
