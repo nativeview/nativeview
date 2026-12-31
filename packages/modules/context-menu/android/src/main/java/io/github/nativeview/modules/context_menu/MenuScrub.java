@@ -37,12 +37,8 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
     private final Accessories accessories;
     private final PointerScrub scrub = new PointerScrub(this);
     private final int[] loc = new int[2];
-    private float density = 1f;
-    private int pointerId = -1;
-    private int pointerType;
-    private float lastX;
-    private float lastY;
-    private int highlightedRow;
+    private float density = 1f, lastX, lastY;
+    private int pointerId = -1, pointerType, highlightedRow;
     PopupLists popup;
 
     MenuScrub(View trigger, Accessories accessories) {
@@ -85,23 +81,18 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
         } else if (action == MotionEvent.ACTION_CANCEL) {
             pointerId = -1;
             scrub.cancel();
-        } else if (action == MotionEvent.ACTION_MOVE) {
-            scrub.move(now(ev), dp(lastX), dp(lastY));
-        }
+        } else if (action == MotionEvent.ACTION_MOVE) scrub.move(now(ev), dp(lastX), dp(lastY));
         return false;
     }
 
     private float dp(float px) { return px / density; }
-
     private static long now() { return android.os.SystemClock.uptimeMillis() * 1000L; }
     private static long now(MotionEvent ev) { return ev.getEventTime() * 1000L; }
 
-    @Override
-    public void hitTest(float x, float y, PointerScrub.Target out) {
-        final float px = x * density;
-        final float py = y * density;
+    @Override public void hitTest(float x, float y, PointerScrub.Target out) {
+        float px = x * density, py = y * density;
         for (int i = accessories.count() - 1; i >= 0; i--) {
-            final View root = accessories.root(i);
+            View root = accessories.root(i);
             if (root == null) continue;
             out.nodeId = controlAt(root, px, py);
             if (out.nodeId != 0) return;
@@ -150,14 +141,10 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
         return list.getChildAt(position - list.getFirstVisiblePosition());
     }
 
-    private static int positionOf(int row) {
-        return (row & ((1 << ROW_BITS) - 1)) - 1;
-    }
+    private static int positionOf(int row) { return (row & ((1 << ROW_BITS) - 1)) - 1; }
 
-    @Override
-    public void highlightRow(int row) {
-        final ListView previous = listOf(highlightedRow);
-        final ListView list = listOf(row);
+    @Override public void highlightRow(int row) {
+        ListView previous = listOf(highlightedRow), list = listOf(row);
         highlightedRow = row;
         if (previous != null && previous != list) hover(previous, MotionEvent.ACTION_HOVER_EXIT, -1);
         if (list != null) hover(list, MotionEvent.ACTION_HOVER_MOVE, positionOf(row));

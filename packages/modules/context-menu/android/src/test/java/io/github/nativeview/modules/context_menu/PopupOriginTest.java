@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.os.Binder;
+import android.os.IBinder;
 import android.os.Looper;
 import android.view.Display;
 import android.view.Gravity;
@@ -55,12 +57,20 @@ public final class PopupOriginTest {
             this.realWm = ctx.getSystemService(WindowManager.class);
             this.hostOrigin = new int[]{originX, originY};
             this.async = async;
+            final IBinder subToken = subWindowAnchor ? new Binder() : null;
             this.panelRoot = new FrameLayout(ctx) {
                 @Override public void getWindowVisibleDisplayFrame(Rect outRect) {
                     outRect.set(0, 0, frameW, frameH);
                 }
+                @Override public IBinder getApplicationWindowToken() {
+                    return subToken != null ? subToken : super.getApplicationWindowToken();
+                }
             };
-            this.panelAnchor = new View(ctx);
+            this.panelAnchor = new View(ctx) {
+                @Override public IBinder getApplicationWindowToken() {
+                    return subToken != null ? subToken : super.getApplicationWindowToken();
+                }
+            };
             panelRoot.addView(panelAnchor, new FrameLayout.LayoutParams(48, 48));
             int type = subWindowAnchor
                     ? WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL
@@ -101,6 +111,7 @@ public final class PopupOriginTest {
         }
 
         FrameLayout addMenu(int initX, int initY, int initW, int rowW, boolean layOut) {
+            final IBinder subToken = panelAnchor.getApplicationWindowToken();
             FrameLayout decor = new FrameLayout(ctx) {
                 @Override public void getLocationOnScreen(int[] out) {
                     int[] pos = committed.get(this);
@@ -110,8 +121,15 @@ public final class PopupOriginTest {
                 @Override public void getWindowVisibleDisplayFrame(Rect outRect) {
                     outRect.set(-100000, -100000, 100000, 100000);
                 }
+                @Override public IBinder getApplicationWindowToken() {
+                    return subToken != null ? subToken : super.getApplicationWindowToken();
+                }
             };
-            ListView list = new ListView(ctx);
+            ListView list = new ListView(ctx) {
+                @Override public IBinder getApplicationWindowToken() {
+                    return subToken != null ? subToken : super.getApplicationWindowToken();
+                }
+            };
             list.setAdapter(new BaseAdapter() {
                 @Override public int getCount() { return 1; }
                 @Override public Object getItem(int pos) { return "Wide"; }

@@ -112,14 +112,10 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         }
 
         if (st.contents != null) {
-            final boolean itemsChanged = specChanged || deferredChanged;
-            if (st.effectiveDisabled || dismissBumped || st.spec.items.isEmpty()) {
-                dismissActivePopup(st, true);
-            } else if (st.closing || st.activePopup == null) {
-                // Android dismisses an activated row only after its synchronous ACTION returns.
-                // A pending presentation will also read the latest state when its anchor attaches.
-                return;
-            } else if (schemeChanged || (itemsChanged && !st.syncRows())) {
+            boolean itemsChanged = specChanged || deferredChanged;
+            if (st.effectiveDisabled || dismissBumped || st.spec.items.isEmpty()) dismissActivePopup(st, true);
+            else if (st.closing || st.activePopup == null) return;
+            else if (schemeChanged || (itemsChanged && !st.syncRows())) {
                 st.removePopup();
                 presentPopup(st, false);
             } else if (itemsChanged) {
@@ -175,41 +171,38 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         final List<View> views = new ArrayList<>(accessories.size());
         final List<AccessoryPlacement.Size> sizes = new ArrayList<>(accessories.size());
         final NvAndroidViewSurface surface = surfaceOf(st.view);
-
         for (ContextMenuModel.MenuAccessory acc : accessories) {
-            final View v = nodeViewResolver != null ? nodeViewResolver.apply(acc.nodeId)
+            View v = nodeViewResolver != null ? nodeViewResolver.apply(acc.nodeId)
                     : surface == null ? null : surface.findNativeViewForNodeId(acc.nodeId);
             if (v == null || v == st.view || isAncestorOf(v, st.view) || views.contains(v)) continue;
             float w = v.getWidth(), h = v.getHeight();
             if (!(w > 0f && h > 0f)) {
                 v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-                w = v.getMeasuredWidth(); h = v.getMeasuredHeight();
+                w = v.getMeasuredWidth();
+                h = v.getMeasuredHeight();
             }
             valid.add(acc);
             views.add(v);
             sizes.add(new AccessoryPlacement.Size(w, h));
         }
         if (valid.isEmpty()) return;
-
-        final int[] loc = new int[2];
+        int[] loc = new int[2];
         st.view.getLocationOnScreen(loc);
-        final float anchorW = Math.max(1, st.view.getWidth()), anchorH = Math.max(1, st.view.getHeight());
-        final AccessoryPlacement.Rect previewRect = new AccessoryPlacement.Rect(loc[0], loc[1], anchorW, anchorH);
-        final float d = st.density;
-        final AccessoryPlacement.Rect menuRect = new AccessoryPlacement.Rect(loc[0], loc[1] + anchorH,
+        float anchorW = Math.max(1, st.view.getWidth()), anchorH = Math.max(1, st.view.getHeight()), d = st.density;
+        AccessoryPlacement.Rect previewRect = new AccessoryPlacement.Rect(loc[0], loc[1], anchorW, anchorH);
+        AccessoryPlacement.Rect menuRect = new AccessoryPlacement.Rect(loc[0], loc[1] + anchorH,
                 ContextMenuModel.minWidthDp() * d,
                 AccessoryPlacement.estimateMenuHeightDp(st.spec.items, st.spec.title) * d);
-        final Rect frame = new Rect();
+        Rect frame = new Rect();
         st.view.getWindowVisibleDisplayFrame(frame);
         if (frame.isEmpty()) {
             DisplayMetrics dm = st.view.getResources().getDisplayMetrics();
             frame.set(0, 0, dm.widthPixels, dm.heightPixels);
         }
-        final AccessoryPlacement.Rect viewport =
-                new AccessoryPlacement.Rect(frame.left, frame.top, frame.width(), frame.height());
-        final boolean rtl = st.view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-        final float margin = ContextMenuModel.viewportMarginDp();
-        final List<AccessoryPlacement.Rect> rects =
+        AccessoryPlacement.Rect viewport = new AccessoryPlacement.Rect(frame.left, frame.top, frame.width(), frame.height());
+        boolean rtl = st.view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        float margin = ContextMenuModel.viewportMarginDp();
+        List<AccessoryPlacement.Rect> rects =
                 AccessoryPlacement.place(valid, sizes, previewRect, menuRect, viewport, margin, rtl, d);
         int top = 0, bottom = st.view.getHeight();
         for (int i = 0; i < valid.size(); i++) {
@@ -262,9 +255,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         // A parent can resume rendering before Android attaches its children. View.post queues
         // work on a detached anchor until attachment, when its window token is available.
         if (!st.view.isAttachedToWindow() || st.view.getWindowToken() == null) {
-            st.view.post(() -> {
-                if (st.contents != null && st.sessionId == session) presentPopup(st, opening);
-            });
+            st.view.post(() -> { if (st.contents != null && st.sessionId == session) presentPopup(st, opening); });
             return;
         }
         final Context context = NvControlViews.materialContext(st.view.getContext(), st.dark);
@@ -297,19 +288,17 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
     /** A synchronous answer can replace the rest of the queue, or close and reopen the menu. */
     private static void flushMenuEvents(NodeState st, long session, boolean opening) {
-        final PopupContents contents = st.contents;
+        PopupContents contents = st.contents;
         if (st.sessionId != session || contents == null || contents.flushing) return;
         contents.flushing = true;
         try {
             if (opening) dispatchEvent(st, ContextMenu.Event.DID_OPEN, 0);
             while (st.contents == contents && !st.closing && st.activePopup != null) {
-                final Integer id = contents.nextRequest();
+                Integer id = contents.nextRequest();
                 if (id == null) break;
                 dispatchEvent(st, ContextMenu.Event.DEFERRED_REQUEST, id);
             }
-        } finally {
-            contents.flushing = false;
-        }
+        } finally { contents.flushing = false; }
     }
 
     private static void dispatchEvent(NodeState st, int eventId, int p0) {

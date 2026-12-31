@@ -72,9 +72,7 @@ final class MountedAccessory {
         view.setTranslationX(originalTranslationX);
         view.setTranslationY(originalTranslationY);
         if (originalLayoutParams != null) view.setLayoutParams(originalLayoutParams);
-        if (originalParent != null && view.getParent() == null) {
-            final int idx = Math.max(0, Math.min(originalIndex, originalParent.getChildCount()));
-            originalParent.addView(view, idx, originalLayoutParams);
-        }
+        if (originalParent != null && view.getParent() == null)
+            originalParent.addView(view, Math.max(0, Math.min(originalIndex, originalParent.getChildCount())), originalLayoutParams);
     }
 }

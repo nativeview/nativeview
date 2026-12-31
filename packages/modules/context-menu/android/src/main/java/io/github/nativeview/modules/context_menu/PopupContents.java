@@ -22,27 +22,19 @@ final class PopupContents {
     private final IdentityHashMap<MenuItem, ContextMenuModel.MenuItem> actions = new IdentityHashMap<>();
     private final ArrayDeque<Integer> unresolved = new ArrayDeque<>();
     private final Set<Integer> requested = new HashSet<>();
-    boolean flushing;
-    boolean hasIcons;
+    boolean flushing, hasIcons;
     private ContextMenuModel.Deferred deferred;
-    private int destructiveArgb;
-    private int groupId;
+    private int destructiveArgb, groupId;
 
-    PopupContents(Context context) {
-        this.context = context;
-    }
+    PopupContents(Context context) { this.context = context; }
 
     Integer nextRequest() {
         Integer id;
-        while ((id = unresolved.poll()) != null) {
-            if (requested.add(id)) return id;
-        }
+        while ((id = unresolved.poll()) != null) if (requested.add(id)) return id;
         return null;
     }
 
-    ContextMenuModel.MenuItem action(MenuItem row) {
-        return actions.get(row);
-    }
+    ContextMenuModel.MenuItem action(MenuItem row) { return actions.get(row); }
 
     boolean sync(Menu menu, ContextMenuModel.Spec spec, ContextMenuModel.Deferred answers, boolean dark) {
         actions.clear();

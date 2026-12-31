@@ -89,16 +89,9 @@ public final class ContextMenuModel {
     public static final int PREVIEW_SIZE_STRETCH = NvContextMenuWirePolicy.CONTEXT_MENU_PREVIEW_SIZE_STRETCH;
 
     public static final class MenuItem {
-        public final int kind;
-        public final int id;
-        public final int flags;
-        public final int state;
-        public final int preferredElementSize;
+        public final int kind, id, flags, state, preferredElementSize, iconRendering;
         public final Integer iconColor;
-        public final int iconRendering;
-        public final String title;
-        public final String subtitle;
-        public final String icon;
+        public final String title, subtitle, icon;
         public final List<MenuItem> children;
 
         public MenuItem(int kind, int id, int flags, int state, int preferredElementSize, Integer iconColor,
@@ -119,15 +112,9 @@ public final class ContextMenuModel {
     }
 
     public static final class MenuAccessory {
-        public final int nodeId;
-        public final int location;
-        public final int edge;
-        public final int alignment;
-        public final float offsetX;
-        public final float offsetY;
+        public final int nodeId, location, edge, alignment, transition, transitionDelayMs;
+        public final float offsetX, offsetY;
         public final boolean interactive;
-        public final int transition;
-        public final int transitionDelayMs;
 
         public MenuAccessory(int nodeId, int location, int edge, int alignment, float offsetX, float offsetY,
                 boolean interactive, int transition, int transitionDelayMs) {
@@ -138,14 +125,9 @@ public final class ContextMenuModel {
     }
 
     public static final class PreviewConfig {
-        public final int customNodeId;
-        public final int targetNodeId;
-        public final float width;
-        public final float height;
-        public final float borderRadius;
+        public final int customNodeId, targetNodeId, commitStyle, sizeMode;
+        public final float width, height, borderRadius;
         public final Integer backgroundColor;
-        public final int commitStyle;
-        public final int sizeMode;
 
         public PreviewConfig(int customNodeId, int targetNodeId, float width, float height, float borderRadius,
                 Integer backgroundColor, int commitStyle, int sizeMode) {
@@ -181,11 +163,9 @@ public final class ContextMenuModel {
         }
     }
 
-    private final int specResourceId;
-    private final int deferredResourceId;
+    private final int specResourceId, deferredResourceId, dismissRevision;
     private final boolean disabled;
     private final String label;
-    private final int dismissRevision;
 
     private ContextMenuModel(
             int specResourceId, int deferredResourceId, boolean disabled, String label, int dismissRevision) {
@@ -237,47 +217,33 @@ public final class ContextMenuModel {
         }
         final int elemSize = buf.getInt(12);
         if (elemSize < 0 || elemSize > ELEMENT_SIZE_LARGE) return null;
-        final int pvNode = buf.getInt(16);
-        final int pvTarget = buf.getInt(20);
+        final int pvNode = buf.getInt(16), pvTarget = buf.getInt(20), pvBg = buf.getInt(36), pvMeta = buf.getInt(40);
         final float pvW = Float.intBitsToFloat(buf.getInt(24));
         final float pvH = Float.intBitsToFloat(buf.getInt(28));
         final float pvR = Float.intBitsToFloat(buf.getInt(32));
-        final int pvBg = buf.getInt(36);
-        final int pvMeta = buf.getInt(40);
-        final int commit = pvMeta & 0xFF;
-        final int pvSize = (pvMeta >>> 8) & 0xFF;
+        final int commit = pvMeta & 0xFF, pvSize = (pvMeta >>> 8) & 0xFF;
         if (!Float.isFinite(pvW) || pvW < 0f || !Float.isFinite(pvH) || pvH < 0f
                 || !Float.isFinite(pvR) || commit > PREVIEW_COMMIT_POP
-                || pvSize > PREVIEW_SIZE_STRETCH || (pvMeta >>> 16) != 0) {
-            return null;
-        }
+                || pvSize > PREVIEW_SIZE_STRETCH || (pvMeta >>> 16) != 0) return null;
         final PreviewConfig preview = hasPreview
-                ? new PreviewConfig(pvNode, pvTarget, pvW, pvH, pvR, hasPvBg ? pvBg : null, commit, pvSize)
-                : null;
+                ? new PreviewConfig(pvNode, pvTarget, pvW, pvH, pvR, hasPvBg ? pvBg : null, commit, pvSize) : null;
         final int[] pos = new int[] {SPEC_HEADER_WORDS};
-        final int accWords = accCount * ACCESSORY_WORDS;
-        if (pos[0] + accWords + 2 > totalWords) return null;
+        if (pos[0] + accCount * ACCESSORY_WORDS + 2 > totalWords) return null;
         final List<MenuAccessory> accessories = new ArrayList<>(accCount);
         for (int i = 0; i < accCount; i++) {
-            final int nodeId = buf.getInt(pos[0] * 4);
-            final int packed = buf.getInt((pos[0] + 1) * 4);
+            final int nodeId = buf.getInt(pos[0] * 4), packed = buf.getInt((pos[0] + 1) * 4);
             final float ox = Float.intBitsToFloat(buf.getInt((pos[0] + 2) * 4));
             final float oy = Float.intBitsToFloat(buf.getInt((pos[0] + 3) * 4));
             final int packedTr = buf.getInt((pos[0] + 4) * 4);
             pos[0] += ACCESSORY_WORDS;
-            final int loc = packed & 0xFF;
-            final int edge = (packed >>> 8) & 0xFF;
-            final int align = (packed >>> 16) & 0xFF;
-            final int interactive = (packed >>> 24) & 0xFF;
-            final int tr = packedTr & 0xFF;
-            final int trReserved = (packedTr >>> 8) & 0xFF;
-            final int delayMs = (packedTr >>> 16) & 0xFFFF;
+            final int loc = packed & 0xFF, edge = (packed >>> 8) & 0xFF;
+            final int align = (packed >>> 16) & 0xFF, interactive = (packed >>> 24) & 0xFF;
+            final int tr = packedTr & 0xFF, trReserved = (packedTr >>> 8) & 0xFF, delayMs = (packedTr >>> 16) & 0xFFFF;
             if (nodeId == 0 || loc > ACCESSORY_LOCATION_MENU || edge > ACCESSORY_EDGE_AUTO
                     || align > ACCESSORY_ALIGNMENT_STRETCH_SCREEN || interactive > 1
                     || !Float.isFinite(ox) || !Float.isFinite(oy)
-                    || tr > ACCESSORY_TRANSITION_SLIDE || trReserved != 0 || delayMs > MAX_TRANSITION_DELAY_MS) {
+                    || tr > ACCESSORY_TRANSITION_SLIDE || trReserved != 0 || delayMs > MAX_TRANSITION_DELAY_MS)
                 return null;
-            }
             accessories.add(new MenuAccessory(nodeId, loc, edge, align, ox, oy, interactive != 0, tr, delayMs));
         }
         final String title = readStr(buf, totalWords, pos);
@@ -327,21 +293,16 @@ public final class ContextMenuModel {
                 final boolean sub = kind == KIND_SUBMENU;
                 final int words = sub ? 5 : 4;
                 if (pos[0] + words > totalWords || (sub && depth + 1 > MAX_DEPTH)) return null;
-                final int id = buf.getInt(pos[0] * 4);
-                final int flags = buf.getInt((pos[0] + 1) * 4);
+                final int id = buf.getInt(pos[0] * 4), flags = buf.getInt((pos[0] + 1) * 4);
                 final int childCount = sub ? buf.getInt((pos[0] + 2) * 4) : 0;
                 final int packed = buf.getInt((pos[0] + (sub ? 3 : 2)) * 4);
                 final int rawColor = buf.getInt((pos[0] + (sub ? 4 : 3)) * 4);
-                final int lowByte = packed & 0xFF;
-                final int rendering = (packed >>> 8) & 0xFF;
-                final int hasColor = (packed >>> 16) & 0xFF;
-                final int reserved = (packed >>> 24) & 0xFF;
+                final int lowByte = packed & 0xFF, rendering = (packed >>> 8) & 0xFF;
+                final int hasColor = (packed >>> 16) & 0xFF, reserved = (packed >>> 24) & 0xFF;
                 if ((flags & ~(sub ? SUB_OPT_ALL : ATTR_ALL)) != 0
                         || lowByte > (sub ? ELEMENT_SIZE_LARGE : STATE_MIXED)
                         || rendering > ICON_RENDERING_MULTICOLOR || hasColor > 1 || reserved != 0
-                        || (hasColor == 0 && rawColor != 0)) {
-                    return null;
-                }
+                        || (hasColor == 0 && rawColor != 0)) return null;
                 pos[0] += words;
                 final String title = readStr(buf, totalWords, pos);
                 final String subtitle = readStr(buf, totalWords, pos);
@@ -363,9 +324,7 @@ public final class ContextMenuModel {
                 pos[0]++;
                 out.add(new MenuItem(kind, defId, 0, STATE_OFF, ELEMENT_SIZE_DEFAULT, null,
                         ICON_RENDERING_AUTOMATIC, "", "", "", Collections.emptyList()));
-            } else {
-                return null;
-            }
+            } else return null;
         }
         return out;
     }

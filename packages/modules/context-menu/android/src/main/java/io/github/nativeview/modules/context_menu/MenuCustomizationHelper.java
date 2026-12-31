@@ -37,10 +37,8 @@ final class MenuCustomizationHelper {
         if (res == null) return null;
         final String pkg = context.getPackageName();
         int id = res.getIdentifier(iconName, "drawable", pkg);
-        if (id == 0) {
-            final String normalized = iconName.replace('.', '_').replace('-', '_');
-            if (!normalized.equals(iconName)) id = res.getIdentifier(normalized, "drawable", pkg);
-        }
+        final String normalized = iconName.replace('.', '_').replace('-', '_');
+        if (id == 0 && !normalized.equals(iconName)) id = res.getIdentifier(normalized, "drawable", pkg);
         return id != 0 ? context.getDrawable(id) : null;
     }
 
@@ -56,14 +54,12 @@ final class MenuCustomizationHelper {
     static void applyIconTint(MenuItem menuItem, Drawable icon, Integer iconColorRgba, boolean destructive,
             int destructiveArgb) {
         if (menuItem == null) return;
-        final Integer tintArgb = resolveIconTintArgb(iconColorRgba, destructive, destructiveArgb);
+        Integer tintArgb = resolveIconTintArgb(iconColorRgba, destructive, destructiveArgb);
         if (icon != null) {
-            final Drawable mutated = icon.mutate();
+            Drawable mutated = icon.mutate();
             if (tintArgb != null) mutated.setTint(tintArgb);
             menuItem.setIcon(mutated);
-        } else if (tintArgb != null && menuItem.getIcon() != null) {
-            menuItem.getIcon().mutate().setTint(tintArgb);
-        }
+        } else if (tintArgb != null && menuItem.getIcon() != null) menuItem.getIcon().mutate().setTint(tintArgb);
         if (tintArgb != null && Build.VERSION.SDK_INT >= 26) {
             menuItem.setIconTintList(ColorStateList.valueOf(tintArgb));
             menuItem.setIconTintMode(PorterDuff.Mode.SRC_IN);

@@ -1,0 +1,186 @@
+package io.github.nativeview.modules.context_menu;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import android.graphics.Rect;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ListView;
+import android.widget.PopupMenu;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+/** Live Android 15 tests for scroll-side latching, bottom-scroll overlap, and PopupMenu reuse. */
+@RunWith(AndroidJUnit4.class)
+public final class PopupScrollDeviceTest extends PopupDeviceHarness {
+    @Test public void scrollSweepAcross3Item7ItemAnd12ItemSubmenusHasNoStepJump() throws Exception {
+        mount(1280, 800, false);
+        int[][] configs = {{3, 16}, {7, 220}, {12, 16}};
+        for (int[] cfg : configs) {
+            int count = cfg[0], topM = cfg[1];
+            instrumentation.runOnMainSync(() -> {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+                lp.gravity = Gravity.TOP | Gravity.LEFT;
+                lp.leftMargin = 24;
+                lp.topMargin = topM;
+                anchor.setLayoutParams(lp);
+            });
+            settle();
+            instrumentation.runOnMainSync(() -> {
+                windows = new PopupLists(anchor.getContext(), anchor);
+                popup = new PopupMenu(windows, anchor);
+                for (int i = 0; i < 10; i++) popup.getMenu().add("Row " + i);
+                android.view.SubMenu sub = popup.getMenu().addSubMenu(0, 10, 0, "Sub " + count);
+                for (int i = 0; i < count; i++) sub.add("Child " + i);
+                for (int i = 11; i < 25; i++) popup.getMenu().add("Row " + i);
+                popup.show();
+            });
+            settle();
+            int[] ownerH = {0};
+            instrumentation.runOnMainSync(() -> {
+                ListView lv = windows.lists.get(0);
+                lv.getLayoutParams().height = 400;
+                lv.requestLayout();
+            });
+            settle();
+            instrumentation.runOnMainSync(() -> {
+                ListView lv = windows.lists.get(0);
+                ownerH[0] = lv.getHeight();
+                lv.setSelectionFromTop(10, 48);
+            });
+            settle();
+            instrumentation.runOnMainSync(() -> assertTrue(popup.getMenu().performIdentifierAction(10, 0)));
+            settle();
+            int prevTop = bounds(1).top;
+            int maxJump = 0;
+            String worst = "";
+            for (int off = 50; off <= ownerH[0] + 60; off += 4) {
+                final int yOff = off;
+                instrumentation.runOnMainSync(() -> windows.lists.get(0).setSelectionFromTop(10, yOff));
+                settle();
+                Rect cur = bounds(1);
+                assertTrue("count=" + count + " off=" + off + " inside frame: " + cur, frame.contains(cur));
+                int jump = Math.abs(cur.top - prevTop);
+                if (jump > maxJump) {
+                    maxJump = jump;
+                    worst = "count=" + count + " off=" + off + " prev=" + prevTop + " cur=" + cur.top;
+                }
+                prevTop = cur.top;
+            }
+            assertTrue("scroll sweep must stay smooth (<= 8px per 4px step), maxJump=" + maxJump + " " + worst,
+                    maxJump <= 8);
+            instrumentation.runOnMainSync(() -> {
+                popup.getMenu().getItem(10).getSubMenu().close();
+                popup.dismiss();
+            });
+            settle();
+        }
+    }
+
+    @Test public void shortSubmenuScrolledOffBottomRetainsVerticalOverlapWithRoot() throws Exception {
+        mount(1280, 800, false);
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.leftMargin = 24;
+            lp.topMargin = 16;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            for (int i = 0; i < 10; i++) popup.getMenu().add("Row " + i);
+            android.view.SubMenu sub = popup.getMenu().addSubMenu(0, 10, 0, "Short sub");
+            for (int i = 0; i < 3; i++) sub.add("Leaf " + i);
+            for (int i = 11; i < 25; i++) popup.getMenu().add("Row " + i);
+            popup.show();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            ListView lv = windows.lists.get(0);
+            lv.getLayoutParams().height = 300;
+            lv.requestLayout();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> windows.lists.get(0).setSelectionFromTop(10, 120));
+        settle();
+        instrumentation.runOnMainSync(() -> assertTrue(popup.getMenu().performIdentifierAction(10, 0)));
+        settle();
+        // Scroll Row 10 completely off the bottom of L0.
+        instrumentation.runOnMainSync(() -> windows.lists.get(0).setSelection(0));
+        settle();
+        int[] lvLoc = new int[2];
+        int[] lvH = {0};
+        instrumentation.runOnMainSync(() -> {
+            ListView lv = windows.lists.get(0);
+            lv.getLocationOnScreen(lvLoc);
+            lvH[0] = lv.getHeight();
+        });
+        int lvBot = lvLoc[1] + lvH[0];
+        Rect child = bounds(1);
+        assertTrue("child inside frame " + child, frame.contains(child));
+        assertTrue("short submenu scrolled off bottom must overlap L0 ListView by >= 24px: lvBot=" + lvBot
+                + " child=" + child, child.top <= lvBot - 24);
+    }
+
+    @Test public void popupMenuDismissAndShowReusePreservesRootGravityInRtlAndLtr() throws Exception {
+        mount(false, false);
+        int[][] cases = {
+                {1, Gravity.NO_GRAVITY, 400, 260, 48},
+                {0, Gravity.END, 400, 260, 48},
+        };
+        for (int[] c : cases) {
+            boolean rtl = c[0] == 1;
+            int gravity = c[1], left = c[2], top = c[3], w = c[4];
+            instrumentation.runOnMainSync(() -> {
+                int dir = rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR;
+                anchor.getRootView().setLayoutDirection(dir);
+                anchor.setLayoutDirection(dir);
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+                lp.gravity = Gravity.TOP | Gravity.LEFT;
+                lp.width = w;
+                lp.height = 48;
+                lp.leftMargin = left;
+                lp.topMargin = top;
+                anchor.setLayoutParams(lp);
+            });
+            settle();
+            instrumentation.runOnMainSync(() -> {
+                windows = new PopupLists(anchor.getContext(), anchor, gravity);
+                popup = new PopupMenu(windows, anchor, gravity);
+                popup.getMenu().addSubMenu(0, 1, 0, "More").add("Child");
+                row = popup.getMenu().add("Loading…");
+                popup.show();
+            });
+            settle();
+            // First session dismisses cleanly, then REUSE the exact same PopupMenu + PopupLists!
+            instrumentation.runOnMainSync(() -> popup.dismiss());
+            settle();
+            instrumentation.runOnMainSync(() -> popup.show());
+            settle();
+            answer("a".repeat(60));
+            Rect reused = bounds(0);
+            instrumentation.runOnMainSync(() -> popup.dismiss());
+            settle();
+            instrumentation.runOnMainSync(() -> {
+                windows = new PopupLists(anchor.getContext(), anchor, gravity);
+                popup = new PopupMenu(windows, anchor, gravity);
+                popup.getMenu().addSubMenu(0, 1, 0, "More").add("Child");
+                popup.getMenu().add("a".repeat(60));
+                popup.show();
+            });
+            settle();
+            Rect fresh = bounds(0);
+            String msg = "rtl=" + rtl + " gravity=" + gravity + " reused=" + reused + " fresh=" + fresh;
+            assertEquals("reused PopupMenu after dismiss+show must preserve root gravity " + msg, fresh, reused);
+            instrumentation.runOnMainSync(() -> popup.dismiss());
+            settle();
+        }
+    }
+}
