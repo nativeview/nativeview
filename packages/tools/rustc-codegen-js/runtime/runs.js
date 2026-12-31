@@ -402,9 +402,9 @@ globalThis.__rt.swap = (x, y, clone) => {
   const { read_array, write_array } = globalThis.__rt;
   const out = (p) => {
     if (p.w !== undefined) return read_array(p, p.w);
-    const { _bound_containers, _boxed, _own, _struct_views } = globalThis.__rt;
+    const { _bound_containers, _boxed, _has_bound_descendant, _own, _struct_views } = globalThis.__rt;
     const v = p.buf[p.off];
-    const isBound = v !== null && typeof v === "object" && _bound_containers.has(v);
+    const isBound = v !== null && typeof v === "object" && (_bound_containers.has(v) || _has_bound_descendant.has(v));
     const isShared = isBound || _boxed.has(p.buf) || v?._enumLinAddr !== undefined || _struct_views.has(v);
     if (!isShared) return v;
     const detached = isBound ? _own(v) : v;
@@ -432,7 +432,8 @@ globalThis.__rt.read_array = (p, n) => {
   if (p.w === undefined) {
     const v = p.buf[p.off];
     if (globalThis.__rt._view_home.has(v)) return Array.prototype.slice.call(v);
-    if (globalThis.__rt._struct_views.has(v) || globalThis.__rt._bound_containers.has(v)) {
+    if (globalThis.__rt._struct_views.has(v) || globalThis.__rt._bound_containers.has(v)
+        || globalThis.__rt._has_bound_descendant.has(v)) {
       return globalThis.__rt._own(v);
     }
     return v;

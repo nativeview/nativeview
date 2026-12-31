@@ -145,6 +145,10 @@ fn is_pinnable_ir(cx: &LowerCx<'_>, ty: TypeId) -> bool {
                 i.kind,
                 TypeKind::Struct { .. }
                     | TypeKind::Union { .. }
+                    | TypeKind::Enum {
+                        js_repr: crate::ir::types::EnumJsRepr::Tag { fieldless: false },
+                        ..
+                    }
                     | TypeKind::Tuple { .. }
                     | TypeKind::Array { .. }
             )
@@ -156,6 +160,7 @@ fn pin_field(
     access: Expr,
     (parent_ty, field_ty, off): (TypeId, TypeId, u32),
     pin: Option<bool>,
+    include_fl: bool,
     has_more: bool,
     may_be_unwritten: bool,
 ) -> Expr {
@@ -172,7 +177,8 @@ fn pin_field(
     };
     let mut args =
         vec![base, key, jsast::num(f64::from(off)), jsast::num(f64::from(cx.type_size(parent_ty)))];
-    if !is_rc_inner_ir(cx, parent_ty)
+    if include_fl
+        && !is_rc_inner_ir(cx, parent_ty)
         && let (_, Some(fl)) = cx.address_layout(parent_ty)
     {
         args.push(fl);
@@ -384,7 +390,8 @@ fn walk(
                                 cx,
                                 access,
                                 (ty, *field_ty, off),
-                                pin.filter(|_| variant.is_none()),
+                                pin,
+                                variant.is_none(),
                                 has_more,
                                 may_be_unwritten,
                             );
@@ -410,7 +417,8 @@ fn walk(
                                 cx,
                                 access,
                                 (ty, *field_ty, off),
-                                pin.filter(|_| variant.is_none()),
+                                pin,
+                                variant.is_none(),
                                 has_more,
                                 may_be_unwritten,
                             )

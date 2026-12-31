@@ -44,6 +44,7 @@ pub const RUNTIME_SHIM_PARTS: &[&str] = &[
     "runs",
     "casts",
     "addr_views",
+    "addr_linear",
     "addrs",
     "text",
     "heap",

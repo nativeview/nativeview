@@ -47,6 +47,7 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "to_linear",
     "shallow_copy",
     "clone_val",
+    "_own",
     "u",
     "box",
     "box_new",

@@ -6,6 +6,7 @@ import "./pointer.js";
 import "./runs.js";
 import "./casts.js";
 import "./addr_views.js";
+import "./addr_linear.js";
 import "./addrs.js";
 import "./heap.js";
 import "./linear.js";

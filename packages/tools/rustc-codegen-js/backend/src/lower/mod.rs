@@ -28,6 +28,8 @@ mod place;
 mod stmt;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_addr;
 mod touch;
 mod transmute;
 
@@ -36,7 +38,7 @@ pub(crate) use touch::{
     collect_hybrid_callees, linear_unsized_targets, touches_byte_set,
 };
 use mem::is_linear_aggregate;
-use stmt::{collect_proj_written_locals, js_local_init, lower_block_stmts};
+use stmt::{collect_borrowed_locals, collect_proj_written_locals, js_local_init, lower_block_stmts};
 
 /// Re-lowers `item` at link time with hybrid Object + Linear Memory codegen.
 pub(crate) fn lower_item(
@@ -148,6 +150,9 @@ pub(super) struct LowerCx<'a> {
     pub(super) types: &'a TypeTable,
     pub(super) byte_set: &'a ByteSet,
     pub(super) ir_fn: &'a IrFn,
+    pub(super) borrowed: Vec<bool>,
+    pub(super) raw_borrowed: Vec<bool>,
+    pub(super) proj_written: Vec<bool>,
     pub(super) lin_statics: RefCell<&'a mut LinStaticPool>,
     pub(super) zombies: RefCell<Vec<FlatZombie>>,
     pub(super) temps: RefCell<Vec<String>>,
@@ -199,6 +204,18 @@ impl<'a> LowerCx<'a> {
             && !self.is_linear_local(idx)
             && !self.is_js_boxed(idx)
             && stmt::empty_object(self, idx).is_some()
+    }
+
+    pub(super) fn is_borrowed(&self, idx: u32) -> bool {
+        self.borrowed.get(idx as usize).copied().unwrap_or(false)
+    }
+
+    pub(super) fn is_raw_borrowed(&self, idx: u32) -> bool {
+        self.raw_borrowed.get(idx as usize).copied().unwrap_or(false)
+    }
+
+    pub(super) fn is_proj_written(&self, idx: u32) -> bool {
+        self.proj_written.get(idx as usize).copied().unwrap_or(false)
     }
 
     pub(super) fn type_size(&self, ty: TypeId) -> u32 {
@@ -279,10 +296,16 @@ fn lower_fn(
         .first()
         .is_some_and(|ret| is_linear_aggregate(types, byte_set, ret.ty));
 
+    let (borrowed, raw_borrowed) = collect_borrowed_locals(ir_fn);
+    let proj_written = collect_proj_written_locals(ir_fn);
+
     let cx = LowerCx {
         types,
         byte_set,
         ir_fn,
+        borrowed,
+        raw_borrowed,
+        proj_written,
         lin_statics: RefCell::new(lin_statics),
         zombies: RefCell::new(Vec::new()),
         temps: RefCell::new(Vec::new()),
@@ -305,7 +328,7 @@ fn lower_fn(
     let (mut body_stmts, structure_temps, has_sp_frame) = cfg::lower_body(&cx);
     let mentioned = mentioned_names(&body_stmts);
 
-    let proj_written = collect_proj_written_locals(ir_fn);
+    let proj_written = &cx.proj_written;
 
     // Build one collapsed `let ...;` declaration list preserving exact evaluation order:
     //   1. return aggregate `_0` (allocated BEFORE `$sp` so it survives `sp_restore($sp)`)

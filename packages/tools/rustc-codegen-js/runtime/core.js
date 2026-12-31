@@ -100,6 +100,13 @@ globalThis.__rt.overwrite = (target, value) => {
     for (let i = 0; i < value.length; i++) target[i] = value[i];
     return target;
   }
+  if (target !== null && typeof target === "object" && !globalThis.__rt._struct_views.has(target)
+      && (("TAG" in target && target.TAG !== value?.TAG) || ("$" in target && target.$ !== value?.$))) {
+    for (const key of Object.keys(target)) delete target[key];
+    globalThis.__rt._bound_containers.delete(target);
+    globalThis.__rt._unmove_fields?.(target);
+    return Object.assign(target, value);
+  }
   if (globalThis.__rt._struct_views.has(target) || globalThis.__rt._bound_containers.has(target)) {
     if (Array.isArray(target)) {
       for (let i = 0; i < target.length && i < value.length; i++) target[i] = value[i];
@@ -180,7 +187,7 @@ globalThis.__rt.wrap = (p, path, mk) => {
   if (mk !== undefined) {
     const block = rt._heap_block(p.buf);
     if (block?.fresh) return rt.unscale(p, 1, mk, undefined, [[0, path, "u8"]]);
-    if (block !== undefined && typeof p.buf[p.off] !== "number") {
+    if (block !== undefined && typeof p.buf[p.off] !== "number" && typeof p.buf[p.off] !== "boolean") {
       if (block.es === 1 && block.leaves === undefined && block.kind !== undefined
           && p.buf.every((v) => v === undefined)) {
         block.leaves = [[0, path, block.kind]];
@@ -219,13 +226,16 @@ globalThis.__rt.wrap = (p, path, mk) => {
 // are the same, the pointer reaches the structs next to it as well.
 globalThis.__rt._struct_views = new WeakSet();
 globalThis.__rt._bound_containers = new WeakSet();
+globalThis.__rt._has_bound_descendant = new WeakSet();
 
-// _own(v): a value that is about to leave its place. One that is shown there as another struct
-// or backed by linear memory (`_bound_containers`) is copied into a plain independent object.
+// _own(v): a value that is about to leave its place. One that is shown there as another struct,
+// backed by linear memory (`_bound_containers`), or encloses one (`_has_bound_descendant`) is
+// copied into a plain independent object.
 globalThis.__rt._own = (v) => {
   const rt = globalThis.__rt;
+  if (v === null || typeof v !== "object") return v;
   if (rt._view_home.has(v)) return Array.prototype.slice.call(v);
-  if (!rt._struct_views.has(v) && !rt._bound_containers.has(v)) return v;
+  if (!rt._struct_views.has(v) && !rt._bound_containers.has(v) && !rt._has_bound_descendant.has(v)) return v;
   if (Array.isArray(v)) return Array.from(v, (x) => rt._own(x));
   const own = {};
   for (const name of Object.keys(v)) own[name] = rt._own(v[name]);
@@ -367,7 +377,8 @@ globalThis.__rt._own = (v) => {
 // Shallow-copies a JS aggregate read by value through a reference so a
 // subsequent `__rt.overwrite` on the referent does not clobber the read value.
 globalThis.__rt.shallow_copy = (v) => {
-  if (v !== null && typeof v === "object" && globalThis.__rt._bound_containers.has(v)) {
+  if (v !== null && typeof v === "object"
+      && (globalThis.__rt._bound_containers.has(v) || globalThis.__rt._has_bound_descendant.has(v))) {
     return globalThis.__rt._own(v);
   }
   if (Array.isArray(v) || ArrayBuffer.isView(v)) return v.slice();

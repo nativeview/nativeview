@@ -1,0 +1,160 @@
+//! Address provenance, pinning, ZST stride, and move detachment unit tests for hybrid lowering.
+
+use crate::classify::{ByteSet, classify_program};
+use crate::ir::body::*;
+use crate::ir::testing::{Types, assign, at, cast, copy, func};
+use crate::ir::types::FieldLayout;
+use crate::ir::{ByteSeed, TypeId, TypeInfo, TypeKind};
+
+use super::tests::{bytes_of, lower};
+
+fn assert_has(js: &str, parts: &[&str]) {
+    for part in parts {
+        assert!(js.contains(part), "expected `{part}` in:\n{js}");
+    }
+}
+
+#[test]
+fn pass7_through_pass12_address_provenance_pinning_zst_and_move_detachment() {
+    let mut t = Types::default();
+    let (u8_ty, u32_ty, unit) = (t.int(8, false), t.int(32, false), t.unit());
+    let pair = t.record(8, &[("x", u32_ty, 0), ("y", u32_ty, 4)]);
+    let tup = t.tuple(8, &[(u32_ty, 0), (u8_ty, 4)]);
+    let (ptr_u8, ptr_u32, ptr_pair) = (t.ptr(u8_ty, true), t.ptr(u32_ty, true), t.ptr(pair, true));
+
+    // P0-2 sub-case 4: unscale(*mut u8 -> *mut Pair) passes Pair leaves to __rt.unscale
+    let js_unscale = lower(
+        &func(ptr_pair, &[("p", ptr_u8)], &[], vec![cast(IrCastKind::PtrToPtr, (0, ptr_pair), (1, ptr_u8))]),
+        &t,
+        &ByteSet::default(),
+    );
+    assert_has(&js_unscale, &["__rt.unscale(p,8,", ",void 0,leaves$0)"]);
+
+    // P1-1 & P1-8: struct field 0 emits fo:0, and tuple fields emit fo:0 / fo:4 with fs/fl
+    let s_f0 = assign(at(0, &[]), IrRvalue::RawPtr { is_mut: false, place: at(1, &[IrPlaceElem::Field { index: 0, ty: u32_ty }]) });
+    let js_sf0 = lower(&func(ptr_u32, &[("s", pair)], &[], vec![s_f0]), &t, &ByteSet::default());
+    assert_has(&js_sf0, &["buf:s", "off:\"x\"", "fo:0", "fs:8"]);
+
+    let t_f1 = assign(at(0, &[]), IrRvalue::RawPtr { is_mut: false, place: at(1, &[IrPlaceElem::Field { index: 1, ty: u8_ty }]) });
+    let js_tf1 = lower(&func(ptr_u8, &[("tup", tup)], &[], vec![t_f1]), &t, &ByteSet::default());
+    assert_has(&js_tf1, &["buf:tup", "off:1", "fo:4", "fs:8"]);
+
+    // P1-7 & Pass 11 P1 #5: ByteSet from_addr / expose / addr
+    let bs_pair = bytes_of(&t, pair);
+    let js_lin = lower(
+        &func(ptr_pair, &[("a", u32_ty)], &[], vec![cast(IrCastKind::PointerWithExposedProvenance, (0, ptr_pair), (1, u32_ty))]),
+        &t,
+        &bs_pair,
+    );
+    assert_has(&js_lin, &["__rt.lin_from_addr(a,4)"]);
+    let js_exp = lower(
+        &func(u32_ty, &[("p", ptr_pair)], &[], vec![cast(IrCastKind::PointerExposeProvenance, (0, u32_ty), (1, ptr_pair))]),
+        &t,
+        &bs_pair,
+    );
+    assert_has(&js_exp, &["__rt.addr(p,1)"]);
+    let js_addr = lower(
+        &func(u32_ty, &[("p", ptr_pair)], &[], vec![cast(IrCastKind::Address, (0, u32_ty), (1, ptr_pair))]),
+        &t,
+        &bs_pair,
+    );
+    assert_has(&js_addr, &["__rt.addr(p,1)"]);
+
+    // Pass 8 P0-1 & P2-2: explicit `is_rc_inner` flag
+    let ptr_unit = t.ptr(unit, true);
+    let unsafe_cell = TypeId(201);
+    t.table.insert(unsafe_cell, TypeInfo {
+        size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false,
+        kind: TypeKind::Struct {
+            fields: vec![FieldLayout { name: "value".into(), ty: u32_ty, offset: 0 }],
+            transparent_field: Some(0), unsized_tail: None, is_rc_inner: false,
+        },
+    });
+    let cell_usize = TypeId(202);
+    t.table.insert(cell_usize, TypeInfo {
+        size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false,
+        kind: TypeKind::Struct {
+            fields: vec![FieldLayout { name: "value".into(), ty: unsafe_cell, offset: 0 }],
+            transparent_field: Some(0), unsized_tail: None, is_rc_inner: false,
+        },
+    });
+    let fake_rc_cell = t.record(8, &[("strong", cell_usize, 0), ("weak", cell_usize, 4), ("value", unit, 8)]);
+    let raw_fake = assign(at(0, &[]), IrRvalue::RawPtr { is_mut: false, place: at(1, &[IrPlaceElem::Field { index: 2, ty: unit }]) });
+    let js_fake = lower(&func(ptr_unit, &[("f", fake_rc_cell)], &[], vec![raw_fake]), &t, &ByteSet::default());
+    assert_has(&js_fake, &["__rt._dangling(1)"]);
+    assert!(!js_fake.contains("off:\"value\""), "{js_fake}");
+
+    let real_arc = TypeId(204);
+    t.table.insert(real_arc, TypeInfo {
+        size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: true,
+        kind: TypeKind::Struct {
+            fields: vec![
+                FieldLayout { name: "strong".into(), ty: u32_ty, offset: 0 },
+                FieldLayout { name: "weak".into(), ty: u32_ty, offset: 4 },
+                FieldLayout { name: "data".into(), ty: unit, offset: 8 },
+            ],
+            transparent_field: None, unsized_tail: None, is_rc_inner: true,
+        },
+    });
+    let raw_arc = assign(at(0, &[]), IrRvalue::RawPtr { is_mut: false, place: at(1, &[IrPlaceElem::Field { index: 2, ty: unit }]) });
+    let js_arc = lower(&func(ptr_unit, &[("r", real_arc)], &[], vec![raw_arc]), &t, &ByteSet::default());
+    assert_has(&js_arc, &["buf:r", "off:\"data\"", "fo:8"]);
+
+    // Pass 8 P1-2 & P1-6: `_pin` passes parent `fl` and `scale` passes leaves for HasPtr2 -> *const u8
+    let nest = t.record(12, &[("inner", pair, 0), ("z", u32_ty, 8)]);
+    let raw_nested = assign(at(0, &[]), IrRvalue::RawPtr {
+        is_mut: false,
+        place: at(1, &[IrPlaceElem::Field { index: 0, ty: pair }, IrPlaceElem::Field { index: 1, ty: u32_ty }]),
+    });
+    let js_nested = lower(&func(ptr_u32, &[("n", nest)], &[], vec![raw_nested]), &t, &ByteSet::default());
+    assert_has(&js_nested, &["__rt._pin(n,\"inner\",0,12,leaves$"]);
+
+    let has_ptr = t.record(8, &[("x", u32_ty, 0), ("p", ptr_u32, 4)]);
+    let ptr_has_ptr = t.ptr(has_ptr, true);
+    let js_scale = lower(
+        &func(ptr_u8, &[("p", ptr_has_ptr)], &[], vec![cast(IrCastKind::PtrToPtr, (0, ptr_u8), (1, ptr_has_ptr))]),
+        &t,
+        &ByteSet::default(),
+    );
+    assert_has(&js_scale, &["__rt.scale(p,8,void 0,void 0,leaves$"]);
+
+    // Pass 12 P1-2: projected aggregate Move (*box_ptr, o.inner) detaches via __rt._own,
+    // while unborrowed non-param temporaries skip redundant __rt._own wrappers.
+    let mv_field = assign(at(0, &[]), IrRvalue::Use(IrOperand::Move(at(1, &[IrPlaceElem::Field { index: 0, ty: pair }]))));
+    let js_mv = lower(&func(pair, &[("n", nest)], &[], vec![mv_field]), &t, &ByteSet::default());
+    assert_has(&js_mv, &["__rt._own(n.inner)"]);
+
+    let mv_tmp = assign(at(0, &[]), IrRvalue::Use(IrOperand::Move(at(1, &[IrPlaceElem::Field { index: 0, ty: pair }]))));
+    let js_mv_tmp = lower(&func(pair, &[], &[("tmp", nest)], vec![mv_tmp]), &t, &ByteSet::default());
+    assert!(!js_mv_tmp.contains("__rt._own"), "unborrowed non-param temp must skip _own:\n{js_mv_tmp}");
+
+    let mv_deref = assign(at(0, &[]), IrRvalue::Use(IrOperand::Move(at(1, &[IrPlaceElem::Deref]))));
+    let js_unbox = lower(&func(pair, &[("b", ptr_pair)], &[], vec![mv_deref]), &t, &ByteSet::default());
+    assert_has(&js_unbox, &["__rt._own("]);
+
+    // P2-2: hybrid linear ZST array indexing and pointer Offset use stride 0, not 1
+    let a16 = TypeId(203);
+    t.table.insert(a16, TypeInfo { size: 0, align: 16, is_sized: true, is_zst: true, is_indirect_js: false, kind: TypeKind::Zst });
+    let zarr = t.array(a16, 4);
+    let ptr_a16 = t.ptr(a16, true);
+    let bs_zst = classify_program(
+        &t.table,
+        &[ByteSeed::ByteIntrinsic { ty: a16 }, ByteSeed::ByteIntrinsic { ty: zarr }],
+    );
+    let idx_stmt = assign(at(0, &[]), IrRvalue::RawPtr { is_mut: false, place: at(1, &[IrPlaceElem::Index { local: 2 }]) });
+    let js_idx = lower(&func(ptr_a16, &[("arr", zarr), ("i", u32_ty)], &[], vec![idx_stmt]), &t, &bs_zst);
+    assert!(!js_idx.contains("+i"), "linear ZST index must use stride 0: {js_idx}");
+    let off_stmt = assign(
+        at(0, &[]),
+        IrRvalue::BinaryOp {
+            op: IrBinOp::Offset,
+            lhs: copy(1, &[]),
+            rhs: copy(2, &[]),
+            lhs_ty: ptr_a16,
+            rhs_ty: u32_ty,
+            res_ty: ptr_a16,
+        },
+    );
+    let js_off = lower(&func(ptr_a16, &[("p", ptr_a16), ("n", u32_ty)], &[], vec![off_stmt]), &t, &bs_zst);
+    assert!(!js_off.contains("+n"), "linear ZST offset must use stride 0: {js_off}");
+}

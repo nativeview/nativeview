@@ -132,7 +132,8 @@ globalThis.__rt._stride = (place) => place.es ?? globalThis.__rt._blocks.get(pla
 globalThis.__rt.offset_from = (a, b, size = 1) => {
   const { _is_byte_slot, _is_view, _struct_views, addr } = globalThis.__rt;
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
-    const plain = !_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== globalThis.__rt.U8
+    const isLinView = ArrayBuffer.isView(a.buf) && a.buf.buffer === globalThis.__rt.U8?.buffer;
+    const plain = !_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && !isLinView
       && typeof a.off === "number" && typeof b.off === "number"
       && a.fo === undefined && b.fo === undefined && !_struct_views.has(a.buf);
     if (plain) return a.off - b.off;
@@ -147,7 +148,13 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
   }
   const x = globalThis.__rt.lin_addr(a);
   const y = globalThis.__rt.lin_addr(b);
-  if (x >= 0 && y >= 0) return ((x - y) / size) | 0;
+  if (x >= 0 && y >= 0) {
+    if (globalThis.__rt._has_lin_alias?.(x) || globalThis.__rt._has_lin_alias?.(y)) {
+      const step = size > 0 ? size : 1;
+      return Math.trunc((addr(a, step) - addr(b, step)) / step) | 0;
+    }
+    return ((x - y) / size) | 0;
+  }
   if ((x >= 0 && y < 0 && b !== null && typeof b === "object" && globalThis.__rt._has_lin_alias?.(x))
       || (y >= 0 && x < 0 && a !== null && typeof a === "object" && globalThis.__rt._has_lin_alias?.(y))) {
     const step = size > 0 ? size : 1;
@@ -229,7 +236,10 @@ globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
     const { _boxed, _boxes, _home, _is_byte_slot, _is_view, _struct_views } = globalThis.__rt;
-    if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined) return a.off === b.off;
+    const isLinView = ArrayBuffer.isView(a.buf) && a.buf.buffer === globalThis.__rt.U8?.buffer;
+    if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined && !isLinView) {
+      return a.off === b.off;
+    }
     if (_struct_views.has(a.buf) || _struct_views.has(b.buf) || _boxed.has(a.buf) || _boxed.has(b.buf)) {
       const x = fieldPlace(a), y = fieldPlace(b);
       if (x !== undefined && y !== undefined && x.buf === y.buf && x.key === y.key) return x.at === y.at;
@@ -247,7 +257,13 @@ globalThis.__rt.ptr_eq = (a, b) => {
   }
   const x = globalThis.__rt.lin_addr(a);
   const y = globalThis.__rt.lin_addr(b);
-  if (x >= 0 && y >= 0) return x === y;
+  if (x >= 0 && y >= 0) {
+    if (x === y) return true;
+    if (globalThis.__rt._has_lin_alias?.(x) || globalThis.__rt._has_lin_alias?.(y)) {
+      return globalThis.__rt.addr(a, 1) === globalThis.__rt.addr(b, 1);
+    }
+    return false;
+  }
   // `NonNull::dangling()` is a number until it is cast to elements. See `_dangling`.
   const da = globalThis.__rt._dangling_of.get(a?.buf);
   const db = globalThis.__rt._dangling_of.get(b?.buf);
@@ -271,6 +287,7 @@ globalThis.__rt.ptr_cmp = (a, b, size) => {
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object"
       && !globalThis.__rt._is_byte_slot(a) && !globalThis.__rt._is_byte_slot(b)
       && a.buf === b.buf && typeof a.off === "number" && typeof b.off === "number"
+      && !(ArrayBuffer.isView(a.buf) && a.buf.buffer === globalThis.__rt.U8?.buffer)
       && a.fo === undefined && b.fo === undefined) {
     globalThis.__rt._named(a, "ptr_cmp");
     return a.off < b.off ? -1 : a.off > b.off ? 1 : 0;

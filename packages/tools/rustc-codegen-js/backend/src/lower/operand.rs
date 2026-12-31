@@ -20,8 +20,31 @@ pub(super) fn lower_operand(cx: &LowerCx<'_>, op: &IrOperand) -> (Vec<Stmt>, Exp
         }
         IrOperand::Move(place) => {
             let (pre, value) = read_place(cx, place);
-            let is_kept = place.projections.is_empty() && cx.keeps_object(place.local);
-            (pre, if is_kept { jsast::rt_call("shallow_copy", vec![value]) } else { value })
+            let ty = super::cfg::place_ty(cx, place);
+            let is_indirect_agg = !cx.is_zst(ty)
+                && !cx.byte_set.contains(ty)
+                && cx.types
+                    .get(super::cast::peel_transparent(cx.types, ty))
+                    .is_some_and(|i| i.is_indirect_js);
+            let out = if place.projections.is_empty() {
+                if cx.keeps_object(place.local) {
+                    jsast::rt_call("shallow_copy", vec![value])
+                } else if is_indirect_agg && cx.is_raw_borrowed(place.local) {
+                    jsast::rt_call("_own", vec![value])
+                } else {
+                    value
+                }
+            } else if is_indirect_agg
+                && (place.projections.iter().any(|p| matches!(p, IrPlaceElem::Deref))
+                    || cx.is_borrowed(place.local)
+                    || cx.is_proj_written(place.local)
+                    || cx.local_info(place.local).is_param)
+            {
+                jsast::rt_call("_own", vec![value])
+            } else {
+                value
+            };
+            (pre, out)
         }
         IrOperand::Const(konst) => {
             let mut zombies = cx.zombies.borrow_mut();

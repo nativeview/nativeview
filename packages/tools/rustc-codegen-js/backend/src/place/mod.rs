@@ -274,8 +274,8 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         let expr = self.pin_field_expr(
                             base,
                             key,
-                            (ty, field_ty, off),
-                            pin.filter(|_| variant.is_none()),
+                            (ty, field_ty, off, variant.is_none()),
+                            pin,
                             has_more,
                             may_be_unwritten,
                         );

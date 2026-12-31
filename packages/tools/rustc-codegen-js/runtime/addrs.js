@@ -14,10 +14,13 @@ globalThis.__rt._exposed = new Map();
   const { _ADDR_BASE, _addrs, _exposed } = rt;
   const {
     leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom,
-    leafCovers, covers, bindContainer, promoteToLinear,
-    recordLinAlias, clearLinAliases, canonicalAddr, hasLinAlias, dropLinAliases,
-    syncSubBufs, promoteOthers, freePromotedRange,
+    leafCovers, covers,
   } = rt._addr_views;
+  const {
+    recordLinAlias, clearLinAliases, canonicalAddr, hasLinAlias, dropLinAliases,
+    bindContainer, promoteToLinear, syncSubBufs, promoteOthers, freePromotedRange,
+    hasExposedAddr, onSettleLinear,
+  } = rt._addr_linear;
   const END = 0x80000000, SMALLEST = 256;
   const subUnits = new WeakMap();
   let space;
@@ -407,9 +410,9 @@ globalThis.__rt._exposed = new Map();
         }
       }
       const innerHome = p.off === 0 && rt._boxed.has(p.buf) ? validHome(p.buf[0]) : undefined;
-      if (innerHome !== undefined && range.unit === undefined) {
+      if (innerHome !== undefined && (range.unit === undefined || !leafCovers(range.leaves, range.unit, at))) {
         if (innerHome.buf === rangeBuf && typeof innerHome.off === "number" && innerHome.fo === undefined
-            && !rt._blocks.get(rangeBuf)?.fresh) {
+            && !rt._blocks.get(rangeBuf)?.fresh && range.unit === undefined) {
           range.unit = size;
           range.kind = kind;
           range.leaves = leaves;
@@ -531,16 +534,22 @@ globalThis.__rt._exposed = new Map();
     if (rootCovers && range.linear !== undefined) return (range.linear + at) >>> 0;
     if (rootCovers && block?.linear !== undefined) {
       range.linear = block.linear;
+      const bsz = block.bytes ?? (Array.isArray(buf) ? buf.length * unit : unit);
+      recordLinAlias(block.linear, Math.max(1, bsz), range.base, range);
       return (block.linear + at) >>> 0;
     }
     if (range.subBufs !== undefined) {
       for (const sub of range.subBufs) {
         if (at >= sub.start && at < sub.start + sub.bytes) {
           const subAt = at - sub.start;
-          const { unit: sunit, leaves: sleaves } = subLayout(sub, 1);
-          const existing = sub.linear ?? rt._blocks.get(sub.buf)?.linear;
+          const { blk: sblk, unit: sunit, leaves: sleaves } = subLayout(sub, 1);
+          const existing = sub.linear ?? sblk?.linear;
           if (existing !== undefined && covers(sleaves, sunit, subAt)) {
-            return ((sub.linear = existing) + subAt) >>> 0;
+            if (sub.linear === undefined) {
+              sub.linear = existing;
+              recordLinAlias(existing, Math.max(1, sblk?.bytes ?? sub.bytes), range.base + sub.start, range);
+            }
+            return (existing + subAt) >>> 0;
           }
         }
       }
@@ -582,6 +591,8 @@ globalThis.__rt._exposed = new Map();
   };
 
   rt._has_lin_alias = hasLinAlias;
+  rt._has_exposed_addr = (buf) => hasExposedAddr(buf, validHome);
+  rt._on_settle_linear = (buf, lin, bytes) => onSettleLinear(buf, lin, bytes, locate, rangeAt, END);
   rt._on_lin_free = (p, held) => dropLinAliases(p, held, vacate);
   rt._on_lin_realloc = (p, held, dst, n) => { if (dst !== p || n !== held) dropLinAliases(p, held, vacate); };
   rt._promoted_linear = (buf) => _addrs.get(buf)?.linear;

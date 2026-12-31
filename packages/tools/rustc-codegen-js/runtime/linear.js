@@ -1,64 +1,36 @@
-// ---------------------------------------------------------------------------
-// Linear memory & handle table (hybrid memory model)
-// ---------------------------------------------------------------------------
-//
-// Byte-backed Rust types live in one growable ArrayBuffer with exact wasm32
-// 32-bit byte addresses:
-//
-//   [0 .. 4096)                  guard page (0 = null, 1..4095 = dangling align)
-//   [4096 .. 4096 + STACK_SIZE)  linear stack (SP starts at top, grows down)
-//   [HEAP_BASE .. buf.byteLength) linear heap (grows up, coalescing free list)
-//   [0x40000000 .. 0x7fffffff]   synthetic addresses of object-model buffers
-//   [0x80000001 .. 0xffffffff]   object-model handle space (bit 31 set)
-//
-// The buffer is initialized lazily on first use, so programs with no
-// byte-backed types allocate zero bytes here. It is reserved once and never
-// moves: a slot holds the typed array it indexes, so replacing the buffer would
-// leave every live `&mut u32` writing into the abandoned one. The reservation is
-// address space, not memory: engines hand out zero pages and commit on touch.
-
+// Linear memory & handle table (hybrid memory model):
+// [0..4096) guard, [4096..HEAP_BASE) stack, [HEAP_BASE..len) heap,
+// [0x40000000..0x7fffffff] synthetic object addrs, [0x80000001..0xffffffff] handles.
 (() => {
   const PAGE_GUARD = 4096;
-  const STACK_SIZE = 1024 * 1024; // 1 MiB
+  const STACK_SIZE = 1024 * 1024;
   const HEAP_BASE = PAGE_GUARD + STACK_SIZE;
-  const MAX_RESERVE = 1024 * 1024 * 1024; // the whole range below `_ADDR_BASE`
+  const MAX_RESERVE = 1024 * 1024 * 1024;
   const MIN_RESERVE = 64 * 1024 * 1024;
   const HANDLE_TAG = 0x80000000;
 
   let buf = null;
-  // Live allocations: addr -> allocated byte size.
   const live = new Map();
   const viewListeners = [];
 
   const createViews = () => {
     const rt = globalThis.__rt;
-    rt.U8 = new Uint8Array(buf);
-    rt.I8 = new Int8Array(buf);
-    rt.U16 = new Uint16Array(buf);
-    rt.I16 = new Int16Array(buf);
-    rt.I32 = new Int32Array(buf);
-    rt.U32 = new Uint32Array(buf);
-    rt.F32 = new Float32Array(buf);
-    rt.F64 = new Float64Array(buf);
-    rt.U64 = new BigUint64Array(buf);
-    rt.I64 = new BigInt64Array(buf);
+    rt.U8 = new Uint8Array(buf); rt.I8 = new Int8Array(buf);
+    rt.U16 = new Uint16Array(buf); rt.I16 = new Int16Array(buf);
+    rt.I32 = new Int32Array(buf); rt.U32 = new Uint32Array(buf);
+    rt.F32 = new Float32Array(buf); rt.F64 = new Float64Array(buf);
+    rt.U64 = new BigUint64Array(buf); rt.I64 = new BigInt64Array(buf);
     rt.DV = new DataView(buf);
     for (let i = 0; i < viewListeners.length; i++) viewListeners[i](rt.DV, rt.U8);
   };
-  // Runs `fn(DV, U8)` once, as soon as linear memory exists.
   const onViews = (fn) => {
     if (buf === null) viewListeners.push(fn);
     else fn(globalThis.__rt.DV, globalThis.__rt.U8);
   };
 
-  // A device that cannot spare 1 GiB of address space gets the largest half of it that fits.
   const reserve = () => {
     for (let size = MAX_RESERVE; ; size /= 2) {
-      try {
-        return new ArrayBuffer(size);
-      } catch (error) {
-        if (size <= MIN_RESERVE) throw error;
-      }
+      try { return new ArrayBuffer(size); } catch (error) { if (size <= MIN_RESERVE) throw error; }
     }
   };
 
@@ -69,20 +41,11 @@
     createViews();
   };
 
-  const alignUp = (addr, align) => {
-    const rem = addr % align;
-    return rem === 0 ? addr : addr + (align - rem);
-  };
+  const alignUp = (addr, align) => { const rem = addr % align; return rem === 0 ? addr : addr + (align - rem); };
   const classOf = (size) => 31 - Math.clz32(size);
 
-  // ranges(brk, limit, what): the addresses from `brk` up to `limit()`, for blocks of them. `take(n, a)` hands
-  // out `n` at a multiple of `a`, `give(base, n)` gets them back, and `extend(base, held, n)` says whether
-  // the block could grow where it is. `what` is there too little of, if there is no room.
+  // Coalescing free-list allocator over `[brk, limit())`.
   const ranges = (brk, limit, what) => {
-    // The free blocks: their sizes by where they start and their starts by where they end, which is
-    // how a block that is freed finds its neighbours, and a stack of starts for each power of two
-    // that is at most the size, which is where a new block looks. A start stays on its stack when the
-    // block is gone or has another size, and is skipped there. No free block ends at `brk`.
     const freeSizes = new Map();
     const freeStarts = new Map();
     const classes = Array.from({ length: 32 }, () => []);
@@ -200,6 +163,7 @@
   };
 
   const memory = ranges(HEAP_BASE, () => buf.byteLength, "linear memory");
+  const guarded = new Map();
 
   const linAlloc = (size, align) => {
     init();
@@ -209,10 +173,23 @@
     return at;
   };
 
+  // Allocates with leading (`a`) and trailing (`1`) guard bytes while recording exact `live` size `n`.
+  const linAllocGuarded = (size, align, zeroed = false) => {
+    init();
+    const n = Math.max(1, size >>> 0);
+    const a = Math.max(1, align >>> 0);
+    const rawSize = a + n + 1;
+    const raw = memory.take(rawSize, a);
+    const at = (raw + a) >>> 0;
+    live.set(at, n);
+    guarded.set(at, { raw, rawSize });
+    if (zeroed) globalThis.__rt.U8.fill(0, at, at + n);
+    return at;
+  };
+
   const linAllocZeroed = (size, align) => {
     const addr = linAlloc(size, align);
-    const n = Math.max(1, size >>> 0);
-    globalThis.__rt.U8.fill(0, addr, addr + n);
+    globalThis.__rt.U8.fill(0, addr, addr + Math.max(1, size >>> 0));
     return addr;
   };
 
@@ -224,7 +201,9 @@
     }
     live.delete(p);
     forget(p, held);
-    memory.give(p, held);
+    const g = guarded.get(p);
+    if (g !== undefined) { guarded.delete(p); memory.give(g.raw, g.rawSize); }
+    else memory.give(p, held);
     globalThis.__rt._on_lin_free?.(p, held);
   };
 
@@ -236,22 +215,23 @@
       throw new Error("rustc_codegen_js: linear address " + p + " does not name a live allocation");
     }
     const n = Math.max(1, newSize >>> 0);
-    if (n <= held) {
+    if (n === held) return p;
+    if (!guarded.has(p)) {
       if (n < held) {
         live.set(p, n);
         forget(p + n, held - n);
         memory.release(p + n, held - n);
         globalThis.__rt._on_lin_realloc?.(p, held, p, n);
+        return p;
       }
-      return p;
-    }
-    if (memory.extend(p, held, n)) {
-      live.set(p, n);
-      globalThis.__rt._on_lin_realloc?.(p, held, p, n);
-      return p;
+      if (memory.extend(p, held, n)) {
+        live.set(p, n);
+        globalThis.__rt._on_lin_realloc?.(p, held, p, n);
+        return p;
+      }
     }
     const dst = linAlloc(n, align);
-    linCopy(dst, p, held);
+    linCopy(dst, p, Math.min(held, n));
     linDealloc(p, held, align);
     return dst;
   };
@@ -515,19 +495,19 @@
     }));
   };
 
-  // The fields that moved to linear memory, by the object they are of.
   const movedFields = new WeakMap();
   const moveField = (object, name, addr, kind) => {
-    const { get, set } = globalThis.__rt.elem_codec(kind);
+    const rt = globalThis.__rt;
+    const { get, set } = rt.elem_codec(kind);
     set(addr, object[name]);
     Object.defineProperty(object, name, { get: () => get(addr), set: (v) => set(addr, v), enumerable: true, configurable: true });
     if (!movedFields.has(object)) movedFields.set(object, new Map());
     movedFields.get(object).set(name, addr);
+    rt._bound_containers.add(object);
+    rt._mark_bound_ancestors?.(object);
     return addr;
   };
 
-  // Moves the `kind`s that the view under `p` shows in a row, which are fields of structs, or elements of
-  // several arrays, or of a part of one that moves as a whole.
   const moveLeaves = (p, align, kind) => {
     const rt = globalThis.__rt;
     const at = (i) => rt._leaf({ buf: p.buf, off: i });
@@ -538,19 +518,12 @@
     for (let i = 0; i < length; ) {
       const { buf: held, off } = at(i);
       if (typeof off === "string") moveField(held, off, start + i++ * size, kind);
-      else {
-        settle(held, start + (i - off) * size, kind);
-        i += held.length - off;
-      }
+      else { settle(held, start + (i - off) * size, kind); i += held.length - off; }
     }
     return start + p.off * size;
   };
 
-  // to_linear(p, align, kind): the address of `p`, for a pointer that is cast to something
-  // that lives in linear memory. The elements it points into (a `kind` each) move there, all
-  // of them: how many the new pointer reaches is known to nobody here, and what it writes
-  // has to be seen through the old ones.
-  // `kind` is absent for a pointer to bytes, and for one to nothing, which may remember it.
+  // to_linear(p, align, kind): promotes object-model storage into linear memory on pointer cast.
   const toLinear = (p, align, kind) => {
     const rt = globalThis.__rt;
     if (kind === undefined && p !== null && typeof p === "object" && (p.buf !== undefined || rt._isBuf(p))) {
@@ -577,12 +550,19 @@
     if (block !== undefined) {
       const held = block.kind ?? (block.fresh || block.es === 1 ? "u8" : size === block.es ? kind : undefined);
       if (held === undefined) return handleOf(p);
-      const addr = block.zeroed ? linAllocZeroed(block.bytes, align) : linAlloc(block.bytes, align);
+      const exposed = rt._has_exposed_addr?.(from);
+      const addr = exposed ? linAllocGuarded(block.bytes, align, block.zeroed)
+        : (block.zeroed ? linAllocZeroed(block.bytes, align) : linAlloc(block.bytes, align));
+      if (exposed) rt._on_settle_linear?.(from, addr, block.bytes);
       moveIn(from, addr, held);
       block.linear = addr;
       block.fresh = false;
     } else if (rt._isBuf(from) && !rt._dangling_of.has(from)) {
-      settle(from, linAlloc(from.length * size, align), kind);
+      const bytes = from.length * size;
+      const exposed = rt._has_exposed_addr?.(from);
+      const addr = exposed ? linAllocGuarded(bytes, align) : linAlloc(bytes, align);
+      if (exposed) rt._on_settle_linear?.(from, addr, bytes);
+      settle(from, addr, kind);
     } else {
       return handleOf(p);
     }
@@ -632,12 +612,13 @@
   const rt = globalThis.__rt;
   Object.assign(rt, {
     lin_obj_get: linObjGet, lin_obj_set: linObjSet, try_linear: tryLinear,
-    _ranges: ranges, sp: HEAP_BASE, lin_init: init, lin_alloc: linAlloc, lin_alloc_zeroed: linAllocZeroed,
-    lin_realloc: linRealloc, lin_dealloc: linDealloc, lin_is_live: (addr) => live.has(addr >>> 0),
-    lin_static: linStatic, lin_link: linLink, _ls: [], lin_addr: linAddr, _view_shapes: viewShapes,
-    lin_copy: linCopy, lin_write_bytes: linWriteBytes, lin_compare_bytes: linCompareBytes,
-    lin_eq: linEq, ptr_off: ptrOff, sp_alloc: spAlloc, sp_restore: spRestore,
-    handle_of: handleOf, object_handle: objectHandle, from_handle: fromHandle, to_linear: toLinear,
-    _move_field: moveField, _settle: settle, _on_views: onViews,
+    _ranges: ranges, sp: HEAP_BASE, lin_init: init, lin_alloc: linAlloc, lin_alloc_guarded: linAllocGuarded,
+    lin_alloc_zeroed: linAllocZeroed, lin_realloc: linRealloc, lin_dealloc: linDealloc,
+    lin_is_live: (addr) => live.has(addr >>> 0), lin_static: linStatic, lin_link: linLink, _ls: [],
+    lin_addr: linAddr, _view_shapes: viewShapes, lin_copy: linCopy, lin_write_bytes: linWriteBytes,
+    lin_compare_bytes: linCompareBytes, lin_eq: linEq, ptr_off: ptrOff, sp_alloc: spAlloc,
+    sp_restore: spRestore, handle_of: handleOf, object_handle: objectHandle, from_handle: fromHandle,
+    to_linear: toLinear, _move_field: moveField, _unmove_fields: (obj) => { movedFields.delete(obj); },
+    _settle: settle, _on_views: onViews,
   });
 })();

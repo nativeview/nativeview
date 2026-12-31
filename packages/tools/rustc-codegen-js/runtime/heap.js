@@ -385,14 +385,41 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
   const block = buf === null ? undefined : globalThis.__rt._heap_block(buf);
   const addr = block === undefined ? globalThis.__rt.lin_addr(p) : -1;
   if (addr >= 0) return globalThis.__rt.lin_realloc(addr, size, align, new_size);
+  const detachRealloc = (es, kind, leaves) => {
+    if (es > 0 && new_size % es !== 0) {
+      throw new Error(
+        "rustc_codegen_js: a heap block of " + new_size +
+          " bytes is not a whole number of " + es + "-byte elements",
+      );
+    }
+    const newLen = es > 0 ? new_size / es : new_size;
+    const nextBuf = new Array(newLen);
+    const keep = Math.min(buf.length, newLen);
+    for (let i = 0; i < keep; i++) nextBuf[i] = globalThis.__rt._own(buf[i]);
+    globalThis.__rt._free_promoted?.(buf);
+    globalThis.__rt._retire(buf);
+    globalThis.__rt._blocks.set(nextBuf, { bytes: new_size, align, es, fresh: false, zeroed: false, kind, leaves });
+    if (es > 1 || leaves !== undefined || (kind !== undefined && kind !== "u8")) {
+      return globalThis.__rt._byte_slot({ buf: nextBuf, key: undefined, size: es, kind, leaves, at: p.off * es });
+    }
+    return { buf: nextBuf, off: p.off };
+  };
   if (block === undefined) {
     if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
-      const prom = globalThis.__rt._promoted_linear?.(buf);
-      if (prom !== undefined && globalThis.__rt.lin_is_live(prom)) {
-        globalThis.__rt._retire(buf);
-        return globalThis.__rt.lin_realloc(prom, size, align, new_size);
-      }
+      const isBs = globalThis.__rt._is_byte_slot(given);
+      const isRecast = globalThis.__rt._is_recast(given);
+      const meta = isRecast ? globalThis.__rt._storage(given) : globalThis.__rt._range_layout?.(buf);
+      const kind = meta?.kind;
+      const leaves = meta?.leaves;
       const es = size > 0 && buf.length > 0 ? size / buf.length : 1;
+      const prom = globalThis.__rt._promoted_linear?.(buf);
+      if (prom !== undefined) {
+        if (leaves === undefined && globalThis.__rt.lin_is_live(prom)) {
+          globalThis.__rt._retire(buf);
+          return globalThis.__rt.lin_realloc(prom, size, align, new_size);
+        }
+        return detachRealloc(es, kind, leaves);
+      }
       if (es > 0 && new_size % es !== 0) {
         throw new Error(
           "rustc_codegen_js: a heap block of " + new_size +
@@ -400,10 +427,6 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
         );
       }
       buf.length = es > 0 ? new_size / es : new_size;
-      const isBs = globalThis.__rt._is_byte_slot(given);
-      const meta = isBs ? given.of : globalThis.__rt._range_layout?.(buf);
-      const kind = meta?.kind;
-      const leaves = meta?.leaves;
       globalThis.__rt._blocks.set(buf, { bytes: new_size, align, es, fresh: false, zeroed: false, kind, leaves });
       globalThis.__rt._grown(buf, new_size);
       if (isBs) return given;
@@ -420,6 +443,9 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
   if (block.linear !== undefined) {
     globalThis.__rt._retire(buf);
     return globalThis.__rt.lin_realloc(block.linear, size, align, new_size);
+  }
+  if (globalThis.__rt._promoted_linear?.(buf) !== undefined) {
+    return detachRealloc(block.es, block.kind, block.leaves);
   }
   if (new_size % block.es !== 0) {
     throw new Error(

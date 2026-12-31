@@ -252,6 +252,13 @@ pub fn to_number(expr: Expr) -> Expr {
 /// name, so copying it only throws the first one away. See [`is_already_copied`].
 pub fn rt_call(name: impl Into<String>, mut args: Vec<Expr>) -> Expr {
     let name = name.into();
+    if matches!(name.as_str(), "shallow_copy" | "clone_val")
+        && let [Expr::Call(callee, inner)] = args.as_mut_slice()
+        && rt_member(callee) == Some("_own")
+        && inner.len() == 1
+    {
+        args[0] = inner.remove(0);
+    }
     if let [value] = args.as_slice()
         && is_already_copied(&name, value)
     {

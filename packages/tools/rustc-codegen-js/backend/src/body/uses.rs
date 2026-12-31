@@ -104,8 +104,18 @@ impl Uses {
 
     /// Whether the local is a parameter, which is bound by the function signature and so is
     /// neither declared nor assignable by the body's own prelude.
-    fn is_arg(&self, local: Local) -> bool {
+    pub(crate) fn is_arg(&self, local: Local) -> bool {
         local.as_usize() >= 1 && local.as_usize() <= self.arg_count
+    }
+
+    /// Whether any reference, raw pointer, or drop glue targets this local or a projection of it.
+    pub(crate) fn borrowed(&self, local: Local) -> bool {
+        self.get(local).borrowed
+    }
+
+    /// Whether a raw pointer to this local (or into it) is ever taken.
+    pub(crate) fn raw_borrowed(&self, local: Local) -> bool {
+        self.get(local).raw_borrowed
     }
 
     /// Whether the one expression assigned to this local may move to the one place that reads it.

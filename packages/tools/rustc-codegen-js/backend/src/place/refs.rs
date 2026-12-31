@@ -78,15 +78,15 @@ pub(super) fn is_rc_inner<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
     crate::value::is_rc_inner_ty(tcx, ty)
 }
 
-/// Whether `ty` is an indirect struct/union/tuple/array that can hold interior fields/elements
-/// whose raw addresses must share their enclosing allocation (excluding enums/closures).
+/// Whether `ty` is an indirect struct/union/payload-enum/tuple/array that can hold interior
+/// fields/elements whose raw addresses must share their enclosing allocation (excluding closures).
 pub(super) fn is_pinnable_aggregate<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
     if !is_indirect(tcx, ty) {
         return false;
     }
     let peeled = crate::value::peel_pattern(crate::value::peel_transparent(tcx, ty));
     match peeled.kind() {
-        ty::Adt(def, _) => def.is_struct() || def.is_union(),
+        ty::Adt(def, _) => def.is_struct() || def.is_union() || def.is_enum(),
         ty::Tuple(_) | ty::Array(..) => true,
         _ => false,
     }
@@ -182,7 +182,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
         &self,
         base: Expr,
         key: FieldKey,
-        (parent_ty, field_ty, off): (Ty<'tcx>, Ty<'tcx>, Option<u64>),
+        (parent_ty, field_ty, off, include_fl): (Ty<'tcx>, Ty<'tcx>, Option<u64>, bool),
         pin: Option<bool>,
         has_more: bool,
         may_be_unwritten: bool,
@@ -202,7 +202,8 @@ impl<'tcx> FnCx<'_, 'tcx> {
             };
             let mut args =
                 vec![base, key_expr, jsast::num(o as f64), jsast::num(parent_sz as f64)];
-            if !is_rc_inner(self.tcx, parent_ty)
+            if include_fl
+                && !is_rc_inner(self.tcx, parent_ty)
                 && let (_, Some(fl)) = self.cgu.address_layout(parent_ty)
             {
                 args.push(fl);
@@ -300,10 +301,23 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 self.cgu.copy(ty, self.read(&source))
             }
             Operand::Move(place) => {
-                let (source, _) = self.codegen_place(*place);
+                let (source, ty) = self.codegen_place(*place);
                 let value = self.read(&source);
+                let is_indirect_agg = !crate::value::is_zst(self.tcx, ty)
+                    && crate::value::is_indirect(self.tcx, ty);
                 match place.as_local() {
                     Some(local) if self.keeps_object(local) => jsast::rt_call("shallow_copy", vec![value]),
+                    Some(local) if is_indirect_agg && self.uses.raw_borrowed(local) => {
+                        jsast::rt_call("_own", vec![value])
+                    }
+                    None if is_indirect_agg
+                        && (place.projection.iter().any(|e| matches!(e, PlaceElem::Deref))
+                            || self.uses.borrowed(place.local)
+                            || self.uses.has_proj_defs(place.local)
+                            || self.uses.is_arg(place.local)) =>
+                    {
+                        jsast::rt_call("_own", vec![value])
+                    }
                     _ => value,
                 }
             }

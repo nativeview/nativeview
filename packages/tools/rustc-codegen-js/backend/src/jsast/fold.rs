@@ -157,6 +157,12 @@ pub fn is_already_copied(helper: &str, value: &Expr) -> bool {
                 || is_rt_call(value, "clone_val")
         }
         "clone_val" => is_new_at_every_level(value),
+        "_own" => {
+            is_new_at_every_level(value)
+                || is_rt_call(value, "_own")
+                || is_rt_call(value, "shallow_copy")
+                || is_rt_call(value, "clone_val")
+        }
         _ => false,
     }
 }
