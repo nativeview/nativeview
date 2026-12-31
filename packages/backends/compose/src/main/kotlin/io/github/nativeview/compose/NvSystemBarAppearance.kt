@@ -1,9 +1,9 @@
 package io.github.nativeview.compose
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.view.View
 import android.view.ViewTreeObserver
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,7 +28,12 @@ import io.github.nativeview.host.WindowEvents
 internal fun NvSystemBarAppearance(colorScheme: Int) {
     val view = LocalView.current
     val bars = remember(view) { NvSystemBars() }
-    LaunchedEffect(bars, colorScheme, isSystemInDarkTheme()) { bars.update(view, colorScheme) }
+    val nightMode = LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    LaunchedEffect(bars, colorScheme, nightMode) {
+        bars.update(view, colorScheme)
+        bars.reapply(view)
+        view.post { bars.reapply(view) }
+    }
 }
 
 /** Programmatically enables or clears `WindowManager.LayoutParams.FLAG_SECURE` on [activity]. */

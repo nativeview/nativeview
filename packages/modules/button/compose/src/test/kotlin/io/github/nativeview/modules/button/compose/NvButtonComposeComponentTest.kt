@@ -385,4 +385,45 @@ class NvButtonComposeComponentTest {
             host.presses.map { it.first },
         )
     }
+
+    @Test
+    fun labeledPressableMergesIntoSingleButtonWithoutDuplicatingChildText() {
+        val scene = TestScene(capacity = 8, frameId = 1L)
+            .node(2, 1, 0f, 0f, 240f, 52f) // labeled atomic pressable row
+            .node(3, 2, 12f, 8f, 60f, 20f) // short code text
+            .node(4, 2, 80f, 8f, 148f, 20f) // description text
+
+        scene.table(NvButtonTables.Pressable.KEY, NvButtonTables.Pressable.WORDS)
+            .set(2, NvButtonTables.Pressable.ROLE, ButtonRole.BUTTON)
+        scene.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+            .set(2, NvTables.Accessibility.LABEL, "Item A, Full description")
+        scene.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            .set(3, NvTables.Text.TEXT, "Item A")
+            .set(4, NvTables.Text.TEXT, "Full description")
+        val inter = scene.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        scene.setEvents(inter, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "labeled-row")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(260.dp, 80.dp))
+        }
+        compose.waitForIdle()
+
+        val row = compose.onNodeWithTag("labeled-row").fetchSemanticsNode()
+        assertEquals(listOf("Item A, Full description"), row.config.getOrNull(SemanticsProperties.ContentDescription))
+        assertEquals(Role.Button, row.config.getOrNull(SemanticsProperties.Role))
+        assertNull("descendant text must not duplicate explicit label", row.config.getOrNull(SemanticsProperties.Text))
+        assertTrue("row exposes unified click action", row.config.contains(SemanticsActions.OnClick))
+
+        compose.onNodeWithText("Item A").assertDoesNotExist()
+        compose.onNodeWithText("Full description").assertDoesNotExist()
+        compose.onNodeWithTag("labeled-row").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(scene.id(2)), host.presses.map { it.first })
+    }
 }

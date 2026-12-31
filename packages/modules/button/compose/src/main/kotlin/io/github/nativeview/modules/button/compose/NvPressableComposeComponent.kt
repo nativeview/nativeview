@@ -70,7 +70,7 @@ class NvPressableComposeComponent : NvComposeNativeViewComponent {
     ) {
         val snap = snapshot as? NvPressableSnapshot ?: return
         val blocked = snap.disabled || snap.loading || node.semantics.disabled
-        val needsDefaultRole = node.semantics.role == null
+        val needsDefaultRole = node.semantics.role == null && !node.pressable
         val pressMod = if (needsDefaultRole || blocked || snap.loading) {
             modifier.semantics {
                 if (needsDefaultRole) role = Role.Button

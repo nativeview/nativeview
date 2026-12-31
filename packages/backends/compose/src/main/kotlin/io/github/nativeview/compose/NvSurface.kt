@@ -470,16 +470,18 @@ internal fun NvNodeContent(
             }
         } else if (comp is NvComposeNativeViewComponent && snapshot != null) {
             val ownChrome = comp.ownsBoxAndClick
+            val nativeAtomic = !ownChrome && isAtomicPressable
+            val nativeChildA11yHidden = if (!ownChrome) childA11yHidden else a11yHidden
             base = base
                 .nvLayer(node.box)
                 .nvBackdropFilter(node.box, density.density)
                 .then(if (ownChrome) Modifier.nvOutline(node.box, density.density) else Modifier.nvBox(node.box, density.density))
-                .nvSemantics(node, visible, disabled, a11yHidden, onPress, atomicPressable = false)
+                .nvSemantics(node, visible, disabled, a11yHidden, onPress, atomicPressable = nativeAtomic)
                 .then(if (!ownChrome) Modifier.nvClickable(node, scene, visible, density.density, inCanvasMatrix, onPress) else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             comp.Content(node, snapshot, base, controller, visible) {
                 NvBackdropAwareChildren(scene, node.children) { child ->
-                    NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = a11yHidden, parentInCanvasMatrix = inCanvasMatrix)
+                    NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = nativeChildA11yHidden, parentInCanvasMatrix = inCanvasMatrix)
                 }
             }
         } else {
