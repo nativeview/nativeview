@@ -110,7 +110,7 @@ final class RuntimeSceneTest {
         c.that(reject(c, b, (h, sl) -> sl[S_FACT_BOX_KINDS] =
                 java.nio.ByteBuffer.allocateDirect(sl[S_FACT_BOX_KINDS].remaining() * 4), "box kinds stride 4")
                 == SceneException.Kind.INVALID_SCENE_FACT, "box kinds stride 4 kind");
-        c.that(reject(c, b, (h, sl) -> sl[S_FACT_FOCUSABLE].put(1, (byte) 2), "focusable above its max")
+        c.that(reject(c, b, (h, sl) -> sl[S_FACT_FOCUSABLE].put(1, (byte) 3), "focusable above its max")
                 == SceneException.Kind.INVALID_SCENE_FACT, "focusable above its max kind");
         c.that(reject(c, b, (h, sl) -> sl[S_FACT_TOP_LAYER_STATES].put(1,
                 (byte) (io.github.nativeview.host.generated.NvRuntimeAbi.TOP_LAYER_STATE_HIDDEN + 1)), "state out of range")

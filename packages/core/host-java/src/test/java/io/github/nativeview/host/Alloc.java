@@ -17,8 +17,17 @@ final class Alloc {
         return bytes(() -> sink = new byte[1 << 20]) >= 1 << 20;
     }
 
-    /** Bytes the current thread allocated while running {@code body} (the probe itself is subtracted). */
+    /**
+     * Bytes the current thread allocates in one run of {@code body} (the probe itself is subtracted), the least of a few
+     * runs: when the JVM swaps compiled code in the middle of a run, it allocates a few bytes of its own on this thread.
+     */
     static long bytes(Runnable body) {
+        long least = Long.MAX_VALUE;
+        for (int run = 0; run < 5 && least > 0; run++) least = Math.min(least, bytesOnce(body));
+        return least;
+    }
+
+    private static long bytesOnce(Runnable body) {
         final long id = Thread.currentThread().getId();
         final long probe0 = BEAN.getThreadAllocatedBytes(id);
         final long probe1 = BEAN.getThreadAllocatedBytes(id);

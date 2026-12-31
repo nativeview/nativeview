@@ -215,6 +215,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_disarmIdlePreallocObserver;
 @end
 
+/// What the window tells the app about its looks, implemented by `NvAppleComponentHost (Appearance)`.
+@interface NvAppleComponentHost (AppearanceInternal)
+- (void)_syncTextScale;
+@end
+
 /// Top-layer input and focus hooks, implemented by `NvAppleComponentHost (TopLayer)`.
 @interface NvAppleComponentHost (TopLayerInternal)
 /// Gives `view` the focus and brings VoiceOver there. `nil` takes the focus away.
