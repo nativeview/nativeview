@@ -11,6 +11,7 @@ use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
 use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::MediaQuery;
 use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{
@@ -159,10 +160,11 @@ fn a_style_that_says_how_focus_looks_leaves_no_room_for_the_mark_of_the_host() {
     let cases = [
         (InteractionState::FOCUS, NV_FOCUSABLE_OWN_MARK),
         (InteractionState::FOCUS_VISIBLE, NV_FOCUSABLE_OWN_MARK),
-        (InteractionState::FOCUS_VISIBLE.union(InteractionState::HOVER), NV_FOCUSABLE_OWN_MARK),
-        // What a parent, a child or the pointer does to it says nothing about its own focus.
+        // Who has the focus has it within, too.
+        (InteractionState::FOCUS_WITHIN, NV_FOCUSABLE_OWN_MARK),
+        // Without the pointer on it, this one would show nothing at all.
+        (InteractionState::FOCUS_VISIBLE.union(InteractionState::HOVER), NV_FOCUSABLE_HOST_MARK),
         (InteractionState::GROUP_FOCUS_VISIBLE, NV_FOCUSABLE_HOST_MARK),
-        (InteractionState::FOCUS_WITHIN, NV_FOCUSABLE_HOST_MARK),
         (InteractionState::HOVER, NV_FOCUSABLE_HOST_MARK),
     ];
     let mut tx = h.store.tx();
@@ -197,4 +199,40 @@ fn a_style_that_says_how_focus_looks_leaves_no_room_for_the_mark_of_the_host() {
     assert_eq!(f[nodes[0].index()], NV_FOCUSABLE_HOST_MARK);
     assert_eq!(f[plain.index()], NV_FOCUSABLE_OWN_MARK);
     assert_eq!(f[nodes[1].index()], NV_FOCUSABLE_NONE);
+}
+
+/// A rule that does not always hold, or that nobody sees, leaves people without a mark: the host keeps its own.
+#[test]
+fn a_rule_that_shows_nothing_at_times_does_not_replace_the_mark_of_the_host() {
+    let rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
+        .build();
+    let mut h = Harness { rt, store: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() };
+    let focus = || RulePredicate::state(InteractionState::FOCUS_VISIBLE);
+    let ring = || RowPatch::new().outline_width(2.0);
+    let on_wide_screens = RulePredicate { media: Some(MediaQuery::min_width(800)), ..focus() };
+    let cases = [
+        ("on wide screens", vec![StyleRule::new(on_wide_screens.clone(), ring())], NV_FOCUSABLE_HOST_MARK),
+        ("on top of the others", vec![StyleRule::new(focus(), RowPatch::new().z_index(10))], NV_FOCUSABLE_HOST_MARK),
+        ("on top, with a ring", vec![StyleRule::new(focus(), ring().z_index(10))], NV_FOCUSABLE_OWN_MARK),
+        (
+            "always, and more on wide screens",
+            vec![StyleRule::new(on_wide_screens, ring()), StyleRule::new(focus(), ring())],
+            NV_FOCUSABLE_OWN_MARK,
+        ),
+    ];
+    let mut tx = h.store.tx();
+    let nodes = cases.each_ref().map(|(_, rules, _)| {
+        let id = tx.create();
+        tx.edit::<Responsive>(id).style_rules(Some(&StyleRules::new(rules.clone())));
+        tx.edit::<Interaction>(id).focusable(true);
+        id
+    });
+    tx.set_children(NodeId::ROOT, &nodes);
+    tx.commit_into(&mut h.changes);
+    h.submit();
+    let f = focusable_fact(&h.rt);
+    for ((name, _, expected), id) in cases.iter().zip(nodes) {
+        assert_eq!(f[id.index()], *expected, "{name}");
+    }
 }

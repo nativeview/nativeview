@@ -11,10 +11,12 @@ use nativeview_layout::{
     DynLayoutEngine, FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags,
 };
 use nativeview_store::{ChangeSet, NodeId, ResourceId};
+use nativeview_tables::interaction::FocusModality;
 use nativeview_tables::tables::Scroll;
 
 use crate::app::RuntimeApp;
 use crate::builder::{RuntimeBuilder, RuntimeError};
+use crate::input::is_key_move;
 use crate::state::RuntimeInner;
 use crate::control_block::{SurfaceRuntimeCore, SurfaceRuntimeRef};
 use crate::wake::{WakeBridge, WakeCallback};
@@ -425,6 +427,9 @@ impl SurfaceRuntime {
             let Some(scene) = state.scene.as_mut() else {
                 return Ok(FocusTraversalOutcome::default());
             };
+            if is_key_move(direction) {
+                scene.record_input_modality(FocusModality::Keyboard);
+            }
             let (ov, buf) = (&state.publish_overrides, &state.override_buffers);
             let outcome = if buf.rects_active() || ov.has_transform_overrides() {
                 scene.traverse_focus_with_overrides(store, current, direction, flags, |id, b| ov.resolve_transform(id, b), |id, b| buf.resolve_rect(id, b))

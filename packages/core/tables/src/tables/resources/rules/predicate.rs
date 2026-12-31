@@ -434,6 +434,25 @@ impl<'a> RulePredicateView<'a> {
             || !self.structural.is_empty()
     }
 
+    /// The states of the node itself that this predicate asks for, if it asks for nothing else (a
+    /// `@media` or `@container` query, a group, a peer, an attribute, a child or a position). The
+    /// rule then holds whenever the node is in them.
+    #[inline]
+    #[must_use]
+    pub const fn only_self_states(&self) -> Option<InteractionState> {
+        if self.media.is_some()
+            || self.container_count > 0
+            || self.group.is_some()
+            || self.peer.is_some()
+            || self.attr_count > 0
+            || self.has_child.is_some()
+            || !self.structural.is_empty()
+        {
+            return None;
+        }
+        Some(self.self_mask)
+    }
+
     /// Returns `true` when this predicate references hover (`:hover`, `group-hover`, `peer-hover`,
     /// or `:has(:hover)`) and therefore needs `@media (hover:hover)` guarding on touch devices.
     #[inline]

@@ -132,6 +132,20 @@ impl EventBatchBuf {
         true
     }
 
+    /// Says of the already pushed `Focus` event at `index` that people came there with keys
+    /// ([`EventFlags::FOCUS_VISIBLE`]). Returns `false` and changes nothing for any other event.
+    pub fn set_focus_visible(&mut self, index: usize) -> bool {
+        let is_focus = self
+            .as_validated()
+            .get(index)
+            .is_some_and(|ev| ev.interaction() == Some(InteractionEvent::Focus));
+        if is_focus {
+            let ev = &mut self.events[index];
+            ev.flags = ev.flags.union(EventFlags::FOCUS_VISIBLE);
+        }
+        is_focus
+    }
+
     /// Pushes an [`InteractionEvent::Press`] event at `(x, y)` with click detail `0`.
     #[inline]
     pub fn push_press(

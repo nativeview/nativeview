@@ -1,5 +1,6 @@
 mod box_kinds;
 mod color_scheme;
+mod focus_ring;
 mod incremental_publish;
 mod inherited_state;
 mod inherited_typography;

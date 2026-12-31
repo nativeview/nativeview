@@ -8,6 +8,8 @@
 use nativeview_abi::table::effect;
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::interaction::style_rules_of;
+use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::tables::{
     Accessibility, ColorSchemeHint, Direction, Interaction, Layout, PointerEvents, Responsive, Typography, Visibility,
     Visual,
@@ -89,6 +91,8 @@ impl SceneDelta {
     ) {
         let cascade = scene.style_cascade();
         self.inherited.resize(store.capacity(), 0);
+        self.inherited_told.resize(store.capacity(), 0);
+        self.inherit_flips.clear();
         let epochs = (scene.responsive_epoch(), scene.interaction_global_epoch());
         let mut starts = std::mem::take(&mut self.inherit_roots);
         starts.clear();
@@ -97,6 +101,13 @@ impl SceneDelta {
             Some(seen) => {
                 starts.extend_from_slice(&changes.created);
                 starts.extend(moved(changes));
+                // Another order of the children changes who is the first of them, and touches none.
+                for &parent in &changes.children {
+                    let by_position = |&&id: &&NodeId| {
+                        style_rules_of(store, id).is_some_and(|rules| rules.has_any(RuleSummaryMask::HAS_NOT_FIRST_CHILD))
+                    };
+                    starts.extend(store.children(parent).iter().filter(by_position));
+                }
                 push_table_masked(changes, Interaction::slot(), INTERACTION_WORDS, &mut starts);
                 push_table_masked(changes, Accessibility::slot(), ACCESSIBILITY_WORDS, &mut starts);
                 push_table_masked(changes, Visual::slot(), VISUAL_WORDS, &mut starts);
@@ -113,6 +124,16 @@ impl SceneDelta {
             self.settle_inherited_state(store, &cascade, start);
         }
         self.inherit_roots = starts;
+        // A state that comes from another ancestor now is no news: only what the frame ends with counts.
+        for at in 0..self.inherit_flips.len() {
+            let idx = self.inherit_flips[at] as usize;
+            let state = self.inherited[idx];
+            if std::mem::replace(&mut self.inherited_told[idx], state) != state
+                && store.id_at(idx).is_some_and(|id| !store.is_inline(id))
+            {
+                self.mark(idx, true);
+            }
+        }
     }
 
     /// Resolves the state of `start` from its parent's and goes on below every node where it
@@ -136,9 +157,7 @@ impl SceneDelta {
             if std::mem::replace(&mut self.inherited[idx], state) == state {
                 continue;
             }
-            if !store.is_inline(id) {
-                self.mark(idx, true);
-            }
+            self.inherit_flips.push(idx as u32);
             self.inherit_stack.extend_from_slice(store.children(id));
         }
     }

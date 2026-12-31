@@ -15,7 +15,8 @@ use nativeview_abi::{
 use nativeview_layout::{color_scheme_inputs_touched, DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, TableSlot};
 use nativeview_tables::interaction::{InteractionState, style_rules_of};
-use nativeview_tables::tables::{Direction, Interaction, Layout, Overlay, Responsive, Visual};
+use nativeview_tables::rules::StyleRulesView;
+use nativeview_tables::tables::{Accessibility, Direction, Interaction, Layout, Overlay, Responsive, Visual};
 
 const FACTS: usize = SceneFact::ALL.len();
 const DIR_UNRESOLVED: u8 = 0xFF;
@@ -23,6 +24,7 @@ const DIR_UNRESOLVED: u8 = 0xFF;
 const LAYOUT_DISPLAY_MASK: u32 = 1u32 << Layout::DISPLAY.word();
 const LAYOUT_DIRECTION_MASK: u32 = 1u32 << Layout::DIRECTION.word();
 const VISUAL_VISIBILITY_MASK: u32 = 1u32 << Visual::VISIBILITY.word();
+const ACCESSIBILITY_FOCUS_MASK: u32 = Accessibility::UNTIL_FOUND.word_mask() | Accessibility::ROLE.word_mask();
 
 /// One frame's inputs of the fact table.
 #[derive(Clone, Copy)]
@@ -44,6 +46,8 @@ struct DirtyScratch {
     dirty_slots: Vec<usize>,
     stamp: Vec<u32>,
     epoch: u32,
+    /// The slots whose `focusable` answer is another one than in the last frame.
+    flipped: Vec<u32>,
 }
 
 impl DirtyScratch {
@@ -67,6 +71,14 @@ impl DirtyScratch {
         }
         self.stamp[index] = self.epoch;
         true
+    }
+
+    /// Writes one element of a column and remembers the slot if that is news.
+    #[inline]
+    fn settle(&mut self, column: &mut [u8], index: usize, value: u8) {
+        if std::mem::replace(&mut column[index], value) != value {
+            self.flipped.push(index as u32);
+        }
     }
 }
 
@@ -189,6 +201,7 @@ impl PublishedFacts {
         changes: Option<&ChangeSet>,
         capacity: usize,
     ) -> (*const NvSceneFact, u32) {
+        self.scratch.flipped.clear();
         for (slot, fact) in SceneFact::ALL.into_iter().enumerate() {
             self.table[slot] = match frame.map(|frame| (frame, source(fact, frame))) {
                 Some((_, FactSource::Scalar(value))) => self.scalar(slot, fact, value),
@@ -220,6 +233,12 @@ impl PublishedFacts {
             };
         }
         (self.table.as_ptr(), FACTS as u32)
+    }
+
+    /// The slots whose `focusable` fact changed with the last [`Self::publish`]. A host reads it once per view, when
+    /// the node is dirty, and what changes it may be far away: a `display: none` ancestor, an overlay, a modal.
+    pub(crate) fn flipped(&self) -> &[u32] {
+        &self.scratch.flipped
     }
 
     fn scalar(&mut self, slot: usize, fact: SceneFact, value: u32) -> NvSceneFact {
@@ -315,24 +334,42 @@ pub(crate) fn push_table_masked(changes: &ChangeSet, slot: TableSlot, mask: u32,
 }
 
 /// The `NV_FOCUSABLE_*` of a slot: `nativeview_engine::is_focusable_node` (the one rule engine focus
-/// moves read too) under the scene's cascade, and whether the style of the node has a rule for its
-/// own focus.
+/// moves read too) under the scene's cascade, and [`marks_own_focus`].
 fn focusable(store: &NodeStore, oracle: &StyleCascade<'_, DynLayoutEngine>, id: Option<NodeId>) -> u8 {
-    const FOCUS: InteractionState = InteractionState::FOCUS.union(InteractionState::FOCUS_VISIBLE);
     let Some(id) = id.filter(|&id| nativeview_engine::is_focusable_node(store, oracle, id)) else {
         return NV_FOCUSABLE_NONE;
     };
-    if style_rules_of(store, id).is_some_and(|rules| rules.referenced_self_states().intersects(FOCUS)) {
+    if style_rules_of(store, id).is_some_and(marks_own_focus) {
         NV_FOCUSABLE_OWN_MARK
     } else {
         NV_FOCUSABLE_HOST_MARK
     }
 }
 
+/// Whether a style says how the focus of its node looks, also that it shows nothing. That takes a rule that holds
+/// whenever the node has the focus: with one that also asks for the pointer, a width or a theme, people would see no
+/// mark at all where that does not hold. And the rule has to change the look, not only who is on top.
+fn marks_own_focus(rules: StyleRulesView<'_>) -> bool {
+    const FOCUS: InteractionState =
+        InteractionState::FOCUS.union(InteractionState::FOCUS_VISIBLE).union(InteractionState::FOCUS_WITHIN);
+    rules.iter().any(|rule| {
+        let on_focus = rule.predicate.only_self_states().is_some_and(|states| !states.is_empty() && FOCUS.contains(states));
+        on_focus
+            && rule.patch.tables().any(|table| {
+                let unseen = match table.key() {
+                    key if key == Visual::DESC.key => Visual::Z_INDEX.word_mask(),
+                    key if key == Interaction::DESC.key || key == Accessibility::DESC.key => u32::MAX,
+                    _ => 0,
+                };
+                table.ops().any(|op| unseen & (1 << op.word()) == 0)
+            })
+    })
+}
+
 /// The `focusable` fact over `capacity` slots ([`focusable`]). When `changes` is `Some` and structure /
 /// cascade rules / `DeriveInputs` are unchanged, re-derives strictly the dirty subtrees whose
-/// `Interaction`, `Layout::display`, `Visual::visibility`, or `Overlay` changed (O(1) skip on
-/// unrelated commits; 0 steady-state allocations).
+/// `Interaction`, `Layout::display`, `Visual::visibility`, `Overlay`, or the role or `until_found` of
+/// `Accessibility` changed (O(1) skip on unrelated commits; 0 steady-state allocations).
 fn fill_focusable(
     out: &mut Vec<u8>,
     frame: FactFrame<'_>,
@@ -349,12 +386,13 @@ fn fill_focusable(
         push_table_masked(cs, Layout::slot(), LAYOUT_DISPLAY_MASK, &mut scratch.stack);
         push_table_masked(cs, Visual::slot(), VISUAL_VISIBILITY_MASK, &mut scratch.stack);
         push_table_all(cs, Overlay::slot(), &mut scratch.stack);
+        push_table_masked(cs, Accessibility::slot(), ACCESSIBILITY_FOCUS_MASK, &mut scratch.stack);
         while let Some(id) = scratch.stack.pop() {
             let idx = id.index();
             if !scratch.mark_visited(idx, capacity) {
                 continue;
             }
-            out[idx] = focusable(store, &oracle, store.id_at(idx));
+            scratch.settle(out, idx, focusable(store, &oracle, store.id_at(idx)));
             if store.is_live(id) {
                 scratch.stack.extend_from_slice(store.children(id));
             }
@@ -362,10 +400,9 @@ fn fill_focusable(
         return;
     }
 
-    out.clear();
-    out.resize(capacity, 0);
-    for (index, f) in out.iter_mut().enumerate() {
-        *f = focusable(store, &oracle, store.id_at(index));
+    out.resize(capacity, NV_FOCUSABLE_NONE);
+    for index in 0..capacity {
+        scratch.settle(out, index, focusable(store, &oracle, store.id_at(index)));
     }
 }
 

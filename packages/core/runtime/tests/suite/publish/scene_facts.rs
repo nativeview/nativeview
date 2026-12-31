@@ -6,7 +6,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, SceneFact, SceneFactShape, SurfaceId, TimestampUs, ValidatedEvents};
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, FrameId, InteractionEvent, RawPointerInput, SceneFact, SceneFactShape, SurfaceId, TimestampUs,
+    ValidatedEvents, NV_POINTER_TYPE_MOUSE,
+};
 use nativeview_engine::Viewport;
 use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
 use nativeview_store::wire::WireEncoder;
@@ -334,6 +337,19 @@ fn a_host_that_repeats_a_focus_move_changes_nothing() {
     assert_eq!(focus_move(&rt).0, Some(button));
 
     assert!(!focus(&mut rt, button, EventFlags::EMPTY));
+    let mut down = EventBatchBuf::new();
+    down.push_pointer_raw(RawPointerInput {
+        surface: SurfaceId::ROOT,
+        timestamp: TimestampUs(5),
+        event: InteractionEvent::PointerDown,
+        x: 1.0,
+        y: 1.0,
+        pointer_id: 1,
+        buttons: 1,
+        pointer_type: NV_POINTER_TYPE_MOUSE,
+        flags: EventFlags::EMPTY,
+    });
+    rt.dispatch_events_with_outcome(down.as_validated()).expect("a press");
     assert!(focus(&mut rt, second, EventFlags::EMPTY), "a press on another element is news");
     assert!(focus(&mut rt, second, EventFlags::FOCUS_VISIBLE), "and so is a key on the same one");
 }

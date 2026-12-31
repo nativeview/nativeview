@@ -1,15 +1,18 @@
-//! Stage 0 (pointer and trackpad resolution), stage 1 (pointer norms) and stage 5 (app capture requests) of
+//! Stage 0 (pointer and trackpad resolution), stage 1 (what events lack) and stage 5 (app capture requests) of
 //! the runtime input funnel, plus the live OS gesture settings.
 
 use nativeview_abi::runtime::NvGestureSettings;
 use nativeview_abi::{
     EventBatchBuf, InteractionEvent, ScrollEvent, SurfaceId, TimestampUs, ValidatedEvent, ValidatedEvents,
 };
-use nativeview_engine::ext::input::{annotate_pointer_norms, has_ancestor_listener, needs_pointer_norms};
+use nativeview_engine::ext::input::{
+    annotate_focus_visible, annotate_pointer_norms, has_ancestor_listener, needs_focus_visible, needs_pointer_norms,
+};
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_layout::{PointerOutcomeFlags, ScrollInputKind, ScrollTouchPhase};
 use nativeview_store::NodeStore;
 
+use super::focus::observe_modality;
 use crate::builder::RuntimeError;
 use crate::publish::PublishHitOverrides;
 use crate::state::{RuntimeInner, SurfaceState};
@@ -35,8 +38,8 @@ impl SurfaceState {
 
 impl RuntimeInner {
     /// Resolves `events`' raw pointer and scrub samples against the scene (dropped on headless surfaces)
-    /// and annotates target-local norms. Leaves out that something hidden scrolled. Zero-copy when the batch has neither
-    /// of these nor pointer events lacking a norm.
+    /// and annotates target-local norms and focus that came from keys. Leaves out that something hidden scrolled.
+    /// Zero-copy when the batch has neither of these nor events that lack an annotation.
     pub(crate) fn prepare_pointer_batch(&mut self, events: ValidatedEvents<'_>) -> PreparedPointers {
         let raw = events.iter().any(|ev| ev.is_raw_pointer());
         let has_scrub = events.iter().any(|ev| ev.is_scrub_pointer());
@@ -52,7 +55,18 @@ impl RuntimeInner {
         };
         let (store, _, state) = self.split_store_and_state();
         let scrolls_hidden = events.iter().any(|ev| state.is_hidden_scroll(store, &ev));
-        if !raw && !has_scrub && !has_wheel && !scrolls_hidden && !(has_scene && needs_pointer_norms(events)) {
+        let marked_after = state
+            .scene
+            .as_mut()
+            .map(|scene| observe_modality(scene, events))
+            .filter(|&before| needs_focus_visible(before, events));
+        if !raw
+            && !has_scrub
+            && !has_wheel
+            && !scrolls_hidden
+            && marked_after.is_none()
+            && !(has_scene && needs_pointer_norms(events))
+        {
             return prepared;
         }
         let mut out = std::mem::take(&mut state.pointer_scratch);
@@ -169,6 +183,9 @@ impl RuntimeInner {
             }
         } else {
             out.extend_from_validated(events);
+        }
+        if let Some(before) = marked_after {
+            annotate_focus_visible(before, &mut out);
         }
         if let Some(scene) = state.scene.as_ref()
             && needs_pointer_norms(out.as_validated())

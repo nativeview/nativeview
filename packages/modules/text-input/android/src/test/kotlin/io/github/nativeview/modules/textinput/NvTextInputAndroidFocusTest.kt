@@ -63,8 +63,12 @@ class NvTextInputAndroidFocusTest {
     /** The window manager decides this. A layout of the window asks it again, so the window alone is not enough. */
     private fun touchMode(on: Boolean) {
         Instrumentation().setInTouchMode(on)
+        tellWindow("mInTouchMode", on)
+    }
+
+    private fun tellWindow(what: String, on: Boolean) {
         val attachInfo = View::class.java.getDeclaredField("mAttachInfo").apply { isAccessible = true }.get(root)!!
-        attachInfo.javaClass.getDeclaredField("mInTouchMode").apply { isAccessible = true }.setBoolean(attachInfo, on)
+        attachInfo.javaClass.getDeclaredField(what).apply { isAccessible = true }.setBoolean(attachInfo, on)
     }
 
     private fun field(s: TestScene, index: Int) = renderer.viewOf(s.id(index)) as EditText
@@ -126,6 +130,31 @@ class NvTextInputAndroidFocusTest {
         assertFalse(field.isAttachedToWindow)
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(keyboard.isSoftInputVisible)
+    }
+
+    /** People send a message with Enter, and the field goes without another element getting the focus. */
+    @Test
+    fun theKeyboardClosesWithAFieldThatIsTakenAway() {
+        touchMode(true)
+        val s = frame(1, 3, 3, 3)
+        apply(s)
+        assertTrue(keyboard.isSoftInputVisible)
+        val field = field(s, 3)
+        (field.parent as ViewGroup).removeView(field)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(keyboard.isSoftInputVisible)
+    }
+
+    /** A dialog opens while the field gives up the focus, and has a field of its own. The keyboard is up to that window. */
+    @Test
+    fun aWindowThatOpensInTheMeantimeKeepsTheKeyboard() {
+        touchMode(true)
+        val s = frame(1, 3, 3)
+        apply(s)
+        renderer.blurNode(s.id(3))
+        tellWindow("mHasWindowFocus", false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(keyboard.isSoftInputVisible)
     }
 
     /** The app answers a press with a field that it draws in the next frame: the cell of a table becomes its editor. */

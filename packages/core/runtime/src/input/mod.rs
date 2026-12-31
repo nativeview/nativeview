@@ -9,7 +9,8 @@
 //! 0. Pointer resolution: untargeted `RAW_POINTER` samples become the targeted W3C pointer stream
 //!    (`LaidOutScene::resolve_pointer`: top-layer press, hit-test / capture, `PointerTable`,
 //!    synthesized enter / leave / capture / `Press`); headless surfaces drop them.
-//! 1. Pointer norm annotation (zero copy unless a pointer event lacks `TARGET_LOCAL_NORM`).
+//! 1. Annotation, zero copy unless an event lacks one of the two: `TARGET_LOCAL_NORM` of pointer events, and
+//!    `FOCUS_VISIBLE` of focus events that follow a key (native hosts do not know it, `focus`).
 //! 2. Pre-dispatch [`InputInterceptor`] chain in `(priority DESC, id ASC)` order; skipped in one
 //!    branch when empty or when no event in the batch matches [`InputChain::kinds_mask`], and
 //!    zero-copy when every event passes through.
@@ -21,6 +22,7 @@
 
 mod app_clock;
 mod dispatch;
+mod focus;
 mod gesture;
 mod pointer;
 
@@ -48,6 +50,8 @@ use nativeview_tables::interaction::FocusModality;
 
 use crate::builder::RuntimeError;
 use crate::surface::SurfaceRuntime;
+use focus::{sync_focus_in_store, sync_incoming_focus_event};
+pub(crate) use focus::is_key_move;
 
 /// Boxed pre-dispatch interceptor type stored on [`SurfaceRuntime`].
 pub type RuntimeInputInterceptor = dyn for<'a> InputInterceptor<RuntimeInputCtx<'a>>;
@@ -162,79 +166,6 @@ impl InputDispatchOutcome {
             gesture_pending: self.gesture_pending | next.gesture_pending,
         }
     }
-}
-
-/// Applies `(target, modality)` to the scene via [`LaidOutScene::set_focus_in_store`] (or the
-/// headless fallback), returning `true` only when focus or modality actually changed.
-#[inline]
-pub(crate) fn sync_focus_in_store(
-    store: &NodeStore,
-    scene: Option<&mut LaidOutScene<DynLayoutEngine>>,
-    headless_focused: &mut Option<NodeId>,
-    target: Option<NodeId>,
-    modality: FocusModality,
-) -> bool {
-    if let Some(scene) = scene {
-        let tracker = scene.interaction_tracker();
-        if tracker.focused() == target && tracker.focus_modality() == modality {
-            return false;
-        }
-        let _ = scene.set_focus_in_store(store, target, modality);
-        true
-    } else if *headless_focused != target {
-        *headless_focused = target;
-        true
-    } else {
-        false
-    }
-}
-
-/// Synchronizes one incoming `Focus` or `Blur` event into the scene/headless focus tracker.
-/// Returns `true` when scene focus/modality actually changed (only when a scene is present).
-#[inline]
-pub(crate) fn sync_incoming_focus_event(
-    store: &NodeStore,
-    scene: Option<&mut LaidOutScene<DynLayoutEngine>>,
-    headless_focused: &mut Option<NodeId>,
-    ev: &ValidatedEvent<'_>,
-) -> bool {
-    let has_scene = scene.is_some();
-    let changed = match ev.interaction() {
-        Some(InteractionEvent::Focus) => {
-            let target = ev.node();
-            // A host that repeats a focus move of the engine says nothing new: the move keeps its focus ring.
-            let repeats = !ev.focus_visible()
-                && scene.as_deref().is_some_and(|scene| {
-                    let tracker = scene.interaction_tracker();
-                    tracker.focused() == Some(target) && tracker.focus_modality() == FocusModality::Programmatic
-                });
-            if repeats {
-                false
-            } else if !target.is_null() && store.is_live(target) {
-                let modality = if ev.focus_visible() {
-                    FocusModality::Keyboard
-                } else {
-                    FocusModality::Pointer
-                };
-                sync_focus_in_store(store, scene, headless_focused, Some(target), modality)
-            } else {
-                false
-            }
-        }
-        Some(InteractionEvent::Blur) => {
-            let target = ev.node();
-            let current = scene
-                .as_deref()
-                .map_or(*headless_focused, |s| s.interaction_tracker().focused());
-            if current == Some(target) {
-                sync_focus_in_store(store, scene, headless_focused, None, FocusModality::Programmatic)
-            } else {
-                false
-            }
-        }
-        _ => false,
-    };
-    has_scene && changed
 }
 
 /// Per-dispatch runtime context passed to [`InputInterceptor`]s and [`DefaultAction`]s registered

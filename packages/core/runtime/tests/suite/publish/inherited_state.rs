@@ -5,17 +5,18 @@
 //! `@media` or a state rule), so a host that keeps a view per node never keeps an old answer.
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, RawPointerInput, SurfaceId, TimestampUs, NV_POINTER_TYPE_MOUSE,
+    EventBatchBuf, EventFlags, InteractionEvent, RawPointerInput, SceneFact, SurfaceId, TimestampUs,
+    NV_FOCUSABLE_HOST_MARK, NV_FOCUSABLE_NONE, NV_POINTER_TYPE_MOUSE,
 };
 use nativeview_engine::Viewport;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+use nativeview_tables::rules::{RulePredicate, StructuralFlags, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Accessibility, ColorSchemeHint, CursorKind, Direction, Interaction, Layout, PointerEvents, Responsive, Visibility,
-    Visual,
+    Accessibility, AriaRole, ColorSchemeHint, CursorKind, Direction, Display, Interaction, Layout, Overlay, OverlayFlags,
+    OverlayLayer, PointerEvents, Responsive, Visibility, Visual,
 };
 use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 
@@ -405,4 +406,104 @@ fn a_state_rule_on_an_ancestor_reaches_what_is_in_it() {
         assert!(rt.tick(0.0).expect("publish"), "x = {x}");
         assert_eq!(dirty(&rt), indexes(&[t.page, t.list, t.row, t.cell]), "x = {x}");
     }
+}
+
+/// The `focusable` fact of a node.
+fn focusable(rt: &SurfaceRuntime, id: NodeId) -> u8 {
+    let guard = rt.acquire_scene().expect("acquire");
+    guard.facts().expect("the facts").bytes(SceneFact::Focusable)[id.index()]
+}
+
+/// A host asks once per view whether it can have the focus. What decides it may be far above, or somewhere else.
+#[test]
+fn who_can_have_the_focus_again_is_listed() {
+    let mut s = Session::new();
+    let t = s.mount(|_, _| {});
+    s.commit(|tx| {
+        tx.edit::<Interaction>(t.cell).focusable(true);
+        tx.edit::<Interaction>(t.other).focusable(true);
+    });
+    let edits: [(&str, Edit, Edit); 3] = [
+        (
+            "a page without a box",
+            |tx, id| { tx.edit::<Layout>(id).display(Display::None); },
+            |tx, id| { tx.edit::<Layout>(id).display(Display::Flex); },
+        ),
+        (
+            "a closed overlay",
+            |tx, id| { tx.edit::<Overlay>(id).layer(OverlayLayer::Popover).options(OverlayFlags::empty()); },
+            |tx, id| { tx.edit::<Overlay>(id).options(OverlayFlags::OPEN); },
+        ),
+        (
+            "hidden until somebody finds it",
+            |tx, id| { tx.edit::<Accessibility>(id).until_found(true); },
+            |tx, id| { tx.edit::<Accessibility>(id).until_found(false); },
+        ),
+    ];
+    let has = |s: &Session, id: NodeId| s.dirty().contains(&(id.index() as u32));
+    for (name, off, on) in edits {
+        s.commit(|tx| off(tx, t.page));
+        assert!(has(&s, t.cell), "{name}: gone");
+        s.commit(|tx| on(tx, t.page));
+        assert!(has(&s, t.cell), "{name}: back");
+        assert!(!has(&s, t.other), "{name}: nothing happened there");
+    }
+
+    // A modal takes the focus from everything beside it, and gives it back.
+    s.commit(|tx| { tx.edit::<Overlay>(t.page).layer(OverlayLayer::Modal).options(OverlayFlags::OPEN); });
+    assert!(has(&s, t.other), "behind a modal");
+    s.commit(|tx| { tx.edit::<Overlay>(t.page).options(OverlayFlags::empty()); });
+    assert!(has(&s, t.other), "in front again");
+
+    // The role of a button makes it one.
+    s.commit(|tx| { tx.edit::<Accessibility>(t.deep).role(Some(AriaRole::Button)); });
+    let focusable = |id: NodeId| focusable(&s.rt, id);
+    assert_eq!(focusable(t.deep), NV_FOCUSABLE_NONE, "it is in the closed overlay");
+    assert_eq!(focusable(t.other), NV_FOCUSABLE_HOST_MARK);
+}
+
+#[test]
+fn a_role_makes_a_button_in_a_frame_that_changes_nothing_else() {
+    let mut s = Session::new();
+    let t = s.mount(|_, _| {});
+    s.commit(|tx| { tx.edit::<Accessibility>(t.deep).label("Send"); });
+    assert_eq!(focusable(&s.rt, t.deep), NV_FOCUSABLE_NONE);
+    s.commit(|tx| { tx.edit::<Accessibility>(t.deep).role(Some(AriaRole::Button)); });
+    assert_eq!(focusable(&s.rt, t.deep), NV_FOCUSABLE_HOST_MARK);
+}
+
+/// An ancestor takes over what a node below it said, in one frame, and the other way round: nobody has another state.
+#[test]
+fn a_state_that_comes_from_elsewhere_now_is_no_news() {
+    for p in PROPERTIES {
+        let mut s = Session::new();
+        let t = s.mount(|_, _| {});
+        s.commit(|tx| (p.on)(tx, t.list));
+        s.commit(|tx| {
+            (p.off)(tx, t.list);
+            (p.on)(tx, t.page);
+        });
+        assert_eq!(s.dirty_below(&[t.page, t.list]), indexes(&[t.page, t.list, t.own, t.deep]), "{} from above", p.name);
+        s.commit(|tx| {
+            (p.off)(tx, t.page);
+            (p.on)(tx, t.list);
+        });
+        assert_eq!(s.dirty_below(&[t.page, t.list]), indexes(&[t.page, t.list, t.own, t.deep]), "{} from below", p.name);
+    }
+}
+
+#[test]
+fn another_order_of_the_children_hides_and_shows_what_is_in_them() {
+    let mut s = Session::new();
+    let t = s.mount(|_, _| {});
+    s.commit(|tx| {
+        for id in [t.list, t.own] {
+            let mut patch = RowPatch::new();
+            patch.set(Visual::VISIBILITY, Visibility::Hidden);
+            let rule = StyleRule::new(RulePredicate::default().with_structural(StructuralFlags::NOT_FIRST_CHILD), patch);
+            tx.edit::<Responsive>(id).style_rules(Some(&StyleRules::new(vec![rule])));
+        }
+    });
+    s.commit(|tx| tx.set_children(t.page, &[t.own, t.list]));
+    assert_eq!(s.dirty(), indexes(&[t.page, t.list, t.row, t.cell, t.own, t.deep]));
 }

@@ -20,7 +20,7 @@ use super::{SceneDelta, same_bits};
 use crate::state::layout_rect_to_abi;
 
 #[allow(dead_code)]
-#[path = "../../tests/box_kinds_tree/fill.rs"]
+#[path = "../../../tests/box_kinds_tree/fill.rs"]
 mod fill;
 use fill::{fill, viewport, Gate, NARROW, WIDE};
 mod inherited;

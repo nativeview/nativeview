@@ -7,12 +7,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
@@ -52,7 +56,9 @@ import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 /**
@@ -108,17 +114,32 @@ private class NvClippedIndicationNode(
 }
 
 /**
- * What of [base] shows on a node: a press, and the focus unless the style of the node has a mark of its own. A pointer on
- * the node is up to its styles.
+ * What of [base] shows on a node: a press, and the focus unless the style of the node has a mark of its own. That may
+ * change while the node has the focus. A pointer on the node is up to its styles.
  */
 internal data class NvPressIndication(
     private val base: IndicationNodeFactory,
-    private val marksFocus: Boolean,
+    private val marksFocus: State<Boolean>,
 ) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode = base.create(
         object : InteractionSource {
-            override val interactions = interactionSource.interactions.filter {
-                it is PressInteraction || (marksFocus && it is FocusInteraction)
+            override val interactions: Flow<Interaction> = flow {
+                var focus: FocusInteraction.Focus? = null
+                var isMarked = false
+                suspend fun mark(on: Boolean) {
+                    val of = focus
+                    if (of == null || on == isMarked) return
+                    isMarked = on
+                    emit(if (on) of else FocusInteraction.Unfocus(of))
+                }
+                merge(interactionSource.interactions, snapshotFlow { marksFocus.value }).collect { news ->
+                    when (news) {
+                        is PressInteraction -> emit(news)
+                        is FocusInteraction.Unfocus -> { mark(false); focus = null }
+                        is FocusInteraction.Focus -> { mark(false); focus = news; mark(marksFocus.value) }
+                        is Boolean -> mark(news)
+                    }
+                }
             }
         },
     )
@@ -154,7 +175,8 @@ internal fun Modifier.nvClickable(
         remember(outline) { NvClippedIndication(outline) }
     } else null
     val look = clippedIndication ?: LocalIndication.current
-    val indication = if (look is IndicationNodeFactory) NvPressIndication(look, !node.hasOwnFocusMark) else look
+    val marksFocus = rememberUpdatedState(!node.hasOwnFocusMark)
+    val indication = if (look is IndicationNodeFactory) NvPressIndication(look, marksFocus) else look
     val interactionSource = remember(node.id) { MutableInteractionSource() }
     if (clip == null && borderShape == null && cutoutMask == null && !inCanvasMatrixSubtree) {
         return clickable(interactionSource = interactionSource, indication = indication, onClick = onClick)

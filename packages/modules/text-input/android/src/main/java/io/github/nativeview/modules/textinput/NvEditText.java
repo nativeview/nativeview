@@ -179,8 +179,9 @@ final class NvEditText extends EditText {
     }
 
     /**
-     * The keyboard closes with the field, unless another one has the focus then. The system leaves it open. The app hears of
-     * the focus first and may take the field away at once, so the window is that from before.
+     * The keyboard closes with the field, unless another one has the focus after the next frame, in which the app may answer
+     * with one. The system leaves it open. The app hears of the focus first and may take the field away at once, so the window
+     * is that from before. A window that opened in the meantime decides about the keyboard itself.
      */
     @Override
     protected void onFocusChanged(boolean focused, int direction, Rect previouslyFocusedRect) {
@@ -190,11 +191,12 @@ final class NvEditText extends EditText {
         if (focused) return;
         pendingKeyboard = false;
         if (window == null) return;
-        root.post(() -> {
+        root.postOnAnimation(() -> root.post(() -> {
+            if (!root.hasWindowFocus()) return;
             final View next = root.findFocus();
             final InputMethodManager keyboard = getContext().getSystemService(InputMethodManager.class);
             if (keyboard != null && (next == null || !next.onCheckIsTextEditor())) keyboard.hideSoftInputFromWindow(window, 0);
-        });
+        }));
     }
 
     void setOnCommitReady(Runnable onCommitReady) {

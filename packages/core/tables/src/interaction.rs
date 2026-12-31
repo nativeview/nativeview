@@ -379,16 +379,7 @@ pub fn visit_state_style_rules_in_cascade<'a>(
 
     for rv in rules.iter() {
         let p = rv.predicate;
-        if rv.patch.is_empty()
-            || p.media.is_some()
-            || p.container_count > 0
-            || p.group.is_some()
-            || p.peer.is_some()
-            || p.attr_count > 0
-            || p.has_child.is_some()
-            || !p.structural.is_empty()
-            || !p.self_mask.matches(state)
-        {
+        if rv.patch.is_empty() || p.only_self_states().is_none_or(|states| !states.matches(state)) {
             continue;
         }
         let key = p.cascade_sort_key();

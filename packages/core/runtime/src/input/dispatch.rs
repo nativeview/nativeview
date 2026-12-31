@@ -1,40 +1,19 @@
 //! Zero-allocation 4-stage input dispatch funnel on [`RuntimeInner`].
 
 use nativeview_abi::{
-    EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TimestampUs, ValidatedEvents,
+    EventBatchBuf, InteractionEvent, ScrollEvent, SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nativeview_engine::ext::input::{DefaultAction, Disposition};
 use nativeview_layout::{
-    CloseRequestAction, DynLayoutEngine, LaidOutScene, PointerOutcomeFlags, ScrollInputKind,
+    CloseRequestAction, PointerOutcomeFlags, ScrollInputKind,
     ScrollTouchPhase,
 };
-use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_store::ChangeSet;
 use nativeview_tables::tables::Scroll;
 
-use super::{
-    app_key_disposition, merge_disposition, sync_incoming_focus_event, InputDispatchOutcome,
-    RuntimeInputCtx,
-};
+use super::focus::sync_focus_batch;
+use super::{app_key_disposition, merge_disposition, InputDispatchOutcome, RuntimeInputCtx};
 use crate::state::RuntimeInner;
-
-#[inline]
-fn sync_focus_batch(
-    store: &NodeStore,
-    mut scene: Option<&mut LaidOutScene<DynLayoutEngine>>,
-    headless_focused: &mut Option<NodeId>,
-    events: ValidatedEvents<'_>,
-) -> bool {
-    let mut changed = false;
-    for ev in events.iter() {
-        if ev.interaction() == Some(InteractionEvent::KeyDown)
-            && let Some(sc) = scene.as_deref_mut()
-        {
-            sc.reset_click_count();
-        }
-        changed |= sync_incoming_focus_event(store, scene.as_deref_mut(), headless_focused, &ev);
-    }
-    changed
-}
 
 impl RuntimeInner {
     /// Collects changed per-node `LayoutEvent::Layout` rects from the latest `commit_frame` and

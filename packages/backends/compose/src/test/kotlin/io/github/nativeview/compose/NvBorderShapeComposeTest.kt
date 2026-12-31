@@ -421,5 +421,12 @@ class NvBorderShapeComposeTest {
         val focused = colors(1)
         assertEquals(plain[0], focused[0])
         assertNotEquals("without a style, the host shows where the focus is", plain[1], focused[1])
+
+        // The style changes while the box has the focus.
+        for ((mark, tinted) in listOf(NvRuntimeAbi.FOCUSABLE_OWN_MARK to false, NvRuntimeAbi.FOCUSABLE_HOST_MARK to true)) {
+            s.focusable(4, mark)
+            compose.runOnIdle { controller.render() }
+            assertEquals("mark $mark", if (tinted) focused[1] else plain[1], colors(null)[1])
+        }
     }
 }

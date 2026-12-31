@@ -469,6 +469,11 @@ impl SurfaceState {
         };
         let (facts, fact_count) =
             self.published_facts.publish(Some(frame), Some(changes), rows_slice.len());
+        for &index in self.published_facts.flipped() {
+            if let Some(id) = store.id_at(index as usize) {
+                self.delta.mark_dirty_node(store, id);
+            }
+        }
         scene.mark_published();
         let text_slab = store.text_slab();
         let text_slab_epoch = store.text_slab_epoch();

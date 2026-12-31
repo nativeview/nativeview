@@ -91,6 +91,10 @@ pub(crate) struct SceneDelta {
     inherit_stack: Vec<NodeId>,
     /// What each slot inherits besides text style, one bit per property (`inherited`).
     inherited: Vec<u8>,
+    /// `inherited` as the hosts know it: what the last frame ended with.
+    inherited_told: Vec<u8>,
+    /// The slots whose `inherited` flipped at least once in this frame.
+    inherit_flips: Vec<u32>,
     /// The scene's `(responsive_epoch, interaction_global_epoch)` that `inherited` reflects;
     /// `None` until the first frame after a reset, which resolves every slot.
     inherited_epochs: Option<(u64, u64)>,
@@ -119,6 +123,7 @@ impl SceneDelta {
         self.layout_box_kinds_key = None;
         self.kind_epochs = None;
         self.inherited.clear();
+        self.inherited_told.clear();
         self.inherited_epochs = None;
         self.rects_hydrated = false;
         self.box_kinds_epoch = self.box_kinds_epoch.wrapping_add(1).max(1);
