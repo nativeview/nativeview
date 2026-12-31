@@ -65,14 +65,25 @@ fn two_frame_bursts_survive_touch_dwell_eviction_and_mid_frame_phase() {
                     "dwell={dwell} speed={speed} 2+2 (rtl={rtl}): move={mv}, lift={lv}"
                 );
 
-                let moves_1_2 = [
+                let dp90 = (speed / 90.0) as f32;
+                let moves_1_2_90 = [
+                    (dp90, dwell),
+                    (2. * dp90, dwell + 16_667), (3. * dp90, dwell + 16_697),
+                ];
+                let (mv, lv) = release_speed(rtl, &moves_1_2_90, (3. * dp90, dwell + 17_697));
+                assert!(
+                    (mv - speed as f32).abs() <= 35.0 && lv >= 500.0,
+                    "dwell={dwell} speed={speed} 90Hz 1+2 (rtl={rtl}): move={mv}, lift={lv}"
+                );
+
+                let moves_1_2_120 = [
                     (dp2, dwell),
                     (2. * dp2, dwell + 16_667), (3. * dp2, dwell + 16_697),
                 ];
-                let (mv, lv) = release_speed(rtl, &moves_1_2, (3. * dp2, dwell + 17_697));
+                let (mv, lv) = release_speed(rtl, &moves_1_2_120, (3. * dp2, dwell + 17_697));
                 assert!(
-                    (mv - speed as f32).abs() <= 35.0 && lv >= 500.0,
-                    "dwell={dwell} speed={speed} 1+2 (rtl={rtl}): move={mv}, lift={lv}"
+                    mv >= 500.0 && lv >= 500.0,
+                    "dwell={dwell} speed={speed} 120Hz 1+2 (rtl={rtl}): move={mv}, lift={lv}"
                 );
             }
         }

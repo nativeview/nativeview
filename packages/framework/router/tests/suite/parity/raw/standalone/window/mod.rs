@@ -4,6 +4,7 @@ mod fidelity;
 mod invariants;
 mod monotonic;
 mod release;
+mod robustness;
 
 use super::*;
 
