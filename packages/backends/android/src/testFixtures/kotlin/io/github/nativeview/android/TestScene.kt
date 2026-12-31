@@ -6,6 +6,7 @@ import io.github.nativeview.host.Key64
 import io.github.nativeview.host.PackedSceneBuilder
 import io.github.nativeview.host.PackedTable
 import io.github.nativeview.host.SceneReader
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import java.nio.ByteBuffer
 
@@ -141,9 +142,9 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
-    /** Marks [index] in the `focusable` scene fact. */
-    fun focusable(index: Int): TestScene {
-        builder.focusable(index)
+    /** The `focusable` scene fact of [index]: `NvRuntimeAbi.FOCUSABLE_*`. */
+    fun focusable(index: Int, kind: Int = NvRuntimeAbi.FOCUSABLE_HOST_MARK): TestScene {
+        builder.focusable(index, kind)
         return this
     }
 

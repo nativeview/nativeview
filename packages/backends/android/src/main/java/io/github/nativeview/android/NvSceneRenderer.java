@@ -412,7 +412,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
         NvViewStyle.applyBox(n.view, n.style, tables, s, i, density, false, false, surface, shadowMaskCache);
         final boolean pressable = SceneSemantics.hasPressEvent(s, tables, i);
-        final boolean focusable = n.takesFocus = s.facts().focusableAt(i) != 0;
+        final boolean focusable = n.takesFocus = NvViewStyle.applyFocusFact(n.view, n.style, s.facts().focusableAt(i));
         NvViewA11y.apply(n.view, n.style, tables, s, i, id, surface, pressable, focusable, false);
         if (kind == Kind.TEXT) {
             final TextView tv = (TextView) n.view;

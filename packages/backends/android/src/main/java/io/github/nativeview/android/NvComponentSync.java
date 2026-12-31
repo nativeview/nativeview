@@ -56,7 +56,7 @@ final class NvComponentSync {
         NvViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), isNative, skipBgAlpha, surface, r.shadowMaskCache());
         final boolean ownsClick = nvComp != null && nvComp.ownsClickListener(n.componentSubtag);
         final boolean pressable = SceneSemantics.hasPressEvent(s, r.tables(), i) || (nvComp != null && nvComp.handlesPress());
-        n.takesFocus = s.facts().focusableAt(i) != 0;
+        n.takesFocus = NvViewStyle.applyFocusFact(n.view, n.style, s.facts().focusableAt(i));
         final boolean focusable = !isNative && n.takesFocus;
         NvViewA11y.apply(n.view, n.style, r.tables(), s, i, id, surface, pressable, focusable, isNative);
         if (!ownsClick) r.bindPress(n, pressable && !SceneSemantics.disabled(s, r.tables(), i), surface);

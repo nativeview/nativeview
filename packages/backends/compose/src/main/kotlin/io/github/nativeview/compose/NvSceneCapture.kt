@@ -507,13 +507,14 @@ object NvSceneCapture {
         } else {
             nodeBox
         }
+        val focusable = s.facts().focusableAt(i)
         val accScratch = ACC_SCRATCH.get() ?: SceneAccName.Scratch().also { ACC_SCRATCH.set(it) }
         return NvNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = effectiveBox,
             semantics = semantics(s, t, setSem, i, SceneSemantics.disabled(s, t, i), resources, accScratch, kind == NvNodeKind.TEXT, compSlot >= 0),
             pressable = SceneSemantics.pressable(s, t, i), hasPressEvent = SceneSemantics.hasPressEvent(s, t, i),
-            focusable = s.facts().focusableAt(i) != 0,
+            focusable = focusable != NvRuntimeAbi.FOCUSABLE_NONE, hasOwnFocusMark = focusable == NvRuntimeAbi.FOCUSABLE_OWN_MARK,
             interactiveActivation = io.github.nativeview.host.SceneActivation.isInteractiveActivationIndex(s, t, i),
             ownDisabled = SceneSemantics.ownDisabled(s, t, i),
             pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),

@@ -9,11 +9,12 @@
 //! by their input table words in `ChangeSet` (O(1) skip on unrelated commits).
 
 use nativeview_abi::{
-    slab_ptr, ColorScheme, InteractionEvent, NodeId, NvSceneFact, SceneFact, SceneFactShape, NV_LAYOUT_DIR_LTR,
-    NV_LAYOUT_DIR_RTL,
+    slab_ptr, ColorScheme, InteractionEvent, NodeId, NvSceneFact, SceneFact, SceneFactShape, NV_FOCUSABLE_HOST_MARK,
+    NV_FOCUSABLE_NONE, NV_FOCUSABLE_OWN_MARK, NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL,
 };
 use nativeview_layout::{color_scheme_inputs_touched, DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, TableSlot};
+use nativeview_tables::interaction::{InteractionState, style_rules_of};
 use nativeview_tables::tables::{Direction, Interaction, Layout, Overlay, Responsive, Visual};
 
 const FACTS: usize = SceneFact::ALL.len();
@@ -313,8 +314,22 @@ pub(crate) fn push_table_masked(changes: &ChangeSet, slot: TableSlot, mask: u32,
     }
 }
 
-/// The `focusable` fact over `capacity` slots: `nativeview_engine::is_focusable_node` (the one rule
-/// engine focus moves read too) under the scene's cascade. When `changes` is `Some` and structure /
+/// The `NV_FOCUSABLE_*` of a slot: `nativeview_engine::is_focusable_node` (the one rule engine focus
+/// moves read too) under the scene's cascade, and whether the style of the node has a rule for its
+/// own focus.
+fn focusable(store: &NodeStore, oracle: &StyleCascade<'_, DynLayoutEngine>, id: Option<NodeId>) -> u8 {
+    const FOCUS: InteractionState = InteractionState::FOCUS.union(InteractionState::FOCUS_VISIBLE);
+    let Some(id) = id.filter(|&id| nativeview_engine::is_focusable_node(store, oracle, id)) else {
+        return NV_FOCUSABLE_NONE;
+    };
+    if style_rules_of(store, id).is_some_and(|rules| rules.referenced_self_states().intersects(FOCUS)) {
+        NV_FOCUSABLE_OWN_MARK
+    } else {
+        NV_FOCUSABLE_HOST_MARK
+    }
+}
+
+/// The `focusable` fact over `capacity` slots ([`focusable`]). When `changes` is `Some` and structure /
 /// cascade rules / `DeriveInputs` are unchanged, re-derives strictly the dirty subtrees whose
 /// `Interaction`, `Layout::display`, `Visual::visibility`, or `Overlay` changed (O(1) skip on
 /// unrelated commits; 0 steady-state allocations).
@@ -339,10 +354,7 @@ fn fill_focusable(
             if !scratch.mark_visited(idx, capacity) {
                 continue;
             }
-            out[idx] = store
-                .id_at(idx)
-                .is_some_and(|live| nativeview_engine::is_focusable_node(store, &oracle, live))
-                as u8;
+            out[idx] = focusable(store, &oracle, store.id_at(idx));
             if store.is_live(id) {
                 scratch.stack.extend_from_slice(store.children(id));
             }
@@ -353,10 +365,7 @@ fn fill_focusable(
     out.clear();
     out.resize(capacity, 0);
     for (index, f) in out.iter_mut().enumerate() {
-        *f = store
-            .id_at(index)
-            .is_some_and(|id| nativeview_engine::is_focusable_node(store, &oracle, id))
-            as u8;
+        *f = focusable(store, &oracle, store.id_at(index));
     }
 }
 

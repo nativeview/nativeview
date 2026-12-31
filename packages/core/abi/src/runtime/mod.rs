@@ -194,6 +194,14 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_LAYOUT_DIR_LTR: u8 = 0;
     /// `layout_direction` scene fact: resolved right-to-left layout direction (`Direction::Rtl`).
     pub const NV_LAYOUT_DIR_RTL: u8 = 1;
+    /// `focusable` scene fact: the node cannot hold focus.
+    pub const NV_FOCUSABLE_NONE: u8 = 0;
+    /// `focusable` scene fact: the node can hold focus, and its style does not say how that looks.
+    /// A toolkit that marks the focus of its views does so.
+    pub const NV_FOCUSABLE_HOST_MARK: u8 = 1;
+    /// `focusable` scene fact: the node can hold focus, and its style has a rule for `:focus` or
+    /// `:focus-visible`. A mark of the toolkit would come on top of it.
+    pub const NV_FOCUSABLE_OWN_MARK: u8 = 2;
     /// `color_scheme` scene fact: the app declares no colour scheme (system chrome follows the OS).
     pub const NV_COLOR_SCHEME_NONE: u8 = 0;
     /// `color_scheme` scene fact: the app is light (dark status-bar icons, `ColorScheme::Light`).

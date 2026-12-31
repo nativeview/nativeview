@@ -189,6 +189,8 @@ data class NvNode(
     /** Raw `InteractionEventSet.PRESS` bit independent of disabled state (for foreground occlusion). */
     val hasPressEvent: Boolean = pressable,
     val focusable: Boolean = false,
+    /** The style of the node says how its focus looks ([NvRuntimeAbi.FOCUSABLE_OWN_MARK]). */
+    val hasOwnFocusMark: Boolean = false,
     val interactiveActivation: Boolean = pressable,
     val ownDisabled: Boolean = false,
     val pointerEventsNone: Boolean = false,

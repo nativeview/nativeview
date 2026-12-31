@@ -260,7 +260,7 @@ public final class NvBoxViews {
             st.rippleMask = new GradientDrawable();
             st.rippleMask.setShape(GradientDrawable.RECTANGLE);
             st.rippleMask.setColor(Color.WHITE);
-            st.ripple = new NvPressRipple(view, color, st.rippleMask);
+            st.ripple = new NvPressRipple(view, color, st.rippleMask, !st.hasOwnFocusMark);
             st.lastRippleRadiusBits = Integer.MIN_VALUE;
         } else if (st.rippleColor != color) {
             st.ripple.setColor(color);

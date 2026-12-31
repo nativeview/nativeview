@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.FocusInteraction
-import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -53,6 +52,7 @@ import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
@@ -70,24 +70,21 @@ private class NvClippedIndicationNode(
 ) : Modifier.Node(), DrawModifierNode {
     private val contour = NvBoxContour()
     private var isPressed = false
-    private var isHovered = false
     private var isFocused = false
 
     override fun onAttach() {
         coroutineScope.launch {
-            var pressCount = 0; var hoverCount = 0; var focusCount = 0
+            var pressCount = 0; var focusCount = 0
             interactionSource.interactions.collect { interaction ->
                 when (interaction) {
                     is PressInteraction.Press -> pressCount++
                     is PressInteraction.Release, is PressInteraction.Cancel -> pressCount = maxOf(0, pressCount - 1)
-                    is HoverInteraction.Enter -> hoverCount++
-                    is HoverInteraction.Exit -> hoverCount = maxOf(0, hoverCount - 1)
                     is FocusInteraction.Focus -> focusCount++
                     is FocusInteraction.Unfocus -> focusCount = maxOf(0, focusCount - 1)
                 }
-                val p = pressCount > 0; val h = hoverCount > 0; val f = focusCount > 0
-                if (p != isPressed || h != isHovered || f != isFocused) {
-                    isPressed = p; isHovered = h; isFocused = f
+                val p = pressCount > 0; val f = focusCount > 0
+                if (p != isPressed || f != isFocused) {
+                    isPressed = p; isFocused = f
                     invalidateDraw()
                 }
             }
@@ -98,7 +95,7 @@ private class NvClippedIndicationNode(
         drawContent()
         val alpha = when {
             isPressed -> 0.3f
-            isHovered || isFocused -> 0.1f
+            isFocused -> 0.1f
             else -> return
         }
         if (!contour.resolve(outline, 0f, 0f, size.width, size.height, 0f)) return
@@ -108,6 +105,23 @@ private class NvClippedIndicationNode(
         drawRect(color = Color.Black.copy(alpha = alpha), size = size)
         canvas.restoreToCount(saved)
     }
+}
+
+/**
+ * What of [base] shows on a node: a press, and the focus unless the style of the node has a mark of its own. A pointer on
+ * the node is up to its styles.
+ */
+internal data class NvPressIndication(
+    private val base: IndicationNodeFactory,
+    private val marksFocus: Boolean,
+) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = base.create(
+        object : InteractionSource {
+            override val interactions = interactionSource.interactions.filter {
+                it is PressInteraction || (marksFocus && it is FocusInteraction)
+            }
+        },
+    )
 }
 
 /**
@@ -139,14 +153,12 @@ internal fun Modifier.nvClickable(
         val outline = remember(borderShape, node.box.radius, node.box.continuousCorners, density) { node.box.outline(density) }
         remember(outline) { NvClippedIndication(outline) }
     } else null
-    if (clip == null && borderShape == null && cutoutMask == null && !inCanvasMatrixSubtree) {
-        if (clippedIndication != null) {
-            val interactionSource = remember(node.id) { MutableInteractionSource() }
-            return clickable(interactionSource = interactionSource, indication = clippedIndication, onClick = onClick)
-        }
-        return clickable(onClick = onClick)
-    }
+    val look = clippedIndication ?: LocalIndication.current
+    val indication = if (look is IndicationNodeFactory) NvPressIndication(look, !node.hasOwnFocusMark) else look
     val interactionSource = remember(node.id) { MutableInteractionSource() }
+    if (clip == null && borderShape == null && cutoutMask == null && !inCanvasMatrixSubtree) {
+        return clickable(interactionSource = interactionSource, indication = indication, onClick = onClick)
+    }
     if (inCanvasMatrixSubtree) {
         DisposableEffect(scene, node.id, interactionSource) {
             scene.matrixInteractions.put(node.id, interactionSource)
@@ -157,7 +169,6 @@ internal fun Modifier.nvClickable(
             }
         }
     }
-    val indication = clippedIndication ?: LocalIndication.current
     val base = this
         .semantics { onClick { onClick(); true } }
         .indication(interactionSource, indication)

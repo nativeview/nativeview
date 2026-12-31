@@ -5,12 +5,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -19,11 +25,13 @@ import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvBoxShadowsView
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -369,5 +377,49 @@ class NvBorderShapeComposeTest {
         assertTrue("subsequent press after mid-press outline change must darken interior", px(60, 60).third < blue.third - 20)
         compose.onNodeWithTag("surface").performTouchInput { up() }
         compose.waitForIdle()
+    }
+
+    /** The style of a box may say how its focus looks. A tint of the host on top would be a second mark. */
+    @Test
+    fun aStyleForTheFocusIsTheOnlyMarkOfIt() {
+        fun abgr(r: Int, g: Int, b: Int): Int = (0xFF shl 24) or (b shl 16) or (g shl 8) or r
+        val s = TestScene(frameId = 1L).node(2, 1, 0f, 0f, 120f, 120f).node(3, 2, 0f, 0f, 60f, 60f).node(4, 2, 60f, 60f, 60f, 60f)
+        val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s.set(vis, 2, NvTables.Visual.OPACITY, 1f)
+        for (i in 3..4) {
+            s.set(vis, i, NvTables.Visual.OPACITY, 1f)
+                .set(vis, i, NvTables.Visual.BACKGROUND, abgr(59, 130, 246))
+                .set(vis, i, NvTables.Visual.BORDER_RADIUS, 16f)
+            s.setEvents(inter, i, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        }
+        s.focusable(3, NvRuntimeAbi.FOCUSABLE_OWN_MARK).focusable(4, NvRuntimeAbi.FOCUSABLE_HOST_MARK)
+        val host = FakeRuntimeHost(s)
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var hostView: android.view.View? = null
+        var inputMode: InputModeManager? = null
+        compose.setContent {
+            hostView = LocalView.current
+            inputMode = LocalInputModeManager.current
+            NvSurface(controller, Modifier.size(120.dp, 120.dp).testTag("surface"))
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread { inputMode!!.requestInputMode(InputMode.Keyboard) }
+        val density = hostView!!.resources.displayMetrics.density
+        /** The colors in the middle of both boxes when box [index] has the focus. */
+        fun colors(index: Int?): List<Int> {
+            if (index != null) compose.onAllNodes(hasClickAction())[index].requestFocus().assertIsFocused()
+            compose.waitForIdle()
+            val size = (120 * density).toInt()
+            val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+            compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(bmp)) }
+            return listOf(bmp.getPixel(size / 4, size / 4), bmp.getPixel(size * 3 / 4, size * 3 / 4))
+        }
+        val plain = colors(null)
+        assertEquals("no tint next to the mark of the style", plain, colors(0))
+        val focused = colors(1)
+        assertEquals(plain[0], focused[0])
+        assertNotEquals("without a style, the host shows where the focus is", plain[1], focused[1])
     }
 }

@@ -9,7 +9,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Builds a packed {@code NvSceneView} frame ({@link io.github.nativeview.host.generated.NvJniFrame}
@@ -213,7 +215,7 @@ public final class PackedSceneBuilder {
     private final List<BuiltOverlay> overlays = new ArrayList<>();
     /** Closed overlay roots published {@code TOP_LAYER_STATE_HIDDEN}. */
     private final List<Integer> hiddenOverlays = new ArrayList<>();
-    private final List<Integer> focusable = new ArrayList<>();
+    private final Map<Integer, Integer> focusable = new HashMap<>();
     private int closeTargetIndex, topmostModalIndex, backHandler, colorScheme, focusTargetIndex, focusMoves;
     private long textSlabEpoch, paragraphEpoch;
     /** The {@code box_kinds} scene fact per node slot ({@code BOX_KIND_BOX} by default). */
@@ -440,9 +442,14 @@ public final class PackedSceneBuilder {
         return this;
     }
 
-    /** Marks node {@code nodeIndex} in the {@code focusable} scene fact. */
+    /** Node {@code nodeIndex} can hold focus, and its style does not say how that looks. */
     public PackedSceneBuilder focusable(int nodeIndex) {
-        focusable.add(nodeIndex);
+        return focusable(nodeIndex, NvRuntimeAbi.FOCUSABLE_HOST_MARK);
+    }
+
+    /** The {@code focusable} scene fact of node {@code nodeIndex}: {@code NvRuntimeAbi.FOCUSABLE_*}. */
+    public PackedSceneBuilder focusable(int nodeIndex, int kind) {
+        focusable.put(nodeIndex, kind);
         return this;
     }
 
@@ -625,7 +632,7 @@ public final class PackedSceneBuilder {
         for (BuiltOverlay o : overlays) tlBuf.put(o.nodeIndex, (byte) NvRuntimeAbi.TOP_LAYER_STATE_HOISTED);
         s[S_FACT_TOP_LAYER_STATES] = tlBuf;
         final ByteBuffer focusBuf = buf(capacity);
-        for (int idx : focusable) focusBuf.put(idx, (byte) 1);
+        focusable.forEach((idx, kind) -> focusBuf.put(idx, kind.byteValue()));
         s[S_FACT_FOCUSABLE] = focusBuf;
         s[S_FACT_CLOSE_TARGET] = buf(4).putInt(0, closeTargetIndex == 0 ? 0 : nodeId(closeTargetIndex));
         s[S_FACT_TOPMOST_MODAL] = buf(4).putInt(0, topmostModalIndex == 0 ? 0 : nodeId(topmostModalIndex));

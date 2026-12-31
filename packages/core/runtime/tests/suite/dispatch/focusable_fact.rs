@@ -5,12 +5,17 @@
 //! removed, or loses its focus affordance; hosts that own focus read only this fact. A frame that
 //! commits nothing republishes the same answers.
 
-use nativeview_abi::{SceneFact, SceneFactShape};
+use nativeview_abi::{SceneFact, SceneFactShape, NV_FOCUSABLE_HOST_MARK, NV_FOCUSABLE_NONE, NV_FOCUSABLE_OWN_MARK};
 use nativeview_engine::Viewport;
 use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nativeview_store::wire::WireEncoder;
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
-use nativeview_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Visibility, Visual};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::tables::{
+    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive, Visibility, Visual,
+};
 
 fn focusable_fact(rt: &SurfaceRuntime) -> Vec<u8> {
     let guard = rt.acquire_scene().expect("acquire");
@@ -143,4 +148,53 @@ fn focusable_fact_follows_display_disabled_closed_overlays_and_removal() {
     h.submit();
     let f = focusable_fact(&h.rt);
     assert_eq!((at(&f, button), at(&f, disabled_btn), at(&f, overlay_btn)), (1, 1, 0), "detached visibility restores focusability; detached interaction drops it");
+}
+
+#[test]
+fn a_style_that_says_how_focus_looks_leaves_no_room_for_the_mark_of_the_host() {
+    let rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
+        .build();
+    let mut h = Harness { rt, store: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() };
+    let cases = [
+        (InteractionState::FOCUS, NV_FOCUSABLE_OWN_MARK),
+        (InteractionState::FOCUS_VISIBLE, NV_FOCUSABLE_OWN_MARK),
+        (InteractionState::FOCUS_VISIBLE.union(InteractionState::HOVER), NV_FOCUSABLE_OWN_MARK),
+        // What a parent, a child or the pointer does to it says nothing about its own focus.
+        (InteractionState::GROUP_FOCUS_VISIBLE, NV_FOCUSABLE_HOST_MARK),
+        (InteractionState::FOCUS_WITHIN, NV_FOCUSABLE_HOST_MARK),
+        (InteractionState::HOVER, NV_FOCUSABLE_HOST_MARK),
+    ];
+    let mut tx = h.store.tx();
+    let nodes = cases.map(|(state, _)| {
+        let id = tx.create();
+        // A width of zero counts: the style wants no ring here.
+        let rule = StyleRule::new(RulePredicate::state(state), RowPatch::new().outline_width(0.0));
+        tx.edit::<Responsive>(id).style_rules(Some(&StyleRules::new(vec![rule])));
+        tx.edit::<Interaction>(id).focusable(true);
+        id
+    });
+    let plain = tx.create();
+    tx.edit::<Interaction>(plain).focusable(true);
+    tx.set_children(NodeId::ROOT, &[&nodes[..], &[plain]].concat());
+    tx.commit_into(&mut h.changes);
+    h.submit();
+    let f = focusable_fact(&h.rt);
+    for ((state, expected), id) in cases.into_iter().zip(nodes) {
+        assert_eq!(f[id.index()], expected, "{state:?}");
+    }
+    assert_eq!(f[plain.index()], NV_FOCUSABLE_HOST_MARK);
+
+    // The rule goes, and a rule comes; what cannot have the focus has no mark at all.
+    let mut tx = h.store.tx();
+    tx.detach::<Responsive>(nodes[0]);
+    let rule = StyleRule::new(RulePredicate::state(InteractionState::FOCUS), RowPatch::new().outline_width(2.0));
+    tx.edit::<Responsive>(plain).style_rules(Some(&StyleRules::new(vec![rule])));
+    tx.edit::<Interaction>(nodes[1]).disabled(true);
+    tx.commit_into(&mut h.changes);
+    h.submit();
+    let f = focusable_fact(&h.rt);
+    assert_eq!(f[nodes[0].index()], NV_FOCUSABLE_HOST_MARK);
+    assert_eq!(f[plain.index()], NV_FOCUSABLE_OWN_MARK);
+    assert_eq!(f[nodes[1].index()], NV_FOCUSABLE_NONE);
 }

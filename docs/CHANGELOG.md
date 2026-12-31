@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android Shows the Focus Once
+
+- **Views and Compose**: an element whose style has a rule for `:focus` or `:focus-visible` shows only that. Android put a gray veil on top as soon as people used a keyboard: on the whole table of a `CollectionView` after Enter, and on every button next to its ring. Elements without such a rule keep Android's mark. In Compose, a pointer over a box no longer tints it either; that is up to `:hover`, as with Views.
+- **Scene fact `focusable`**: `NV_FOCUSABLE_{NONE,HOST_MARK,OWN_MARK}`. The last one tells a host that the style of the node says how its focus looks.
+
 ## What a Page Hands Down Reaches Everything on It
 
 - **Runtime** (`packages/core/runtime/src/delta/inherited.rs`): `dirty_indices` now lists a node when something flips that it takes over from its ancestors: `pointer_events`, `visibility`, `disabled`, `inert`, hidden from assistive technology, `color_scheme` and `direction`. Only the text style did that before. A host that keeps a view per node held on to the old answer: on Android, a list in a tab stopped scrolling and taking taps after people had opened a page in another tab and gone back, because its page had let touches through while it was hidden.

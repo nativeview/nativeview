@@ -15,7 +15,8 @@ use nativeview_abi_macros::NvAbi;
 use crate::{const_id, ColorScheme, Key64};
 
 use super::{
-    NV_BOX_KIND_NONE, NV_COLOR_SCHEME_DARK, NV_COLOR_SCHEME_LIGHT, NV_COLOR_SCHEME_NONE, NV_LAYOUT_DIR_RTL,
+    NV_BOX_KIND_NONE, NV_COLOR_SCHEME_DARK, NV_COLOR_SCHEME_LIGHT, NV_COLOR_SCHEME_NONE, NV_FOCUSABLE_OWN_MARK,
+    NV_LAYOUT_DIR_RTL,
     NV_SCENE_FACT_MAX, NV_TOP_LAYER_STATE_HIDDEN,
 };
 
@@ -151,15 +152,17 @@ scene_facts! {
         elem: U8 { max: NV_BOX_KIND_NONE },
         doc: "NV_BOX_KIND_* of node slot `index`: its own effective display under the full cascade (show_on, @media, @container, state rules): BOX, CONTENTS (no box, children attach to the nearest box ancestor) or NONE (display:none; its native view hides the subtree).",
     },
-    /// Per node: `1` when the node can hold focus (`nativeview_engine::is_focusable_node`: live, shown
-    /// — no `display: none` ancestor-or-self under the cascaded style —, enabled, in no closed
-    /// overlay, and focusable itself), else `0`. Hosts that own focus (canvas hosts) walk press
-    /// focus and validate the focused node against it instead of re-deriving the rule.
+    /// Per node: `NV_FOCUSABLE_*`. Not `NONE` when the node can hold focus
+    /// (`nativeview_engine::is_focusable_node`: live, shown — no `display: none` ancestor-or-self
+    /// under the cascaded style —, enabled, in no closed overlay, and focusable itself). Hosts that
+    /// own focus (canvas hosts) walk press focus and validate the focused node against it instead
+    /// of re-deriving the rule. `OWN_MARK` when the style of the node says how its focus looks: a
+    /// toolkit that marks the focus of its views (Android) leaves its own mark out.
     Focusable {
         name: "focusable",
         shape: PerNode,
-        elem: U8 { max: 1 },
-        doc: "1 when node slot `index` can hold focus (live, shown, enabled, in no closed overlay, focusable itself), else 0.",
+        elem: U8 { max: NV_FOCUSABLE_OWN_MARK },
+        doc: "NV_FOCUSABLE_* of node slot `index`: not NONE when it can hold focus (live, shown, enabled, in no closed overlay, focusable itself), OWN_MARK when its style says how its focus looks, else HOST_MARK.",
     },
     /// Per node: `NV_LAYOUT_DIR_*` (`LTR = 0`, `RTL = 1`), the node's resolved inherited layout
     /// direction (`Layout.direction` through the full style cascade, inheriting from ancestors and

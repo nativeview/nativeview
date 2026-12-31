@@ -68,6 +68,8 @@ public final class NvViewStyle {
         public boolean focusBound;
         /** {@code nv.interaction.keep_focus_on_press}: focusable by D-pad / keyboard, never by touch. */
         public boolean keepFocusOnPress;
+        /** The style of the node says how its focus looks ({@code NvRuntimeAbi.FOCUSABLE_OWN_MARK}). */
+        boolean hasOwnFocusMark;
         public boolean boxStyled, lastClipToOutline, hasRipple;
         public int lastRadiusBits, lastRippleRadiusBits;
         public int lastClipPathRes, lastBgFillRes, lastBorderShapeRes, lastBoxShadowsRes, lastBoxBordersRes;
@@ -403,6 +405,20 @@ public final class NvViewStyle {
             if (view.isFocusable()) view.setFocusable(false);
             if (view.isFocusableInTouchMode()) view.setFocusableInTouchMode(false);
         }
+    }
+
+    /**
+     * Whether a node with this {@code focusable} scene fact can hold the focus. What Android draws on a view with the focus
+     * is left out where the style of the node has a mark of its own.
+     */
+    public static boolean applyFocusFact(View view, ViewState st, int focusable) {
+        final boolean isOwn = focusable == NvRuntimeAbi.FOCUSABLE_OWN_MARK;
+        if (st.hasOwnFocusMark != isOwn) {
+            st.hasOwnFocusMark = isOwn;
+            if (android.os.Build.VERSION.SDK_INT >= 26) view.setDefaultFocusHighlightEnabled(!isOwn);
+            if (st.ripple != null) st.ripple.setMarksFocus(!isOwn);
+        }
+        return focusable != NvRuntimeAbi.FOCUSABLE_NONE;
     }
 
     private static final WeakHashMap<View, WeakReference<View>> LOGICAL_PARENTS = new WeakHashMap<>();

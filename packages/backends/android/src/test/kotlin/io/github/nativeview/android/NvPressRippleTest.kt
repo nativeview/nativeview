@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -140,6 +141,43 @@ class NvPressRippleTest : RendererTestBase() {
     /** People who use a keyboard see where they are, also on a box without a style for it. */
     @Test
     fun withAKeyboardTheRippleShowsTheFocus() = checkRipple(isTouched = false)
+
+    /** The style has an outline or wants nothing at all. The tint and the highlight of Android would come on top. */
+    @Test
+    fun aStyleForTheFocusIsTheOnlyMarkOfIt() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        fun scene(frame: Long, kind: Int) = TestScene(capacity = 4, frameId = frame)
+            .node(1, 0, 0f, 0f, 200f, 100f)
+            .node(2, 1, 0f, 0f, 120f, 44f)
+            .node(3, 1, 0f, 50f, 120f, 44f)
+            .also {
+                it.focusable(2, kind).focusable(3, kind)
+                val inter = it.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+                it.setEvents(inter, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+                it.set(inter, 3, NvTables.Interaction.FOCUSABLE, 1)
+                it.dirty = intArrayOf(2, 3)
+            }
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val r = NvSceneRenderer(activity, FrameLayout(activity).also(activity::setContentView), 1f)
+        val first = scene(1L, NvRuntimeAbi.FOCUSABLE_OWN_MARK)
+        r.apply(first.reader(), host)
+        val box = r.viewOf(first.id(2))!!
+        val container = r.viewOf(first.id(3))!!
+        val ripple = box.foreground as RippleDrawable
+        val tint = RippleDrawable::class.java.getDeclaredField("mTargetBackgroundOpacity").apply { isAccessible = true }
+        ripple.state = intArrayOf(android.R.attr.state_window_focused, android.R.attr.state_enabled, android.R.attr.state_focused)
+        assertEquals(0f, tint.getFloat(ripple))
+        assertFalse(box.defaultFocusHighlightEnabled || container.defaultFocusHighlightEnabled)
+
+        // The style loses the rule, and the box still has the focus.
+        r.apply(scene(2L, NvRuntimeAbi.FOCUSABLE_HOST_MARK).reader(), host)
+        assertTrue(tint.getFloat(ripple) > 0f)
+        assertTrue(box.defaultFocusHighlightEnabled && container.defaultFocusHighlightEnabled)
+
+        r.apply(scene(3L, NvRuntimeAbi.FOCUSABLE_OWN_MARK).reader(), host)
+        assertEquals(0f, tint.getFloat(ripple))
+        assertFalse(box.defaultFocusHighlightEnabled || container.defaultFocusHighlightEnabled)
+    }
 
     /** Android 7 has no mark of its own for the focus. */
     @Test
