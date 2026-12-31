@@ -537,3 +537,53 @@ pub fn on_post_mount(f: impl FnOnce() + 'static) {
             .push((scope, Box::new(f)));
     });
 }
+
+/// Returns `true` if the current thread's [`ReactiveRuntime`] has queued reactive effects or
+/// post-mount hooks awaiting a flush (and `false` if no runtime is entered or `core` is borrowed).
+#[inline]
+#[must_use]
+pub fn has_pending_effects() -> bool {
+    try_with_runtime(|rt| {
+        rt.core.try_borrow().is_ok_and(|core| {
+            !core.current_wave.is_empty()
+                || !core.next_wave.is_empty()
+                || !core.post_mount_hooks.is_empty()
+        })
+    })
+    .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Signal, create_effect};
+
+    #[test]
+    fn has_pending_effects_tracks_dirty_effects_and_post_mount_hooks() {
+        assert!(!has_pending_effects());
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let sig = rt.run(|| {
+            assert!(!has_pending_effects());
+            let sig = Signal::new(1i32);
+            create_effect(move || {
+                let _ = sig.get();
+            });
+            assert!(has_pending_effects());
+            sig
+        });
+        rt.flush();
+        rt.run(|| {
+            assert!(!has_pending_effects());
+            sig.set(2);
+            assert!(has_pending_effects());
+        });
+        rt.flush();
+        rt.run(|| {
+            assert!(!has_pending_effects());
+            on_post_mount(|| {});
+            assert!(has_pending_effects());
+        });
+        rt.flush();
+        rt.run(|| assert!(!has_pending_effects()));
+    }
+}

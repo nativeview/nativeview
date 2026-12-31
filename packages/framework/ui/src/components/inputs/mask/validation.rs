@@ -7,7 +7,7 @@ use nativeview_abi::xxh64;
 use nativeview_primitives::input_mask::{
     InputMaskHandle, InputMaskState, MaskEditResult, MaskPattern, MaskValidationState,
 };
-use nativeview_reactive::{StoredValue, on_post_mount};
+use nativeview_reactive::{StoredValue, has_pending_effects, on_post_mount};
 
 use crate::components::inputs::mask::replay::Replay;
 
@@ -20,6 +20,16 @@ pub struct ParentValue {
     pub text: String,
     /// `true` when read from `raw_value`, `false` when read from `value`.
     pub is_raw: bool,
+}
+
+/// Outstanding proposal recorded with both its raw slots and formatted display so formatted
+/// `.value(model)` replies match even after `replay` is cleared or superseded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingProposal {
+    /// Unmasked raw slot characters proposed by the edit.
+    pub raw: String,
+    /// Formatted display string proposed by the edit.
+    pub formatted: String,
 }
 
 /// How a parent write relates to outstanding user proposals.
@@ -39,9 +49,9 @@ pub struct Validation {
     /// Last validation state already delivered to callbacks, or `None` after an
     /// unreported evicted transition diverged the editor from callbacks.
     pub last_reported: Option<MaskValidationState>,
-    /// Outstanding raw proposals waiting for a parent answer.
-    pub pending_edits: VecDeque<String>,
-    evicted: VecDeque<u64>,
+    /// Outstanding proposals waiting for a parent answer.
+    pub pending_edits: VecDeque<PendingProposal>,
+    evicted: VecDeque<(u64, u64)>,
     /// True while any `on_change` / `on_raw_change` callback's flush has not settled yet.
     pub in_change_flush: bool,
     /// True while a raw edit's sibling effects have not settled.
@@ -53,6 +63,9 @@ pub struct Validation {
     /// Last `InputMaskState::write_epoch` produced by `InputMask` itself (or observed in the
     /// handle effect), detecting every external handle mutation with zero allocation.
     last_internal_epoch: u64,
+    /// Parent value already accepted during the active `in_edit_flush`, preventing a subsequent
+    /// refused replay or second edit in the same flush from misclassifying Wave 1 as a refusal.
+    accepted_parent: Option<ParentValue>,
     /// Unchanged parent text recorded when a controlled edit was refused during `in_edit_flush`,
     /// preventing an explicit reassertion `model.set(old)` from self-accepting in Wave 1.
     refused_parent: Option<ParentValue>,
@@ -64,6 +77,11 @@ pub struct Validation {
     pub edit_epoch: u64,
     /// True while a deferred blur is waiting to run in `on_post_mount`.
     pub blur_pending: bool,
+    /// FIFO queue of deferred terminal callbacks (`on_blur` / `on_submit`), pumped one per round
+    /// so a `Show` unmount inside the first terminal cancels subsequent terminals.
+    pub deferred_terminals: VecDeque<Box<dyn FnOnce()>>,
+    /// True while a round-by-round terminal pump is scheduled.
+    pub terminal_pump_scheduled: bool,
 }
 
 impl Validation {
@@ -78,11 +96,14 @@ impl Validation {
             accepted: false,
             ready: VecDeque::new(),
             last_internal_epoch: 0,
+            accepted_parent: None,
             refused_parent: None,
             user_owned: false,
             replay: None,
             edit_epoch: 0,
             blur_pending: false,
+            deferred_terminals: VecDeque::new(),
+            terminal_pump_scheduled: false,
         }
     }
 
@@ -98,17 +119,21 @@ impl Validation {
         xxh64(raw.as_bytes(), 0)
     }
 
-    /// Records a raw proposal, evicting the oldest entry when the queue is full.
-    pub fn propose(&mut self, raw: String) {
+    /// Records a proposal, evicting the oldest entry when the queue is full.
+    pub fn propose(&mut self, raw: String, formatted: String) {
         if self.pending_edits.len() == MAX_OUTSTANDING
             && let Some(evicted) = self.pending_edits.pop_front()
         {
             if self.evicted.len() == MAX_OUTSTANDING {
                 self.evicted.pop_front();
             }
-            self.evicted.push_back(Self::fingerprint(&evicted));
+            self.evicted.push_back((
+                Self::fingerprint(&evicted.raw),
+                Self::fingerprint(&evicted.formatted),
+            ));
         }
-        self.pending_edits.push_back(raw);
+        self.pending_edits
+            .push_back(PendingProposal { raw, formatted });
     }
 
     /// Drops outstanding proposals and evicted fingerprints.
@@ -122,6 +147,7 @@ impl Validation {
     pub fn forget_user(&mut self) {
         self.user_owned = false;
         self.accepted = false;
+        self.accepted_parent = None;
         self.replay = None;
         self.clear_answers();
     }
@@ -157,6 +183,7 @@ impl Validation {
         self.in_change_flush = false;
         self.in_edit_flush = false;
         self.refused_parent = None;
+        self.accepted_parent = None;
     }
 
     /// Checks whether an external `InputMaskHandle` write advanced `write_epoch` since our last
@@ -175,14 +202,10 @@ impl Validation {
         self.last_internal_epoch = epoch;
     }
 
-    /// Reconciles the external-handle reactive effect against our last recorded internal write.
-    pub fn reconcile_handle_effect(&mut self, state: &InputMaskState, pending: bool) {
-        let epoch = state.write_epoch();
-        if !pending && epoch != self.last_internal_epoch {
-            self.forget_user();
-            self.last_reported = Some(state.validation());
-        }
-        self.last_internal_epoch = epoch;
+    /// Reconciles the external-handle reactive effect against our last recorded internal write,
+    /// forgetting pending user state even when a controlled write is held during IME composition.
+    pub fn reconcile_handle_effect(&mut self, state: &InputMaskState) {
+        self.detect_external_handle(state);
     }
 
     /// Records acceptance or pending-proposal state right after an edit reconciles with the parent,
@@ -199,20 +222,18 @@ impl Validation {
             self.last_reported = Some(prev_val);
         }
         self.in_edit_flush = true;
-        let parent_echoed = next_parent.is_some_and(|p| {
-            if p.is_raw {
-                p.text == res_raw
-            } else {
-                p.text == res_formatted
-            }
-        });
+        let parent_echoed = next_parent
+            .is_some_and(|p| p.text == res_raw || (!p.is_raw && p.text == res_formatted));
         let parent_unchanged = prev_parent.is_some() && next_parent == prev_parent;
         if !parent_echoed && parent_unchanged {
-            self.refused_parent = next_parent.cloned();
-            self.propose(res_raw.to_owned());
+            if self.accepted_parent.is_none() {
+                self.refused_parent = next_parent.cloned();
+            }
+            self.propose(res_raw.to_owned(), res_formatted.to_owned());
         } else {
             self.clear_answers();
             self.accepted = true;
+            self.accepted_parent = next_parent.cloned();
             self.user_owned = true;
         }
     }
@@ -257,7 +278,7 @@ impl Validation {
     }
 
     /// Classifies a parent write against outstanding and evicted proposals, matching pre-sanitized
-    /// parent text before disjoint-pattern projection as well as `pattern`-normalized slots.
+    /// parent text and stored formatted proposals even after `replay` is cleared.
     pub fn answer_matches(
         &mut self,
         pattern: &MaskPattern,
@@ -269,7 +290,12 @@ impl Validation {
                 self.forget_user();
                 return Answer::Miss;
             }
-            self.clear_answers();
+            let echoed_prior_accept = self.accepted_parent.is_some()
+                && self.accepted_parent.as_ref() == parent
+                && !self.pending_edits.is_empty();
+            if !echoed_prior_accept {
+                self.clear_answers();
+            }
             return Answer::Match;
         }
         if self.pending_edits.is_empty() {
@@ -278,6 +304,8 @@ impl Validation {
         }
         let pre = self.pre_sanitized_raw(pattern, parent);
         let pre_str = pre.as_deref();
+        let parent_text = parent.map(|p| p.text.as_str());
+        let is_value_parent = parent.is_some_and(|p| !p.is_raw);
         let projected = |target: &str| {
             self.replay
                 .as_ref()
@@ -287,23 +315,39 @@ impl Validation {
             .pending_edits
             .iter()
             .position(|target| {
-                target == raw
-                    || pre_str.is_some_and(|p| !p.is_empty() && target == p)
+                if target.raw.is_empty() {
+                    return raw.is_empty() && parent_text.is_none_or(str::is_empty);
+                }
+                target.raw == raw
+                    || pre_str.is_some_and(|p| !p.is_empty() && target.raw == p)
+                    || (is_value_parent
+                        && parent_text.is_some_and(|t| {
+                            !t.is_empty() && (target.formatted == t || target.raw == t)
+                        }))
                     || (!raw.is_empty()
-                        && (pattern.sanitize_raw(target) == raw
-                            || projected(target).as_deref() == Some(raw)))
+                        && (pattern.sanitize_raw(&target.raw) == raw
+                            || projected(&target.raw).as_deref() == Some(raw)))
             })
             .or_else(|| {
                 let allow_raw = !raw.is_empty();
                 let allow_pre = pre_str.is_some_and(|p| !p.is_empty());
-                (allow_raw || allow_pre)
+                let allow_val = is_value_parent && parent_text.is_some_and(|t| !t.is_empty());
+                (allow_raw || allow_pre || allow_val)
                     .then(|| {
                         self.pending_edits.iter().position(|target| {
-                            (allow_raw
-                                && (target.starts_with(raw)
-                                    || pattern.sanitize_raw(target).starts_with(raw)
-                                    || projected(target).is_some_and(|p| p.starts_with(raw))))
-                                || pre_str.is_some_and(|p| !p.is_empty() && target.starts_with(p))
+                            !target.raw.is_empty()
+                                && ((allow_raw
+                                    && (target.raw.starts_with(raw)
+                                        || pattern.sanitize_raw(&target.raw).starts_with(raw)
+                                        || projected(&target.raw)
+                                            .is_some_and(|p| p.starts_with(raw))))
+                                    || pre_str
+                                        .is_some_and(|p| !p.is_empty() && target.raw.starts_with(p))
+                                    || (allow_val
+                                        && parent_text.is_some_and(|t| {
+                                            target.formatted.starts_with(t)
+                                                || target.raw.starts_with(t)
+                                        })))
                         })
                     })
                     .flatten()
@@ -312,14 +356,27 @@ impl Validation {
             self.pending_edits.drain(..=index);
             self.evicted.clear();
             Answer::Match
-        } else if self.evicted.contains(&Self::fingerprint(raw))
-            || pre_str
-                .is_some_and(|p| !p.is_empty() && self.evicted.contains(&Self::fingerprint(p)))
-        {
-            Answer::Evicted
         } else {
-            self.forget_user();
-            Answer::Miss
+            let raw_fp = (!raw.is_empty()).then(|| Self::fingerprint(raw));
+            let empty_fp =
+                (raw.is_empty() && parent_text.is_none_or(str::is_empty)).then(|| Self::fingerprint(""));
+            let pre_fp = pre_str.filter(|p| !p.is_empty()).map(Self::fingerprint);
+            let val_fp = is_value_parent
+                .then_some(parent_text)
+                .flatten()
+                .filter(|t| !t.is_empty())
+                .map(Self::fingerprint);
+            if self.evicted.iter().any(|&(r_fp, f_fp)| {
+                raw_fp == Some(r_fp)
+                    || empty_fp == Some(r_fp)
+                    || pre_fp == Some(r_fp)
+                    || val_fp.is_some_and(|fp| fp == f_fp || fp == r_fp)
+            }) {
+                Answer::Evicted
+            } else {
+                self.forget_user();
+                Answer::Miss
+            }
         }
     }
 
@@ -341,9 +398,14 @@ impl Validation {
                     && let Some(stash) = &self.replay
                     && let Some(emitted) = stash.emitted_raw()
                     && !emitted.is_empty()
-                    && pre.as_deref() != Some(emitted)
                 {
-                    self.replay = None;
+                    let exact_echo = pre.as_deref() == Some(emitted)
+                        || parent.is_some_and(|p| {
+                            !p.is_raw && stash.emitted_formatted() == Some(p.text.as_str())
+                        });
+                    if !exact_echo {
+                        self.replay = None;
+                    }
                 }
                 let matched = self.replay.as_ref().is_some_and(|s| !s.replayed);
                 let need_deliver = !self.in_edit_flush;
@@ -386,10 +448,9 @@ pub fn write_mask<R>(
     mask_handle: InputMaskHandle,
     has_external_handle: bool,
     validation: StoredValue<Validation>,
-    pending: StoredValue<bool>,
     f: impl FnOnce(&mut InputMaskState) -> R,
 ) -> Option<R> {
-    if has_external_handle && pending.try_with(|p| *p) != Ok(true) {
+    if has_external_handle {
         let _ = mask_handle.with_untracked(|state| {
             validation.with_mut(|v| v.detect_external_handle(state));
         });
@@ -448,7 +509,7 @@ pub fn sync_external_value(
         let _ = mask_handle.with(InputMaskState::is_composing);
         None
     } else if changed {
-        write_mask(mask_handle, has_external_handle, validation, pending, |s| {
+        write_mask(mask_handle, has_external_handle, validation, |s| {
             if raw {
                 s.set_raw(text)
             } else {
@@ -460,26 +521,81 @@ pub fn sync_external_value(
     }
 }
 
-/// Defers `action` to a second `on_post_mount` round so same-batch `Press` / `Change` signal
-/// writes reconcile in Wave 1 and `deliver()` runs in Round 1 (letting any `Show` unmount cancel
-/// `on_blur` or `on_submit`) before `action` fires.
+fn pump_deferred_terminal(validation: StoredValue<Validation>) {
+    if !validation.is_alive() {
+        return;
+    }
+    let next = validation
+        .try_write(|v| {
+            v.terminal_pump_scheduled = false;
+            v.deferred_terminals.pop_front()
+        })
+        .ok()
+        .flatten();
+    if let Some(action) = next {
+        action();
+    }
+    let schedule_next = validation
+        .try_write(|v| {
+            if !v.deferred_terminals.is_empty() && !v.terminal_pump_scheduled {
+                v.terminal_pump_scheduled = true;
+                true
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false);
+    if schedule_next {
+        on_post_mount(move || pump_deferred_terminal(validation));
+    }
+}
+
+/// Reports whether a terminal (`on_blur` / `on_submit`) must defer behind pending reactive work
+/// or an already-queued terminal rather than running synchronously in host order.
+pub fn should_defer_terminal(validation: StoredValue<Validation>, pending: StoredValue<bool>) -> bool {
+    pending.try_with(|p| *p) == Ok(true)
+        || validation
+            .try_with(|v| {
+                v.in_change_flush || v.terminal_pump_scheduled || !v.deferred_terminals.is_empty()
+            })
+            .unwrap_or(false)
+        || has_pending_effects()
+}
+
+/// Runs `action` immediately when the mask and reactive runtime are at rest (preserving exact
+/// host event order), or queues it into `Validation::deferred_terminals` to pump one terminal
+/// per post-mount round after Wave 1 reconcile and Round 1 `deliver()` so any `Show` unmount
+/// cancels subsequent terminals.
 pub fn defer_after_deliver(
     validation: StoredValue<Validation>,
     pending: StoredValue<bool>,
     deliver: impl Fn() + 'static,
     action: impl FnOnce() + 'static,
 ) {
+    if !should_defer_terminal(validation, pending) {
+        action();
+        return;
+    }
     let has_pending_ime = pending.try_with(|p| *p) == Ok(true);
-    on_post_mount(move || {
-        if validation.is_alive() {
-            if has_pending_ime {
-                deliver();
+    let schedule_pump = validation
+        .try_write(|v| {
+            v.deferred_terminals.push_back(Box::new(action));
+            if !v.terminal_pump_scheduled {
+                v.terminal_pump_scheduled = true;
+                true
+            } else {
+                false
             }
-            on_post_mount(move || {
-                if validation.is_alive() {
-                    action();
+        })
+        .unwrap_or(false);
+    if schedule_pump {
+        on_post_mount(move || {
+            if validation.is_alive() {
+                if has_pending_ime {
+                    deliver();
                 }
-            });
-        }
-    });
+                on_post_mount(move || pump_deferred_terminal(validation));
+            }
+        });
+    }
 }

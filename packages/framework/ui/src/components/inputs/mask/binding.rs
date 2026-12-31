@@ -19,12 +19,11 @@ pub struct MaskBinding {
 }
 
 impl MaskBinding {
-    /// Wraps a derived binding in a memo so unchanged parent text does not retrigger.
-    pub fn mount(self) -> OptTextProp {
-        match self.text {
-            OptTextProp::Derived(read) if !self.shared => OptTextProp::MemoOptCow(Memo::new(read)),
-            other => other,
-        }
+    /// Returns the underlying text prop and whether unchanged derived reads should be
+    /// deduplicated outside an active edit flush or held IME write.
+    pub fn mount(self) -> (OptTextProp, bool) {
+        let is_derived = matches!(self.text, OptTextProp::Derived(_)) && !self.shared;
+        (self.text, is_derived)
     }
 }
 
