@@ -1,6 +1,7 @@
 package io.github.nativeview.modules.context_menu;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -29,6 +30,8 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.util.HashSet;
+
 /** Pass 21 adversarial regressions covering P1-1, P2-1, P2-2, and P2-3. */
 @RunWith(RobolectricTestRunner.class)
 public final class PopupPass21Test {
@@ -42,7 +45,7 @@ public final class PopupPass21Test {
         final WindowManager.LayoutParams plp, lp0;
         final PopupLists popupLists;
         final int[] hostOrigin = {100, 50}, panelCommitted = {0, 0}, l0Committed = {100, 40}, l1Committed = {220, 40};
-        final int[] l0Invalidates = {0}, l0Queued = {100, 40};
+        final int[] l0Invalidates = {0}, l1Invalidates = {0}, l0Queued = {100, 40};
         boolean commitL0Async = false;
         FrameLayout l1;
         WindowManager.LayoutParams lp1;
@@ -81,13 +84,18 @@ public final class PopupPass21Test {
                     realWm.addView(v, p);
                 }
                 @Override public void updateViewLayout(View v, ViewGroup.LayoutParams p) {
-                    if (v == l0 && p instanceof WindowManager.LayoutParams) {
+                    if (p instanceof WindowManager.LayoutParams) {
                         WindowManager.LayoutParams wp = (WindowManager.LayoutParams) p;
-                        l0Queued[0] = wp.x;
-                        l0Queued[1] = wp.y;
-                        if (!commitL0Async) {
-                            l0Committed[0] = wp.x;
-                            l0Committed[1] = wp.y;
+                        if (v == l0) {
+                            l0Queued[0] = wp.x;
+                            l0Queued[1] = wp.y;
+                            if (!commitL0Async) {
+                                l0Committed[0] = wp.x;
+                                l0Committed[1] = wp.y;
+                            }
+                        } else if (v == l1) {
+                            l1Committed[0] = wp.x;
+                            l1Committed[1] = wp.y;
                         }
                     }
                 }
@@ -99,21 +107,21 @@ public final class PopupPass21Test {
             };
             popupLists = bindAnchor ? new PopupLists(wmCtx, panelAnchor) : new PopupLists(wmCtx);
             ListView[] lvOut = new ListView[1];
-            l0 = makeMenu(l0Committed, 100, 40, bindAnchor ? 160 : 120, l0RowW, true, true, lvOut);
+            l0 = makeMenu(l0Committed, 100, 40, bindAnchor ? 160 : 120, l0RowW, l0Invalidates, true, lvOut);
             lv0 = lvOut[0];
             lp0 = (WindowManager.LayoutParams) l0.getLayoutParams();
             if (withChild) {
-                l1 = makeMenu(l1Committed, 220, 40, 80, 80, false, true, new ListView[1]);
+                l1 = makeMenu(l1Committed, 220, 40, 80, 80, l1Invalidates, true, new ListView[1]);
                 lp1 = (WindowManager.LayoutParams) l1.getLayoutParams();
             }
             shadowOf(Looper.getMainLooper()).runToEndOfTasks();
             if (bindAnchor) popupLists.remeasure(panelAnchor);
             else popupLists.onGlobalLayout();
-            l0Invalidates[0] = 0;
+            l0Invalidates[0] = l1Invalidates[0] = 0;
         }
 
         FrameLayout makeMenu(int[] committed, int x, int y, int initW, int rowW,
-                boolean trackInvalidate, boolean layoutNow, ListView[] out) {
+                int[] invalidateCounter, boolean layoutNow, ListView[] out) {
             FrameLayout decor = new FrameLayout(ctx) {
                 @Override public void getWindowVisibleDisplayFrame(Rect r) { r.set(0, 0, 360, 800); }
                 @Override public void getLocationOnScreen(int[] o) {
@@ -125,7 +133,7 @@ public final class PopupPass21Test {
             ListView lv = new ListView(ctx) {
                 @Override public IBinder getApplicationWindowToken() { return subToken; }
                 @Override public void postInvalidateOnAnimation() {
-                    if (trackInvalidate) l0Invalidates[0]++;
+                    if (invalidateCounter != null) invalidateCounter[0]++;
                     super.postInvalidateOnAnimation();
                 }
             };
@@ -333,7 +341,7 @@ public final class PopupPass21Test {
         try {
             fa.plp.gravity = Gravity.TOP | Gravity.RIGHT;
             fa.l0.getViewTreeObserver().dispatchOnPreDraw(); // Frame 1: fbGravPend 2 -> 1
-            fa.l1 = fa.makeMenu(fa.l1Committed, 220, 40, 80, 80, false, false, new ListView[1]);
+            fa.l1 = fa.makeMenu(fa.l1Committed, 220, 40, 80, 80, null, false, new ListView[1]);
             fa.lp1 = (WindowManager.LayoutParams) fa.l1.getLayoutParams();
             // Detach L0 -> rootList becomes null while pending-attach L1 keeps hasLiveTrack() == true!
             fa.realWm.removeView(fa.l0);
@@ -352,19 +360,169 @@ public final class PopupPass21Test {
             fa.close();
         }
 
-        // Case B: Exiting L0 (FLAG_NOT_TOUCHABLE) promotes L1 in l0.onPreDraw(), followed by l1.onPreDraw() same frame.
+        // Case B: Exiting L0 (FLAG_NOT_TOUCHABLE) promotes already-at-target L1 in l0.onPreDraw(),
+        // schedules L1, does not double-tick on Frame 1, and lets idle expiry track later host moves.
         ScheduledFixture fb = new ScheduledFixture(Gravity.TOP | Gravity.LEFT, 240, true, true);
         try {
+            assertEquals("L1 settled at target 180 before L0 exits", 180, fb.l1Committed[0]);
             fb.plp.gravity = Gravity.TOP | Gravity.RIGHT;
             fb.popupLists.onGlobalLayout(); // fbGravPend = 2
             fb.lp0.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE; // L0 is now exiting!
-            fb.l0.getViewTreeObserver().dispatchOnPreDraw(); // Promotes L1; exiting L0 must NOT tick!
-            fb.l1.getViewTreeObserver().dispatchOnPreDraw(); // New root L1 ticks ONCE: 2 -> 1 (NOT 2 -> 0!)
+            fb.l0Invalidates[0] = fb.l1Invalidates[0] = 0;
+            fb.l0.getViewTreeObserver().dispatchOnPreDraw(); // Must promote already-at-target L1 without ticking!
+            assertEquals("P2-3B exiting L0 must be purged and L1 promoted immediately", 1, fb.popupLists.lists.size());
+            assertTrue("P2-3B promoted L1 must be scheduled for VSync", fb.l1Invalidates[0] > 0);
+            fb.l1.getViewTreeObserver().dispatchOnPreDraw(); // Frame 1: new root L1 ticks ONCE (2 -> 1).
             fb.panelCommitted[0] = 120; // Frame 2: grav commit lands!
             fb.l1.getViewTreeObserver().dispatchOnPreDraw();
             assertEquals("P2-3B exiting L0 + promoted L1 must not double-tick fbGravPend on Frame 1", 180, fb.lp1.x);
         } finally {
             fb.close();
+        }
+
+        // Case B2: Same exiting L0 + already-at-target L1, zero-delta gravity change expires on idle L1 so host move tracks!
+        ScheduledFixture fb2 = new ScheduledFixture(Gravity.TOP | Gravity.LEFT, 240, true, true);
+        try {
+            fb2.plp.gravity = Gravity.TOP | Gravity.RIGHT;
+            fb2.popupLists.onGlobalLayout(); // fbGravPend = 2
+            fb2.lp0.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            fb2.l0Invalidates[0] = fb2.l1Invalidates[0] = 0;
+            fb2.l0.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals("P2-3B2 L1 promoted", 1, fb2.popupLists.lists.size());
+            int pumped = 0;
+            while (fb2.l1Invalidates[0] > 0 && pumped < 4) {
+                fb2.l1Invalidates[0] = 0;
+                pumped++;
+                fb2.l1.getViewTreeObserver().dispatchOnPreDraw();
+            }
+            assertEquals("P2-3B2 exactly 2 scheduled L1 frames expire fbGravPend (2->1->0)", 2, pumped);
+            assertEquals("P2-3B2 zero steady-state wakeups after expiry", 0, fb2.l1Invalidates[0]);
+            fb2.hostOrigin[0] = 180; // Genuine host move +80 must track on L1!
+            fb2.l1.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals("P2-3B2 host move +80 after idle expiry clamps lp1.x=100", 100, fb2.lp1.x);
+        } finally {
+            fb2.close();
+        }
+    }
+
+    @Test @Config(sdk = {24, 27, 28}, qualifiers = "w360dp-h800dp-mdpi")
+    public void p22_1_reAddWithDeferredDoDieInsideManagerAddViewPreservesTrackRootAndOriginProbe() {
+        FrameLayout activityRoot = ControlAppearance.attachedRoot();
+        Context ctx = activityRoot.getContext();
+        WindowManager realWm = ctx.getSystemService(WindowManager.class);
+        IBinder subToken = new Binder();
+        int[] hostOrigin = {100, 50}, committed = {100, 40};
+        HashSet<View> dying = new HashSet<>();
+        WindowManager deferredWm = new WindowManager() {
+            @Deprecated @Override public Display getDefaultDisplay() { return realWm.getDefaultDisplay(); }
+            @Override public WindowMetrics getMaximumWindowMetrics() { return realWm.getMaximumWindowMetrics(); }
+            @Override public WindowMetrics getCurrentWindowMetrics() { return realWm.getCurrentWindowMetrics(); }
+            @Override public void removeView(View v) {
+                // Model AOSP WindowManagerGlobal.mDyingViews: defer detach until MSG_DIE or re-add doDie()!
+                if (v instanceof FrameLayout) dying.add(v);
+                else realWm.removeView(v);
+            }
+            @Override public void removeViewImmediate(View v) {
+                dying.remove(v);
+                realWm.removeViewImmediate(v);
+            }
+            @Override public void addView(View v, ViewGroup.LayoutParams p) {
+                if (dying.remove(v)) realWm.removeView(v); // Synchronous doDie() -> dispatchDetachedFromWindow()!
+                realWm.addView(v, p);
+            }
+            @Override public void updateViewLayout(View v, ViewGroup.LayoutParams p) {
+                if (p instanceof WindowManager.LayoutParams) {
+                    committed[0] = ((WindowManager.LayoutParams) p).x;
+                    committed[1] = ((WindowManager.LayoutParams) p).y;
+                }
+            }
+        };
+        Context wmCtx = new ContextWrapper(ctx) {
+            @Override public Object getSystemService(String n) {
+                return WINDOW_SERVICE.equals(n) ? deferredWm : super.getSystemService(n);
+            }
+        };
+        PopupLists popupLists = new PopupLists(wmCtx) {
+            @Override View createOriginProbe() {
+                return new View(ctx) {
+                    @Override public void getLocationOnScreen(int[] o) {
+                        o[0] = hostOrigin[0];
+                        o[1] = hostOrigin[1];
+                    }
+                };
+            }
+        };
+        FrameLayout decor = new FrameLayout(ctx) {
+            @Override public void getWindowVisibleDisplayFrame(Rect r) { r.set(0, 0, 360, 800); }
+            @Override public void getLocationOnScreen(int[] o) {
+                o[0] = hostOrigin[0] + committed[0];
+                o[1] = hostOrigin[1] + committed[1];
+            }
+            @Override public IBinder getApplicationWindowToken() { return subToken; }
+        };
+        ListView lv = new ListView(ctx) {
+            @Override public IBinder getApplicationWindowToken() { return subToken; }
+        };
+        lv.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return 1; }
+            @Override public Object getItem(int p) { return "Wide"; }
+            @Override public long getItemId(int p) { return p; }
+            @Override public View getView(int p, View cv, ViewGroup parent) {
+                return new View(ctx) {
+                    @Override protected void onMeasure(int w, int h) { setMeasuredDimension(320, 48); }
+                };
+            }
+        });
+        decor.addView(lv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                160, 120, WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL, 0, PixelFormat.TRANSLUCENT);
+        lp.token = subToken;
+        lp.x = 100;
+        lp.y = 40;
+        try {
+            popupLists.addView(decor, lp);
+            decor.measure(View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.EXACTLY));
+            decor.layout(0, 0, 160, 120);
+            shadowOf(Looper.getMainLooper()).runToEndOfTasks();
+            popupLists.onGlobalLayout();
+            assertEquals("initial clamp", -60, lp.x);
+            // Remove (deferred in dying) then re-add same decor before MSG_DIE runs!
+            popupLists.removeView(decor);
+            lp.x = 100;
+            committed[0] = 100;
+            popupLists.addView(decor, lp);
+            assertNotNull("P22-1 originProbe must survive deferred doDie() inside addView",
+                    popupLists.originProbe);
+            decor.measure(View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.EXACTLY));
+            decor.layout(0, 0, 160, 120);
+            shadowOf(Looper.getMainLooper()).runToEndOfTasks();
+            assertNotNull("P22-1 originProbe stays attached after attach traversal", popupLists.originProbe);
+            assertEquals("P22-1 re-added list must be tracked exactly once", 1, popupLists.lists.size());
+            popupLists.onGlobalLayout();
+            assertEquals("P22-1 re-added menu must still clamp cleanly to -60", -60, lp.x);
+        } finally {
+            popupLists.removeViewImmediate(decor);
+            shadowOf(Looper.getMainLooper()).runToEndOfTasks();
+        }
+    }
+
+    @Test @Config(sdk = {24, 27, 28}, qualifiers = "w360dp-h800dp-mdpi")
+    public void p22_3_onWindowPreDrawDoesNotScheduleRedundantPostInvalidateBeforeExpiryTick() {
+        ScheduledFixture f = new ScheduledFixture(Gravity.TOP | Gravity.LEFT, 320, false, true);
+        try {
+            f.plp.gravity = Gravity.TOP | Gravity.RIGHT;
+            f.l0.getViewTreeObserver().dispatchOnPreDraw(); // Frame 1: fbGravPend 2 -> 1
+            f.l0Invalidates[0] = 0;
+            // Frame 2: fbGravPend == 1 AND minor drift triggers reconcile(null) inside onWindowPreDraw BEFORE tickGrav() 1 -> 0!
+            f.l0Committed[0] = -50;
+            f.l0.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals("P22-3 no redundant postInvalidateOnAnimation when fbGravPend expires 1->0 on this frame",
+                    0, f.l0Invalidates[0]);
+        } finally {
+            f.close();
         }
     }
 }

@@ -87,12 +87,15 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
 
     private boolean onWindowPreDraw(View sender) {
         if (probe.x == Integer.MIN_VALUE) return true;
-        boolean isRoot = sender != null && sender == rootList && !isExiting(rootList);
+        boolean rootExiting = rootList != null && isExiting(rootList);
+        boolean isRoot = sender != null && sender == rootList && !rootExiting;
         Track rt = rootList != null ? tracks.get(rootList) : null;
-        if (probe.pollHostMove(anchor, rootList, rt, tmpLoc, rowLoc, isRoot)) {
-            if (rt != null && rt.recheck >= 4) rt.recheck = 5;
-            fixes = 0;
-            reconcile(null);
+        if (rootExiting || probe.pollHostMove(anchor, rootList, rt, tmpLoc, rowLoc, isRoot)) {
+            if (!rootExiting) {
+                if (rt != null && rt.recheck >= 4) rt.recheck = 5;
+                fixes = 0;
+            }
+            reconcile(null, false);
         } else {
             int parentShift = 0;
             for (int i = 0; i < lists.size(); i++) {
@@ -110,7 +113,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
                 if (rc > 0 && atTarget) t.recheck = rc = 0;
                 boolean childDrift = i > 0 && list.isLaidOut() && lists.get(i - 1).isLaidOut() && !isExiting(lists.get(i - 1)) && !frame.isEmpty() && alignedY(i, window, tmpLoc, parentShift, false) != lp.y;
                 if (rc == 1 || (rc == 0 && (t == null || t.pendingCount == 0) && !atTarget && fixes < 8) || childDrift) {
-                    reconcile(null);
+                    reconcile(null, false);
                     break;
                 }
                 parentShift = (probe.y + lp.y) - tmpLoc[1];
@@ -137,7 +140,6 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         boolean isNewRoot = false;
         if (list != null) {
             list.removeOnAttachStateChangeListener(this);
-            list.addOnAttachStateChangeListener(this);
             isSubMenu(list);
             if (wlp != null) {
                 detachPreDraw(list, tracks.get(list));
@@ -154,9 +156,12 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         try {
             manager.addView(view, lp);
         } catch (RuntimeException e) {
-            if (list != null) list.removeOnAttachStateChangeListener(this);
             dropTrack(listForWindow(view));
             throw e;
+        }
+        if (list != null) {
+            list.addOnAttachStateChangeListener(this);
+            if (list.isAttachedToWindow()) onViewAttachedToWindow(list);
         }
     }
 
@@ -228,12 +233,14 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
 
     @Override public void onGlobalLayout() { reconcile(null); }
 
-    private void reconcile(View updating) {
+    private void reconcile(View updating) { reconcile(updating, true); }
+
+    private void reconcile(View updating, boolean schedule) {
         View host = anchor != null && anchor.isAttachedToWindow() ? anchor : (lists.isEmpty() ? null : lists.get(0));
         if (host == null || measuring || !host.isAttachedToWindow()) return;
         measuring = true;
         try { layoutCascade(updating, host, 0); } finally { measuring = false; }
-        scheduleRootTick(rootList != null ? tracks.get(rootList) : null);
+        if (schedule) scheduleRootTick(rootList != null ? tracks.get(rootList) : null);
     }
 
     private void layoutCascade(View updating, View host, int depth) {
