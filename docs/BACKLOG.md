@@ -252,6 +252,12 @@ Remaining unshipped craft patterns from the 2,245-post audit (shipped craft prim
   - Runtime-probed private keyboard, grabber, and haptics SPI hooks behind `NV_ALLOW_PRIVATE_APIS=0` gating.
 - [ ] **Developer Experience — Workbench Scale** (`nativeview-lsp` + `nv lsp` + packaged VS Code/Zed/Neovim editor extensions, `nv test` over `nativeview-test-driver`, standalone `nativeview-devtools` remote WebSocket UI, `nv check`, `nv verify`, starter templates `desktop-workspace`/`mobile-consumer`/`fullstack-docker`, and Sentry/GraphiQL guides shipped):
   - Scale `ComponentWorkbench` to a searchable multi-hundred-story catalog.
+- [ ] **Interactive "Seasons of Prompting" Composer Showcase Demo (`examples/demos` & Docs Site `<LiveDemo>`)**:
+  - Cross-platform interactive AI prompt composer inspired by [@evancoutre's *The seasons of prompting*](https://x.com/evancoutre/status/2138096474269655373), demonstrating NativeView's composability across `nativeview-shader`, `nativeview-particles`, `nativeview-canvas`, `nativeview-glass`, `nativeview-motion`, and `nativeview-ui` (`AutoResizeTextarea`, mic dictation trigger, send CTA, `ReducedMotion` fallback) with four pointer-reactive seasonal themes resting seamlessly on the composer's top rounded rim and interior:
+    - **Winter**: falling snow particles accumulating into a heightfield snowdrift along the top edge with crystalline frost creeping onto the rounded corners.
+    - **Spring**: interactive meadow grass and wildflowers along the top rim bending away from pointer motion with fluttering butterflies overhead.
+    - **Summer**: undulating translucent water surface along the top rim with pointer-reactive ripples, warm volumetric sunbeam caustics streaming through the dark glass interior, and tiny schooling fish swimming inside the composer while dodging the cursor.
+    - **Autumn**: crisp fallen leaves piled along the top edge that swirl and scatter into the air with wind/drag physics as the pointer brushes across them.
 - [ ] **Examples, Live OS & Hardware QA Matrix**:
   - **Per-platform module showcase gaps**:
 
