@@ -35,6 +35,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **`SplitPaneState`**: `snap_to_nearest_point` takes logical pixels. `snap_ratio` is gone.
 - **`RouterProvider::on_history_arrival`** and **`Tabs::on_history_arrival`** (`nativeview-router`): one call when Back, Forward or an address typed by hand led somewhere, with both entries, the direction and the distance, also over several entries and after a reload. `handle_popstate_arrival` returns the same. Steps of the app are left out, also when only the browser knows the entry after a reload.
 - **`TabHistoryMode::PerTabStack`**: `proceed()` after a held Back goes to the entry. It wrote the route over the current one.
+- **Steps of the app in quick succession** (`nativeview-router`, web): `pop`, `pop_n` and `go` count from where the browser is going, also before it has answered the step before. After a reload, a double click on a back button could leave the app. The step past the first entry is now refused with `CannotPopRoot`.
 - **Web, `on_layout` of an open overlay**: an overlay in a scrolled pane or page, and what is in it, report where they are shown, as on native hosts. They were off by what the pane was scrolled.
 - **Web, gradients**: a gradient covers the box also under its border, as on native hosts. It began inside the border and repeated there, so a translucent border at the top showed the color of the bottom.
 

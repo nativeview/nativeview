@@ -149,6 +149,7 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         tabs: &mut TabRouterState<T, R>,
         step: Step<R>,
     ) -> Result<Plan<R>, NavigationError> {
+        let step = self.adapter.step_from_heading(step)?;
         let active_tab = tabs.active_tab();
         let find_visit = |entry_id: u64, same_tab_only: bool| -> Option<u32> {
             self.visits
@@ -213,17 +214,13 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
             Step::Go(delta) if delta != 0 => delta,
             _ => return tabs.plan(step),
         };
-        let position = i64::from(self.adapter.position)
-            .checked_add(delta as i64)
-            .and_then(|p| u32::try_from(p).ok())
-            .filter(|p| *p <= self.adapter.last);
-        let Some(position) = position else {
+        let Some(position) = self.adapter.position_from_heading(delta) else {
             return tabs.plan(step);
         };
         if self.visits.contains_key(&position) {
             return self.visit(tabs, position, None);
         }
-        if tabs.active_stack().entry_at(delta).is_some() {
+        if self.adapter.travel.is_none() && tabs.active_stack().entry_at(delta).is_some() {
             return tabs.plan(step);
         }
         let mut plan = tabs.plan(Step::Go(0))?;
@@ -266,11 +263,9 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
             instance_id,
             views,
         };
-        if self.mode == TabHistoryMode::PerTabStack {
-            if self.tab_at(state.position, &entry) != tabs.active_tab() {
-                self.adapter.travel_from(state.position);
-                return None;
-            }
+        if self.mode == TabHistoryMode::PerTabStack && self.tab_at(state.position, &entry) != tabs.active_tab() {
+            self.adapter.travel_from(state.position);
+            return None;
         }
         Some(match self.visit(tabs, state.position, Some(entry)) {
             Ok(mut plan) => {
@@ -302,12 +297,15 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
                 .sync_effective_head(tabs.modals(), tabs.current_route());
             return result;
         }
-        self.adapter.forget_travel(&plan);
         let switching = plan.entry.state_key() != tabs.current().state_key();
         if switching {
             self.adapter.save_window(tabs.current());
         }
         let (position, arrived, action) = (plan.position, plan.arrived.clone(), plan.action);
+        if arrived.is_none() {
+            // What is written belongs to the entry the tabs show, not to one on the way.
+            self.adapter.go_to(position.unwrap_or(self.adapter.position));
+        }
         if let Edit::Append { before: Some(before) } = &plan.edit {
             let e = tabs.current();
             self.adapter
@@ -324,12 +322,8 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
             self.visits.clear();
         }
         if let Some(position) = position {
-            let delta = position as isize - self.adapter.position as isize;
             self.adapter.position = position;
             self.adapter.last = if adopted { position } else { self.adapter.last.max(position) };
-            if arrived.is_none() && delta != 0 {
-                self.adapter.backend.go(delta);
-            }
             self.adapter.views = Some(result.views.clone());
             self.remember(tabs);
             if result.redirect_hops > 0 {

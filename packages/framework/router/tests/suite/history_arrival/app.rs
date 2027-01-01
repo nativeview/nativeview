@@ -301,3 +301,155 @@ fn the_adapter_alone_tells_the_steps_apart_too() {
     let arrival = adapter.handle_popstate_arrival(&mut router).expect("the user's Back");
     assert_eq!((arrival.delta, arrival.position), (-1, 0));
 }
+
+#[test]
+fn a_double_back_stops_at_the_first_entry() {
+    for mode in ACROSS_RELOADS {
+        let mut app = App::with_docs(1, mode).reload(mode);
+        app.run(|nav| nav.pop().expect("pop"));
+        assert_eq!(app.run(|nav| nav.pop()).err(), Some(NavigationError::CannotPopRoot), "{mode:?}");
+        app.popstate();
+        app.assert_at(&HistRoute::Home);
+        assert_eq!((app.reported(), app.browser.borrow().cursor()), (vec![], 0), "{mode:?}");
+    }
+    let mut app = App::with_docs(1, Some(TabHistoryMode::PerTabStack)).reload(Some(TabHistoryMode::PerTabStack));
+    for _ in 0..2 {
+        assert_eq!(app.run(|nav| nav.pop()).err(), Some(NavigationError::CannotPopRoot));
+    }
+    app.popstate();
+    app.assert_at(&doc(1));
+}
+
+#[test]
+fn steps_past_either_end_are_refused_wherever_the_browser_is_going() {
+    for mode in ACROSS_RELOADS {
+        let mut app = App::with_docs(2, mode).reload(mode);
+        // The stack has an entry of its own below, which the second step must not take for the first.
+        app.run(|nav| nav.push(doc(3)).expect("push"));
+        app.run(|nav| nav.go(-3).expect("go"));
+        assert!(app.run(|nav| nav.pop()).is_err(), "{mode:?}");
+        assert!(app.run(|nav| nav.go(4)).is_err(), "{mode:?}");
+        app.popstate();
+        app.assert_at(&HistRoute::Home);
+        assert_eq!(app.reported(), [], "{mode:?}");
+    }
+}
+
+#[test]
+fn back_and_forward_before_the_browser_answers_end_where_they_began() {
+    for mode in ACROSS_RELOADS {
+        let mut app = App::with_docs(2, mode).reload(mode);
+        app.run(|nav| nav.push(doc(3)).expect("push"));
+        app.run(|nav| nav.pop().expect("pop"));
+        app.popstate();
+        app.run(|nav| nav.pop().expect("pop"));
+        app.run(|nav| nav.go(1).expect("go"));
+        app.popstate();
+        app.assert_at(&doc(2));
+        app.run(|nav| nav.go(1).expect("go"));
+        app.popstate();
+        app.assert_at(&doc(3));
+        assert_eq!(app.reported(), [], "{mode:?}");
+    }
+}
+
+#[test]
+fn what_the_app_does_where_it_is_ends_a_step_the_browser_has_not_answered() {
+    for mode in ACROSS_RELOADS {
+        let mut app = App::with_docs(2, mode).reload(mode);
+        app.run(|nav| nav.pop().expect("pop"));
+        app.run(|nav| nav.push(doc(7)).expect("push"));
+        app.popstate();
+        app.assert_at(&doc(7));
+        assert_eq!(app.browser.borrow().entries(), ["/", "/doc/1", "/doc/2", "/doc/7"], "{mode:?}");
+
+        let mut app = App::with_docs(2, mode).reload(mode);
+        app.run(|nav| nav.pop().expect("pop"));
+        app.run(|nav| nav.replace(doc(7)).expect("replace"));
+        app.popstate();
+        app.assert_at(&doc(7));
+        assert_eq!(app.browser.borrow().entries(), ["/", "/doc/1", "/doc/7"], "{mode:?}");
+        assert_eq!(app.reported(), [], "{mode:?}");
+    }
+}
+
+#[test]
+fn several_steps_back_are_counted_from_where_the_browser_is_going() {
+    for mode in ACROSS_RELOADS {
+        for (count, to) in [(1, doc(1)), (2, HistRoute::Home), (9, HistRoute::Home)] {
+            let mut app = App::with_docs(3, mode).reload(mode);
+            app.run(|nav| nav.pop().expect("pop"));
+            app.run(|nav| nav.pop_n(count).expect("pop_n"));
+            app.popstate();
+            app.assert_at(&to);
+            assert_eq!(app.reported(), [], "{mode:?}");
+        }
+        let mut app = App::with_docs(1, mode).reload(mode);
+        app.run(|nav| nav.pop().expect("pop"));
+        assert_eq!(app.run(|nav| nav.pop_n(2)).err(), Some(NavigationError::CannotPopRoot), "{mode:?}");
+        app.popstate();
+        app.assert_at(&HistRoute::Home);
+    }
+    let mut app = App::with_docs(3, None).reload(None);
+    app.run(|nav| nav.pop().expect("pop"));
+    app.run(|nav| nav.pop_to_root().expect("pop_to_root"));
+    app.run(|nav| nav.pop_to_root().expect("pop_to_root"));
+    app.popstate();
+    app.assert_at(&HistRoute::Home);
+    assert_eq!(app.reported(), []);
+}
+
+/// Any steps of the app, answered by the browser late or at once, and moves of the user between them.
+#[test]
+fn the_app_and_the_browser_always_end_at_the_same_entry() {
+    let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+    let mut below = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 9) % n
+    };
+    for round in 0..400 {
+        let mode = STACK_AND_TABS[round % 4];
+        let mut app = App::with_docs(3, mode);
+        let mut log = Vec::new();
+        for id in 10..30 {
+            let step = below(12);
+            log.push(step);
+            match step {
+                0 | 1 => drop(app.run(|nav| nav.pop())),
+                2 => drop(app.run(|nav| nav.go(1))),
+                3 => drop(app.run(|nav| nav.go(-2))),
+                4 => drop(app.run(|nav| nav.push(doc(id)))),
+                5 => drop(app.run(|nav| nav.replace(doc(id)))),
+                6 => {
+                    app.popstate();
+                    assert_eq!(app.reported(), [], "{mode:?} {log:?}: only the app moved");
+                    let (from, step) = (app.browser.borrow().cursor(), [-2, -1, 1][below(3) as usize]);
+                    app.user_goes(step);
+                    let moved = app.browser.borrow().cursor() != from;
+                    app.popstate();
+                    assert_eq!(app.reported().len(), usize::from(moved), "{mode:?} {log:?}");
+                }
+                7 => drop(app.run(|nav| nav.pop_n(2))),
+                8 => drop(app.run(|nav| nav.pop_to_root())),
+                9 => drop(app.run(|nav| nav.push(nav.current_route()))),
+                10 => drop(app.run(|nav| nav.replace(nav.current_route()))),
+                _ => {
+                    app.popstate();
+                    app = app.reload(mode);
+                }
+            }
+            if below(2) == 0 {
+                app.popstate();
+                let shown = app.run(|nav| nav.current_route()).to_path();
+                let browser = app.browser.borrow();
+                assert_eq!(browser.current_href(), shown, "{mode:?} {log:?}");
+                let position = browser.current_state().expect("an entry of the app").position;
+                assert_eq!(position as usize, browser.cursor(), "{mode:?} {log:?}");
+            }
+        }
+        app.popstate();
+        assert_eq!(app.reported(), [], "{mode:?} {log:?}");
+    }
+}

@@ -306,30 +306,32 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     }
 
     /// Where `step` leads in the history of the browser, which may have entries `router` has not
-    /// (those of the page before a reload). Changes nothing.
+    /// (those of the page before a reload). Steps follow each other also while the browser has not
+    /// answered the first. Changes nothing.
     pub fn plan(&self, router: &mut RouterState<R>, step: Step<R>) -> Result<Plan<R>, NavigationError> {
-        let (delta, step) = match step {
-            Step::Pop => (-1, step),
-            Step::Go(delta) if delta != 0 => (delta, step),
+        let heading = self.heading() as isize;
+        let (delta, step) = match self.step_from_heading(step)? {
+            Step::Pop => (-1, Step::Pop),
+            Step::Go(delta) if delta != 0 => (delta, Step::Go(delta)),
             // The app may have started with entries the browser does not have.
-            Step::PopToRoot if self.position_of(router.entries()[0].entry_id).is_some() && self.position > 0 => {
-                (-(self.position as isize), step)
-            }
-            Step::PopToIndex(index)
-                if index < router.cursor()
-                    && self
-                        .position_of(router.entries()[index].entry_id)
-                        .is_some() =>
+            step @ Step::PopToRoot
+                if self.position_of(router.entries()[0].entry_id).is_some()
+                    && (self.position > 0 || self.travel.is_some()) =>
             {
-                let target_pos = self.position_of(router.entries()[index].entry_id).unwrap_or(self.position);
-                (target_pos as isize - self.position as isize, step)
+                (-heading, step)
             }
-            Step::PopN(count) if count > 0 => {
+            step @ Step::PopToIndex(index) if index < router.cursor() => {
+                match self.position_of(router.entries()[index].entry_id) {
+                    Some(at) => (at as isize - heading, step),
+                    None => return router.plan(step),
+                }
+            }
+            step @ Step::PopN(count @ 1..) => {
                 let target_idx = router.cursor().saturating_sub(count);
                 if target_idx < router.cursor()
                     && let Some(target_pos) = self.position_of(router.entries()[target_idx].entry_id)
                 {
-                    (target_pos as isize - self.position as isize, step)
+                    (target_pos as isize - heading, step)
                 } else {
                     return router.plan(step);
                 }
@@ -337,15 +339,19 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             Step::Visit(visit) => return self.plan_visit(router, visit),
             step => return router.plan(step),
         };
-        let target = i64::from(self.position) + delta as i64;
-        let known = self.entry_at(router, delta).map(|e| e.entry_id);
+        let target = self.position_from_heading(delta);
+        let known = match self.travel {
+            Some(_) => target.and_then(|at| self.entry_standing_at(router, at)),
+            None => self.entry_at(router, delta),
+        };
+        let known = known.map(|e| e.entry_id);
         if let Some(position) = known.and_then(|id| self.position_of(id)) {
             let index = router.entries().iter().position(|e| Some(e.entry_id) == known).unwrap_or(router.cursor());
             let mut plan = router.plan(Step::Go(index as isize - router.cursor() as isize))?;
             plan.position = Some(position);
             return Ok(plan);
         }
-        if known.is_none() && (0..=i64::from(self.last)).contains(&target) {
+        if known.is_none() && target.is_some() {
             let mut plan = router.plan(Step::Go(0))?;
             plan.edit = Edit::Travel(delta);
             return Ok(plan);
@@ -355,11 +361,14 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
 
     /// The entry `delta` steps from the current one in the browser, if `router` knows it.
     pub(crate) fn entry_at<'a>(&self, router: &'a RouterState<R>, delta: isize) -> Option<&'a RouteEntry<R>> {
-        let target = i64::from(self.position) + delta as i64;
-        let entries = router.entries();
-        entries.iter().find(|e| self.position_of(e.entry_id).is_some_and(|p| i64::from(p) == target)).or_else(|| {
+        let target = u32::try_from(i64::from(self.position) + delta as i64).ok();
+        target.and_then(|at| self.entry_standing_at(router, at)).or_else(|| {
             router.entry_at(delta).filter(|e| self.position_of(e.entry_id).is_none())
         })
+    }
+
+    fn entry_standing_at<'a>(&self, router: &'a RouterState<R>, position: u32) -> Option<&'a RouteEntry<R>> {
+        router.entries().iter().find(|e| self.position_of(e.entry_id) == Some(position))
     }
 
     fn plan_visit(&self, router: &mut RouterState<R>, mut visit: Visit<R>) -> Result<Plan<R>, NavigationError> {
@@ -408,9 +417,12 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
 
     /// Carries out a plan in `router` and in the browser.
     pub fn commit(&mut self, router: &mut RouterState<R>, plan: Plan<R>) -> NavigationTransition<R> {
-        self.forget_travel(&plan);
         let switching = !plan.is_modal() && plan.entry.state_key() != router.current().state_key();
         if switching { self.save_window(router.current()); }
+        if plan.arrived.is_none() && !plan.is_modal() && !matches!(plan.edit, Edit::Travel(_)) {
+            // What is written belongs to the entry the router shows, not to one on the way.
+            self.go_to(plan.position.unwrap_or(self.position));
+        }
         if let Edit::Append { before: Some(before) } = &plan.edit {
             let entry = router.current().clone();
             self.record(HistoryMode::Replace, before, entry.entry_id, &entry.views);
@@ -458,10 +470,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
                     self.sync_effective_head(router.modals(), router.current_route());
                     return transition;
                 };
-                let delta = position as isize - std::mem::replace(&mut self.position, position) as isize;
-                if arrived.is_none() && delta != 0 {
-                    self.backend.go(delta);
-                }
+                self.position = position;
                 self.positions.retain(|&(id, at)| at != position || id == transition.entry_id);
                 self.remember(transition.entry_id);
                 if redirected {

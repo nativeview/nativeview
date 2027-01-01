@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use crate::route::Routable;
 use crate::stack::{
-    Arrived, Edit, NavDirection, NavigationError, NavigationTransition, Plan, RouteEntry, RouterState, Step, Views,
+    Arrived, NavDirection, NavigationError, NavigationTransition, Plan, RouteEntry, RouterState, Step, Views,
     Visit,
 };
 
@@ -63,17 +63,49 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         self.position
     }
 
-    /// Sends the browser `delta` entries away, to an entry that only it knows.
-    pub(super) fn travel(&mut self, delta: isize) {
-        // A second step before the first arrived goes on from there.
-        self.travel = self.travel.unwrap_or(self.position).checked_add_signed(delta as i32);
-        self.backend.go(delta);
+    /// The position the next step is counted from: where the browser is going, or where it is.
+    pub(super) fn heading(&self) -> u32 {
+        self.travel.unwrap_or(self.position)
     }
 
-    /// Carrying out `plan` ends a travel under way, unless it is one or leaves the history alone.
-    pub(super) fn forget_travel(&mut self, plan: &Plan<R>) {
-        if !plan.is_modal() && !matches!(plan.edit, Edit::Travel(_)) {
-            self.travel = None;
+    /// `step`, checked and counted from where the browser is going, if it is on its way. What the
+    /// router knows is no help then: it still shows the entry that is being left.
+    pub(super) fn step_from_heading(&self, step: Step<R>) -> Result<Step<R>, NavigationError> {
+        let Some(at) = self.travel else { return Ok(step) };
+        match step {
+            Step::Pop | Step::PopN(1..) if at == 0 => Err(NavigationError::CannotPopRoot),
+            Step::PopN(count @ 1..) => Ok(Step::Go(-(count.min(at as usize) as isize))),
+            Step::Go(delta) if delta != 0 && self.position_from_heading(delta).is_none() => {
+                let (cursor, len) = (at as usize, self.last as usize + 1);
+                Err(NavigationError::HistoryOutOfBounds { cursor, len, delta })
+            }
+            step => Ok(step),
+        }
+    }
+
+    /// The position `delta` entries after [`Self::heading`], if this app has an entry there.
+    pub(super) fn position_from_heading(&self, delta: isize) -> Option<u32> {
+        let position = i64::from(self.heading()).checked_add(delta as i64)?;
+        u32::try_from(position).ok().filter(|&at| at <= self.last)
+    }
+
+    /// Sends the browser `delta` entries on, to an entry that only it knows.
+    pub(super) fn travel(&mut self, delta: isize) {
+        self.travel = self.position_from_heading(delta);
+        self.go(delta);
+    }
+
+    /// Makes the entry at `position` the current one, wherever the browser is going by now.
+    pub(super) fn go_to(&mut self, position: u32) {
+        let from = self.heading();
+        (self.travel, self.position) = (None, position);
+        self.go(position as isize - from as isize);
+    }
+
+    /// `history.go(0)` would load the page again.
+    fn go(&mut self, delta: isize) {
+        if delta != 0 {
+            self.backend.go(delta);
         }
     }
 
@@ -133,10 +165,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     }
 
     pub(super) fn travel_from(&mut self, position: u32) {
-        let delta = self.position as isize - position as isize;
-        if delta != 0 {
-            self.backend.go(delta);
-        }
+        self.go(self.position as isize - position as isize);
     }
 
     /// Follows the browser to where it is (`popstate`). Returns the new route, or `None` when nothing
