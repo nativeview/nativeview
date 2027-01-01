@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## On the Web, a Rule Changes Every Style That a Node Has
+
+- **Line height in rules** (`nativeview-backend-web`): a line height in a `@media`, `@container` or state rule arrives, as the font size beside it did. On native hosts it always did.
+- **Also missing in rules until now**: `white_space`, `word_break`, `overflow_wrap`, `max_lines`, `visibility`, `align_content`, `box_sizing`, `pointer_events`, `touch_action`, `overscroll_behavior`, `overflow_anchor`, paging, and the direction of `corners_logical`.
+- **Taking a style back**: a rule can end a line clamp, a gradient, single borders, grid tracks, an aspect ratio, a gap, a concentric or square corner, a shape, a skew and `Scrollbars::Always`. A gradient in a rule also replaces the color of the node, as on native hosts.
+- **Borders**: `border_width` in a rule shows on a node without a border, and `border_style` in a rule uses the width of the node, or none, where the browser took 3 pixels.
+- **Line clamp**: `max_lines` no longer shows a node with `Display::None`.
+- A test sets every field of the style tables on a node and in a rule. Chrome must compute the same for both.
+
 ## The Edge Belongs to the Navigator, the Slider to Itself
 
 - **Back and drawers over rows** (`nativeview-gestures`, `nativeview-router`): a swipe from the edge goes back, or opens the drawer, also when the finger goes down on a row that people can swipe. The row used to take it. It now waits for the navigator, and goes on with the same finger when the navigator gives up. On a page that cannot go back, the edge is the row's.

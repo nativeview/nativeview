@@ -2,13 +2,14 @@
 
 use nativeview_abi::num::write_i64;
 use nativeview_abi::ColorRgba;
-use nativeview_store::{prop_written, SemanticColorSlot, Word};
-use nativeview_tables::tables::{BorderStyle, CornerRadiusMode, Isolation, Overflow, Visual};
+use nativeview_store::{prop_written, NodeId, NodeStore, SemanticColorSlot, Word};
+use nativeview_tables::interaction::conditional_patches;
+use nativeview_tables::tables::{BorderStyle, CornerRadiusMode, Isolation, Overflow, Visual, VisualRef};
 
 use crate::css::borders::border_style_keyword;
 use crate::css::box_shape::{BG_COLOR_VAR, BORDER_COLOR_VAR};
 use crate::css::tokens::write_semantic_color_var;
-use crate::css::{canonical_f32, write_compact_num, Keyword, WriteCss};
+use crate::css::{canonical_f32, write_compact_num, write_decl, Keyword, WriteCss};
 
 #[derive(Clone, Copy)]
 enum PatchColor {
@@ -28,17 +29,28 @@ impl PatchColor {
     }
 }
 
+/// `true` if a patch gives an outline a style and neither the node nor one of its rules gives it a
+/// width. CSS would take `medium`. (A border has no width in the base layer, but an outline
+/// there would take away the focus ring of the browser.)
+fn outline_has_no_width(store: Option<&NodeStore>, node: Option<NodeId>, base: Option<VisualRef<'_>>) -> bool {
+    base.is_some_and(|v| v.outline_width() <= 0.0)
+        && store.zip(node).is_some_and(|(s, id)| {
+            !conditional_patches(s, id).any(|patch| patch.get_prop(Visual::OUTLINE_WIDTH).is_some())
+        })
+}
+
 pub(super) fn emit_border_decls(
     vw: &[Word],
     vm: &[u32],
     border_sem: Option<SemanticColorSlot>,
     var_color: bool,
     suppress_color: bool,
+    base: Option<VisualRef<'_>>,
     out: &mut String,
 ) {
+    let style = prop_written(vm, Visual::BORDER_STYLE).then(|| Visual::BORDER_STYLE.get(vw));
     let width = prop_written(vm, Visual::BORDER_WIDTH)
         .then(|| canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0));
-    let style = prop_written(vm, Visual::BORDER_STYLE).then(|| Visual::BORDER_STYLE.get(vw));
     let color = if suppress_color {
         None
     } else {
@@ -47,6 +59,11 @@ pub(super) fn emit_border_decls(
                 .then(|| PatchColor::Concrete(ColorRgba::from(Visual::BORDER_COLOR.get(vw))))
         })
     };
+    // A node without a border declares no style, and the style CSS starts from is `none`. With a
+    // color, the shorthand below sets the style too.
+    let style = style.or_else(|| {
+        width.and(base).filter(|v| v.border_width() <= 0.0 || color.is_some()).map(|v| v.border_style())
+    });
     let st_kw = border_style_keyword(style.unwrap_or(BorderStyle::Solid));
     if var_color {
         if let Some(w) = width {
@@ -117,6 +134,9 @@ pub(super) fn emit_visual_decls(
     shape_owns_radius: bool,
     custom_border_shape: bool,
     clear_layered_bg_img: bool,
+    store: Option<&NodeStore>,
+    node: Option<NodeId>,
+    base: Option<VisualRef<'_>>,
     out: &mut String,
 ) {
     if let Some(slot) = bg_sem {
@@ -164,8 +184,10 @@ pub(super) fn emit_visual_decls(
             out.push(';');
         }
     }
-    let has_ow = prop_written(vm, Visual::OUTLINE_WIDTH);
     let o_style = prop_written(vm, Visual::OUTLINE_STYLE).then(|| Visual::OUTLINE_STYLE.get(vw));
+    let o_width = prop_written(vm, Visual::OUTLINE_WIDTH)
+        .then(|| canonical_f32(Visual::OUTLINE_WIDTH.get(vw)).max(0.0))
+        .or_else(|| (o_style.is_some() && outline_has_no_width(store, node, base)).then_some(0.0));
     let o_kw = border_style_keyword(o_style.unwrap_or(BorderStyle::Solid));
     let outline_color = outline_sem.map(PatchColor::Semantic).or_else(|| {
         prop_written(vm, Visual::OUTLINE_COLOR)
@@ -174,9 +196,8 @@ pub(super) fn emit_visual_decls(
     if o_style == Some(BorderStyle::None) {
         out.push_str("outline:none;");
     } else {
-        match (has_ow, outline_color) {
-            (true, Some(oc)) => {
-                let w = canonical_f32(Visual::OUTLINE_WIDTH.get(vw)).max(0.0);
+        match (o_width, outline_color) {
+            (Some(w), Some(oc)) => {
                 if w == 0.0 {
                     out.push_str("outline:0;");
                 } else {
@@ -189,8 +210,7 @@ pub(super) fn emit_visual_decls(
                     out.push(';');
                 }
             }
-            (true, None) => {
-                let w = canonical_f32(Visual::OUTLINE_WIDTH.get(vw)).max(0.0);
+            (Some(w), None) => {
                 if w == 0.0 {
                     out.push_str("outline:0;");
                 } else {
@@ -201,7 +221,7 @@ pub(super) fn emit_visual_decls(
                     out.push(';');
                 }
             }
-            (false, Some(oc)) => {
+            (None, Some(oc)) => {
                 if let Some(s) = o_style {
                     out.push_str("outline-style:");
                     out.push_str(border_style_keyword(s));
@@ -211,7 +231,7 @@ pub(super) fn emit_visual_decls(
                 oc.write_css(out);
                 out.push(';');
             }
-            (false, None) => {
+            (None, None) => {
                 if let Some(s) = o_style {
                     out.push_str("outline-style:");
                     out.push_str(border_style_keyword(s));
@@ -224,6 +244,9 @@ pub(super) fn emit_visual_decls(
         out.push_str("outline-offset:");
         crate::css::write_px(canonical_f32(Visual::OUTLINE_OFFSET.get(vw)), out);
         out.push(';');
+    }
+    if prop_written(vm, Visual::VISIBILITY) {
+        write_decl("visibility:", Visual::VISIBILITY.get(vw).keyword(), out);
     }
     if prop_written(vm, Visual::OPACITY) {
         out.push_str("opacity:");

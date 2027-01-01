@@ -1,14 +1,17 @@
 //! CSS declaration emission for zero-copy table-generic [`RowPatchView`]s.
 
+mod fields;
+mod grid;
 mod layout;
+mod typography;
 mod visual;
 
-use crate::css::{Keyword, WriteCss};
+use crate::css::{write_decl, Keyword, WriteCss};
 use nativeview_store::{
-    prop_written, GridLine, NodeStore, NvTable, ResourceId, RowPatchView, SemanticColorSlot, Word,
+    prop_written, NodeStore, NvTable, ResourceId, RowPatchView, SemanticColorSlot, Word,
 };
 use nativeview_tables::tables::{
-    BackgroundFillRes, BackgroundFillView, BorderStyle, GridItem, GridLayout, GridTracks,
+    BackgroundFillRes, BackgroundFillView, BorderStyle, GridItem, GridLayout,
     Interaction, Layout, Scroll, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
@@ -20,9 +23,11 @@ use crate::css::borders::{
 };
 use crate::css::box_shape::{
     BoxShapeWebTier, classify_box_shape_web, node_border_shape_for, scalar_squircle_for,
+    write_background_color,
 };
 use crate::css::paint::concentric_needs_shape_chrome;
 use nativeview_tables::BoxShapeRes;
+pub(crate) use fields::Patched;
 use visual::{emit_border_decls, emit_visual_decls};
 
 /// Base-style facts of the node a state/conditional patch applies to.
@@ -197,6 +202,7 @@ fn emit_row_patch_decls(
     } else {
         (false, false, false)
     };
+    let base_vis = store.zip(node.node_id).and_then(|(s, nid)| s.try_row::<Visual>(nid));
     let patch_bb = if nativeview_tables::usage::box_borders_used() {
         store
             .zip(t.box_borders_id)
@@ -204,6 +210,12 @@ fn emit_row_patch_decls(
     } else {
         None
     };
+    let base_bb = store
+        .zip(base_vis)
+        .filter(|_| nativeview_tables::usage::box_borders_used())
+        .and_then(|(s, v)| load_box_borders(s, v.box_borders()));
+    let borders_cleared = patch_bb.is_none() && t.box_borders_id.is_some();
+    let sides_cleared = borders_cleared && base_bb.is_some_and(|b| b.has_sides());
     let border_plan = evaluate_patch_border_plan(
         t.vw,
         t.vm,
@@ -211,6 +223,7 @@ fn emit_row_patch_decls(
         t.border_sem,
         t.border_shape_id,
         patch_bb.as_ref(),
+        sides_cleared,
         store,
         node,
     );
@@ -232,6 +245,7 @@ fn emit_row_patch_decls(
             t.border_sem,
             var_color,
             border_plan.next_flat.is_active(),
+            base_vis,
             out,
         );
         let defer_radius = t.has_v
@@ -251,6 +265,9 @@ fn emit_row_patch_decls(
             shape_owns_radius || defer_radius,
             custom_border_shape,
             node.bg_layered && !patch_has_gradient_fill,
+            store,
+            node.node_id,
+            base_vis,
             out,
         );
     }
@@ -259,13 +276,30 @@ fn emit_row_patch_decls(
         if node.bg_layered {
             write_layered_bg_fill_patch(fill, out);
         } else {
-            crate::css::write_background_decl(fill, true, out);
+            crate::css::write_background_decl(fill, out);
         }
         if custom_border_shape {
             out.push_str(crate::css::box_shape::BG_COLOR_VAR);
             out.push(':');
             fill.write_css(out);
             out.push(';');
+        }
+    } else if nativeview_tables::usage::background_fill_used() && t.bg_fill_id.is_some_and(|id| id.is_none()) {
+        out.push_str(if node.bg_layered { "--nv-bg-img:none;" } else { "background-image:none;" });
+        // The fill of the node is a `background` shorthand, which leaves no color below it.
+        if t.bg_sem.is_none()
+            && !prop_written(t.vm, Visual::BACKGROUND)
+            && let (Some(store), Some(id), Some(vis)) = (store, node.node_id, base_vis)
+        {
+            out.push_str("background-color:");
+            write_background_color(store, id, vis, out);
+            out.push(';');
+            if custom_border_shape {
+                out.push_str(crate::css::box_shape::BG_COLOR_VAR);
+                out.push(':');
+                write_background_color(store, id, vis, out);
+                out.push(';');
+            }
         }
     }
     super::paint::write_patch_corner_and_clip_css(
@@ -295,90 +329,13 @@ fn emit_row_patch_decls(
         || t.list_marker_id.is_some()
         || t.text_overflow_token_id.is_some()
     {
-        super::text::write_patch_typography_css(
-            t.tw,
-            t.tm,
-            t.text_sem,
-            t.font_family_id,
-            t.font_variations_id,
-            t.font_features_id,
-            t.list_marker_id,
-            t.text_overflow_token_id,
-            node.node_id,
-            store,
-            out,
-        );
+        typography::emit_typography_decls(&t, store, node, out);
+    } else {
+        typography::emit_line_clamp_decls(&t, store, node, out);
     }
 
     if nativeview_tables::usage::grid_used() {
-        if let (Some(store), Some(cid)) = (store, t.cols_id)
-            && !cid.is_none()
-            && let Some(tracks) = store.resource::<GridTracks>(cid)
-            && !tracks.is_empty()
-        {
-            out.push_str("grid-template-columns:");
-            tracks.write_css(out);
-            out.push(';');
-        }
-        if let (Some(store), Some(rid)) = (store, t.rows_id)
-            && !rid.is_none()
-            && let Some(tracks) = store.resource::<GridTracks>(rid)
-            && !tracks.is_empty()
-        {
-            out.push_str("grid-template-rows:");
-            tracks.write_css(out);
-            out.push(';');
-        }
-        if let (Some(store), Some(acid)) = (store, t.auto_cols_id)
-            && !acid.is_none()
-            && let Some(tracks) = store.resource::<GridTracks>(acid)
-            && !tracks.is_subgrid()
-            && !tracks.is_empty()
-        {
-            out.push_str("grid-auto-columns:");
-            tracks.write_css(out);
-            out.push(';');
-        }
-        if let (Some(store), Some(arid)) = (store, t.auto_rows_id)
-            && !arid.is_none()
-            && let Some(tracks) = store.resource::<GridTracks>(arid)
-            && !tracks.is_subgrid()
-            && !tracks.is_empty()
-        {
-            out.push_str("grid-auto-rows:");
-            tracks.write_css(out);
-            out.push(';');
-        }
-        if let Some(flow) = t.auto_flow {
-            out.push_str("grid-auto-flow:");
-            out.push_str(flow.keyword());
-            out.push(';');
-        }
-
-        if t.has_gi {
-            if prop_written(t.gim, GridItem::COLUMN_START) || prop_written(t.gim, GridItem::COLUMN_END) {
-                let s = GridItem::COLUMN_START.get(t.giw);
-                let e = GridItem::COLUMN_END.get(t.giw);
-                out.push_str("grid-column:");
-                s.write_css(out);
-                if e != GridLine::Auto {
-                    out.push('/');
-                    e.write_css(out);
-                }
-                out.push(';');
-            }
-            if prop_written(t.gim, GridItem::ROW_START) || prop_written(t.gim, GridItem::ROW_END) {
-                let s = GridItem::ROW_START.get(t.giw);
-                let e = GridItem::ROW_END.get(t.giw);
-                out.push_str("grid-row:");
-                s.write_css(out);
-                if e != GridLine::Auto {
-                    out.push('/');
-                    e.write_css(out);
-                }
-                out.push(';');
-            }
-        }
+        grid::emit_grid_decls(&t, store, node, out);
     }
 
     if t.has_tf && nativeview_tables::usage::transform_used() {
@@ -387,6 +344,7 @@ fn emit_row_patch_decls(
     }
 
     if patch_bb.is_some()
+        || sides_cleared
         || border_plan.prev_flat.is_active()
         || border_plan.next_flat.is_active()
     {
@@ -405,21 +363,16 @@ fn emit_row_patch_decls(
     if nativeview_tables::usage::box_borders_used() || nativeview_tables::usage::box_shadows_used() {
         let patch_has_ring = patch_bb.as_ref().is_some_and(|b| b.has_ring());
         let draws_ring = patch_bb.as_ref().is_some_and(|b| b.has_ring() && b.ring_width > 0.0);
-        if t.box_shadows_id.is_some() || patch_has_ring {
-            let base_vis = store.zip(node.node_id).and_then(|(s, nid)| s.try_row::<Visual>(nid));
+        let ring_cleared = borders_cleared && base_bb.is_some_and(|b| b.has_ring());
+        if t.box_shadows_id.is_some() || patch_has_ring || ring_cleared {
             let eff_bb = if patch_has_ring {
-                let mut merged = store
-                    .zip(base_vis)
-                    .and_then(|(s, v)| load_box_borders(s, v.box_borders()))
-                    .unwrap_or_default();
+                let mut merged = base_bb.unwrap_or_default();
                 if let Some(pb) = patch_bb {
                     merged.merge_from(&pb, false);
                 }
                 Some(merged)
             } else {
-                store
-                    .zip(base_vis)
-                    .and_then(|(s, v)| load_box_borders(s, v.box_borders()))
+                base_bb.filter(|_| !borders_cleared)
             };
             let eff_shadows = t
                 .box_shadows_id
@@ -462,11 +415,11 @@ fn emit_row_patch_decls(
     }
 
     if t.has_i {
-        if prop_written(t.im, Interaction::CURSOR) {
-            out.push_str("cursor:");
-            out.push_str(Interaction::CURSOR.get(t.iw).keyword());
-            out.push(';');
+        let interaction = Patched::<Interaction>::over(t.iw, t.im, store, node.node_id);
+        if let Some(cursor) = interaction.written(Interaction::CURSOR) {
+            write_decl("cursor:", cursor.keyword(), out);
         }
+        crate::css::paint::write_patch_pointer_css(&interaction, out);
         crate::css::paint::write_hit_outset_vars(
             prop_written(t.im, Interaction::HIT_OUTSET_TOP)
                 .then(|| Interaction::HIT_OUTSET_TOP.get(t.iw)),

@@ -447,7 +447,7 @@ fn inherited_container_typography_tracks_outer_resize_through_fixed_inner_contai
         let outer = container(tx, ContainerType::InlineSize, Length::percent(50.0));
         let section = tx.create();
         tx.edit::<Responsive>(section).style_rules(Some(&StyleRules::new(vec![
-            StyleRule::new(RulePredicate::container(WIDE), RowPatch::new().font_size(30.0)),
+            StyleRule::new(RulePredicate::container(WIDE), RowPatch::new().font_size(30.0).line_height_px(44.0)),
         ])));
         let inner = container(tx, ContainerType::InlineSize, Length::points(300.0));
         let text = tx.create();
@@ -459,11 +459,13 @@ fn inherited_container_typography_tracks_outer_resize_through_fixed_inner_contai
         text
     });
     let font_size = |h: &Harness| h.layout.paragraphs().paragraph_runs_slice(text)[0].font_size;
+    let line_height = |h: &Harness| h.layout.paragraphs().paragraph_runs_slice(text)[0].line_height;
     let wide = h.rect(text).height;
-    assert_eq!(font_size(&h), 30.0);
+    assert_eq!((font_size(&h), line_height(&h), wide), (30.0, 44.0, 44.0));
     assert!(h.relayout(vp(800.0))); // outer 400px: narrow
     assert!(h.rect(text).height < wide);
     assert_eq!(font_size(&h), nativeview_layout::ResolvedTextStyle::default().font_size);
+    assert_eq!(line_height(&h), 0.0, "the height of the font");
     assert!(h.relayout(vp(1000.0)));
     assert_eq!(h.rect(text).height, wide);
     assert_eq!(font_size(&h), 30.0);

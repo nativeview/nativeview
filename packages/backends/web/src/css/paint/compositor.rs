@@ -4,11 +4,12 @@
 use nativeview_abi::num::{write_i64, write_u64};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    is_translucent_opacity, BlendMode, HitOutset, InteractionRef, Isolation, PointerEvents,
-    Transform, TransformRef, Visual, VisualRef,
+    is_translucent_opacity, BlendMode, HitOutset, Interaction, InteractionRef, Isolation,
+    PointerCaptureMode, TouchAction, Transform, TransformRef, Visual, VisualRef,
 };
 
-use super::super::write_compact_num;
+use crate::css::patch::Patched;
+use crate::css::{write_compact_num, write_decl, Keyword};
 
 #[inline]
 pub(super) fn write_visual_compositor_decls(v: VisualRef<'_>, out: &mut String) {
@@ -106,15 +107,30 @@ pub fn write_interaction_css(inter: InteractionRef<'_>, out: &mut String) {
     if !o.is_zero() {
         write_hit_outset_vars(Some(o.top), Some(o.right), Some(o.bottom), Some(o.left), out);
     }
-    match inter.pointer_events() {
-        None => {}
-        Some(PointerEvents::Auto) => out.push_str("pointer-events:auto;"),
-        Some(PointerEvents::None) => out.push_str("pointer-events:none;"),
+    if let Some(mode) = inter.pointer_events() {
+        write_decl("pointer-events:", mode.keyword(), out);
     }
-    if let Some(ta) = inter.touch_action().css() {
-        out.push_str("touch-action:");
-        out.push_str(ta);
-        out.push(';');
+    if let Some(action) = inter.touch_action().css() {
+        write_decl("touch-action:", action, out);
+    }
+}
+
+/// `pointer-events` and `touch-action` of a state / `@media` / `@container` patch.
+pub(crate) fn write_patch_pointer_css(inter: &Patched<'_, Interaction>, out: &mut String) {
+    if let Some(mode) = inter.written(Interaction::POINTER_EVENTS) {
+        write_decl("pointer-events:", mode.map_or("inherit", Keyword::keyword), out);
+    }
+    if inter.written(Interaction::AUTHORED_TOUCH_ACTION).is_some()
+        || inter.written(Interaction::SUPPRESS_TOUCH_ACTION).is_some()
+    {
+        let action = if inter.effective(Interaction::SUPPRESS_TOUCH_ACTION) {
+            TouchAction::NONE
+        } else {
+            inter.effective(Interaction::AUTHORED_TOUCH_ACTION)
+        };
+        // A node that captures the pointer has `none` from the base layer when it says nothing.
+        let captures = inter.base(Interaction::CAPTURE_MODE) == Some(PointerCaptureMode::OnPrimaryDown);
+        write_decl("touch-action:", action.css().unwrap_or(if captures { "none" } else { "auto" }), out);
     }
 }
 

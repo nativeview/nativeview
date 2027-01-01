@@ -7,8 +7,10 @@ use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, CssPropertySyntax, SemanticColor};
 use nativeview_store::{
-    sanitize_theme_attr_id, CssPropertyRecord, NodeStore, SemanticColorSlot, SEMANTIC_COLOR_COUNT,
+    sanitize_theme_attr_id, CssPropertyRecord, NodeId, NodeStore, Rgba, SemanticColorBindings,
+    SemanticColorSlot, SEMANTIC_COLOR_COUNT,
 };
+use nativeview_tables::tables::VisualRef;
 
 use super::{format_content_class_with, CssClassNaming, WriteCss};
 use crate::stylesheet::StyleSheetCache;
@@ -256,4 +258,30 @@ pub(crate) fn format_token_palette_rules(
         }
     }
     out
+}
+
+/// Writes the resolved CSS border color (`var(--nv-...)` when semantically bound, else `#rrggbb` /
+/// `rgba(...)`, `transparent` when unset) into `out`.
+pub(crate) fn write_border_color(store: &NodeStore, id: NodeId, v: VisualRef<'_>, out: &mut String) {
+    write_bound_color(store, id, |b| b.border_color, v.border_color(), out);
+}
+
+/// The plain background color of `v`, without its fill.
+pub(crate) fn write_background_color(store: &NodeStore, id: NodeId, v: VisualRef<'_>, out: &mut String) {
+    write_bound_color(store, id, |b| b.background, v.background(), out);
+}
+
+/// The theme color `id` binds, else `color`.
+fn write_bound_color(
+    store: &NodeStore,
+    id: NodeId,
+    slot: fn(SemanticColorBindings) -> SemanticColorSlot,
+    color: Rgba,
+    out: &mut String,
+) {
+    let bound = store.tokens().has_any_palette().then(|| store.semantic_color_bindings(id)).flatten().map(slot);
+    match bound.filter(|s| s.is_some()) {
+        Some(slot) => { write_semantic_color_var(slot, out); }
+        None => ColorRgba::from(color).write_css(out),
+    }
 }

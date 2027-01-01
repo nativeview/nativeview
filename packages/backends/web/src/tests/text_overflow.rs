@@ -11,7 +11,7 @@ use nativeview_tables::tables::{TextOverflow, WhiteSpace};
 
 fn clamp(lines: u16, nowrap: bool, overflow: TextOverflow, token: &str) -> String {
     let mut out = String::new();
-    write_line_clamp_css(NonZeroU16::new(lines).unwrap(), nowrap, overflow, token, &mut out);
+    write_line_clamp_css(NonZeroU16::new(lines).unwrap(), nowrap, false, overflow, token, &mut out);
     out
 }
 

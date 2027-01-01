@@ -2,11 +2,11 @@
 //! `subgrid`, line endpoints, and track placements.
 
 use nativeview_abi::num::{finite_or_zero, write_f32, write_i64, write_u64};
-use nativeview_store::Length;
+use nativeview_store::{Length, NodeStore, ResourceId};
 use nativeview_tables::layout_ext::{
     GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit, RepeatCount,
 };
-use nativeview_tables::tables::{GridTrackView, GridTracksView};
+use nativeview_tables::tables::{GridTrackView, GridTracks, GridTracksView};
 
 use super::{write_pct, write_px, WriteCss};
 
@@ -199,4 +199,42 @@ impl WriteCss for GridTrackPlacement {
             }
         }
     }
+}
+
+/// `grid-template-*`, or what CSS starts from without tracks.
+pub(crate) fn write_template_tracks_decl(property: &str, store: &NodeStore, id: ResourceId, out: &mut String) {
+    write_tracks_decl(property, "none", true, store, id, out);
+}
+
+/// `grid-auto-*`, which cannot be a subgrid.
+pub(crate) fn write_auto_tracks_decl(property: &str, store: &NodeStore, id: ResourceId, out: &mut String) {
+    write_tracks_decl(property, "auto", false, store, id, out);
+}
+
+fn write_tracks_decl(
+    property: &str,
+    initial: &str,
+    subgrid: bool,
+    store: &NodeStore,
+    id: ResourceId,
+    out: &mut String,
+) {
+    out.push_str(property);
+    let tracks = (!id.is_none()).then(|| store.resource::<GridTracks>(id)).flatten();
+    match tracks.filter(|t| !t.is_empty() && (subgrid || !t.is_subgrid())) {
+        Some(tracks) => tracks.write_css(out),
+        None => out.push_str(initial),
+    }
+    out.push(';');
+}
+
+/// `grid-column` / `grid-row` from both lines of an item.
+pub(crate) fn write_placement_decl(property: &str, start: GridLine, end: GridLine, out: &mut String) {
+    out.push_str(property);
+    start.write_css(out);
+    if end != GridLine::Auto {
+        out.push('/');
+        end.write_css(out);
+    }
+    out.push(';');
 }

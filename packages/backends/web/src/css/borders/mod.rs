@@ -326,6 +326,8 @@ pub(crate) struct ShapePatchCtx {
     pub(crate) radius_patched: bool,
     pub(crate) corner_shape_patched: bool,
     pub(crate) corners_logical: bool,
+    /// The radius of the node without a shape.
+    pub(crate) own_radius: f32,
     pub(crate) restore_border_color: bool,
 }
 
@@ -333,20 +335,19 @@ impl ShapePatchCtx {
     pub(crate) fn new(
         visual: Option<(&[nativeview_store::Word], &[u32])>,
         clip_patched: bool,
+        corners_logical: bool,
+        own_radius: f32,
         node: crate::patch_css::PatchNodeCtx<'_>,
     ) -> Self {
         use nativeview_tables::tables::Visual;
         let vm = visual.map(|(_, m)| m);
         let written = |f: fn(&[u32]) -> bool| vm.is_some_and(f);
-        let corners_logical = visual.is_some_and(|(w, m)| {
-            nativeview_store::prop_written(m, Visual::CORNERS_LOGICAL)
-                && Visual::CORNERS_LOGICAL.get(w)
-        });
         Self {
             owns_clip_path: !clip_patched && !node.clip_path,
             radius_patched: written(|m| nativeview_store::prop_written(m, Visual::BORDER_RADIUS)),
             corner_shape_patched: written(|m| nativeview_store::prop_written(m, Visual::CORNER_SHAPE)),
             corners_logical,
+            own_radius,
             restore_border_color: node.var_border_color
                 && !node.custom_dash
                 && !node.flat_clip.is_active()
@@ -383,7 +384,9 @@ pub(crate) fn write_border_shape_patch_decls(
                 out.push_str("corner-shape:round;");
             }
             if !ctx.radius_patched {
-                out.push_str("border-radius:0px;");
+                out.push_str("border-radius:");
+                crate::css::write_calc_px(ctx.own_radius, out);
+                out.push(';');
             }
         }
     }

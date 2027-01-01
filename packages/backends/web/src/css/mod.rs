@@ -52,6 +52,7 @@ pub use values::{
     write_pct, write_px, write_transform_decls, write_transform_patch_decls, write_transform_value,
     Keyword, WriteCss,
 };
+pub(crate) use values::write_decl;
 pub use view_transition::{
     derive_view_transition_name, ViewTransitionNameScope, VIEW_TRANSITION_NAME_PREFIX,
 };
@@ -111,9 +112,9 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(#app){display:flex;flex-direction:column;flex:1 1 auto;width:100%}",
     ":where(.nv){display:flex;flex-direction:column;min-width:0;min-height:0}",
     // A border without a color is invisible, as on native hosts; CSS would give it the color of the
-    // text. No rule below may use the `border` shorthand, which takes this back. Controls the
+    // text. Without a width it has none, where CSS has `medium`. No rule below may use the `border` shorthand, which takes this back. Controls the
     // browser draws keep its border.
-    ":where(.nv:not(input,select,hr)){border-color:transparent}",
+    ":where(.nv:not(input,select,hr)){border-color:transparent;border-width:0}",
     // Scroll content keeps CSS's automatic minimum size on the scrolling axes: with the `min-*:0`
     // reset above, `flex-shrink:1` children would otherwise be squeezed to fit the viewport and
     // the container would never scroll. `auto` only binds on the parent's main axis.
@@ -382,7 +383,9 @@ pub(crate) fn write_store_node_css_scoped_opts(
             out.push(';');
         }
     }
+    let mut hidden = false;
     if let Some(l) = store.try_row::<Layout>(id) {
+        hidden = l.display() == Display::None;
         if l.display() != Display::Flex {
             out.push_str("display:");
             out.push_str(l.display().keyword());
@@ -394,55 +397,30 @@ pub(crate) fn write_store_node_css_scoped_opts(
             out.push(';');
         }
         if l.box_sizing() == BoxSizing::ContentBox {
-            out.push_str("box-sizing:content-box;");
+            write_decl("box-sizing:", l.box_sizing().keyword(), out);
         }
         match l.direction() {
             Direction::Inherit => {}
             Direction::Ltr => out.push_str("direction:ltr;--nv-rtl:0;"),
             Direction::Rtl => out.push_str("direction:rtl;--nv-rtl:1;"),
         }
-        match l.flex_direction() {
-            FlexDirection::Column => {}
-            FlexDirection::Row => out.push_str("flex-direction:row;"),
-            FlexDirection::ColumnReverse => out.push_str("flex-direction:column-reverse;"),
-            FlexDirection::RowReverse => out.push_str("flex-direction:row-reverse;"),
+        if l.flex_direction() != FlexDirection::Column {
+            write_decl("flex-direction:", l.flex_direction().keyword(), out);
         }
-        match l.flex_wrap() {
-            FlexWrap::NoWrap => {}
-            FlexWrap::Wrap => out.push_str("flex-wrap:wrap;"),
-            FlexWrap::WrapReverse => out.push_str("flex-wrap:wrap-reverse;"),
+        if l.flex_wrap() != FlexWrap::NoWrap {
+            write_decl("flex-wrap:", l.flex_wrap().keyword(), out);
         }
-        match l.justify_content() {
-            JustifyContent::FlexStart => {}
-            JustifyContent::Center => out.push_str("justify-content:center;"),
-            JustifyContent::FlexEnd => out.push_str("justify-content:flex-end;"),
-            JustifyContent::SpaceBetween => out.push_str("justify-content:space-between;"),
-            JustifyContent::SpaceAround => out.push_str("justify-content:space-around;"),
-            JustifyContent::SpaceEvenly => out.push_str("justify-content:space-evenly;"),
+        if l.justify_content() != JustifyContent::FlexStart {
+            write_decl("justify-content:", l.justify_content().keyword(), out);
         }
-        match l.align_items() {
-            AlignItems::Stretch => {}
-            AlignItems::FlexStart => out.push_str("align-items:flex-start;"),
-            AlignItems::Center => out.push_str("align-items:center;"),
-            AlignItems::FlexEnd => out.push_str("align-items:flex-end;"),
-            AlignItems::Baseline => out.push_str("align-items:baseline;"),
+        if l.align_items() != AlignItems::Stretch {
+            write_decl("align-items:", l.align_items().keyword(), out);
         }
-        match l.align_self() {
-            AlignSelf::Auto => {}
-            AlignSelf::Stretch => out.push_str("align-self:stretch;"),
-            AlignSelf::FlexStart => out.push_str("align-self:flex-start;"),
-            AlignSelf::Center => out.push_str("align-self:center;"),
-            AlignSelf::FlexEnd => out.push_str("align-self:flex-end;"),
-            AlignSelf::Baseline => out.push_str("align-self:baseline;"),
+        if l.align_self() != AlignSelf::Auto {
+            write_decl("align-self:", l.align_self().keyword(), out);
         }
-        match l.align_content() {
-            AlignContent::Stretch => {}
-            AlignContent::FlexStart => out.push_str("align-content:flex-start;"),
-            AlignContent::Center => out.push_str("align-content:center;"),
-            AlignContent::FlexEnd => out.push_str("align-content:flex-end;"),
-            AlignContent::SpaceBetween => out.push_str("align-content:space-between;"),
-            AlignContent::SpaceAround => out.push_str("align-content:space-around;"),
-            AlignContent::SpaceEvenly => out.push_str("align-content:space-evenly;"),
+        if l.align_content() != AlignContent::Stretch {
+            write_decl("align-content:", l.align_content().keyword(), out);
         }
         if l.flex_grow() != 0.0 {
             out.push_str("flex-grow:");
@@ -596,7 +574,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
     }
 
     paint::write_grid_layout_and_item_css(store, id, out);
-    paint::write_visual_and_typography_css(store, id, include_compositor, write_plugin_decls, out);
+    paint::write_visual_and_typography_css(store, id, include_compositor, hidden, write_plugin_decls, out);
     if let Some(t) = store.try_row::<Typography>(id) && t.is_text_wrap_explicit() {
         write_text_wrap_css(t.text_wrap(), out);
     }

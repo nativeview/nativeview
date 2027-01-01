@@ -3,18 +3,16 @@
 use nativeview_abi::num::write_i64;
 use nativeview_abi::EdgeInsets;
 use nativeview_store::{prop_written, Length, Word};
-use nativeview_tables::tables::{
-    AlignItems, AlignSelf, Direction, FlexDirection, FlexWrap, JustifyContent, Layout,
-    ScrollSnapAlign, ScrollSnapStop,
-};
+use nativeview_tables::tables::{Direction, Layout, ScrollSnapAlign, ScrollSnapStop};
 
 use crate::css::layout_ext::{
     snap_non_neg_px, write_composed_pad_len, COMPOSED_HPAD_LEFT_DECL, COMPOSED_HPAD_RIGHT_DECL,
 };
 use crate::css::{
     canonical_f32, write_calc_px, write_compact_edges, write_compact_length_with_calc,
-    write_compact_num, write_px, CalcTables, Keyword,
+    write_compact_num, write_decl, write_px, CalcTables, Keyword,
 };
+use super::Patched;
 
 fn write_override_edges(prop: &str, e: EdgeInsets, out: &mut String) {
     let t = canonical_f32(e.top);
@@ -215,50 +213,27 @@ pub(super) fn emit_layout_decls(
     calc_table: CalcTables<'_>,
     out: &mut String,
 ) {
-    if prop_written(lm, Layout::FLEX_DIRECTION) {
-        out.push_str("flex-direction:");
-        out.push_str(match Layout::FLEX_DIRECTION.get(lw) {
-            FlexDirection::Column => "column",
-            FlexDirection::Row => "row",
-            FlexDirection::ColumnReverse => "column-reverse",
-            FlexDirection::RowReverse => "row-reverse",
-        });
-        out.push(';');
+    let layout = Patched::<Layout>::new(lw, lm, None);
+    if let Some(v) = layout.written(Layout::BOX_SIZING) {
+        write_decl("box-sizing:", v.keyword(), out);
     }
-    if prop_written(lm, Layout::JUSTIFY_CONTENT) {
-        out.push_str("justify-content:");
-        out.push_str(match Layout::JUSTIFY_CONTENT.get(lw) {
-            JustifyContent::FlexStart => "flex-start",
-            JustifyContent::Center => "center",
-            JustifyContent::FlexEnd => "flex-end",
-            JustifyContent::SpaceBetween => "space-between",
-            JustifyContent::SpaceAround => "space-around",
-            JustifyContent::SpaceEvenly => "space-evenly",
-        });
-        out.push(';');
+    if let Some(v) = layout.written(Layout::FLEX_DIRECTION) {
+        write_decl("flex-direction:", v.keyword(), out);
     }
-    if prop_written(lm, Layout::ALIGN_ITEMS) {
-        out.push_str("align-items:");
-        out.push_str(match Layout::ALIGN_ITEMS.get(lw) {
-            AlignItems::Stretch => "stretch",
-            AlignItems::FlexStart => "flex-start",
-            AlignItems::Center => "center",
-            AlignItems::FlexEnd => "flex-end",
-            AlignItems::Baseline => "baseline",
-        });
-        out.push(';');
+    if let Some(v) = layout.written(Layout::FLEX_WRAP) {
+        write_decl("flex-wrap:", v.keyword(), out);
     }
-    if prop_written(lm, Layout::ALIGN_SELF) {
-        out.push_str("align-self:");
-        out.push_str(match Layout::ALIGN_SELF.get(lw) {
-            AlignSelf::Auto => "auto",
-            AlignSelf::Stretch => "stretch",
-            AlignSelf::FlexStart => "flex-start",
-            AlignSelf::Center => "center",
-            AlignSelf::FlexEnd => "flex-end",
-            AlignSelf::Baseline => "baseline",
-        });
-        out.push(';');
+    if let Some(v) = layout.written(Layout::JUSTIFY_CONTENT) {
+        write_decl("justify-content:", v.keyword(), out);
+    }
+    if let Some(v) = layout.written(Layout::ALIGN_ITEMS) {
+        write_decl("align-items:", v.keyword(), out);
+    }
+    if let Some(v) = layout.written(Layout::ALIGN_SELF) {
+        write_decl("align-self:", v.keyword(), out);
+    }
+    if let Some(v) = layout.written(Layout::ALIGN_CONTENT) {
+        write_decl("align-content:", v.keyword(), out);
     }
     if prop_written(lm, Layout::FLEX_GROW) {
         out.push_str("flex-grow:");
@@ -270,22 +245,27 @@ pub(super) fn emit_layout_decls(
         write_compact_num(canonical_f32(Layout::FLEX_SHRINK.get(lw)).max(0.0), out);
         out.push(';');
     }
+    let gap = |len: Length, out: &mut String| {
+        if len.is_auto() {
+            out.push_str("normal");
+        } else {
+            write_compact_length_with_calc(len, calc_table, out);
+        }
+        out.push(';');
+    };
     let has_rg = prop_written(lm, Layout::ROW_GAP);
     let has_cg = prop_written(lm, Layout::COLUMN_GAP);
     if has_rg && has_cg && Layout::ROW_GAP.get(lw) == Layout::COLUMN_GAP.get(lw) {
         out.push_str("gap:");
-        write_compact_length_with_calc(Layout::ROW_GAP.get(lw), calc_table, out);
-        out.push(';');
+        gap(Layout::ROW_GAP.get(lw), out);
     } else {
         if has_cg {
             out.push_str("column-gap:");
-            write_compact_length_with_calc(Layout::COLUMN_GAP.get(lw), calc_table, out);
-            out.push(';');
+            gap(Layout::COLUMN_GAP.get(lw), out);
         }
         if has_rg {
             out.push_str("row-gap:");
-            write_compact_length_with_calc(Layout::ROW_GAP.get(lw), calc_table, out);
-            out.push(';');
+            gap(Layout::ROW_GAP.get(lw), out);
         }
     }
     for (prop_name, prop, auto_is_none) in [
@@ -309,15 +289,6 @@ pub(super) fn emit_layout_decls(
     }
     emit_patch_padding(lw, lm, composed_hpad, calc_table, out);
     emit_patch_margin(lw, lm, calc_table, out);
-    if prop_written(lm, Layout::FLEX_WRAP) {
-        out.push_str("flex-wrap:");
-        out.push_str(match Layout::FLEX_WRAP.get(lw) {
-            FlexWrap::NoWrap => "nowrap",
-            FlexWrap::Wrap => "wrap",
-            FlexWrap::WrapReverse => "wrap-reverse",
-        });
-        out.push(';');
-    }
     if prop_written(lm, Layout::DISPLAY) {
         out.push_str("display:");
         out.push_str(Layout::DISPLAY.get(lw).keyword());
@@ -338,13 +309,12 @@ pub(super) fn emit_layout_decls(
         write_i64(out, i64::from(Layout::ORDER.get(lw)));
         out.push(';');
     }
-    if prop_written(lm, Layout::ASPECT_RATIO)
-        && let Some(ratio) = Layout::ASPECT_RATIO.get(lw)
-        && ratio.is_finite()
-        && ratio > 0.0
-    {
+    if let Some(ratio) = layout.written(Layout::ASPECT_RATIO) {
         out.push_str("aspect-ratio:");
-        write_compact_num(ratio, out);
+        match ratio.filter(|r| r.is_finite() && *r > 0.0) {
+            Some(ratio) => write_compact_num(ratio, out),
+            None => out.push_str("auto"),
+        }
         out.push(';');
     }
     if prop_written(lm, Layout::POSITION) {

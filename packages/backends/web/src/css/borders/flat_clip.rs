@@ -458,6 +458,12 @@ pub(crate) fn write_visual_bg_and_borders_css(
         out.push_str("border-style:");
         out.push_str(border_style_keyword(b_style));
         out.push(';');
+        if v.border_width() > 0.0 {
+            // For a rule that draws it.
+            out.push_str("border-width:");
+            write_px(v.border_width(), out);
+            out.push(';');
+        }
     }
 
     let border_shorthand_emitted = v.border_width() > 0.0

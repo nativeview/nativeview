@@ -8,6 +8,9 @@ use nativeview_tables::tables::{
     ScrollAxes, ScrollRef, ScrollSnapAxis, ScrollSnapStrictness, Scrollbars, Visual,
 };
 
+use crate::css::patch::Patched;
+use crate::css::{write_decl, Keyword};
+
 use super::fading_edge::{fade_mask_tails, write_fade_layers};
 
 pub(super) fn write_scroll_fading_edge_css(
@@ -184,12 +187,26 @@ fn write_mask_or_fading_edge_css(
     }
 }
 
+/// `scroll-snap-type` of an explicit snap axis, else of `paging` (the scrolled axes), else `none`.
 fn write_scroll_snap_type_css(
     axis: ScrollSnapAxis,
     strictness: ScrollSnapStrictness,
+    paging: Option<ScrollAxes>,
     out: &mut String,
 ) {
-    let prefix = match axis {
+    let (axis, strictness) = match (axis, paging) {
+        (ScrollSnapAxis::None, Some(axes)) => (
+            match axes {
+                ScrollAxes::Horizontal => ScrollSnapAxis::X,
+                ScrollAxes::Vertical => ScrollSnapAxis::Y,
+                ScrollAxes::Both => ScrollSnapAxis::Both,
+                ScrollAxes::None => ScrollSnapAxis::None,
+            },
+            ScrollSnapStrictness::Mandatory,
+        ),
+        _ => (axis, strictness),
+    };
+    out.push_str(match axis {
         ScrollSnapAxis::None => {
             out.push_str("scroll-snap-type:none;");
             return;
@@ -197,8 +214,7 @@ fn write_scroll_snap_type_css(
         ScrollSnapAxis::X => "scroll-snap-type:x ",
         ScrollSnapAxis::Y => "scroll-snap-type:y ",
         ScrollSnapAxis::Both => "scroll-snap-type:both ",
-    };
-    out.push_str(prefix);
+    });
     out.push_str(match strictness {
         ScrollSnapStrictness::Proximity => "proximity;",
         ScrollSnapStrictness::Mandatory => "mandatory;",
@@ -229,31 +245,39 @@ fn write_scroll_padding_css(top: u16, right: u16, bottom: u16, left: u16, out: &
     }
 }
 
+/// The `overflow` of a scroll container.
+pub(in crate::css) fn write_scroll_overflow_css(axes: ScrollAxes, always_bars: bool, out: &mut String) {
+    out.push_str(match (axes, always_bars) {
+        (ScrollAxes::Vertical, false) => "overflow-y:auto;overflow-x:clip;",
+        (ScrollAxes::Vertical, true) => "overflow-y:scroll;overflow-x:clip;",
+        (ScrollAxes::Horizontal, false) => "overflow-x:auto;overflow-y:clip;",
+        (ScrollAxes::Horizontal, true) => "overflow-x:scroll;overflow-y:clip;",
+        (ScrollAxes::Both, false) => "overflow:auto;",
+        (ScrollAxes::Both, true) => "overflow:scroll;",
+        (ScrollAxes::None, _) => "overflow:hidden;",
+    });
+}
+
+/// Keeping the visible content in place needs the anchoring of the browser.
+fn write_overflow_anchor_css(maintain: bool, anchor: OverflowAnchor, out: &mut String) {
+    write_decl("overflow-anchor:", if maintain { "auto" } else { anchor.keyword() }, out);
+}
+
 pub(super) fn write_scroll_node_css(
     store: &NodeStore,
     sc: ScrollRef<'_>,
     visual_mask: Option<ResourceId>,
     out: &mut String,
 ) {
-    let always_bars = sc.scrollbars() == Scrollbars::Always;
-    match (sc.axes(), always_bars) {
-        (ScrollAxes::Vertical, false) => out.push_str("overflow-y:auto;overflow-x:clip;"),
-        (ScrollAxes::Vertical, true) => out.push_str("overflow-y:scroll;overflow-x:clip;"),
-        (ScrollAxes::Horizontal, false) => out.push_str("overflow-x:auto;overflow-y:clip;"),
-        (ScrollAxes::Horizontal, true) => out.push_str("overflow-x:scroll;overflow-y:clip;"),
-        (ScrollAxes::Both, false) => out.push_str("overflow:auto;"),
-        (ScrollAxes::Both, true) => out.push_str("overflow:scroll;"),
-        (ScrollAxes::None, _) => out.push_str("overflow:hidden;"),
-    }
-    if sc.scroll_snap_axis() != ScrollSnapAxis::None {
-        write_scroll_snap_type_css(sc.scroll_snap_axis(), sc.scroll_snap_strictness(), out);
-    } else if sc.paging() {
-        match sc.axes() {
-            ScrollAxes::Horizontal => out.push_str("scroll-snap-type:x mandatory;"),
-            ScrollAxes::Vertical => out.push_str("scroll-snap-type:y mandatory;"),
-            ScrollAxes::Both => out.push_str("scroll-snap-type:both mandatory;"),
-            ScrollAxes::None => {}
-        }
+    write_scroll_overflow_css(sc.axes(), sc.scrollbars() == Scrollbars::Always, out);
+    let pages = sc.paging() && sc.axes() != ScrollAxes::None;
+    if sc.scroll_snap_axis() != ScrollSnapAxis::None || pages {
+        write_scroll_snap_type_css(
+            sc.scroll_snap_axis(),
+            sc.scroll_snap_strictness(),
+            pages.then_some(sc.axes()),
+            out,
+        );
     }
     write_scroll_padding_css(
         sc.scroll_padding_top(),
@@ -265,20 +289,16 @@ pub(super) fn write_scroll_node_css(
     if sc.scrollbars() == Scrollbars::Never {
         out.push_str("scrollbar-width:none;");
     }
-    match sc.overscroll_behavior_x() {
-        OverscrollBehavior::Auto => {}
-        OverscrollBehavior::Contain => out.push_str("overscroll-behavior-x:contain;"),
-        OverscrollBehavior::None => out.push_str("overscroll-behavior-x:none;"),
+    for (property, mode) in [
+        ("overscroll-behavior-x:", sc.overscroll_behavior_x()),
+        ("overscroll-behavior-y:", sc.overscroll_behavior_y()),
+    ] {
+        if mode != OverscrollBehavior::Auto {
+            write_decl(property, mode.keyword(), out);
+        }
     }
-    match sc.overscroll_behavior_y() {
-        OverscrollBehavior::Auto => {}
-        OverscrollBehavior::Contain => out.push_str("overscroll-behavior-y:contain;"),
-        OverscrollBehavior::None => out.push_str("overscroll-behavior-y:none;"),
-    }
-    if sc.maintain_visible_content_position() {
-        out.push_str("overflow-anchor:auto;");
-    } else if sc.overflow_anchor() == OverflowAnchor::None {
-        out.push_str("overflow-anchor:none;");
+    if sc.maintain_visible_content_position() || sc.overflow_anchor() != OverflowAnchor::Auto {
+        write_overflow_anchor_css(sc.maintain_visible_content_position(), sc.overflow_anchor(), out);
     }
     let len = sc.fading_edge_length();
     if len.is_finite() && len > 0.0 && sc.axes() != ScrollAxes::None {
@@ -341,15 +361,6 @@ pub(in crate::css) fn write_patch_scroll_css(
     if !has_sc || !nativeview_tables::usage::scroll_used() {
         return false;
     }
-    if prop_written(scm, Scroll::SCROLL_SNAP_AXIS)
-        || prop_written(scm, Scroll::SCROLL_SNAP_STRICTNESS)
-    {
-        write_scroll_snap_type_css(
-            Scroll::SCROLL_SNAP_AXIS.get(scw),
-            Scroll::SCROLL_SNAP_STRICTNESS.get(scw),
-            out,
-        );
-    }
     for (prop_name, field) in [
         ("scroll-padding-top:", Scroll::SCROLL_PADDING_TOP),
         ("scroll-padding-right:", Scroll::SCROLL_PADDING_RIGHT),
@@ -371,8 +382,42 @@ pub(in crate::css) fn write_patch_scroll_css(
     } else {
         resolve_patch_scroll_axes(store, node_id, patch_vis)
     };
+    let scroll = Patched::<Scroll>::over(scw, scm, store, node_id);
+    if scroll.written(Scroll::SCROLL_SNAP_AXIS).is_some()
+        || scroll.written(Scroll::SCROLL_SNAP_STRICTNESS).is_some()
+        || scroll.written(Scroll::PAGING).is_some()
+    {
+        write_scroll_snap_type_css(
+            scroll.effective(Scroll::SCROLL_SNAP_AXIS),
+            scroll.effective(Scroll::SCROLL_SNAP_STRICTNESS),
+            scroll.effective(Scroll::PAGING).then_some(resolved_axes),
+            out,
+        );
+    }
+    for (property, field) in [
+        ("overscroll-behavior-x:", Scroll::OVERSCROLL_BEHAVIOR_X),
+        ("overscroll-behavior-y:", Scroll::OVERSCROLL_BEHAVIOR_Y),
+    ] {
+        if let Some(mode) = scroll.written(field) {
+            write_decl(property, mode.keyword(), out);
+        }
+    }
+    if scroll.written(Scroll::OVERFLOW_ANCHOR).is_some()
+        || scroll.written(Scroll::MAINTAIN_VISIBLE_CONTENT_POSITION).is_some()
+    {
+        write_overflow_anchor_css(
+            scroll.effective(Scroll::MAINTAIN_VISIBLE_CONTENT_POSITION),
+            scroll.effective(Scroll::OVERFLOW_ANCHOR),
+            out,
+        );
+    }
     let bars_written = prop_written(scm, Scroll::SCROLLBARS);
     if bars_written {
+        if scroll.base(Scroll::SCROLLBARS) == Some(Scrollbars::Always)
+            && Scroll::SCROLLBARS.get(scw) != Scrollbars::Always
+        {
+            write_scroll_overflow_css(resolved_axes, false, out);
+        }
         match Scroll::SCROLLBARS.get(scw) {
             Scrollbars::Never => out.push_str("scrollbar-width:none;"),
             Scrollbars::Auto => out.push_str("scrollbar-width:auto;"),

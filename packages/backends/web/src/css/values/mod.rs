@@ -9,6 +9,7 @@ pub(crate) mod mask_cutout;
 
 pub use calc::write_calc_expr;
 pub use grid::write_grid_tracks;
+pub(crate) use grid::{write_auto_tracks_decl, write_placement_decl, write_template_tracks_decl};
 pub use mask::write_mask_res_decls;
 pub(crate) use mask::write_mask_value;
 
@@ -18,14 +19,18 @@ use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::layout_ext::{LayoutDirection, PositionMode};
 use nativeview_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
 use nativeview_tables::tables::{
-    BackfaceVisibility, BackgroundFillView, BoxShadow, ContainerType, Display, GridAutoFlow,
-    Overflow, TextAlign, TextDecorationStyle, Transform, TransformStyle, UserSelect,
+    AlignContent, AlignItems, AlignSelf, BackfaceVisibility, BackgroundFillView, BoxShadow,
+    BoxSizing, ContainerType, Display, FlexDirection, FlexWrap, GridAutoFlow, JustifyContent,
+    Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerEvents, TextAlign,
+    TextDecorationStyle, Transform, TransformStyle, UserSelect, Visibility, WhiteSpace, WordBreak,
 };
 use nativeview_tables::transform::{safe_skew_deg, Transform2D};
 use nativeview_tables::wide_color::{ColorSpace, WideColor};
 
-/// Canonical CSS / HTML keyword of a core enum (`cursor`, `display`, `overflow`, `position`,
-/// `dir`).
+/// CSS / HTML keyword of a core enum (`cursor`, `display`, `overflow`, `position`, `dir`).
+///
+/// A default value has the keyword CSS starts from (`normal` for [`AlignItems::Stretch`]): a node
+/// writes nothing for it, and a rule that goes back to it must end at the same.
 pub trait Keyword: Copy {
     /// Returns the lowercase CSS / HTML keyword string for `self`.
     fn keyword(self) -> &'static str;
@@ -80,6 +85,51 @@ css_keywords! {
     GridAutoFlow {
         Row => "row", Column => "column", RowDense => "row dense", ColumnDense => "column dense",
     }
+    FlexDirection {
+        Column => "column", Row => "row", ColumnReverse => "column-reverse",
+        RowReverse => "row-reverse",
+    }
+    FlexWrap { NoWrap => "nowrap", Wrap => "wrap", WrapReverse => "wrap-reverse" }
+    JustifyContent {
+        FlexStart => "normal", Center => "center", FlexEnd => "flex-end",
+        SpaceBetween => "space-between", SpaceAround => "space-around",
+        SpaceEvenly => "space-evenly",
+    }
+    AlignItems {
+        Stretch => "normal", FlexStart => "flex-start", Center => "center", FlexEnd => "flex-end",
+        Baseline => "baseline",
+    }
+    AlignSelf {
+        Auto => "auto", Stretch => "stretch", FlexStart => "flex-start", Center => "center",
+        FlexEnd => "flex-end", Baseline => "baseline",
+    }
+    AlignContent {
+        Stretch => "normal", FlexStart => "flex-start", Center => "center", FlexEnd => "flex-end",
+        SpaceBetween => "space-between", SpaceAround => "space-around",
+        SpaceEvenly => "space-evenly",
+    }
+    BoxSizing { BorderBox => "border-box", ContentBox => "content-box" }
+    Visibility { Inherit => "inherit", Visible => "visible", Hidden => "hidden" }
+    WhiteSpace {
+        Normal => "normal", NoWrap => "nowrap", Pre => "pre", PreWrap => "pre-wrap",
+        PreLine => "pre-line", BreakSpaces => "break-spaces",
+    }
+    WordBreak {
+        Normal => "normal", BreakAll => "break-all", KeepAll => "keep-all",
+        BreakWord => "break-word",
+    }
+    OverflowWrap { Normal => "normal", Anywhere => "anywhere", BreakWord => "break-word" }
+    OverscrollBehavior { Auto => "auto", Contain => "contain", None => "none" }
+    OverflowAnchor { Auto => "auto", None => "none" }
+    PointerEvents { Auto => "auto", None => "none" }
+}
+
+/// Appends `<property><value>;` (`property` ends with its colon).
+#[inline]
+pub(crate) fn write_decl(property: &str, value: &str, out: &mut String) {
+    out.push_str(property);
+    out.push_str(value);
+    out.push(';');
 }
 
 /// Appends the canonical CSS value of `self`.
@@ -294,31 +344,15 @@ pub fn write_background_shorthand(fill: &BackgroundFillView<'_>, out: &mut Strin
     out.push(';');
 }
 
-/// `background-*` declaration(s) of `fill`. With `clear_image_on_solid` (state/`@media`
-/// overrides), a solid fill also resets any base gradient (`background-image:none`).
-pub fn write_background_decl(fill: &BackgroundFillView<'_>, clear_image_on_solid: bool, out: &mut String) {
-    let solid_visible = match *fill {
-        BackgroundFillView::Solid(c) => Some(c.a > 0),
-        BackgroundFillView::WideSolid(c) => Some(c.a.is_finite() && c.a > 0.0),
-        _ => None,
-    };
-    match solid_visible {
-        Some(_) if clear_image_on_solid => {
-            out.push_str("background-image:none;background-color:");
-            fill.write_css(out);
-            out.push(';');
-        }
-        Some(true) => {
-            out.push_str("background-color:");
-            fill.write_css(out);
-            out.push(';');
-        }
-        Some(false) => {}
-        None => {
-            out.push_str("background-image:");
-            fill.write_css(out);
-            out.push_str(";background-origin:border-box;");
-        }
+/// The background of a state / `@media` patch: an image takes the place of the color of the node, a
+/// color that of its image.
+pub fn write_background_decl(fill: &BackgroundFillView<'_>, out: &mut String) {
+    if matches!(fill, BackgroundFillView::Solid(_) | BackgroundFillView::WideSolid(_)) {
+        out.push_str("background-image:none;background-color:");
+        fill.write_css(out);
+        out.push(';');
+    } else {
+        write_background_shorthand(fill, out);
     }
 }
 

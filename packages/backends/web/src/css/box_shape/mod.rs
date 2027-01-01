@@ -301,15 +301,7 @@ pub(crate) fn write_clip_path_decl(shape: BoxShapeView<'_>, out: &mut String) {
     out.push(';');
 }
 
-/// Writes the resolved CSS border color (`var(--nv-...)` when semantically bound, else `#rrggbb` /
-/// `rgba(...)`, `transparent` when unset) into `out`.
-pub(crate) fn write_border_color(store: &NodeStore, id: NodeId, v: VisualRef<'_>, out: &mut String) {
-    let bc_slot = store.tokens().has_any_palette().then(|| store.semantic_color_bindings(id)).flatten().map(|b| b.border_color).filter(|s| s.is_some());
-    match bc_slot {
-        Some(slot) => { write_semantic_color_var(slot, out); }
-        None => ColorRgba::from(v.border_color()).write_css(out),
-    }
-}
+pub(crate) use super::tokens::{write_background_color, write_border_color};
 
 /// Resolved active border widths `[top, right, bottom, left]` (`0.0` when `width <= 0` or
 /// `BorderStyle::None`), honoring inherited ancestor `Layout::DIRECTION` for logical inline sides.

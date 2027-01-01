@@ -9,9 +9,10 @@ use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{
     NodeId, NodeStore, NvTable, SemanticColorBindings, TableSet, words_as_le_bytes,
 };
+use nativeview_tables::interaction::conditional_patches;
 use nativeview_tables::tables::{
-    DebugId, GridItem, GridLayout, Interaction, Layout, Overlay, Responsive, Scroll, Transform,
-    Typography, Visual, list_marker::is_list_marker,
+    DebugId, GridItem, GridLayout, Interaction, Layout, Overlay, Responsive, Scroll, TextContent,
+    Transform, Typography, Visual, list_marker::is_list_marker,
 };
 
 use super::{CssClassNaming, ResolvedNodeStyle, StyleSheetCache, WebTableRegistry};
@@ -40,8 +41,32 @@ struct Key {
     inline: (bool, bool),
     marker: bool,
     inherited_from: Option<NodeId>,
+    /// A rule ends a line clamp, which gives text and a box a different `display`.
+    unclamped_text: bool,
     colors: Option<SemanticColorBindings>,
     bytes: Vec<u8>,
+}
+
+/// What the rules of a node read besides its own rows.
+#[derive(Default)]
+struct RuleInputs {
+    reads_ancestors: bool,
+    ends_clamp: bool,
+}
+
+impl RuleInputs {
+    fn of(store: &NodeStore, id: NodeId) -> Self {
+        let mut out = Self::default();
+        for patch in conditional_patches(store, id).filter(|p| p.has_table::<Typography>()) {
+            let lines = patch.get_prop(Typography::MAX_LINES);
+            out.ends_clamp |= lines == Some(None);
+            out.reads_ancestors |= lines.is_some()
+                || patch.get_prop(Typography::TEXT_OVERFLOW).is_some()
+                || patch.get_res_id(Typography::TEXT_OVERFLOW_TOKEN).is_some()
+                || patch.get_prop(Typography::VERTICAL_ALIGN).is_some();
+        }
+        out
+    }
 }
 
 impl Key {
@@ -92,6 +117,8 @@ impl Key {
             .flatten();
         // These declarations consult ancestors. Ordinary text with only font/color set
         // should share its classes across different row containers.
+        let rules = RuleInputs::of(store, id);
+        self.unclamped_text = rules.ends_clamp && store.has::<TextContent>(id);
         self.inherited_from = node
             .try_row::<Typography>()
             .filter(|t| {
@@ -102,7 +129,9 @@ impl Key {
                     || t.is_list_style_type_explicit()
                     || t.is_list_marker_explicit()
             })
-            .and_then(|_| node.parent());
+            .map(|_| ())
+            .or(rules.reads_ancestors.then_some(()))
+            .and_then(|()| node.parent());
         self.bytes.clear();
         // The presence mask determines the exact sequence and width of all attached rows.
         for slot in TableSet(self.tables).iter_slots() {

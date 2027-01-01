@@ -19,7 +19,7 @@ use super::flat_clip::{
     is_stripe_clear_or_invisible, write_es_img_decl, write_fb_img_decl, write_layered_bg_stack_css,
     write_stripe_color_css, FlatClipPlan,
 };
-use super::{load_box_borders, write_box_borders_sides_css, write_slot_or_rgba};
+use super::{border_style_keyword, load_box_borders, write_box_borders_sides_css, write_slot_or_rgba};
 
 /// Emits a `BackgroundFill` state patch onto a layered node without wiping `--nv-fb-img` / `--nv-es-img`.
 pub(crate) fn write_layered_bg_fill_patch(fill: &BackgroundFillView<'_>, out: &mut String) {
@@ -30,7 +30,7 @@ pub(crate) fn write_layered_bg_fill_patch(fill: &BackgroundFillView<'_>, out: &m
             out.push(';');
         }
         _ => {
-            out.push_str("--nv-bg-img:");
+            out.push_str("background-color:transparent;--nv-bg-img:");
             fill.write_css(out);
             out.push(';');
         }
@@ -41,6 +41,8 @@ pub(crate) fn write_layered_bg_fill_patch(fill: &BackgroundFillView<'_>, out: &m
 pub(crate) struct PatchBorderPlan {
     pub(crate) prev_flat: FlatClipPlan,
     pub(crate) next_flat: FlatClipPlan,
+    /// The patch takes the borders of single sides away: all four are the plain border again.
+    pub(crate) sides_cleared: bool,
     pub(crate) eff_resolved: ResolvedBoxBorders,
     pub(crate) eff_bb: BoxBorders,
     pub(crate) scalar_color_patched: bool,
@@ -54,6 +56,7 @@ pub(crate) fn evaluate_patch_border_plan(
     border_sem: Option<SemanticColorSlot>,
     border_shape_id: Option<ResourceId>,
     patch_bb: Option<&BoxBorders>,
+    sides_cleared: bool,
     store: Option<&NodeStore>,
     node: PatchNodeCtx<'_>,
 ) -> PatchBorderPlan {
@@ -73,12 +76,14 @@ pub(crate) fn evaluate_patch_border_plan(
         || wrote_cs
         || wrote_mode
         || border_shape_id.is_some()
+        || sides_cleared
         || patch_bb.is_some_and(|b| b.has_sides());
 
     if !touched {
         return PatchBorderPlan {
             prev_flat,
             next_flat: prev_flat,
+            sides_cleared,
             eff_resolved: BoxBorders::resolve(
                 0.0,
                 Rgba::TRANSPARENT,
@@ -185,6 +190,9 @@ pub(crate) fn evaluate_patch_border_plan(
     if wrote_s {
         eff_bb.clear_side_styles();
     }
+    if sides_cleared {
+        eff_bb = BoxBorders::EMPTY;
+    }
     if let Some(pb) = patch_bb {
         eff_bb.merge_from(pb, false);
     }
@@ -216,6 +224,7 @@ pub(crate) fn evaluate_patch_border_plan(
     PatchBorderPlan {
         prev_flat,
         next_flat,
+        sides_cleared,
         eff_resolved,
         eff_bb,
         scalar_color_patched: wrote_c,
@@ -238,7 +247,7 @@ pub(crate) fn write_patch_borders_and_stripe(
 ) {
     let has_palette = store.is_some_and(|s| s.tokens().has_any_palette());
     let base_vis = store.zip(node.node_id).and_then(|(s, nid)| s.try_row::<Visual>(nid));
-    let base_style = if has_v && prop_written(vm, Visual::BORDER_STYLE) {
+    let eff_style = if has_v && prop_written(vm, Visual::BORDER_STYLE) {
         Visual::BORDER_STYLE.get(vw)
     } else {
         base_vis.map_or(BorderStyle::Solid, |v| v.border_style())
@@ -248,6 +257,20 @@ pub(crate) fn write_patch_borders_and_stripe(
     let prev = plan.prev_flat;
     let next = plan.next_flat;
     let mut emitted_bg_stack = false;
+    if plan.sides_cleared {
+        out.push_str("border-width:");
+        write_px(plan.eff_resolved.sides[0].width, out);
+        out.push_str(";border-style:");
+        out.push_str(border_style_keyword(eff_style));
+        out.push(';');
+        if !node.var_border_color && !plan.scalar_color_patched
+            && let (Some(s), Some(id), Some(v)) = (store, node.node_id, base_vis)
+        {
+            out.push_str("border-color:");
+            write_border_color(s, id, v, out);
+            out.push(';');
+        }
+    }
 
     let patch_stripe = patch_bb.and_then(|b| b.stripe);
     let stripe_will_be_active = match patch_stripe {
@@ -258,13 +281,13 @@ pub(crate) fn write_patch_borders_and_stripe(
     if prev == next {
         if !next.is_active() {
             if let Some(bb) = patch_bb {
-                write_box_borders_sides_css(bb, base_style, has_palette, suppress_dash_colors, 0, out);
+                write_box_borders_sides_css(bb, eff_style, has_palette, suppress_dash_colors, 0, out);
             }
         } else {
             if let Some(bb) = patch_bb {
                 write_box_borders_sides_css(
                     bb,
-                    base_style,
+                    eff_style,
                     has_palette,
                     suppress_dash_colors,
                     next.mask,
@@ -326,7 +349,7 @@ pub(crate) fn write_patch_borders_and_stripe(
             "--nv-fb-img:none;"
         });
         if let Some(bb) = patch_bb {
-            write_box_borders_sides_css(bb, base_style, has_palette, suppress_dash_colors, 0, out);
+            write_box_borders_sides_css(bb, eff_style, has_palette, suppress_dash_colors, 0, out);
         }
         if !suppress_dash_colors {
             for idx in 0..4 {
@@ -349,7 +372,7 @@ pub(crate) fn write_patch_borders_and_stripe(
         if let Some(bb) = patch_bb {
             write_box_borders_sides_css(
                 bb,
-                base_style,
+                eff_style,
                 has_palette,
                 suppress_dash_colors,
                 next.mask,

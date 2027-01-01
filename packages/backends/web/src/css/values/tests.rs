@@ -194,11 +194,11 @@ fn gradients_and_colors_are_canonical_and_injection_free() {
     use nativeview_tables::wide_color::WideColor;
     let p3 = BackgroundFillView::WideSolid(WideColor::display_p3(1.0, 0.25, 0.0).sanitized());
     let mut decl = String::new();
-    super::write_background_decl(&p3, false, &mut decl);
-    assert_eq!(decl, "background-color:color(display-p3 1.00000 0.25000 0.00000);");
+    super::write_background_decl(&p3, &mut decl);
+    assert_eq!(decl, "background-image:none;background-color:color(display-p3 1.00000 0.25000 0.00000);");
     decl.clear();
     let hdr_alpha = BackgroundFillView::WideSolid(WideColor::hdr_linear_srgb(2.0, 1.0, 0.5, 0.5).sanitized());
-    super::write_background_decl(&hdr_alpha, true, &mut decl);
+    super::write_background_decl(&hdr_alpha, &mut decl);
     assert_eq!(
         decl,
         "background-image:none;background-color:color(srgb-linear 2.00000 1.00000 0.50000 / 0.5000);"

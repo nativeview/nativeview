@@ -6,7 +6,7 @@
 use core::num::NonZeroU16;
 
 use nativeview_abi::num::{format_f64, write_u64};
-use nativeview_store::{NodeStore, ResourceId};
+use nativeview_store::{Length, NodeStore, ResourceId};
 use nativeview_tables::font_settings::{
     Axes, Features, FontSetting, FontSettingKind, FontSettings, FontSettingsView,
 };
@@ -25,6 +25,24 @@ pub fn write_font_style_css(style: FontStyle, out: &mut String) {
         FontStyle::Italic => "font-style:italic;",
         FontStyle::Oblique => "font-style:oblique;",
     });
+}
+
+/// Emits CSS `line-height`. A percentage is a factor of the font size. An impossible height
+/// (negative, not finite) writes nothing, so the one below it stays, as on native hosts.
+pub(crate) fn write_line_height_css(height: Length, out: &mut String) {
+    let value = height.value();
+    if !height.is_auto() && (!value.is_finite() || value < 0.0) {
+        return;
+    }
+    out.push_str("line-height:");
+    if height.is_auto() {
+        out.push_str("normal");
+    } else if height.is_percent() {
+        super::write_compact_num(value / 100.0, out);
+    } else {
+        super::write_px(value, out);
+    }
+    out.push(';');
 }
 
 /// Emits CSS `text-transform` declaration for `transform`.
@@ -124,24 +142,58 @@ pub(crate) fn write_css_string(text: &str, out: &mut String) {
 /// `text-overflow: <string>` drop the declaration they cannot parse and keep the ellipsis. Wrapping text clamps with `-webkit-line-clamp`, which always draws an ellipsis, so
 /// there a token falls back to the ellipsis; `clip` instead caps the height at `max_lines`
 /// line heights (`lh`).
+///
+/// `hidden` keeps the `display: none` of a node that is not shown.
 pub(crate) fn write_line_clamp_css(
     max_lines: NonZeroU16,
     nowrap: bool,
+    hidden: bool,
     overflow: TextOverflow,
     token: &str,
     out: &mut String,
 ) {
-    if max_lines.get() == 1 && nowrap {
-        out.push_str("display:block;overflow:hidden;");
-        write_text_overflow_css(overflow, token, out);
-    } else if overflow == TextOverflow::Clip || (overflow == TextOverflow::Token && token.is_empty()) {
-        out.push_str("display:block;overflow:hidden;max-height:");
-        write_u64(out, u64::from(max_lines.get()));
-        out.push_str("lh;");
-    } else {
-        out.push_str("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:");
-        write_u64(out, u64::from(max_lines.get()));
-        out.push(';');
+    let form = LineClamp::of(max_lines, nowrap, overflow, token.is_empty());
+    if !hidden {
+        out.push_str(if form == LineClamp::Ellipsis { "display:-webkit-box;" } else { "display:block;" });
+    }
+    match form {
+        LineClamp::OneLine => {
+            out.push_str("overflow:hidden;");
+            write_text_overflow_css(overflow, token, out);
+        }
+        LineClamp::Height => {
+            out.push_str("overflow:hidden;max-height:");
+            write_u64(out, u64::from(max_lines.get()));
+            out.push_str("lh;");
+        }
+        LineClamp::Ellipsis => {
+            out.push_str("-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:");
+            write_u64(out, u64::from(max_lines.get()));
+            out.push(';');
+        }
+    }
+}
+
+/// The three ways [`write_line_clamp_css`] cuts text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LineClamp {
+    /// `text-overflow` of one line that does not wrap.
+    OneLine,
+    /// A `max-height` in lines.
+    Height,
+    /// `-webkit-line-clamp`.
+    Ellipsis,
+}
+
+impl LineClamp {
+    pub(crate) fn of(max_lines: NonZeroU16, nowrap: bool, overflow: TextOverflow, no_token: bool) -> Self {
+        if max_lines.get() == 1 && nowrap {
+            Self::OneLine
+        } else if overflow == TextOverflow::Clip || (overflow == TextOverflow::Token && no_token) {
+            Self::Height
+        } else {
+            Self::Ellipsis
+        }
     }
 }
 
@@ -336,111 +388,5 @@ pub(crate) fn write_vertical_align_css(
         out.push_str("font-size:");
         super::write_compact_num(VerticalAlign::SCRIPT_FONT_SCALE, out);
         out.push_str("em;");
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn write_patch_typography_css(
-    tw: &[nativeview_store::Word],
-    tm: &[u32],
-    text_sem: Option<nativeview_store::SemanticColorSlot>,
-    font_family_id: Option<nativeview_store::ResourceId>,
-    fv_id: Option<nativeview_store::ResourceId>,
-    ff_id: Option<nativeview_store::ResourceId>,
-    list_marker_id: Option<nativeview_store::ResourceId>,
-    text_overflow_token_id: Option<nativeview_store::ResourceId>,
-    node_id: Option<nativeview_store::NodeId>,
-    store: Option<&NodeStore>,
-    out: &mut String,
-) {
-    use crate::css::tokens::write_semantic_color_var;
-    use crate::css::{Keyword, WriteCss};
-    use nativeview_abi::num::write_u64;
-    use nativeview_abi::ColorRgba;
-    use nativeview_tables::font_settings::{Axes, Features};
-    use nativeview_tables::tables::{resolve_inherited_text_overflow_ids, TextOverflow, Typography};
-
-    if let Some(slot) = text_sem {
-        out.push_str("color:");
-        let _ = write_semantic_color_var(slot, out);
-        out.push(';');
-    } else if nativeview_store::prop_written(tm, Typography::COLOR) {
-        out.push_str("color:");
-        ColorRgba::from(Typography::COLOR.get(tw)).write_css(out);
-        out.push(';');
-    }
-    if nativeview_store::prop_written(tm, Typography::FONT_SIZE) {
-        out.push_str("font-size:");
-        crate::css::write_px(super::canonical_f32(Typography::FONT_SIZE.get(tw)).max(1.0), out);
-        out.push(';');
-    }
-    if let Some(id) = font_family_id {
-        let family = store.map_or("", |s| s.text_res(id));
-        write_font_family_css(family, out);
-    }
-    if nativeview_store::prop_written(tm, Typography::TEXT_ALIGN) {
-        out.push_str("text-align:");
-        out.push_str(Typography::TEXT_ALIGN.get(tw).keyword());
-        out.push(';');
-    }
-    if nativeview_store::prop_written(tm, Typography::FONT_WEIGHT) {
-        out.push_str("font-weight:");
-        write_u64(out, u64::from(Typography::FONT_WEIGHT.get(tw).clamp(1, 1000)));
-        out.push(';');
-    }
-    if nativeview_store::prop_written(tm, Typography::FONT_STYLE) {
-        write_font_style_css(Typography::FONT_STYLE.get(tw), out);
-    }
-    if nativeview_store::prop_written(tm, Typography::LETTER_SPACING) {
-        out.push_str("letter-spacing:");
-        crate::css::write_px(super::canonical_f32(Typography::LETTER_SPACING.get(tw)), out);
-        out.push(';');
-    }
-    if nativeview_store::prop_written(tm, Typography::TEXT_DECORATION) {
-        write_text_decoration_css(Typography::TEXT_DECORATION.get(tw), out);
-    }
-    if nativeview_store::prop_written(tm, Typography::TEXT_DECORATION_STYLE) {
-        write_text_decoration_style_css(Typography::TEXT_DECORATION_STYLE.get(tw), out);
-    }
-    if nativeview_store::prop_written(tm, Typography::TEXT_TRANSFORM) {
-        write_text_transform_css(Typography::TEXT_TRANSFORM.get(tw), out);
-    }
-    if nativeview_store::prop_written(tm, Typography::TEXT_WRAP) {
-        write_text_wrap_css(Typography::TEXT_WRAP.get(tw), out);
-    }
-    if nativeview_store::prop_written(tm, Typography::TEXT_OVERFLOW)
-        || text_overflow_token_id.is_some()
-    {
-        let mode = if nativeview_store::prop_written(tm, Typography::TEXT_OVERFLOW) {
-            Typography::TEXT_OVERFLOW.get(tw)
-        } else {
-            TextOverflow::Token
-        };
-        let token_id = text_overflow_token_id.unwrap_or_else(|| {
-            match (store, node_id) {
-                (Some(s), Some(id)) => resolve_inherited_text_overflow_ids(s, id).1,
-                _ => nativeview_store::ResourceId::NONE,
-            }
-        });
-        let token = store.map_or("", |s| s.text_res(token_id));
-        write_text_overflow_css(mode, token, out);
-    }
-    if nativeview_store::prop_written(tm, Typography::USER_SELECT) {
-        write_user_select_css(Typography::USER_SELECT.get(tw), out);
-    }
-    if nativeview_tables::usage::list_style_used() {
-        crate::css::list::write_patch_list_css(tw, tm, list_marker_id, store, out);
-    }
-    if nativeview_tables::usage::font_settings_used() {
-        if let Some(id) = fv_id {
-            write_font_settings_css::<Axes>("font-variation-settings", id, store, out);
-        }
-        if let Some(id) = ff_id {
-            write_font_settings_css::<Features>("font-feature-settings", id, store, out);
-        }
-    }
-    if nativeview_store::prop_written(tm, Typography::VERTICAL_ALIGN) {
-        let size_explicit = nativeview_store::prop_written(tm, Typography::FONT_SIZE);
-        write_vertical_align_css(Typography::VERTICAL_ALIGN.get(tw), size_explicit, None, out);
     }
 }
