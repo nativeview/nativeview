@@ -2,11 +2,13 @@
 //! and reflection-generated typed uniform builders.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
-use nativeview_shader::ShaderLanguage;
+use nativeview_shader::{ShaderLanguage, ShaderSource};
 use nativeview_shader_compiler::{CompiledShader, UniformField, UniformFieldKind};
-use proc_macro2::{Span, TokenStream};
+use nativeview_store::FlatResource;
+use proc_macro2::{Literal, Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::Ident;
 
@@ -123,6 +125,8 @@ pub(crate) fn generate_shader_module(
         });
     }
 
+    let (packed, packed_words) = packed_source_tokens(src, struct_ident.span())?;
+
     let entry_point = &compiled.reflection.entry_point;
     let std140_size_bytes = compiled.reflection.std140_size_bytes;
 
@@ -187,9 +191,11 @@ pub(crate) fn generate_shader_module(
             /// target slices without runtime parsing or compilation.
             #[inline]
             pub fn source() -> ::nativeview_shader::ShaderSource {
-                let mut src = ::nativeview_shader::ShaderSource::new();
-                #(#source_attachments)*
-                src
+                ::nativeview_shader::__static_shader_source!(#packed, #packed_words, {
+                    let mut src = ::nativeview_shader::ShaderSource::new();
+                    #(#source_attachments)*
+                    src
+                })
             }
 
             #[doc = #view_doc]
@@ -317,6 +323,21 @@ fn dep_include_tokens(
 }
 
 use nativeview_shader_compiler::strip_windows_verbatim_drive;
+
+/// The source as the zlib stream `ShaderSource::unpack` reads, and its length in words.
+fn packed_source_tokens(source: &ShaderSource, span: Span) -> syn::Result<(Literal, usize)> {
+    let mut words = Vec::new();
+    if !source.write_words(&mut words) {
+        return Err(syn::Error::new(span, "the compiled shader source is too large"));
+    }
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    let packed = encoder
+        .write_all(&bytes)
+        .and_then(|()| encoder.finish())
+        .map_err(|error| syn::Error::new(span, format!("could not pack the shader: {error}")))?;
+    Ok((Literal::byte_string(&packed), words.len()))
+}
 
 fn opt_str_tokens(value: Option<&str>) -> TokenStream {
     match value {

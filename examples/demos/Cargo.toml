@@ -6,9 +6,9 @@ license.workspace = true
 publish = false
 
 [features]
-# Deflate embedded demo Rust sources for size-constrained Companion WASM guests.
+# Deflate embedded demo Rust sources and shaders for size-constrained Companion WASM guests.
 # Left off for browser WASM builds where HTTP Brotli already compresses the bundle.
-compressed-sources = ["dep:flate2"]
+compressed-sources = ["dep:flate2", "nativeview-shader/packed"]
 
 [dependencies]
 flate2 = { workspace = true, optional = true }

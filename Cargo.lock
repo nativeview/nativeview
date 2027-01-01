@@ -8766,6 +8766,7 @@ version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-codec",
  "nativeview-engine",
  "nativeview-hash",
  "nativeview-reactive",
@@ -8799,6 +8800,7 @@ dependencies = [
 name = "nativeview-shader-macros"
 version = "0.2.0"
 dependencies = [
+ "flate2",
  "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-shader",

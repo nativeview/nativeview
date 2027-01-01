@@ -100,6 +100,32 @@ pub use devtools::{
 #[cfg(feature = "view")]
 pub use view_ext::{NodeShaderExt, ShaderModifier, shader_modifier};
 
+/// Body of `source()` in a shader of `shader!` or `include_shader!`. The macros emit both forms of
+/// the targets, and only the one this crate was built for reaches the program.
+#[cfg(feature = "packed")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __static_shader_source {
+    ($packed:expr, $word_count:expr, $targets:block) => {{
+        static SOURCE: ::std::sync::OnceLock<$crate::ShaderSource> = ::std::sync::OnceLock::new();
+        ::core::clone::Clone::clone(SOURCE.get_or_init(|| {
+            $crate::ShaderSource::unpack($packed, $word_count)
+                .expect("the shader macro packs valid sources")
+        }))
+    }};
+}
+
+/// Body of `source()` in a shader of `shader!` or `include_shader!`. The macros emit both forms of
+/// the targets, and only the one this crate was built for reaches the program.
+#[cfg(not(feature = "packed"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __static_shader_source {
+    ($packed:expr, $word_count:expr, $targets:block) => {
+        $targets
+    };
+}
+
 use nativeview_store::{NodeId, NvTable, Res, Transaction};
 
 /// Default [`Shader::shader_flags`] value: clipped to node bounds, static (`animate = false`).

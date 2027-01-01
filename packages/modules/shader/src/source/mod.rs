@@ -1,5 +1,7 @@
 //! Validated multi-target custom shader source bundle (`FlatResource`: `"nv.res.shader_source"`).
 
+#[cfg(any(feature = "packed", test))]
+mod packed;
 mod validate;
 
 use nativeview_abi::Key64;

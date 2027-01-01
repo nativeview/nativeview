@@ -17,6 +17,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Shaders of `shader!` and `include_shader!` keep their targets as one compressed stream that
+# `source()` inflates once. For programs whose own size counts, like a Companion guest; a browser
+# bundle is compressed on the way and stays smaller without it.
+packed = ["dep:nativeview-codec"]
 # Opt-in `nativeview-view` node builder extension (`NodeShaderExt`, `shader_modifier`).
 view = ["dep:nativeview-view"]
 # Opt-in runtime `nv.shader` DevTools plugin (`shader_devtools_plugin`, `ShaderDevToolsController`).
@@ -31,6 +35,7 @@ devtools = [
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true, optional = true }
 nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-hash = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
@@ -39,6 +44,7 @@ nativeview-style = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
+nativeview-codec = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }

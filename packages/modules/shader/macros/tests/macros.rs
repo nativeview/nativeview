@@ -592,3 +592,30 @@ fn raw_keyword_features_and_comment_only_wgsl_detection_work() {
     assert!(!wgsl.contains("0.9, 0.2"), "unexpected branch: {wgsl}");
     assert!(CommentOnlyWgslShader::WGSL.is_some());
 }
+
+/// Holds with and without the feature `packed` of `nativeview-shader`.
+#[test]
+fn source_has_exactly_the_targets_of_the_shader() {
+    macro_rules! check {
+        ($($shader:ident),+) => {$(
+            for _ in 0..2 {
+                let source = $shader::source();
+                let name = stringify!($shader);
+                for (language, target) in [
+                    (ShaderLanguage::Sksl, $shader::SKSL),
+                    (ShaderLanguage::GlslEs300, $shader::GLSL_ES300),
+                    (ShaderLanguage::Wgsl, $shader::WGSL),
+                    (ShaderLanguage::Msl, $shader::MSL),
+                    (ShaderLanguage::Hlsl, $shader::HLSL),
+                ] {
+                    assert_eq!(source.for_language(language), target, "{name} {language:?}");
+                }
+                assert_eq!(source.spirv_words(), $shader::SPIRV, "{name}");
+            }
+        )+};
+    }
+    check!(
+        PlasmaShader, SubsetHighShader, KeywordUniformShader, AuroraVividShader, AuroraMutedShader,
+        NestedCardShader, UintUniformShader
+    );
+}
