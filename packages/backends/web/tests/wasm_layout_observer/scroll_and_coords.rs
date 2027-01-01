@@ -527,6 +527,23 @@ async fn the_last_place_an_app_hears_of_is_where_the_container_is() {
     wait_frames(3).await;
     assert_eq!((page.at().1, page.told()), (90, vec![]));
 
+    // But among other events an answer can be out of date too: the handler of another node asks for one more place.
+    page.change(|tx, scroller, content| {
+        tx.edit::<Layout>(scroller).width(Length::points(185.0));
+        tx.edit::<Layout>(content).listeners(EventSet::one(LayoutEvent::Layout));
+    });
+    wait_frames(3).await;
+    assert_eq!(page.told(), [(90.0, false)]);
+    page.change(|tx, scroller, content| {
+        tx.edit::<Layout>(content).height(Length::points(420.0));
+        tx.edit::<Scroll>(scroller).requested_scroll_y(Some(100.0)).requested_scroll_seq(50);
+    });
+    wait_frames(3).await;
+    assert_eq!(page.told(), [(100.0, false)]);
+    ask(&mut page, 95.0);
+    assert_eq!((page.at().1, page.told()), (95, vec![(95.0, false)]));
+    let _ = page.told();
+
     // People scroll, and the app asks in `on_scroll`: for another place, and for the one where it is.
     for (people, asked, answer) in [(70, 30.0, vec![(30.0, false)]), (80, 80.0, vec![])] {
         page.element().set_scroll_top(people);
