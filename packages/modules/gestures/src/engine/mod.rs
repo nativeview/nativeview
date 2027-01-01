@@ -187,7 +187,10 @@ impl GestureEngineState {
             PointerPhase::Leave => NvGestureTouchPhase::None,
         };
         match s.phase {
-            PointerPhase::Down => self.pointer_down(&mut cx, s),
+            PointerPhase::Down => {
+                self.commands.forget_pointer(s.key);
+                self.pointer_down(&mut cx, s);
+            }
             PointerPhase::Move => self.pointer_move(&mut cx, s),
             PointerPhase::Up => self.pointer_up(&mut cx, s),
             PointerPhase::Cancel => self.pointer_cancel(&mut cx, s),

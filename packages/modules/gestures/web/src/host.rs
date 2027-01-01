@@ -2,7 +2,7 @@
 
 use nativeview_abi::{NodeId, SurfaceId, TimestampUs};
 use nativeview_engine::tracker::PointerKey;
-use nativeview_gestures::{GestureHost, GestureNodeFlags, MAX_ATTACHED_NODES};
+use nativeview_gestures::{GestureCommandQueue, GestureHost, GestureNodeFlags, MAX_ATTACHED_NODES};
 use nativeview_store::NodeStore;
 
 use crate::click::OwedClick;
@@ -83,6 +83,8 @@ pub struct WebGestureHost<'a> {
     pub(crate) contacts: &'a [Option<PointerKey>],
     pub(crate) block_menu: &'a mut bool,
     pub(crate) click: &'a mut OwedClick,
+    /// Tells the view layer which node has a contact.
+    pub(crate) commands: GestureCommandQueue,
 }
 
 impl std::fmt::Debug for WebGestureHost<'_> {
@@ -122,8 +124,11 @@ impl GestureHost for WebGestureHost<'_> {
         *self.block_menu = true;
     }
 
-    fn take_over(&mut self, key: PointerKey, _node: NodeId, timestamp: TimestampUs) {
+    fn take_over(&mut self, key: PointerKey, node: NodeId, timestamp: TimestampUs) {
         let down = self.contacts.contains(&Some(key));
         *self.click = if down { OwedClick::Held(key) } else { OwedClick::lifted(timestamp) };
+        if down {
+            self.commands.take_over(key, node);
+        }
     }
 }

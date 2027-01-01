@@ -15,6 +15,8 @@
  *   9. A gesture that ends on a timer after the last row left releases every listener (no commit)
  *  10. The click a browser derives from a drag never reaches the page, also after a key press or a
  *      lost window focus in the middle of it; clicks of the keyboard and of a tap do
+ *  11. One drag does one thing (`nv_probe_gesture_claims_*`, an app on the real runtime): a swipe on a
+ *      row in a page that people swipe too moves only the row, with a mouse and with a finger
  */
 
 function assert(cond, msg) {
@@ -139,6 +141,53 @@ async function checkDerivedClicks(cdp, evalJs) {
       `document.removeEventListener('click', window.__gpClickFn); document.getElementById('gp-key').remove()`
     );
   }
+}
+
+/** Drags through `(from, y)` to the left in small steps, so that no threshold is skipped. */
+async function checkOneDragDoesOneThing(cdp, evalJs) {
+  const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: points.map(([x, y]) => ({ x, y, id: 1, radiusX: 1, radiusY: 1, force: 1 })),
+  });
+  const drags = {
+    mouse: async (y, step) => {
+      await mouse(cdp, "mousePressed", 300, y, { buttons: 1 });
+      for (let x = 300 - step; x >= 180; x -= step) await mouse(cdp, "mouseMoved", x, y, { buttons: 1 });
+      await mouse(cdp, "mouseReleased", 180, y, { buttons: 0 });
+    },
+    touch: async (y, step) => {
+      await touch("touchStart", [[300, y]]);
+      for (let x = 300 - step; x >= 180; x -= step) await touch("touchMove", [[x, y]]);
+      await touch("touchEnd", []);
+    },
+  };
+  const mount = () => evalJs(cdp, `window.__nvWasmMod.nv_probe_gesture_claims_mount()`);
+  const unmount = () => evalJs(cdp, `window.__nvWasmMod.nv_probe_gesture_claims_unmount()`);
+  // The first app on the page with pointer listeners makes the other one attach its own, once.
+  await mount();
+  await sleep(100);
+  await unmount();
+  await sleep(100);
+  const baseline = await listenerCounts(cdp);
+  await mount();
+  try {
+    await sleep(100);
+    for (const [device, drag] of Object.entries(drags)) {
+      for (const step of [1, 7, 60]) {
+        // Twice: the mouse keeps its id, and what one press claimed must not reach the next.
+        for (const [where, y, expected] of [["the row", 150, "row"], ["the row", 150, "row"], ["the page", 250, "pager"]]) {
+          await drag(y, step);
+          await sleep(50);
+          const did = await evalJs(cdp, `window.__nvWasmMod.nv_probe_gesture_claims_take()`);
+          assert(did === expected, `${device} drags ${where} in steps of ${step}: "${did}"`);
+        }
+      }
+    }
+  } finally {
+    await unmount();
+  }
+  const left = diff(await listenerCounts(cdp), baseline);
+  assert(Object.keys(left).length === 0, `listeners left after the app: ${JSON.stringify(left)}`);
+  console.log("    one drag moves one thing: the row or the page, with a mouse and with a finger");
 }
 
 export async function runGesturesWebSuite({ cdp, evalJs }) {
@@ -306,5 +355,11 @@ export async function runGesturesWebSuite({ cdp, evalJs }) {
   }
   const after = diff(await listenerCounts(cdp), baseline);
   assert(Object.keys(after).length === 0, `listeners left after unmount: ${JSON.stringify(after)}`);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  try {
+    await checkOneDragDoesOneThing(cdp, evalJs);
+  } finally {
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
   console.log("==> [Gestures Web] PASS");
 }

@@ -22,7 +22,7 @@ use nativeview_store::{NodeId, NodeStore};
 use super::{EventCx, EventRegistry};
 
 /// The pointer of pointer event `ev` (`None` for non-pointer events).
-fn pointer_key_of(ev: &ValidatedEvent<'_>) -> Option<PointerKey> {
+pub(crate) fn pointer_key_of(ev: &ValidatedEvent<'_>) -> Option<PointerKey> {
     ev.interaction()
         .filter(|&k| is_pointer_kind(k))
         .and_then(|_| PointerType::try_from_u8(ev.pointer_type()))
@@ -37,6 +37,8 @@ struct Capture {
     explicit: bool,
     /// The app asked for this and the host has not applied it yet.
     requested: bool,
+    /// Claimed for a recognizer of the node, not by the app.
+    taken: bool,
 }
 
 /// The pending target of each pointer, bounded by the core pointer table.
@@ -70,6 +72,12 @@ impl CaptureMirror {
         self.entries[self.len as usize - 1] = next;
     }
 
+    fn set_taken(&mut self, key: PointerKey) {
+        if let Some(entry) = self.entries[..self.len as usize].iter_mut().find(|c| c.key == key) {
+            entry.taken = true;
+        }
+    }
+
     fn clear(&mut self, key: PointerKey) {
         if let Some(i) = self.slice().iter().position(|c| c.key == key) {
             self.entries.copy_within(i + 1..self.len as usize, i);
@@ -85,6 +93,7 @@ impl CaptureMirror {
             node: owner.unwrap_or(hit),
             explicit: owner.is_some() || !key.kind.captures_implicitly(),
             requested: false,
+            taken: false,
         });
     }
 
@@ -96,6 +105,7 @@ impl CaptureMirror {
                 node,
                 explicit: !key.kind.captures_implicitly() || capture_owner(store, node).is_some(),
                 requested: false,
+                taken: false,
             });
         }
     }
@@ -106,7 +116,7 @@ impl CaptureMirror {
     }
 
     /// The node that claimed the pointer `key`. None while it is free, or only kept at its hit.
-    fn claimant(&self, key: PointerKey) -> Option<NodeId> {
+    pub(crate) fn claimant(&self, key: PointerKey) -> Option<NodeId> {
         self.get(key).filter(|c| c.explicit && !c.node.is_null()).map(|c| c.node)
     }
 
@@ -144,6 +154,7 @@ impl CaptureMirror {
                 node: target,
                 explicit: !ev.bubbles(),
                 requested: false,
+                taken: known.is_some_and(|c| c.taken && c.node == target),
             }),
             InteractionEvent::PointerDown
             | InteractionEvent::PointerMove
@@ -182,15 +193,51 @@ impl CaptureMirror {
     }
 }
 
-/// Gives the pointer of `ev` to `node`, whose recognizer took it. Says no if it is claimed already.
-pub(crate) fn claim_for(
+fn is_within(store: &NodeStore, node: NodeId, around: NodeId) -> bool {
+    std::iter::successors(Some(node), |&at| store.parent(at)).any(|at| at == around)
+}
+
+/// A pointer that a recognizer of `node` took. `before` had claimed it by then.
+#[derive(Clone, Copy)]
+pub(crate) struct Taken {
+    pub(crate) key: PointerKey,
+    pub(crate) node: NodeId,
+    pub(crate) before: Option<NodeId>,
+    pub(crate) after_down: bool,
+}
+
+/// Gives `node` the pointer that its recognizer took. Says no if something in the node has claimed it, or if it was
+/// claimed since: whoever the gesture serves, such as the item of a drag handle, knows better. A claim from further out
+/// that was there before, as of a navigator that began to follow the same swipe, gives way.
+pub(crate) fn claim(
+    store: &NodeStore,
     captures: &mut CaptureMirror,
     capture_requests: &mut PointerCaptureRequests,
-    ev: &ValidatedEvent<'_>,
+    Taken { key, node, before, after_down }: Taken,
+) -> bool {
+    let is_free = captures
+        .claimant(key)
+        .is_none_or(|owner| before == Some(owner) && !is_within(store, owner, node));
+    if !is_free {
+        return false;
+    }
+    request(captures, capture_requests, key, node, true, after_down);
+    captures.set_taken(key);
+    true
+}
+
+/// Gives `node` a pointer that the host only keeps at its hit, or that a recognizer inside the node took for it.
+fn claim_kept(
+    store: &NodeStore,
+    captures: &mut CaptureMirror,
+    capture_requests: &mut PointerCaptureRequests,
+    key: PointerKey,
     node: NodeId,
 ) -> bool {
-    pointer_key_of(ev).is_some_and(|key| captures.claimant(key).is_none())
-        && request_capture_for(captures, capture_requests, ev, node, true)
+    let is_free = captures.get(key).is_some_and(|c| {
+        !c.node.is_null() && (!c.explicit || (c.taken && c.node != node && is_within(store, c.node, node)))
+    });
+    is_free && request(captures, capture_requests, key, node, true, true)
 }
 
 /// Shared W3C sequential pointer-capture request helper for both [`EventCx`] and [`super::ViewInputCtx`].
@@ -226,23 +273,23 @@ fn request(
         node,
         explicit: capture,
         requested: true,
+        taken: false,
     });
     capture_requests.push(PointerCaptureRequest { key, node, capture, after_down: capture && after_down });
     true
 }
 
 impl crate::MountCx<'_> {
-    /// Gives `node` a pointer that the host only keeps at its hit, when a recognizer activates between samples.
-    /// A released contact or an explicit owner always takes precedence.
+    /// Gives `node` a pointer that the host only keeps at its hit, or that a gesture inside the node took for it, when
+    /// a recognizer activates between samples. A released contact or another claim always takes precedence.
     pub fn claim_implicit_pointer(&mut self, key: PointerKey, node: NodeId) -> bool {
         let events = &mut self.events;
-        let captures = &mut events.pointer_captures;
-        if captures.get(key).is_none_or(|c| c.explicit || c.node.is_null()) {
-            return false;
+        let is_claimed =
+            claim_kept(self.tx.store(), &mut events.pointer_captures, &mut events.capture_requests, key, node);
+        if is_claimed {
+            events.post_dispatch.mark_claims(&events.capture_requests);
         }
-        request(captures, &mut events.capture_requests, key, node, true, true);
-        events.post_dispatch.mark_claims(&events.capture_requests);
-        true
+        is_claimed
     }
 }
 
@@ -293,16 +340,12 @@ impl EventCx<'_, ValidatedEvent<'_>> {
         self.captures.claimant(self.pointer_key()?)
     }
 
-    /// Gives `node` the touches and pens that went down in it and that nobody claimed. For an event that names no
-    /// pointer, as when the host tells that a gesture of `node` is active.
-    pub fn claim_implicit_pointers(&mut self, node: NodeId) {
-        for at in 0..self.captures.slice().len() {
-            let Capture { key, node: hit, explicit, .. } = self.captures.entries[at];
-            let mut around = std::iter::successors(Some(hit), |&at| self.store.parent(at));
-            if !explicit && !hit.is_null() && around.any(|at| at == node) {
-                request(self.captures, self.capture_requests, key, node, true, true);
-            }
-        }
+    /// Gives the pointer `key` to `node`, whose recognizer took it. For an event that names no pointer, as when the
+    /// host tells that a gesture of `node` is active. Says no if the node or something in it has claimed it already. A
+    /// claim from further out gives way.
+    pub fn claim_pointer(&mut self, key: PointerKey, node: NodeId) -> bool {
+        let before = self.captures.claimant(key);
+        claim(self.store, self.captures, self.capture_requests, Taken { key, node, before, after_down: true })
     }
 }
 

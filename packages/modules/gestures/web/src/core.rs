@@ -244,6 +244,7 @@ impl GestureCore {
             contacts,
             block_menu,
             click,
+            commands: engine.commands(),
         };
         f(engine, &mut host);
     }

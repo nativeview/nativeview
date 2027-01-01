@@ -2,6 +2,9 @@
 //! queues [`GestureCommand`]s on a [`GestureCommandQueue`], which carries them to the engine; it
 //! applies them at its next callback (a non-empty queue demands the next frame).
 //!
+//! The other way, an engine whose host goes on with the samples of a contact it took says which node has it
+//! ([`GestureCommandQueue::take_over`]), and the view layer gives the node that pointer.
+//!
 //! An engine embedded in a host (`RuntimeGestureEngine`, the web host) publishes its queue for its
 //! surface on its thread ([`GestureCommandQueue::publish`]) so the view layer dispatching that
 //! surface's events finds it.
@@ -11,6 +14,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{NodeId, SurfaceId};
+use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey};
 
 /// Commands buffered between two engine callbacks.
 pub const MAX_PENDING_COMMANDS: usize = 16;
@@ -87,6 +91,16 @@ impl GestureStateManager {
 struct Ring {
     items: [Option<GestureCommand>; MAX_PENDING_COMMANDS],
     len: usize,
+    /// The pointers that recognizers took, until the view layer learns of them.
+    taken: [Option<(PointerKey, NodeId)>; MAX_ACTIVE_POINTERS],
+}
+
+impl Ring {
+    fn forget(&mut self, key: PointerKey) {
+        for taken in &mut self.taken {
+            let _old = taken.take_if(|(taken, _)| *taken == key);
+        }
+    }
 }
 
 /// A cloneable handle to an engine's command queue (fixed capacity, no allocation per command).
@@ -108,6 +122,27 @@ impl GestureCommandQueue {
             self.wake();
         }
         true
+    }
+
+    /// A recognizer of `node` took the pointer `key`, and the host still sends its samples to the app. The node gets
+    /// the pointer with its next gesture event.
+    pub fn take_over(&self, key: PointerKey, node: NodeId) {
+        let mut r = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        r.forget(key);
+        if let Some(free) = r.taken.iter_mut().find(|taken| taken.is_none()) {
+            *free = Some((key, node));
+        }
+    }
+
+    /// The pointer `key` goes down anew. Nothing holds of what was said about it before.
+    pub(crate) fn forget_pointer(&self, key: PointerKey) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).forget(key);
+    }
+
+    /// The pointers that recognizers of `node` took since the last call.
+    pub fn taken_by(&self, node: NodeId) -> [Option<PointerKey>; MAX_ACTIVE_POINTERS] {
+        let mut r = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        r.taken.each_mut().map(|taken| taken.take_if(|(_, by)| *by == node).map(|(key, _)| key))
     }
 
     fn key(&self) -> usize {

@@ -7,7 +7,7 @@ use nativeview_engine::StoreBackend;
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::PointerPhase::{Down, Move, Up};
 use nativeview_engine::ext::gesture::PointerSample;
-use nativeview_engine::tracker::PointerType;
+use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_gestures::{GestureEvent, LongPressConfig, NodeGestures};
 use nativeview_test_support::count_allocs;
 
@@ -601,4 +601,28 @@ fn a_swallowed_click_and_the_next_drag_leave_no_deadline_behind() {
     assert!(f.system.lock().suppresses_click(), "the deadline of the drag before does not end this one");
     f.pointer(Up, PointerType::Mouse, 1, 900, [150.0, 50.0], row);
     assert!(f.system.lock().take_suppressed_click(true));
+}
+
+/// The view layer gives these to the node, so that whoever follows the same contact lets go of it.
+#[test]
+fn a_gesture_says_which_contacts_it_took() {
+    let mut f = Fx::new();
+    let row = f.row;
+    let taken = |f: &Fx| f.system.commands().taken_by(row).into_iter().flatten().collect::<Vec<_>>();
+    for kind in [PointerType::Mouse, PointerType::Pen, PointerType::Touch] {
+        f.pointer(Down, kind, 1, 0, [100.0, 50.0], row);
+        assert_eq!(taken(&f), [], "{kind:?}: a press decides nothing");
+        f.pointer(Move, kind, 1, 16, [145.0, 50.0], row);
+        assert_eq!(taken(&f), [PointerKey::new(kind, 1)], "{kind:?}");
+        f.pointer(Move, kind, 1, 32, [160.0, 50.0], row);
+        assert_eq!(taken(&f), [], "{kind:?}: once");
+        f.pointer(Up, kind, 1, 48, [160.0, 50.0], row);
+        // Nobody asked about this one before its next press.
+        f.pointer(Down, kind, 1, 1_000, [100.0, 50.0], row);
+        f.pointer(Move, kind, 1, 1_016, [145.0, 50.0], row);
+        f.pointer(Up, kind, 1, 1_032, [145.0, 50.0], row);
+        f.pointer(Down, kind, 1, 2_000, [100.0, 50.0], row);
+        assert_eq!(taken(&f), [], "{kind:?}: a new press is free");
+        f.pointer(Up, kind, 1, 2_016, [100.0, 50.0], row);
+    }
 }

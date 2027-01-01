@@ -168,6 +168,10 @@ pub struct PanConfig {
     pub pointers: PointerFilter,
 }
 
+/// Travel that decides on an axis: what scrollers and navigators wait for too. With more, whatever lies around the node
+/// would start first and the swipe would move both.
+const AXIS_SLOP: f32 = nativeview_abi::runtime::TOUCH_SLOP_DP as f32;
+
 impl PanConfig {
     /// A free pan (both axes) activating at the OS slop.
     pub const fn new() -> Self {
@@ -188,19 +192,19 @@ impl PanConfig {
         Self::new()
     }
 
-    /// Activates after 10 dp horizontally, fails after 10 dp vertically (rows inside a vertical
+    /// Activates after the slop of a touch horizontally, fails after as much vertically (rows inside a vertical
     /// list).
     pub const fn horizontal() -> Self {
         Self::new()
-            .active_offset_x(OffsetRange::symmetric(10.0))
-            .fail_offset_y(OffsetRange::symmetric(10.0))
+            .active_offset_x(OffsetRange::symmetric(AXIS_SLOP))
+            .fail_offset_y(OffsetRange::symmetric(AXIS_SLOP))
     }
 
-    /// Activates after 10 dp vertically, fails after 10 dp horizontally.
+    /// Activates after the slop of a touch vertically, fails after as much horizontally.
     pub const fn vertical() -> Self {
         Self::new()
-            .active_offset_y(OffsetRange::symmetric(10.0))
-            .fail_offset_x(OffsetRange::symmetric(10.0))
+            .active_offset_y(OffsetRange::symmetric(AXIS_SLOP))
+            .fail_offset_x(OffsetRange::symmetric(AXIS_SLOP))
     }
 
     /// Travel that activates.

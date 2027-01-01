@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 const target = "wasm32-unknown-unknown";
 export const output = resolve("target", target, "debug", "web-contacts");
 const packages = ["nativeview-backend-web-runtime", "nativeview-gestures-web", "nativeview-primitives"];
-const deps = [...packages, "nativeview-reactive", "nativeview-style", "nativeview-tables",
+const deps = [...packages, "nativeview-backend-web", "nativeview-reactive", "nativeview-style", "nativeview-tables",
   "nativeview-view", "wasm-bindgen"].map(name => name.replaceAll("-", "_"));
 
 export function build() {

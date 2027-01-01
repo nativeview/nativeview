@@ -10579,6 +10579,7 @@ dependencies = [
  "nativeview-shader",
  "nativeview-shader-web",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-svg",
  "nativeview-svg-web",
  "nativeview-system-env",

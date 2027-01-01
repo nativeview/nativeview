@@ -1,7 +1,7 @@
 //! Per-dispatch event context ([`EventCx`]) and zero-alloc borrowed [`DragPayloadView`].
 
 use nativeview_abi::{
-    DragFileEntry, DragPayload, EventBatchBuf, PastePayloadView, ValidatedEvent, VisibilityChange,
+    DragFileEntry, DragPayload, EventBatchBuf, InteractionEvent, PastePayloadView, ValidatedEvent, VisibilityChange,
 };
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_store::{NodeId, NodeStore};
@@ -271,10 +271,21 @@ impl<'a> ViewInputCtx<'a> {
     }
 
     /// Gives the pointer of `ev` to `node`, whose recognizer took it. Whoever follows the pointer too learns of it and
-    /// lets go. Says no if it is claimed already.
+    /// lets go, also `before`, which had claimed it by then ([`Self::pointer_claimant`]). Says no if something in the
+    /// node has claimed the pointer, or if it was claimed since.
     #[inline]
-    pub fn claim_pointer(&mut self, ev: &ValidatedEvent<'_>, node: NodeId) -> bool {
-        capture::claim_for(self.captures, self.capture_requests, ev, node)
+    pub fn claim_pointer(&mut self, ev: &ValidatedEvent<'_>, node: NodeId, before: Option<NodeId>) -> bool {
+        let after_down = ev.interaction() != Some(InteractionEvent::PointerDown);
+        capture::pointer_key_of(ev).is_some_and(|key| {
+            let taken = capture::Taken { key, node, before, after_down };
+            capture::claim(self.store, self.captures, self.capture_requests, taken)
+        })
+    }
+
+    /// The node that claimed the pointer of `ev`. None while it is free, or only kept at its hit.
+    #[inline]
+    pub fn pointer_claimant(&self, ev: &ValidatedEvent<'_>) -> Option<NodeId> {
+        self.captures.claimant(capture::pointer_key_of(ev)?)
     }
 
     /// The node that has the pointer of `ev`, or gets it with its next sample.

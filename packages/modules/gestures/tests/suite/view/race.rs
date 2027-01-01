@@ -11,7 +11,7 @@ use nativeview_abi::{
 use nativeview_engine::ext::gesture::{PointerPhase, PointerSample};
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_gestures::view::{Gesture, GestureModifier, NodeGestureExt};
-use nativeview_gestures::{GestureEngineState, GestureHost, TreePriority, host_engine_installed};
+use nativeview_gestures::{GestureCommandQueue, GestureEngineState, GestureHost, TreePriority, host_engine_installed};
 use nativeview_reactive::Signal;
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::Interaction;
@@ -24,6 +24,7 @@ use super::fixture::{Down, Log, Move, S, Stage, Up, ViewFx, id_slot, log, place,
 pub(super) struct Foreign<'a> {
     pub(super) store: &'a NodeStore,
     pub(super) hit: Option<NodeId>,
+    pub(super) commands: GestureCommandQueue,
 }
 
 impl GestureHost for Foreign<'_> {
@@ -44,7 +45,9 @@ impl GestureHost for Foreign<'_> {
     }
     fn cancel_scroll(&mut self) {}
     fn cancel_context_menu(&mut self, _: PointerKey) {}
-    fn take_over(&mut self, _: PointerKey, _: NodeId, _: TimestampUs) {}
+    fn take_over(&mut self, key: PointerKey, node: NodeId, _: TimestampUs) {
+        self.commands.take_over(key, node);
+    }
 }
 
 fn manual(log: &Log) -> Gesture<nativeview_gestures::StateChangeEvent> {
@@ -100,6 +103,7 @@ fn pointer_events_ahead_of_engine_events_fire_callbacks_once() {
         let mut host = Foreign {
             store: f.surface.store(),
             hit: Some(node),
+            commands: engine.commands(),
         };
         engine.on_pointer(&mut host, &s, &mut side);
         batch.clear();

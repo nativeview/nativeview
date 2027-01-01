@@ -122,7 +122,7 @@ impl Inner {
                 *slot = None;
             }
         }
-        let entry = ActiveContact { key, down_node, taken_by: None };
+        let entry = ActiveContact { key, down_node, taken_by: None, before: None };
         if let Some(slot) = self.contacts.iter_mut().find(|s| s.is_some_and(|c| c.key == key)) {
             *slot = Some(entry);
             return;
@@ -386,10 +386,6 @@ impl ViewGestures {
             return;
         };
         let surface = ev.surface();
-        // A browser goes on with the samples of the contact. A scene cancels it, and then there is nothing to claim.
-        if g.common().phase == NvGesturePhase::Active && g.common().pointer_count > 0 {
-            cx.claim_implicit_pointers(node);
-        }
         let queue = {
             let mut inner = self.inner.borrow_mut();
             if !inner.stage2 {
@@ -402,6 +398,10 @@ impl ViewGestures {
             // Looked up per event: the host may replace its engine (and queue) at any time.
             GestureCommandQueue::published(surface).unwrap_or_else(|| inner.inert.clone())
         };
+        // A browser goes on with the samples of a contact that a gesture took. A scene cancels it.
+        for key in queue.taken_by(node).into_iter().flatten() {
+            let _is_new = cx.claim_pointer(key, node);
+        }
         self.dispatch(node, slot, &g, Some(entry), queue);
     }
 
@@ -444,6 +444,12 @@ impl ViewGestures {
             self.inner
                 .borrow_mut()
                 .record_down(cx.store(), s.key, ev.node(), s.timestamp);
+        }
+        if let Sample::Pointer(ref s) = sample {
+            let mut inner = self.inner.borrow_mut();
+            if let Some(contact) = inner.contacts.iter_mut().flatten().find(|c| c.key == s.key && c.taken_by.is_none()) {
+                contact.before = cx.pointer_claimant(ev);
+            }
         }
         let hit = Some(ev.node()).filter(|n| !n.is_null());
         let ran = self.drive(cx.store(), ev.surface(), |local, host, out| {
@@ -489,8 +495,8 @@ impl ViewGestures {
                 PointerPhase::Down | PointerPhase::Move => {
                     let inner = self.inner.borrow();
                     let contact = inner.contacts.iter().flatten().find(|contact| contact.key == s.key);
-                    if let Some(node) = contact.and_then(|contact| contact.taken_by) {
-                        let _is_new = cx.claim_pointer(ev, node);
+                    if let Some((node, before)) = contact.and_then(|contact| Some((contact.taken_by?, contact.before))) {
+                        let _is_new = cx.claim_pointer(ev, node, before);
                     }
                 }
                 PointerPhase::Leave => {}

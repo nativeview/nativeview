@@ -129,6 +129,10 @@ impl ViewFx {
     }
 
     pub fn resolve_touch(&mut self, kind: InteractionEvent, id: u32, ms: u64, x: f32, y: f32) {
+        self.resolve(NV_POINTER_TYPE_TOUCH, kind, id, ms, x, y);
+    }
+
+    pub fn resolve(&mut self, pointer_type: u8, kind: InteractionEvent, id: u32, ms: u64, x: f32, y: f32) {
         let buttons = u16::from(!matches!(kind, Up | Cancel));
         self.raw.clear();
         self.out.clear();
@@ -140,7 +144,7 @@ impl ViewFx {
             y,
             pointer_id: id,
             buttons,
-            pointer_type: NV_POINTER_TYPE_TOUCH,
+            pointer_type,
             flags: EventFlags::EMPTY,
         });
         let ev = self.raw.as_validated().get(0).expect("one raw sample");

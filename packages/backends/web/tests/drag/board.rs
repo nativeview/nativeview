@@ -1,6 +1,7 @@
 //! Two real drag handles, one of which can disappear on pickup. Built by contacts.mjs
 //! against the workspace artifacts so the backend needs no dependency on the framework.
 
+use nativeview_backend_web::WebTableRegistry;
 use nativeview_backend_web_runtime::{
     DEFAULT_SURFACE_ID, MountMode, SurfaceRuntimeHooks, WebAppSession, remove_active_shell,
     start_surface_app_with_mode,
@@ -90,12 +91,17 @@ fn board(detach: bool, test: &str) -> AnyView {
 pub fn mount(detach: bool, gestures: bool, test: String) -> Result<(), JsValue> {
     start_surface_app_with_mode(
         "contacts", DEFAULT_SURFACE_ID, "nv-root", None, false, MountMode::Standalone,
-        move |s, mut backend, vp| {
-            if gestures {
-                let _ = nativeview_gestures_web::install_gestures_web(&mut backend);
-            }
+        move |s, backend, vp| {
+            // The session gets another backend once it is mounted, and registers again.
+            let register = if gestures {
+                |registry: &mut WebTableRegistry| {
+                    registry.register(nativeview_gestures_web::WebGestureSystem::new());
+                }
+            } else {
+                |_: &mut WebTableRegistry| {}
+            };
             let surface = ReactiveSurface::new(s, move || board(detach, &test));
-            WebAppSession::new_reactive_surface(s, surface, |_| {}, backend, vp)
+            WebAppSession::new_reactive_surface(s, surface, register, backend, vp)
         },
         SurfaceRuntimeHooks::default(),
     ).map(|_| ())

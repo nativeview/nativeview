@@ -211,6 +211,8 @@ pub(super) struct ActiveContact {
     pub(super) down_node: NodeId,
     /// The node whose gesture took it.
     pub(super) taken_by: Option<NodeId>,
+    /// Who had claimed it at the last sample before that.
+    pub(super) before: Option<NodeId>,
 }
 
 /// The Stage 3 engine's view of the surface: the targeted event's node is the hit; nothing
@@ -259,6 +261,7 @@ impl GestureHost for ViewHost<'_> {
                 key,
                 down_node,
                 taken_by: Some(node),
+                before: None,
             });
         }
     }
