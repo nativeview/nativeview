@@ -138,6 +138,7 @@ impl EnvState {
         }
     }
 
+    #[cfg(feature = "dev")]
     fn flush_pending_target(self: &Rc<Self>, target: &Rc<dyn WindowEnvTarget>) {
         let pending = self.pending.get();
         if !pending.is_empty() {
@@ -209,6 +210,7 @@ impl WindowEnvTarget for AppSessionEnvTarget {
 }
 
 /// Schedules a coalesced one-shot microtask flushing `state`'s queued signals through `target`.
+#[cfg(feature = "dev")]
 pub(crate) fn schedule_target_microtask_retry(state: &Rc<EnvState>, target: &Rc<dyn WindowEnvTarget>) {
     if state.retry_scheduled.replace(true) {
         return;
@@ -241,7 +243,7 @@ fn deliver(session: &mut WebAppSession, prev: &WindowEnv, next: &WindowEnv) {
 pub(super) fn accepts_text(el: &web_sys::Element) -> bool {
     match el.tag_name().as_str() {
         "TEXTAREA" => true,
-        "INPUT" => !matches!(el.get_attribute("type").map(|t| t.to_ascii_lowercase()).as_deref(), Some("button" | "checkbox" | "color" | "file" | "hidden" | "image" | "radio" | "range" | "reset" | "submit")),
+        "INPUT" => !el.get_attribute("type").is_some_and(|t| ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].iter().any(|kind| t.eq_ignore_ascii_case(kind))),
         _ => el.dyn_ref::<web_sys::HtmlElement>().is_some_and(web_sys::HtmlElement::is_content_editable),
     }
 }

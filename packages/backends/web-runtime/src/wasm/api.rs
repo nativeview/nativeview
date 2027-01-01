@@ -53,18 +53,22 @@ pub struct MountedSurface<'a> {
 }
 
 impl MountedSurface<'_> {
+    /// The session of the surface.
     pub fn session(&self) -> &Rc<RefCell<WebAppSession>> {
         self.session
     }
 
+    /// The element that holds the surface.
     pub fn container(&self) -> &web_sys::Element {
         self.container
     }
 
+    /// The window of the container, which is a popup for a surface that was moved into one.
     pub fn window(&self) -> &web_sys::Window {
         self.window
     }
 
+    /// Whether the surface took over markup of the server instead of creating its own.
     pub fn should_hydrate(&self) -> bool {
         self.should_hydrate
     }
@@ -94,9 +98,13 @@ pub type PreBootSessionHook = Box<dyn FnOnce(&mut WebAppSession, bool)>;
 /// Optional host-supplied lifecycle hooks injected into [`start_surface_app_with_mode`].
 #[derive(Default)]
 pub struct SurfaceRuntimeHooks {
+    /// Runs first, before anything is mounted.
     pub on_pre_boot_session: Option<PreBootSessionHook>,
+    /// Runs when the backend is mounted, before the first frame.
     pub on_mounted: Option<MountHook>,
+    /// Runs right after the first frame.
     pub on_boot_ready: Option<BootReadyHook>,
+    /// Runs last and returns what has to live as long as the surface.
     pub on_attach_guards: Option<AttachGuardsHook>,
 }
 
@@ -110,6 +118,7 @@ pub(crate) fn run_initial_frame_and_events(guard: &mut WebAppSession) -> Result<
         .map(|f| f.is_some())
 }
 
+/// Writes the state of the app into the element `#nv-status` of the page, if it has one.
 pub fn set_hud_status(state: &str, text: &str) {
     if let Some(el) = web_sys::window()
         .and_then(|w| w.document())
@@ -145,13 +154,18 @@ fn find_mount_container(
 /// Mount mode: standalone page (reads `window.location` flags) vs embedded/scoped surface
 /// (isolated from host `window.location`, keyed by caller-supplied `snapshot_key`).
 pub enum MountMode {
+    /// The surface is the page: `?reset`, `?ssr` and `?sync` of the address apply to it.
     Standalone,
+    /// The surface is a part of a page that belongs to somebody else.
     Embedded {
+        /// The name under which the state is kept between visits. `None` keeps nothing.
         snapshot_key: Option<String>,
+        /// Starts without the state that was kept.
         reset: bool,
     },
 }
 
+/// Mounts an app into the element `mount_id` and returns the controller of its surface.
 #[allow(clippy::too_many_arguments)]
 pub fn start_surface_app_with_mode<F>(
     app_name: &'static str,

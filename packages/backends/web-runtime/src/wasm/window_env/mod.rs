@@ -20,10 +20,9 @@ mod paired_tests;
 use nativeview_abi::{keyboard::KeyboardInsets, BrowserViewportAlignment, ColorScheme, DisplayCornerRadii, DisplayCutout, DisplayCutoutEdge, NvHostEventBatchBuilder, ScreenOrientationKind, NV_EVENT_WINDOW_DISPLAY_CORNERS, NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_SAFE_AREA_INSETS, SERVICE_WINDOW};
 use nativeview_interop::{traits::PointerKind, SafeAreaInsets};
 #[cfg(target_arch = "wasm32")]
-pub(crate) use live::{
-    schedule_target_microtask_retry, EnvState, EnvSyncHandler, WindowEnvGuard, WindowEnvHandle,
-    WindowEnvTarget,
-};
+pub(crate) use live::{WindowEnvGuard, WindowEnvHandle};
+#[cfg(all(target_arch = "wasm32", feature = "dev"))]
+pub(crate) use live::{schedule_target_microtask_retry, EnvState, EnvSyncHandler, WindowEnvTarget};
 
 /// Maps a `(prefers-color-scheme: dark)` match to [`ColorScheme`].
 #[inline] pub const fn color_scheme_from_dark_match(matches_dark: bool) -> ColorScheme { if matches_dark { ColorScheme::Dark } else { ColorScheme::Light } }

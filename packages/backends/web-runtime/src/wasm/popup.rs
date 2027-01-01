@@ -115,26 +115,31 @@ pub struct WebPopupController {
 
 #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen)]
 impl WebPopupController {
+    /// The number of the surface in the popup.
     #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn surface_id(&self) -> u32 {
         self.surface_id.raw()
     }
 
+    /// The number of the window, which is that of its surface.
     #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn window_handle(&self) -> u32 {
         self.surface_id.raw()
     }
 
+    /// The id of the element in the popup that holds the surface.
     #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn mount_root_id(&self) -> String {
         self.mount_root_id.clone()
     }
 
+    /// The name of the `BroadcastChannel` between the page and the popup.
     #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn channel_name(&self) -> String {
         self.channel_name.clone()
     }
 
+    /// Brings the popup to the front. Returns `false` when it is closed.
     pub fn focus(&self) -> bool {
         let ok = WINDOW_MANAGER.with(|wm| wm.borrow_mut().focus_window(self.surface_id).is_ok());
         if !ok {
@@ -148,6 +153,7 @@ impl WebPopupController {
         true
     }
 
+    /// Gives the popup another title.
     pub fn set_title(&self, title: &str) {
         let _ = WINDOW_MANAGER
             .with(|wm| wm.borrow_mut().set_title(self.surface_id, title.to_owned()));
@@ -160,6 +166,7 @@ impl WebPopupController {
         });
     }
 
+    /// Closes the popup.
     pub fn close(&self) {
         close_popup_window(self.surface_id.raw());
     }

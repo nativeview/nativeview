@@ -20,7 +20,9 @@ use crate::wasm_api::{nv_extract_binary_message, set_hud_status};
 use crate::wasm_hotreload::close_socket_quiet;
 use crate::wasm_wake::{browser_viewport, install_resize_listener, WindowResizeListener};
 
+/// Adds the table plugins of the host to the backend of a paired page.
 pub type PairSystemsRegistrar = fn(&mut WebBackend);
+/// Registers the tables that the dev server may send.
 pub type PairTablesRegistrar = fn();
 
 thread_local! {
@@ -144,6 +146,7 @@ pub struct PairedWebHost {
 }
 
 impl PairedWebHost {
+    /// Mounts into `mount_id` without a connection; the caller passes the messages on.
     pub fn create_paired(
         mount_id: &str,
         token: &str,
@@ -153,6 +156,7 @@ impl PairedWebHost {
         Self::mount_internal(mount_id, token, None, register_systems, register_tables)
     }
 
+    /// Mounts into `mount_id` and connects to the dev server at `url`.
     pub fn connect_pair_ws(
         mount_id: &str,
         url: &str,
@@ -163,15 +167,18 @@ impl PairedWebHost {
         Self::mount_internal(mount_id, token, Some(url), register_systems, register_tables)
     }
 
+    /// Sends events of the page over `socket` from now on.
     pub fn attach_pair_socket(&self, socket: web_sys::WebSocket) {
         socket.set_binary_type(web_sys::BinaryType::Arraybuffer);
         *self.socket.borrow_mut() = Some(socket);
     }
 
+    /// The first message to the dev server.
     pub fn build_pair_hello(&self) -> Vec<u8> {
         self.session.borrow_mut().build_hello()
     }
 
+    /// Applies a message of the dev server and returns the answer.
     pub fn on_pair_binary_message(&self, raw: &[u8]) -> Result<Vec<u8>, JsValue> {
         let mut guard = self.session.borrow_mut();
         let reply = guard
@@ -181,10 +188,12 @@ impl PairedWebHost {
         Ok(reply)
     }
 
+    /// The next message for the dev server that no event caused.
     pub fn take_outbound_message(&self) -> Option<Vec<u8>> {
         self.session.borrow_mut().take_outbound_message()
     }
 
+    /// The events of the page since the last call, as one message.
     pub fn flush_dom_events(&self) -> Result<Option<Vec<u8>>, JsValue> {
         self.session
             .borrow_mut()
@@ -192,6 +201,7 @@ impl PairedWebHost {
             .map_err(|e| JsValue::from_str(&e))
     }
 
+    /// Tells the dev server another size. Returns the message that was sent.
     pub fn dispatch_viewport_resize(
         &self,
         width: f32,
@@ -216,6 +226,7 @@ impl PairedWebHost {
         Ok(pkt)
     }
 
+    /// Tells the dev server about a key. Returns the message that was sent.
     pub fn dispatch_keydown(
         &self,
         key: &str,
@@ -233,26 +244,32 @@ impl PairedWebHost {
         Ok(pkt)
     }
 
+    /// Whether the dev server has answered the first message.
     pub fn is_connected(&self) -> bool {
         self.session.borrow().is_connected()
     }
 
+    /// The number that the dev server gave this page.
     pub fn session_id(&self) -> u32 {
         self.session.borrow().session_id()
     }
 
+    /// How many frames the dev server has sent.
     pub fn frames_received(&self) -> u64 {
         self.session.borrow().frames_received()
     }
 
+    /// How many nodes the page has.
     pub fn node_count(&self) -> usize {
         self.session.borrow().node_count()
     }
 
+    /// The markup of the page.
     pub fn render_html(&self) -> String {
         self.session.borrow().render_html()
     }
 
+    /// Says goodbye to the dev server and closes the connection.
     pub fn disconnect(&self) {
         if let (Some(bye), Some(ws)) = (
             self.session.borrow_mut().build_bye(),

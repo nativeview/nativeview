@@ -22,6 +22,7 @@ extern "C" {
 }
 
 /// Schedules a one-shot browser microtask (`queueMicrotask`).
+#[cfg(feature = "dev")]
 pub(crate) fn queue_microtask(f: impl FnOnce() + 'static) {
     let cb = Closure::once_into_js(f);
     nv_queue_microtask(&cb);
@@ -252,6 +253,7 @@ impl Drop for WebAsyncWakeGuard {
     }
 }
 
+/// The listeners of [`install_resize_listener`]. They end when it is dropped.
 pub struct WindowResizeListener {
     on_resize: Option<Closure<dyn FnMut(web_sys::Event)>>,
     resize_observer: Option<web_sys::ResizeObserver>,
@@ -259,6 +261,8 @@ pub struct WindowResizeListener {
     flush_scheduled: Rc<Cell<bool>>,
 }
 
+/// Calls `on_viewport` with the size of `container` whenever the window or the container changes its
+/// size. Returns `None` when the browser accepts neither listener.
 pub fn install_resize_listener<F>(
     window: &web_sys::Window,
     container: web_sys::Element,
@@ -338,6 +342,7 @@ impl Drop for WindowResizeListener {
     }
 }
 
+/// The size of `container` with the pixel ratio of the screen.
 pub fn browser_viewport(container: &web_sys::Element) -> Viewport {
     let window = web_sys::window();
     let scale = window
