@@ -104,33 +104,26 @@ fn oof_cb_of(ctx: &YogaLayoutCtx<'_>, id: NodeId, is_fixed: bool) -> NodeId {
 }
 
 #[inline]
-fn node_inner_axis_from_outer(
+fn node_pad_border_axis(
     ctx: &YogaLayoutCtx<'_>,
     resolved_rtl: &[bool],
     p: NodeId,
     vertical: bool,
-    outer_px: f32,
     parent_w_basis: Option<f32>,
-    is_oof_cb: bool,
-) -> f32 {
+) -> (f32, f32) {
     let media = &ctx.resp.media_env;
     let cq = cq_of(ctx, p);
     let rtl = rtl_of(resolved_rtl, p);
     let [bt, br, bb, bl] = resolve_borders_of(ctx, p, rtl);
-    if is_oof_cb {
-        return (outer_px - if vertical { bt + bb } else { bl + br }).max(0.0);
-    }
-    ctx.with_resolved_layout(p, |l, r| {
-        let Some(l) = l else { return outer_px.max(0.0) };
-        if l.box_sizing() == BoxSizing::ContentBox {
-            return outer_px.max(0.0);
-        }
+    let border = if vertical { bt + bb } else { bl + br };
+    let pad = ctx.with_resolved_layout(p, |l, r| {
+        let Some(l) = l else { return 0.0 };
         let edge = |len: Length| {
             resolve_len_against_basis(ctx.store, l, r, len, media, cq, parent_w_basis)
                 .map_or(0.0, |v| v.max(0.0))
         };
-        let inset = if vertical {
-            edge(l.padding_top()) + edge(l.padding_bottom()) + bt + bb
+        if vertical {
+            edge(l.padding_top()) + edge(l.padding_bottom())
         } else {
             let (log_l, log_r) = if l.padding_inline_logical() && rtl {
                 (edge(l.padding_right()), edge(l.padding_left()))
@@ -139,22 +132,59 @@ fn node_inner_axis_from_outer(
             };
             let ex_l = if l.padding_phys_left().is_finite() { l.padding_phys_left().max(0.0) } else { 0.0 };
             let ex_r = if l.padding_phys_right().is_finite() { l.padding_phys_right().max(0.0) } else { 0.0 };
-            log_l + ex_l + log_r + ex_r + bl + br
-        };
-        (outer_px - inset).max(0.0)
-    })
+            log_l + ex_l + log_r + ex_r
+        }
+    });
+    (pad, border)
 }
 
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn node_inner_axis_from_outer(
+    ctx: &YogaLayoutCtx<'_>,
+    resolved_rtl: &[bool],
+    p: NodeId,
+    vertical: bool,
+    outer_px: f32,
+    val_is_border_box: bool,
+    parent_w_basis: Option<f32>,
+    is_oof_cb: bool,
+) -> f32 {
+    let (pad, border) = node_pad_border_axis(ctx, resolved_rtl, p, vertical, parent_w_basis);
+    if is_oof_cb {
+        if val_is_border_box {
+            (outer_px - border).max(0.0)
+        } else {
+            (outer_px + pad).max(0.0)
+        }
+    } else if val_is_border_box {
+        (outer_px - pad - border).max(0.0)
+    } else {
+        outer_px.max(0.0)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 #[inline]
 fn clamp_ancestor_outer(
     ctx: &YogaLayoutCtx<'_>,
+    resolved_rtl: &[bool],
     p: NodeId,
     vertical: bool,
     val: f32,
+    val_is_border_box: bool,
     basis: Option<f32>,
+    parent_w_basis: Option<f32>,
 ) -> f32 {
     let media = &ctx.resp.media_env;
     let cq = cq_of(ctx, p);
+    let is_cb = ctx.with_layout(p, |l| l.is_some_and(|l| l.box_sizing() == BoxSizing::ContentBox));
+    let adj = if val_is_border_box && is_cb {
+        let (pad, border) = node_pad_border_axis(ctx, resolved_rtl, p, vertical, parent_w_basis);
+        pad + border
+    } else {
+        0.0
+    };
     ctx.with_resolved_layout(p, |l, r| {
         let Some(l) = l else { return val.max(0.0) };
         let (min_l, max_l) = if vertical {
@@ -164,10 +194,10 @@ fn clamp_ancestor_outer(
         };
         let mut out = val.max(0.0);
         if let Some(mx) = resolve_len_against_basis(ctx.store, l, r, max_l, media, cq, basis) {
-            out = out.min(mx.max(0.0));
+            out = out.min((mx + adj).max(0.0));
         }
         if let Some(mn) = resolve_len_against_basis(ctx.store, l, r, min_l, media, cq, basis) {
-            out = out.max(mn.max(0.0));
+            out = out.max((mn + adj).max(0.0));
         }
         out
     })
@@ -200,12 +230,42 @@ fn parent_definite_axis_basis(
 
     while let Some(p) = cur {
         if p == ctx.active_root {
+            let cq = cq_of(ctx, p);
+            let explicit_root = ctx.with_resolved_layout(p, |l, r| {
+                let l = l?;
+                let (dim, min_l, max_l) = if vertical {
+                    (l.height(), l.min_height(), l.max_height())
+                } else {
+                    (l.width(), l.min_width(), l.max_width())
+                };
+                let is_bb = l.box_sizing() == BoxSizing::BorderBox;
+                if let Some(px) = resolve_len_against_basis(ctx.store, l, r, dim, media, cq, None) {
+                    let cl = clamp_ancestor_outer(ctx, resolved_rtl, p, vertical, px, is_bb, None, Some(media.width_pt));
+                    return Some((cl, is_bb));
+                }
+                if !min_l.is_auto() && !max_l.is_auto()
+                    && let (Some(lo), Some(hi)) = (
+                        resolve_len_against_basis(ctx.store, l, r, min_l, media, cq, None),
+                        resolve_len_against_basis(ctx.store, l, r, max_l, media, cq, None),
+                    )
+                    && hi <= lo
+                {
+                    return Some((lo.max(0.0), is_bb));
+                }
+                None
+            });
+            if let Some((outer, is_bb)) = explicit_root {
+                base = Some(node_inner_axis_from_outer(
+                    ctx, resolved_rtl, p, vertical, outer, is_bb, Some(media.width_pt), next_is_oof_cb,
+                ));
+                break;
+            }
             if !vertical && ctx.root_width_is_fit_content {
                 break;
             }
             let vp = if vertical { media.height_pt } else { media.width_pt };
             base = Some(node_inner_axis_from_outer(
-                ctx, resolved_rtl, p, vertical, vp, Some(media.width_pt), next_is_oof_cb,
+                ctx, resolved_rtl, p, vertical, vp, true, Some(media.width_pt), next_is_oof_cb,
             ));
             break;
         }
@@ -217,6 +277,16 @@ fn parent_definite_axis_basis(
             } else {
                 (l.width(), l.min_width(), l.max_width())
             };
+            let is_bb = l.box_sizing() == BoxSizing::BorderBox;
+            let is_oof = matches!(l.position(), Position::Absolute | Position::Fixed)
+                || ctx.top_layer.is_hoisted(p);
+            let oof_cb = is_oof.then(|| {
+                if ctx.top_layer.is_hoisted(p) {
+                    ctx.active_root
+                } else {
+                    oof_cb_of(ctx, p, l.position() == Position::Fixed)
+                }
+            });
             let has_pct_mm = min_l.is_percent()
                 || min_l.calc_slot().is_some()
                 || max_l.is_percent()
@@ -226,14 +296,15 @@ fn parent_definite_axis_basis(
             } else {
                 l.padding_left().is_percent() || l.padding_right().is_percent()
             };
+            let pad_needs_basis = has_pct_pad && (is_bb || next_is_oof_cb);
             if let Some(px) = resolve_len_against_basis(ctx.store, l, r, dim, media, cq, None) {
-                if !has_pct_mm && (!has_pct_pad || l.box_sizing() == BoxSizing::ContentBox) {
-                    return Some(Ok(clamp_ancestor_outer(ctx, p, vertical, px, None)));
+                if !has_pct_mm && !pad_needs_basis {
+                    return Some(Ok((clamp_ancestor_outer(ctx, resolved_rtl, p, vertical, px, is_bb, None, None), is_bb)));
                 }
-                return Some(Err((AxisStep::Dim, None)));
+                return Some(Err((AxisStep::Dim, oof_cb)));
             }
             if dim.is_percent() || dim.calc_slot().is_some() {
-                return Some(Err((AxisStep::Dim, None)));
+                return Some(Err((AxisStep::Dim, oof_cb)));
             }
             if !min_l.is_auto() && !max_l.is_auto() {
                 if !has_pct_mm
@@ -243,24 +314,23 @@ fn parent_definite_axis_basis(
                     )
                     && hi <= lo
                 {
-                    if !has_pct_pad || l.box_sizing() == BoxSizing::ContentBox {
-                        return Some(Ok(lo.max(0.0)));
+                    if !pad_needs_basis {
+                        return Some(Ok((lo.max(0.0), is_bb)));
                     }
-                    return Some(Err((AxisStep::MinMaxPin, None)));
+                    return Some(Err((AxisStep::MinMaxPin, oof_cb)));
                 }
                 if has_pct_mm {
-                    return Some(Err((AxisStep::MinMaxPin, None)));
+                    return Some(Err((AxisStep::MinMaxPin, oof_cb)));
                 }
             }
-            if matches!(l.position(), Position::Absolute | Position::Fixed) {
+            if is_oof {
                 let (s_in, e_in) = if vertical {
                     (l.inset_top(), l.inset_bottom())
                 } else {
                     (l.inset_left(), l.inset_right())
                 };
                 if !s_in.is_auto() && !e_in.is_auto() {
-                    let cb = oof_cb_of(ctx, p, l.position() == Position::Fixed);
-                    return Some(Err((AxisStep::OofInsets, Some(cb))));
+                    return Some(Err((AxisStep::OofInsets, oof_cb)));
                 }
                 return None;
             }
@@ -273,9 +343,9 @@ fn parent_definite_axis_basis(
             {
                 if let Some(fb) = resolve_len_against_basis(ctx.store, l, r, l.flex_basis(), media, cq, None)
                     && !has_pct_mm
-                    && (!has_pct_pad || l.box_sizing() == BoxSizing::ContentBox)
+                    && !pad_needs_basis
                 {
-                    return Some(Ok(clamp_ancestor_outer(ctx, p, vertical, fb, None)));
+                    return Some(Ok((clamp_ancestor_outer(ctx, resolved_rtl, p, vertical, fb, is_bb, None, None), is_bb)));
                 }
                 return Some(Err((AxisStep::FlexBasis, None)));
             }
@@ -291,9 +361,9 @@ fn parent_definite_axis_basis(
         });
 
         match step_choice {
-            Some(Ok(outer)) => {
+            Some(Ok((outer, is_bb))) => {
                 base = Some(node_inner_axis_from_outer(
-                    ctx, resolved_rtl, p, vertical, outer, None, next_is_oof_cb,
+                    ctx, resolved_rtl, p, vertical, outer, is_bb, None, next_is_oof_cb,
                 ));
                 break;
             }
@@ -340,6 +410,7 @@ fn parent_definite_axis_basis(
             };
             let outer_opt = ctx.with_resolved_layout(p, |l, r| {
                 let l = l?;
+                let is_bb = l.box_sizing() == BoxSizing::BorderBox;
                 let res = |len_v: Length, b: Option<f32>| {
                     resolve_len_against_basis(ctx.store, l, r, len_v, media, cq, b)
                 };
@@ -347,7 +418,7 @@ fn parent_definite_axis_basis(
                     AxisStep::Dim => {
                         let d = if vertical { l.height() } else { l.width() };
                         let raw = res(d, Some(basis))?;
-                        Some(clamp_ancestor_outer(ctx, p, vertical, raw, Some(basis)))
+                        Some((clamp_ancestor_outer(ctx, resolved_rtl, p, vertical, raw, is_bb, Some(basis), parent_w), is_bb))
                     }
                     AxisStep::MinMaxPin => {
                         let (mn_l, mx_l) = if vertical {
@@ -356,11 +427,11 @@ fn parent_definite_axis_basis(
                             (l.min_width(), l.max_width())
                         };
                         let (lo, hi) = (res(mn_l, Some(basis))?, res(mx_l, Some(basis))?);
-                        (hi <= lo).then(|| lo.max(0.0))
+                        (hi <= lo).then(|| (lo.max(0.0), is_bb))
                     }
                     AxisStep::FlexBasis => {
                         let raw = res(l.flex_basis(), Some(basis))?;
-                        Some(clamp_ancestor_outer(ctx, p, vertical, raw, Some(basis)))
+                        Some((clamp_ancestor_outer(ctx, resolved_rtl, p, vertical, raw, is_bb, Some(basis), parent_w), is_bb))
                     }
                     AxisStep::Stretched => {
                         let (m1, m2) = if vertical {
@@ -369,7 +440,7 @@ fn parent_definite_axis_basis(
                             (l.margin_left(), l.margin_right())
                         };
                         let mar = res(m1, parent_w).unwrap_or(0.0) + res(m2, parent_w).unwrap_or(0.0);
-                        Some(clamp_ancestor_outer(ctx, p, vertical, (basis - mar).max(0.0), Some(basis)))
+                        Some((clamp_ancestor_outer(ctx, resolved_rtl, p, vertical, (basis - mar).max(0.0), true, Some(basis), parent_w), true))
                     }
                     AxisStep::OofInsets => {
                         let (i1, i2) = if vertical {
@@ -379,15 +450,15 @@ fn parent_definite_axis_basis(
                         };
                         let a = res(i1, Some(basis))?;
                         let b = res(i2, Some(basis))?;
-                        Some(clamp_ancestor_outer(ctx, p, vertical, (basis - a - b).max(0.0), Some(basis)))
+                        Some((clamp_ancestor_outer(ctx, resolved_rtl, p, vertical, (basis - a - b).max(0.0), true, Some(basis), parent_w), true))
                     }
                 }
             });
-            let Some(outer) = outer_opt else {
+            let Some((outer, val_is_bb)) = outer_opt else {
                 ok = false;
                 break;
             };
-            basis = node_inner_axis_from_outer(ctx, resolved_rtl, p, vertical, outer, parent_w, is_oof_cb);
+            basis = node_inner_axis_from_outer(ctx, resolved_rtl, p, vertical, outer, val_is_bb, parent_w, is_oof_cb);
         }
         if ok {
             return Some(basis);

@@ -13,6 +13,10 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Detached `YGNodeRef` returns `NaN` layout metrics**
   - **Observed**: Reading `YGNodeLayoutGet{Left,Top,Width,Height}` on a node that was never laid out or was detached returns `NaN`, which triggers AppKit's `_NSViewValidateGeometry` `SIGTRAP` if forwarded into `NSView.frame`.
   - **Mitigation**: `packages/modules/layout-yoga/c_api/shim.cpp` (`sanitize_finite`) maps non-finite `YGNodeLayoutGet*` results to `0.0f` before they become `NvLayoutRect`s, so hosts never see `NaN` frames.
+- **A percentage minimum along the main axis resolves against the grandparent**
+  - **Observed**: `CalculateLayout.cpp` (`resolveFlexibleLength`) bounds a flex item with `mainAxisOwnerSize`, the size of the container of its container. `min-height: 50%` in a column of 100 px in a column of 200 px is 100 px high.
+  - **Mitigation**: `packages/modules/layout-yoga/src/sizing_ratio.rs` (`apply_dual_min_aspect_ratio`) gives Yoga pixels for items with an `aspect-ratio` and for replaced leaves, whose limits it resolves in a second pass anyway; guarded by `overlay_fit::ratio_in_containers::an_image_follows_the_limits_of_its_parent_without_allocating`.
+  - **Residual**: all other items (`docs/BACKLOG.md`).
 - **Percentage widths resolve against `FitContent` upper bound during flex-basis measurement**
   - **Observed**: In `CalculateLayout.cpp` (`computeFlexBasisForChildren` / `computeFlexBasisForChild`), Yoga passes finite `availableInnerWidth` as `ownerWidth` even when `widthSizingMode == SizingMode::FitContent` (indefinite auto width), so a descendant with `width: 100%` inside an auto-sized (`flex-basis: auto`) flex item of a wrapping row resolves to the outer row's full width instead of behaving as `auto` per CSS Sizing Level 3 §5.2.1.
   - **Mitigation**: Give wrapping responsive flex columns that contain percentage-sized descendants an explicit `flex_basis` (e.g. `flex_basis_px(200.0)` alongside `min_width_px(200.0).flex_grow(1.0)`) so both Taffy and Yoga resolve a definite column basis symmetrically.
@@ -270,6 +274,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Upstream**: DioxusLabs/taffy#1418 (open). 0.17.0 fixed the stretched cross size only (#1458).
   - **Mitigation**: `packages/core/layout/src/taffy_store/style/ratio.rs` gives the axis with a set size a maximum that no box reaches, so Taffy has nothing to fill in (a percentage for a percentage, which is no size as long as its parent has none); guarded by the tests in the same file.
   - **Residual**: a `min-*` still carries over (`width: 100px`, ratio 2, `min-height: 80px` is 160 px wide). A minimum of 0 would stop that too, and would also switch off the automatic minimum size of flex items.
+- **A wrapping container that fits its contents is too narrow by its padding**
+  - **Observed**: `determine_container_main_size` (`compute/flexbox.rs`) takes `max(longest line + padding and border, available space)` if there is more than one line, but the available space there is already without padding and border. A row with `max-width: 260px`, `padding: 0 4px` and lines of 250.35 and 200 px is 258 px wide, in browsers 260 px.
+  - **Mitigation**: none. Give the container a width if its edge is visible.
 - **No `Display::Contents`**
   - **Observed**: `taffy::Display` has only `Block`/`FlowRoot`/`Flex`/`Grid`/`None`; the low-level `LayoutPartialTree` API has no contents flattening, so a `display: contents` node laid out as a flex box.
   - **Mitigation**: `taffy_store/contents.rs` `BoxChildren` exposes Taffy a flattened child list for parents with contents children (rebuilt with inheritance on structural/`display` changes); contents nodes get a zero rect at the parent box origin, never clip (`snapshot.rs::node_clips_overflow`) or paint a box (`snapshot.rs::box_visual`), are never out of flow, are transparent to hit testing (`hit_test.rs`, hits bubble to them), never stop `mark_dirty`, and keep no hoisted or flattened list.

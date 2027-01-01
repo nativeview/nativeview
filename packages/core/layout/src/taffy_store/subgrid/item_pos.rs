@@ -230,8 +230,7 @@ pub(super) fn align_and_position_item(
         .unwrap_or(container_align.horizontal)
         .resolve_self_relative(item_dir, direction, true);
     let align_self = style
-        .align_self()
-        .unwrap_or(container_align.vertical)
+        .align_in_grid(container_align.vertical)
         .resolve_self_relative(item_dir, direction, false);
     let position = style.position();
     let inset_h = style
@@ -258,10 +257,10 @@ pub(super) fn align_and_position_item(
     let min_sz = style
         .min_size()
         .maybe_resolve(containing_block_size, calc)
+        .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(bsa)
         .or(pb.map(Some))
-        .maybe_max(pb)
-        .maybe_apply_aspect_ratio(aspect_ratio);
+        .maybe_max(pb);
     let max_sz = style
         .max_size()
         .maybe_resolve(containing_block_size, calc)

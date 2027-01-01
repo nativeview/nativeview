@@ -117,7 +117,7 @@ pub(super) fn position_subgrid(
     let pb = (padding + border).sum_axes();
     let bsa = if style.box_sizing() == BoxSizing::ContentBox { pb } else { Size::ZERO };
     let inherent = style.size().maybe_resolve(containing_block_size, calc).maybe_apply_aspect_ratio(aspect_ratio).maybe_add(bsa);
-    let min_sz = style.min_size().maybe_resolve(containing_block_size, calc).maybe_add(bsa).or(pb.map(Some)).maybe_max(pb).maybe_apply_aspect_ratio(aspect_ratio);
+    let min_sz = style.min_size().maybe_resolve(containing_block_size, calc).maybe_apply_aspect_ratio(aspect_ratio).maybe_add(bsa).or(pb.map(Some)).maybe_max(pb);
     let max_sz = style.max_size().maybe_resolve(containing_block_size, calc).maybe_apply_aspect_ratio(aspect_ratio).maybe_add(bsa);
     let margin = style.margin().map(|m| m.maybe_resolve(containing_block_size.width, calc));
     let align_content = style.grid_align_content(AbstractAxis::Block);

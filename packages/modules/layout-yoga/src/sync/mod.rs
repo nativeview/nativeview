@@ -149,25 +149,17 @@ impl YogaLayoutEngine {
         let has_ar = eff_layout
             .and_then(|l| l.aspect_ratio())
             .is_some_and(|r| r.is_finite() && r > 0.0);
-        let has_pct_ar_w = has_ar
-            && eff_layout.is_some_and(|l| {
-                l.width().is_percent()
-                    || l.min_width().is_percent()
-                    || l.max_width().is_percent()
-            });
-        let has_pct_ar_h = has_ar
-            && eff_layout.is_some_and(|l| {
-                l.height().is_percent()
-                    || l.min_height().is_percent()
-                    || l.max_height().is_percent()
-            });
+        let (has_pct_ar_w, has_pct_ar_h) = eff_layout
+            .map_or((false, false), |l| crate::width_sizing::ratio_cb_deps(store, id, l, hook_mask));
         let is_ar_flex_resync = has_ar
             && !is_oof
             && eff_layout.is_some_and(|l| {
-                crate::width_sizing::is_flex_ar_resync_layout(
-                    store, id, l, resolved_resp.as_ref(), parent_is_col,
-                )
+                crate::width_sizing::is_flex_ar_resync_layout(l, parent_is_col)
             });
+        let ov_clipped = is_ar_flex_resync
+            && crate::width_sizing::is_axis_overflow_clipped(
+                store, id, resolved_resp.as_ref(), parent_is_col,
+            );
         let needs_cb_w = allow_deferred_w || node_has_pct_calc || has_pct_ar_w || is_ar_flex_resync;
         let calc_cb_w = if needs_cb_w {
             let fb = self.last_pass.map_or(0.0, |(_, vw, _, _)| vw);
@@ -252,7 +244,7 @@ impl YogaLayoutEngine {
         );
         let is_definite_pct_calc = node_has_pct_calc && deferred_w_host.is_none();
         let is_ar_pct_cb_dep = deferred_w_host.is_none() && (has_pct_ar_w || has_pct_ar_h);
-        let is_ar_flex_post = deferred_w_host.is_none() && is_ar_flex_resync;
+        let is_ar_flex_post = is_ar_flex_resync;
         if ((allow_deferred_w && has_pct_calc) || is_definite_pct_calc)
             && let Some(cb_w) = calc_cb_w
             && let Some(l) = eff_layout
@@ -300,16 +292,11 @@ impl YogaLayoutEngine {
             &mut props, &ext, suppressed_row_ar, calc_cb_w, calc_cb_h, parent_is_col, pb_insets,
         );
         crate::sizing_ratio::suppress_yoga_min_height_width_backprop(
-            &mut props,
-            &mut ext,
-            calc_cb_w,
-            calc_cb_h,
-            parent_is_col,
-            pb_insets,
-            is_ar_flex_post,
-            self.in_post_width_resync,
-            actual_self,
+            &mut props, &mut ext, calc_cb_w, calc_cb_h, parent_is_col, pb_insets,
+            is_ar_flex_post, self.in_post_width_resync, ov_clipped, actual_self,
         );
+        let ratio_stretched = crate::sizing_ratio::stretches_over_ratio(&ctx, id, hook_mask);
+        if ratio_stretched { ext.has_aspect_ratio = 0; }
         if clipped_container_needs_scroll_overflow(
             &ctx, id, eff_layout, visual.as_ref(), scroll.as_ref(), &props, &ext,
         ) {
@@ -322,6 +309,7 @@ impl YogaLayoutEngine {
             self.indef_row_leaves[id.index()] = u8::from(indef_row_replaced);
         }
         entry.pct_height_indefinite = cleared;
+        entry.ratio_stretched = ratio_stretched;
         if !allow_deferred && !allow_deferred_w && size_override.is_none() {
             match (entry.deferred_stretch_host.is_some(), deferred_host.is_some()) {
                 (false, true) => self.deferred_stretch_count += 1,

@@ -2,12 +2,36 @@
 
 use nativeview_tables::tables::Layout as NvLayout;
 use taffy::geometry::Size;
-use taffy::style::{BoxSizing, CalcHandle, Dimension, LengthPercentageAuto};
+use taffy::style::{AvailableSpace, BoxSizing, CalcHandle, Dimension, LengthPercentageAuto};
+use taffy::tree::LayoutInput;
 use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use taffy::{CoreStyle, LayoutPartialTree};
 
 use super::super::responsive::sync::NodeStyleFlags;
 use super::super::view::{LayoutView, ix};
+
+/// What the percentages of a box's own size and padding resolve against. `NONE` on an axis whose
+/// parent size is only speculative.
+#[inline]
+pub(in crate::taffy_store) fn container_basis(inputs: LayoutInput, parent_indefinite: Size<bool>) -> Size<Option<f32>> {
+    Size {
+        width: inputs.parent_size.width.filter(|_| !parent_indefinite.width),
+        height: inputs.parent_size.height.filter(|_| !parent_indefinite.height),
+    }
+}
+
+/// The content-box part of `known`, which Taffy hands over as border-box sizes. On a known axis
+/// `available` is that size without padding and border (`compute_leaf_layout`).
+pub(in crate::taffy_store) fn known_content_size(known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Size<Option<f32>> {
+    let axis = |known: Option<f32>, available: AvailableSpace| match (known, available) {
+        (Some(_), AvailableSpace::Definite(content)) => Some(content.max(0.0)),
+        _ => known,
+    };
+    Size {
+        width: axis(known.width, available.width),
+        height: axis(known.height, available.height),
+    }
+}
 
 /// The smallest size of a box with an aspect ratio, as Taffy needs it (the exact dual of
 /// [`max_size`] for DioxusLabs/taffy#1418): when one axis has an explicit size (`px` or `%`)

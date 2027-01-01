@@ -155,9 +155,11 @@ pub(super) struct LayoutView<'s> {
     /// is indefinite (`width` for auto-width columns, `height` for auto-height rows), so
     /// speculative cross-axis stretch is never transferred through `aspect_ratio` or replaced hooks.
     pub(super) parent_cross_indefinite: Size<bool>,
-    /// Definite inner size `(basis, main_axis)` (`0` none, `1` horizontal, `2` vertical) of the
-    /// active flex container, exposed via `get_flexbox_child_style` (`P1-1`, `P1-2`).
+    /// What the children of the active container are laid out in: the definite inner size and
+    /// `0` none, `1` row, `2` column, `3` grid that stretches its items, `4` any other grid.
     pub(super) flex_item_ctx: (Size<Option<f32>>, u8),
+    /// What the percentages of the active container's own size resolve against.
+    pub(super) container_basis: Size<Option<f32>>,
     pub(super) active_container: ActiveContainer,
     pub(super) measure_paragraphs: RefCell<&'s mut MeasureParagraphs>,
     pub(super) resp_memo_slot: &'s [RespMemoSlot],
@@ -203,6 +205,10 @@ impl<'s> LayoutView<'s> {
     #[inline(always)] pub(super) fn id_of(&self, n: taffy::NodeId) -> NodeId { self.store.id_at(ix(n)).unwrap_or(NodeId::NULL) }
     #[inline(always)] pub(super) fn style(&self, n: taffy::NodeId) -> StyleView<'s> { self.style_with_ctx(n, Size::NONE, 0) }
 
+    /// The style of a box while it is laid out with `inputs`.
+    #[inline(always)]
+    pub(super) fn container_style(&self, n: taffy::NodeId, inputs: LayoutInput) -> StyleView<'s> { self.style_with_ctx(n, super::style::ratio::container_basis(inputs, self.parent_cross_indefinite), 0) }
+
     #[inline(always)]
     pub(super) fn style_with_ctx(&self, n: taffy::NodeId, parent_basis: Size<Option<f32>>, flex_main_axis: u8) -> StyleView<'s> {
         let (i, id) = (ix(n), self.id_of(n));
@@ -242,6 +248,8 @@ impl<'s> LayoutView<'s> {
         flags.set(StyleViewFlags::HAS_MEASURE_HOOK, has_hook);
         flags.set(StyleViewFlags::FLEX_ITEM_MAIN_H, flex_main_axis == 1);
         flags.set(StyleViewFlags::FLEX_ITEM_MAIN_V, flex_main_axis == 2);
+        flags.set(StyleViewFlags::GRID_ITEM, flex_main_axis >= 3);
+        flags.set(StyleViewFlags::GRID_PARENT_STRETCH, flex_main_axis == 3);
         StyleView {
             store: self.store,
             source,
@@ -314,7 +322,7 @@ impl<'s> LayoutView<'s> {
         let ctx = LeafMeasureContext {
             store: self.store,
             node: id,
-            known_dimensions: known_content_size(known, available).into(),
+            known_dimensions: super::style::ratio::known_content_size(known, available).into(),
             available_space: crate::Size::new(available.width.into(), available.height.into()),
             text_measurer: self.measurer,
             resolved_text,
@@ -419,7 +427,7 @@ impl<'s> LayoutView<'s> {
         // known height also bounds the line length, so text wraps inside the ratio box.
         let clamp_non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
         let ratio = super::style::ratio::content_size(self, n, known, parent_size);
-        let max_width = known_content_size(known, available)
+        let max_width = super::style::ratio::known_content_size(known, available)
             .width
             .map(clamp_non_neg)
             .or(ratio.map(|r| r.width))
@@ -617,26 +625,13 @@ impl LayoutContainingBlock for LayoutView<'_> {
 impl LayoutFlexboxContainer for LayoutView<'_> {
     type FlexboxContainerStyle<'a> = StyleView<'a> where Self: 'a;
     type FlexboxItemStyle<'a> = StyleView<'a> where Self: 'a;
-    #[inline] fn get_flexbox_container_style(&self, n: taffy::NodeId) -> Self::FlexboxContainerStyle<'_> { self.style(n) }
+    #[inline] fn get_flexbox_container_style(&self, n: taffy::NodeId) -> Self::FlexboxContainerStyle<'_> { self.style_with_ctx(n, self.container_basis, 0) }
     #[inline] fn get_flexbox_child_style(&self, n: taffy::NodeId) -> Self::FlexboxItemStyle<'_> { self.style_with_ctx(n, self.flex_item_ctx.0, self.flex_item_ctx.1) }
 }
 
 impl LayoutGridContainer for LayoutView<'_> {
     type GridContainerStyle<'a> = StyleView<'a> where Self: 'a;
     type GridItemStyle<'a> = StyleView<'a> where Self: 'a;
-    #[inline] fn get_grid_container_style(&self, n: taffy::NodeId) -> Self::GridContainerStyle<'_> { self.style(n) }
-    #[inline] fn get_grid_child_style(&self, n: taffy::NodeId) -> Self::GridItemStyle<'_> { self.style(n) }
-}
-
-/// The content-box part of `known`, which Taffy hands over as border-box sizes. On a known axis
-/// `available` is that size without padding and border (`compute_leaf_layout`).
-fn known_content_size(known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Size<Option<f32>> {
-    let axis = |known: Option<f32>, available: AvailableSpace| match (known, available) {
-        (Some(_), AvailableSpace::Definite(content)) => Some(content.max(0.0)),
-        _ => known,
-    };
-    Size {
-        width: axis(known.width, available.width),
-        height: axis(known.height, available.height),
-    }
+    #[inline] fn get_grid_container_style(&self, n: taffy::NodeId) -> Self::GridContainerStyle<'_> { self.style_with_ctx(n, self.container_basis, 0) }
+    #[inline] fn get_grid_child_style(&self, n: taffy::NodeId) -> Self::GridItemStyle<'_> { self.style_with_ctx(n, self.flex_item_ctx.0, self.flex_item_ctx.1) }
 }

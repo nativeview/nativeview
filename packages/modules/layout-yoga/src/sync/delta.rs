@@ -13,7 +13,7 @@ use crate::responsive::display_env_of;
 use crate::sizing::{
     YogaLayoutCtx, preserve_scroll_child_intrinsic_size, static_node_forms_containing_block,
 };
-use crate::sizing_ratio::child_pct_height_state;
+use crate::sizing_ratio::{child_pct_height_state, stretches_over_ratio};
 use crate::width_sizing::{child_pct_width_state, child_post_width_flags};
 
 impl YogaLayoutEngine {
@@ -74,14 +74,15 @@ impl YogaLayoutEngine {
                 &ctx, cid, entry.is_hoisted_overlay, hook_mask,
             );
             let (next_def_calc, next_ar_dep, next_ar_flex) =
-                child_post_width_flags(&ctx, cid, entry.is_hoisted_overlay, next_w_host);
+                child_post_width_flags(&ctx, cid, entry.is_hoisted_overlay, hook_mask, next_w_host);
             let pct_h_flip = entry.pct_height_indefinite != next_indef
                 || entry.deferred_stretch_host != next_host
                 || entry.pct_width_deferred != next_w_def
                 || entry.deferred_width_host != next_w_host
                 || entry.definite_pct_calc != next_def_calc
                 || entry.ar_pct_cb_dep != next_ar_dep
-                || entry.ar_flex_resync != next_ar_flex;
+                || entry.ar_flex_resync != next_ar_flex
+                || entry.ratio_stretched != stretches_over_ratio(&ctx, cid, hook_mask);
             if (shrink_flip || pct_h_flip) && (epoch == 0 || entry.synced_epoch != epoch) {
                 self.sync_node_props_with_interaction(store, cid, epoch, interaction);
                 self.layout_dirty = true;

@@ -1,4 +1,4 @@
-//! Pass-6 adversarial regressions for `TaffyStoreLayout` (verified against Chrome Blink):
+//! Sizes of flex items, grid items and out-of-flow boxes with a ratio in `TaffyStoreLayout` (verified against Chrome Blink):
 //! - `P1-1`: `ContentSize` ratio clamp gates content flooring on `raw_min_*_is_auto()` (`A1a/b/d/e`).
 //! - `P1-2`: `Display::Grid` flex items preserve `aspect-ratio` (`A2a`, `A2b`).
 //! - `P1-3`: indefinite `%` main size (`A3a`), empty `overflow: visible` transferred auto min-size
@@ -32,7 +32,7 @@ fn wh(t: &TaffyStoreLayout, id: NodeId) -> (f32, f32) {
 /// content-based minimum size under `overflow: visible` (`A1a`, `A1b`, `A1d`, `A1e`), while
 /// `min-height: auto` still floors at content height.
 #[test]
-fn pass6_p1_1_taffy_ratio_clamp_gates_content_floor_on_raw_min_auto() {
+fn a_minimum_that_is_set_lets_a_ratio_box_be_smaller_than_its_contents() {
     for (label, min_h, expected_h) in [
         ("A1a min-h: 0", Some(0.0), 50.0),
         ("A1b min-h: 20", Some(20.0), 50.0),
@@ -114,7 +114,7 @@ fn pass6_p1_1_taffy_ratio_clamp_gates_content_floor_on_raw_min_auto() {
 
 /// `P1-2`: `Display::Grid` flex items preserve `aspect-ratio` on both Row (`A2a`) and Column (`A2b`).
 #[test]
-fn pass6_p1_2_taffy_grid_flex_item_preserves_aspect_ratio() {
+fn a_grid_in_a_flex_box_keeps_its_ratio() {
     // A2a: `Row(w: 200)` -> `c(Display::Grid, w: 100, min-h: 20, ar: 2)` -> `x(10x10)` => `(100, 50)`.
     {
         let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
@@ -184,7 +184,7 @@ fn pass6_p1_2_taffy_grid_flex_item_preserves_aspect_ratio() {
 /// (`A4b`), clipped shrink (`A4c`), and Flexbox §4.5 container `MinContent` transferred auto
 /// min-size (`A4d`, `A4e`, `A4f`).
 #[test]
-fn pass6_p1_3_taffy_indefinite_pct_main_and_flexbox_transferred_auto_min() {
+fn the_automatic_minimum_of_a_flex_item_goes_through_its_ratio() {
     // A3a: `Row(w: auto)` -> `c(Col, w: 50%, min-h: 80, ar: 2)` -> `x(10x10)` => `b=(160, 80), c=(80, 80)`.
     {
         let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
@@ -324,7 +324,7 @@ fn pass6_p1_3_taffy_indefinite_pct_main_and_flexbox_transferred_auto_min() {
 /// `P1-4`: OOF (`D1a`–`D1c`) and CSS Grid (`D1d`–`D1f`) items receive definite CB / track
 /// `parent_basis` for pre-ratio clamping (`M3` `(160, 80)`, `M4` `(120, 120)`, `M2+max-h` `(100, 50)`).
 #[test]
-fn pass6_p1_4_taffy_oof_and_grid_pre_ratio_clamping() {
+fn limits_apply_before_the_ratio_out_of_flow_and_in_a_grid() {
     let cases = [
         ("M3", 20.0, Some(160.0), None, Some(60.0), None, 0.0, 2.0, (160.0, 80.0)),
         ("M4", 20.0, None, None, None, None, 60.0, 1.0, (120.0, 120.0)),
@@ -368,7 +368,7 @@ fn pass6_p1_4_taffy_oof_and_grid_pre_ratio_clamping() {
         // CSS Grid item inside `200px` explicit column track (`D1d`–`D1f`).
         {
             let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
-            let c = {
+            let (grid, c) = {
                 let mut tx = store.tx();
                 let (grid, c) = (tx.create(), tx.create());
                 let cols = GridTracks::new([GridTrack::px(200.0)]);
@@ -395,19 +395,20 @@ fn pass6_p1_4_taffy_oof_and_grid_pre_ratio_clamping() {
                 tx.set_children(grid, &[c]);
                 tx.set_children(NodeId::ROOT, &[grid]);
                 tx.commit_into(&mut changes);
-                c
+                (grid, c)
             };
             let mut taffy = TaffyStoreLayout::new();
             taffy.sync_changes(&store, &changes);
             assert!(taffy.compute_layout(&store, NodeId::ROOT, VP));
-            assert_eq!(wh(&taffy, c), expected, "Grid {tag}");
+            assert_eq!(wh(&taffy, c), expected, "Grid {tag} child");
+            assert_eq!(wh(&taffy, grid), (200.0, expected.1), "Grid {tag} container row track");
         }
     }
 }
 
 /// `P3-2`: `min-height > max-height` precedence before width transfer (`F1c`).
 #[test]
-fn pass6_p3_2_taffy_min_height_beats_max_height_before_ratio_transfer() {
+fn the_minimum_height_beats_the_maximum_before_the_ratio() {
     let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
     let b = {
         let mut tx = store.tx();

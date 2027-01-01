@@ -52,7 +52,7 @@ pub(super) fn make_grid_item(
         padding: s.padding().map(SendCompact::from_lp),
         border: s.border().map(SendCompact::from_lp),
         margin: s.margin().map(SendCompact::from_lpa),
-        align_self: s.align_self().unwrap_or(parent_align_items),
+        align_self: s.align_in_grid(parent_align_items),
         justify_self: s.justify_self().unwrap_or(parent_justify_items),
         crosses_flexible_col: false,
         crosses_flexible_row: false,

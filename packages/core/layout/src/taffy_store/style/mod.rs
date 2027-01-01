@@ -53,6 +53,10 @@ define_bitflags! {
         const FLEX_ITEM_MAIN_H = 1 << 9;
         /// Read as a flex item of a vertical (`Column`/`ColumnReverse`) container.
         const FLEX_ITEM_MAIN_V = 1 << 10;
+        /// Read as a CSS Grid item (via `LayoutGridContainer::get_grid_child_style`).
+        const GRID_ITEM = 1 << 11;
+        /// Enclosing CSS Grid container has `align_items == Stretch` (nativeview-tables default).
+        const GRID_PARENT_STRETCH = 1 << 12;
     }
 }
 
@@ -254,6 +258,17 @@ impl<'a> StyleView<'a> {
     #[inline(always)]
     pub(crate) fn raw_aspect_ratio(&self) -> Option<f32> {
         self.layout().aspect_ratio().filter(|&r| r.is_finite() && r > 0.0)
+    }
+
+    /// Whether a grid item takes its `auto` axis from the other, explicit one. Taffy would transfer
+    /// the size through the ratio before it applies the limits, so it gets no ratio for such an
+    /// item. `compute_child_layout` transfers it, with the grid area to resolve percentages.
+    #[inline]
+    pub(crate) fn defers_grid_item_ratio(&self) -> bool {
+        self.flags.contains(StyleViewFlags::GRID_ITEM)
+            && self.raw_aspect_ratio().is_some()
+            && !self.store.is_inline_context_root(self.id)
+            && self.layout().width().is_auto() != self.layout().height().is_auto()
     }
 
     #[inline]
@@ -498,8 +513,12 @@ impl CoreStyle for StyleView<'_> {
     fn aspect_ratio(&self) -> Option<f32> {
         let ar = self.raw_aspect_ratio()?;
         let l = self.layout();
-        // On a non-text flex item with a definite main size and `auto` cross size, suppress Taffy's
-        // pre-flex `item.size.maybe_apply_aspect_ratio` + transferred `min_size` (#1418) so:
+        if self.defers_grid_item_ratio() {
+            return None;
+        }
+        // On a non-text flex item with a definite main size (`width`/`height` or `flex-basis`) and
+        // `auto` cross size, suppress Taffy's pre-flex `item.size.maybe_apply_aspect_ratio` +
+        // transferred `min_size` (#1418) so:
         // - flex grow/shrink resolves `target_main` before cross ratio transfer (`A4c`, `C3a`),
         // - containers with `overflow: visible` + `min-cross: auto` keep CSS Sizing 4 §5.1 content floor,
         // - `align-self: stretch` stretches the auto cross axis per CSS Flexbox §9.4, and
@@ -508,13 +527,13 @@ impl CoreStyle for StyleView<'_> {
         // `compute_content_size_ratio_clamp` / `measure_leaf_hook`, where `tree.style(n)` keeps `ar` live.
         if !self.store.is_inline_context_root(self.id) {
             if self.flags.contains(StyleViewFlags::FLEX_ITEM_MAIN_H)
-                && self.has_definite_dim(l.width(), false)
+                && (self.has_definite_dim(l.width(), false) || self.has_definite_dim(l.flex_basis(), false))
                 && l.height().is_auto()
             {
                 return None;
             }
             if self.flags.contains(StyleViewFlags::FLEX_ITEM_MAIN_V)
-                && self.has_definite_dim(l.height(), true)
+                && (self.has_definite_dim(l.height(), true) || self.has_definite_dim(l.flex_basis(), true))
                 && l.width().is_auto()
             {
                 return None;

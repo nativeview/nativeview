@@ -446,7 +446,14 @@ impl DryRunScratch {
             overlay_fits: None,
             sized_overlay: None,
             parent_cross_indefinite: taffy::geometry::Size { width: false, height: false },
-            flex_item_ctx: (taffy::geometry::Size::NONE, 0),
+            flex_item_ctx: (
+                taffy::geometry::Size {
+                    width: constraints.max_w.is_finite().then_some(constraints.max_w),
+                    height: constraints.max_h.is_finite().then_some(constraints.max_h),
+                },
+                0,
+            ),
+            container_basis: taffy::geometry::Size::NONE,
             active_container: ActiveContainer::ROOT,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: inherit.resp_memo_slot,

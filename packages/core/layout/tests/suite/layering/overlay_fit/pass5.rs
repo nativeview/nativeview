@@ -173,44 +173,45 @@ fn pass5_p1_1_taffy_ratio_min_size_preserves_flexbox_auto_min_size() {
 /// `P1-2` (`M1`, `M2`, `M3`, `M4`, `B2`) and `P1-4` (`R3` border-box padding floor).
 #[test]
 fn pass5_p1_2_and_p1_4_taffy_pre_ratio_clamping_and_border_box_min_ratio() {
-    let cases: &[(&str, Box<dyn Fn(&mut nativeview_store::Transaction<'_>, NodeId)>, (f32, f32))] = &[
+    type Build = fn(&mut nativeview_store::Transaction<'_>, NodeId);
+    let cases: [(&str, Build, (f32, f32)); 5] = [
         (
             "M1",
-            Box::new(|tx, c| {
+            |tx, c| {
                 tx.edit::<Layout>(c)
                     .width(Length::percent(20.0))
                     .min_width(px(160.0))
                     .aspect_ratio(Some(2.0))
                     .flex_shrink(0.0);
-            }),
+            },
             (160.0, 80.0),
         ),
         (
             "M2",
-            Box::new(|tx, c| {
+            |tx, c| {
                 tx.edit::<Layout>(c)
                     .width(Length::percent(100.0))
                     .max_width(px(100.0))
                     .aspect_ratio(Some(2.0))
                     .flex_shrink(0.0);
-            }),
+            },
             (100.0, 50.0),
         ),
         (
             "M3",
-            Box::new(|tx, c| {
+            |tx, c| {
                 tx.edit::<Layout>(c)
                     .width(Length::percent(20.0))
                     .min_width(px(160.0))
                     .min_height(px(60.0))
                     .aspect_ratio(Some(2.0))
                     .flex_shrink(0.0);
-            }),
+            },
             (160.0, 80.0),
         ),
         (
             "M4",
-            Box::new(|tx, c| {
+            |tx, c| {
                 tx.edit::<Layout>(c)
                     .box_sizing(BoxSizing::BorderBox)
                     .width(Length::percent(20.0))
@@ -218,12 +219,12 @@ fn pass5_p1_2_and_p1_4_taffy_pre_ratio_clamping_and_border_box_min_ratio() {
                     .padding_right(px(60.0))
                     .aspect_ratio(Some(1.0))
                     .flex_shrink(0.0);
-            }),
+            },
             (120.0, 120.0),
         ),
         (
             "B2",
-            Box::new(|tx, c| {
+            |tx, c| {
                 let res = calc_sub(calc_field::WIDTH, 50.0, 20.0);
                 tx.edit::<Layout>(c)
                     .calc_exprs(Some(&res))
@@ -231,7 +232,7 @@ fn pass5_p1_2_and_p1_4_taffy_pre_ratio_clamping_and_border_box_min_ratio() {
                     .max_width(px(40.0))
                     .aspect_ratio(Some(2.0))
                     .flex_shrink(0.0);
-            }),
+            },
             (40.0, 20.0),
         ),
     ];
@@ -256,7 +257,7 @@ fn pass5_p1_2_and_p1_4_taffy_pre_ratio_clamping_and_border_box_min_ratio() {
         let mut taffy = TaffyStoreLayout::new();
         taffy.sync_changes(&store, &changes);
         assert!(taffy.compute_layout(&store, NodeId::ROOT, VP));
-        assert_eq!(wh(&taffy, c), *expected, "P1-2 {name}");
+        assert_eq!(wh(&taffy, c), expected, "P1-2 {name}");
     }
 
     // R3 (`P1-4`): `b(Fixed, Row, flex-start, w: 200)` -> `c(border-box; padding: 0 60; min-w: 40; ar: 2; shrink: 0)` -> `(120, 60)`.

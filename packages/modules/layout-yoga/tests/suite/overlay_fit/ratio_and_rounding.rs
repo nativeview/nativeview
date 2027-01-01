@@ -1,4 +1,4 @@
-//! Pass-6 adversarial cross-engine parity regressions (Taffy == Yoga == Chrome Blink):
+//! Ratios and rounding, the same in Taffy, Yoga and Chrome:
 //! - `P0-1`: internal-only `flex-wrap` ULP shave never leaks outer width into enclosing wrapping
 //!   parents (`B1`), HiDPI `scale = 2.0` half-pixel boundaries, or `f32::MAX`.
 //! - `P1-5`: `border-box` `pb_w <= eff_w` tautology fix (`C2c`) and symmetric vertical dual
@@ -81,7 +81,7 @@ fn run_both(
 /// (`B1` `(200, 24)`), preserves HiDPI `scale = 2.0` rounding (`500.24985 -> 500.0`), and stays
 /// finite on `f32::MAX`.
 #[test]
-fn pass6_p0_1_yoga_flex_wrap_no_outer_ulp_leak_hidpi_and_f32_max() {
+fn a_wrapping_box_keeps_its_exact_outer_width() {
     if !require_yoga_or_skip() {
         return;
     }
@@ -159,7 +159,7 @@ fn pass6_p0_1_yoga_flex_wrap_no_outer_ulp_leak_hidpi_and_f32_max() {
 /// `P1-5`: `border-box` `pb_w <= eff_w` tautology fix (`C2c`) and symmetric vertical dual
 /// (`C1a`, `C1b`, `C1c`, `C1d`).
 #[test]
-fn pass6_p1_5_yoga_pb_floor_tautology_and_vertical_dual() {
+fn limits_and_padding_apply_before_the_ratio_in_both_directions() {
     if !require_yoga_or_skip() {
         return;
     }
@@ -238,7 +238,7 @@ fn pass6_p1_5_yoga_pb_floor_tautology_and_vertical_dual() {
 /// `P1-6`: single-axis `min-width` / `min-height` ratio transfer (`C2b`, single-axis `min-w`,
 /// definite-height Row `min-h`).
 #[test]
-fn pass6_p1_6_yoga_single_axis_min_aspect_ratio_transfers() {
+fn one_minimum_goes_through_the_ratio() {
     if !require_yoga_or_skip() {
         return;
     }
@@ -325,7 +325,7 @@ fn pass6_p1_6_yoga_single_axis_min_aspect_ratio_transfers() {
 /// `P1-7`: flexible `aspect-ratio` items (`C3a` grow with sibling, `A4c` clipped shrink with
 /// dynamic resize, and dirty Frame-2 fit-content shrink `400 -> 60` with `CountingAlloc == 0`).
 #[test]
-fn pass6_p1_7_yoga_flex_grow_shrink_and_dirty_fit_content_shrink() {
+fn a_ratio_item_grows_and_shrinks_before_its_ratio() {
     if !require_yoga_or_skip() {
         return;
     }
@@ -458,7 +458,7 @@ fn pass6_p1_7_yoga_flex_grow_shrink_and_dirty_fit_content_shrink() {
 /// `P2-1`: `measure_root` does not pin `root_yg` to `min_h` across intermediate convergence passes
 /// and restores `root_yg`'s original `YGValue`s on return.
 #[test]
-fn pass6_p2_1_yoga_measure_root_unclamped_pass1_and_restore() {
+fn measuring_a_root_does_not_change_it() {
     if !require_yoga_or_skip() {
         return;
     }
@@ -492,16 +492,27 @@ fn pass6_p2_1_yoga_measure_root_unclamped_pass1_and_restore() {
     let ym = yoga.measure_root(&store, root, cons_min50, false);
     assert_eq!((tm.width, tm.height), (200.0, 180.0), "measure_root min_h=50 taffy");
     assert_eq!((ym.width, ym.height), (200.0, 180.0), "measure_root min_h=50 yoga");
-    // Re-measuring with a loose `min_h: 0` on a shrunk child must not retain `min_h: 50`.
+    // Re-measuring with a loose `min_h: 0` after `c` shrinks below `50` must return `10` (not `50`);
+    // direct single-`YGNode` `shim.cpp::restore_yg_value` restoration is covered by
+    // `overlay_fit::tests::nv_yg_node_measure_layout_restores_min_height_between_calls`.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(root).width(px(30.0));
+        tx.commit_into(&mut changes);
+    }
+    taffy.sync_changes(&store, &changes);
+    yoga.sync_changes(&store, &changes);
     let cons_loose = SizeConstraints::loose(400.0, 800.0);
+    let tm2 = taffy.measure_root(&store, root, cons_loose, false);
     let ym2 = yoga.measure_root(&store, root, cons_loose, false);
-    assert_eq!((ym2.width, ym2.height), (200.0, 180.0), "second measure_root yoga");
+    assert_eq!((tm2.width, tm2.height), (30.0, 10.0), "shrunk measure_root taffy");
+    assert_eq!((ym2.width, ym2.height), (30.0, 10.0), "shrunk measure_root yoga");
 }
 
 /// `P2-2`: `parent_definite_axis_basis` resolves ancestor `min`/`max` clamps (`E1a-img`), `%`
 /// vertical padding, stretched definite ancestors, and OOF opposing-inset ancestors.
 #[test]
-fn pass6_p2_2_yoga_replaced_leaf_parent_definite_axis_basis() {
+fn a_share_in_an_image_resolves_against_its_parent() {
     if !require_yoga_or_skip() {
         return;
     }

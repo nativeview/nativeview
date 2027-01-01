@@ -335,8 +335,8 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
             },
             (150.0, 300.0),
         ),
-        // `max-height` clamps the transferred cross size and, transferred back through the
-        // ratio (CSS Sizing 4 transferred max size), the main size too.
+        // `max-height` clamps the transferred cross size only: `flex-basis` is an explicit main
+        // size, so no limit is transferred back onto it (Chrome: 100 x 40).
         (
             NvFlexDirection::Row,
             |tx, _, c| {
@@ -345,7 +345,7 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
                     .aspect_ratio(Some(1.0))
                     .max_height(Length::points(40.0));
             },
-            (40.0, 40.0),
+            (100.0, 40.0),
         ),
         // A transfer overflowing `f32` falls back to 0 instead of feeding Taffy `inf`.
         (

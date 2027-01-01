@@ -175,7 +175,7 @@ impl<'s> LayoutView<'s> {
         compute_cached_layout(self, n, inputs, |tree, n, mut inputs| {
             let id = tree.id_of(n);
             let original_inputs = inputs;
-            let p_style = tree.style(n);
+            let p_style = tree.container_style(n, inputs);
             if p_style.is_hidden() {
                 if inputs.run_mode == RunMode::PerformLayout {
                     tree.container_records.clear_slot(id.index());
@@ -332,7 +332,7 @@ impl<'s> LayoutView<'s> {
                             direct_oof_markers = direct;
                             flex_out
                         } else {
-                            let p_style = tree.style(n);
+                            let p_style = tree.container_style(n, inputs);
                             let (flex_out, direct) = dispatch_flexbox_with_style(tree, n, p_style, inputs);
                             direct_oof_markers = direct;
                             flex_out

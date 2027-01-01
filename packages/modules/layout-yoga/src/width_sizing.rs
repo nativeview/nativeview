@@ -239,74 +239,96 @@ pub(crate) fn child_pct_width_state(
     })
 }
 
+/// Which axes of the containing block `(width, height)` a box needs to transfer its lengths through
+/// a ratio: its own `aspect-ratio`, or the natural one of a replaced leaf, which only counts if it
+/// has a minimum size.
+pub(crate) fn ratio_cb_deps(store: &NodeStore, id: NodeId, l: &LayoutRef<'_>, hook_mask: u128) -> (bool, bool) {
+    let has_ar = l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0);
+    let natural = !has_ar
+        && (!l.min_width().is_auto() || !l.min_height().is_auto())
+        && (store.node_tables(id).raw() & hook_mask) != 0;
+    if !has_ar && !natural {
+        return (false, false);
+    }
+    let dep = |x: Length| x.is_percent() || (natural && x.calc_slot().is_some());
+    (
+        dep(l.width()) || dep(l.min_width()) || dep(l.max_width()),
+        dep(l.height()) || dep(l.min_height()) || dep(l.max_height()),
+    )
+}
+
 /// Returns `(is_definite_pct_calc, is_ar_pct_cb_dep, is_ar_flex_resync)` for `id` given its
 /// resolved `deferred_w_host`, shared by [`crate::sync`] and [`crate::sync::delta`] so
-/// `Column <-> Row` flips and reparents keep `post_width_resync_count` exact (`P1-5`, `P1-7`).
+/// `Column <-> Row` flips and reparents keep `post_width_resync_count` exact.
+/// Note: `ar_flex` stays enabled even when `deferred_w_host.is_some()` so flexible `%`-sized
+/// `aspect-ratio` items inside fit-content hosts still run Pass-2 backprop evaluation.
 pub(crate) fn child_post_width_flags(
     ctx: &YogaLayoutCtx<'_>,
     id: NodeId,
     is_hoisted_overlay: bool,
+    hook_mask: u128,
     deferred_w_host: Option<NodeId>,
 ) -> (bool, bool, bool) {
-    if deferred_w_host.is_some() {
-        return (false, false, false);
-    }
     let is_col_child = layout_parent_is_column(ctx, id);
     let is_row_child = !is_col_child;
     ctx.with_resolved_layout(id, |layout, resolved| {
         let Some(l) = layout else { return (false, false, false) };
         let is_oof =
             is_hoisted_overlay || matches!(l.position(), Position::Absolute | Position::Fixed);
-        let def_calc = has_calc_pct_horizontal(ctx.store, l, resolved, is_row_child && !is_oof);
         let has_ar = l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0);
-        let ar_dep = has_ar
-            && (l.width().is_percent()
-                || l.min_width().is_percent()
-                || l.max_width().is_percent()
-                || l.height().is_percent()
-                || l.min_height().is_percent()
-                || l.max_height().is_percent());
         let ar_flex =
-            has_ar && !is_oof && is_flex_ar_resync_layout(ctx.store, id, l, resolved, is_col_child);
-        (def_calc, ar_dep, ar_flex)
+            has_ar && !is_oof && is_flex_ar_resync_layout(l, is_col_child);
+        if deferred_w_host.is_some() {
+            return (false, false, ar_flex);
+        }
+        let def_calc = has_calc_pct_horizontal(ctx.store, l, resolved, is_row_child && !is_oof);
+        let (dep_w, dep_h) = ratio_cb_deps(ctx.store, id, l, hook_mask);
+        (def_calc, dep_w || dep_h, ar_flex)
     })
 }
 
-/// Returns `true` when an in-flow flex item with `aspect-ratio` and an explicit main size +
-/// orthogonal `min_*` can grow (`flex-grow > 0`) or shrink past its automatic minimum
-/// (`flex-shrink > 0` with non-`Visible` overflow), requiring Pass-1 `aspectRatio` suppression
-/// followed by Pass-2 evaluation against the item's laid-out main size (`P1-7`: `C3a`, `A4c`).
+/// Returns `true` when `id`'s effective overflow along the parent flex container's main axis is
+/// non-`Visible` (checking BOTH `Scroll::axes()` / `resolved.scroll_axes` AND `Visual` overflow
+/// to match `TaffyStoreLayout::StyleView::effective_overflow`).
 #[inline]
-pub(crate) fn is_flex_ar_resync_layout(
+pub(crate) fn is_axis_overflow_clipped(
     store: &NodeStore,
     id: NodeId,
-    l: &LayoutRef<'_>,
     resolved: Option<&ResolvedResponsiveStyle>,
     parent_is_col: bool,
 ) -> bool {
+    use nativeview_tables::tables::{Overflow, Scroll, Visual};
     let (ox, oy) = if let Some(r) = resolved {
-        (r.overflow_x, r.overflow_y)
-    } else if let Some(v) = store.try_row::<nativeview_tables::tables::Visual>(id) {
-        (v.overflow_x(), v.overflow_y())
-    } else {
+        let (sx, sy) = r.scroll_axes.map_or((Overflow::Visible, Overflow::Visible), |a| a.to_overflow());
         (
-            nativeview_tables::tables::Overflow::Visible,
-            nativeview_tables::tables::Overflow::Visible,
+            if r.overflow_x != Overflow::Visible { r.overflow_x } else { sx },
+            if r.overflow_y != Overflow::Visible { r.overflow_y } else { sy },
+        )
+    } else {
+        let (sx, sy) = store.try_row::<Scroll>(id).map_or((Overflow::Visible, Overflow::Visible), |s| s.axes().to_overflow());
+        let (vx, vy) = store.try_row::<Visual>(id).map_or((Overflow::Visible, Overflow::Visible), |v| (v.overflow_x(), v.overflow_y()));
+        (
+            if vx != Overflow::Visible { vx } else { sx },
+            if vy != Overflow::Visible { vy } else { sy },
         )
     };
-    let ov_clipped = if parent_is_col {
-        oy != nativeview_tables::tables::Overflow::Visible
-    } else {
-        ox != nativeview_tables::tables::Overflow::Visible
-    };
-    let can_flex = l.flex_grow() > 0.0 || (l.flex_shrink() > 0.0 && ov_clipped);
-    if !can_flex {
+    if parent_is_col { oy != Overflow::Visible } else { ox != Overflow::Visible }
+}
+
+/// Returns `true` when an in-flow flex item with `aspect-ratio` and an explicit main size (or
+/// definite `flex-basis`) + orthogonal `min_*` can flex (`flex-grow > 0 || flex-shrink > 0`),
+/// requiring Pass-1 `aspectRatio` suppression followed by Pass-2 evaluation against its laid-out
+/// main size + CSS Flexbox §4.5 transferred automatic minimum size.
+#[inline]
+pub(crate) fn is_flex_ar_resync_layout(l: &LayoutRef<'_>, parent_is_col: bool) -> bool {
+    if l.flex_grow() <= 0.0 && l.flex_shrink() <= 0.0 {
         return false;
     }
+    let has_fb = !l.flex_basis().is_auto() && !l.flex_basis().is_intrinsic_keyword();
     if parent_is_col {
-        !l.height().is_auto() && l.width().is_auto() && !l.min_width().is_auto()
+        (!l.height().is_auto() || has_fb) && l.width().is_auto() && !l.min_width().is_auto()
     } else {
-        !l.width().is_auto() && l.height().is_auto() && !l.min_height().is_auto()
+        (!l.width().is_auto() || has_fb) && l.height().is_auto() && !l.min_height().is_auto()
     }
 }
 
@@ -372,10 +394,11 @@ pub(crate) fn apply_deferred_fit_content_width(
 }
 
 /// Shaves ONLY an internal `<= 8 ULP` padding/gap/border precision deficit on a locked
-/// `flex-wrap != NoWrap` row fit-content host when Pass 1's `FlexLine` child sum exceeds
-/// `settled_w - pb_w` solely from f32 subtraction loss, keeping the host's outer border-box width
-/// `settled_w` bit-for-bit exact so enclosing wrapping containers and HiDPI rounding never shift
-/// (`P0-1`). Returns `true` when `props`/`ext` were adjusted.
+/// `flex-wrap != NoWrap` row fit-content host when any Pass-1 `FlexLine` child sum exceeds the
+/// host's inner available width solely from f32 subtraction loss, keeping the host's outer
+/// border-box width `settled_w` bit-for-bit exact across `border-box` and `content-box`,
+/// multi-line wraps, `Layout::ORDER`, and uniform borders without altering vertical height.
+/// Returns `true` when `props`/`ext` were adjusted.
 pub(crate) fn shave_flex_wrap_ulp_deficit(
     engine: &mut crate::real::YogaLayoutEngine,
     store: &NodeStore,
@@ -393,24 +416,26 @@ pub(crate) fn shave_flex_wrap_ulp_deficit(
     {
         return false;
     }
-    let pb_w = if ext.box_sizing == 0 {
-        crate::overlay_fit::box_insets(props, ext).width
+    let pb_w = crate::overlay_fit::box_insets(props, ext).width;
+    let avail = if ext.box_sizing == 0 {
+        (settled_w - pb_w).max(0.0)
     } else {
-        0.0
+        props.width_val.max(0.0)
     };
-    let avail = (settled_w - pb_w).max(0.0);
     let gap = if props.column_gap.is_finite() && props.column_gap > 0.0 {
         props.column_gap
     } else {
         0.0
     };
+    let host_rtl = engine.resolved_rtl.get(host.index()).copied().unwrap_or(false);
     let mut stack = core::mem::take(&mut engine.ph_scratch.contents_stack);
+    let mut items = core::mem::take(&mut engine.ph_scratch.dw_wrap_items);
     stack.clear();
+    items.clear();
     for &c in store.children(host).iter().rev() {
         stack.push(c);
     }
-    let mut fl_sum = 0.0f32;
-    let mut count = 0usize;
+    let mut any_order = false;
     let ctx = engine.layout_ctx(store, interaction);
     while let Some(c) = stack.pop() {
         if !store.is_live(c) || store.is_inline(c) || (!engine.dry_run && engine.top_layer.is_hoisted(c)) {
@@ -426,16 +451,10 @@ pub(crate) fn shave_flex_wrap_ulp_deficit(
             }
             continue;
         }
-        let is_oof = ctx.with_layout(c, |l| {
-            l.is_some_and(|l| matches!(l.position(), Position::Absolute | Position::Fixed))
-        });
-        if is_oof {
-            continue;
-        }
-        // SAFETY: `ce.yg_node` is a live owned Yoga node laid out in Pass 1.
-        let cr = unsafe { crate::ffi::nv_yg_node_get_layout_rect(ce.yg_node) };
-        let margins = ctx.with_resolved_layout(c, |l, r| {
-            let Some(l) = l else { return 0.0 };
+        let (is_oof, order, margins) = ctx.with_resolved_layout(c, |l, r| {
+            let Some(l) = l else { return (false, 0, 0.0) };
+            let oof = matches!(l.position(), Position::Absolute | Position::Fixed);
+            let ord = l.order();
             let cq = engine.cq_basis_of(c);
             let m = |len| {
                 crate::responsive::resolve_len_against_basis(
@@ -443,45 +462,94 @@ pub(crate) fn shave_flex_wrap_ulp_deficit(
                 )
                 .unwrap_or(0.0)
             };
-            m(l.margin_left()) + m(l.margin_right())
+            (oof, ord, m(l.margin_left()) + m(l.margin_right()))
         });
-        let item_w = cr.width + margins;
-        fl_sum += if count > 0 { item_w + gap } else { item_w };
-        count += 1;
+        if is_oof {
+            continue;
+        }
+        if order != 0 {
+            any_order = true;
+        }
+        // SAFETY: `ce.yg_node` is a live owned Yoga node laid out in Pass 1.
+        let cr = unsafe { crate::ffi::nv_yg_node_get_layout_rect(ce.yg_node) };
+        items.push((order, items.len(), cr.x, cr.width + margins));
     }
     engine.ph_scratch.contents_stack = stack;
-    if count == 0 || !fl_sum.is_finite() || fl_sum <= avail {
-        return false;
+    if any_order {
+        items.sort_unstable_by_key(|&(ord, idx, _, _)| (ord, idx));
     }
     let ulp = f32::from_bits(settled_w.to_bits() + 1) - settled_w;
-    if !ulp.is_finite() || ulp <= 0.0 || (fl_sum - avail) > 8.0 * ulp {
+    let main_ltr = (props.flex_direction == 1) ^ host_rtl;
+    let (mut max_excess, mut best_count) = (0.0f32, 0usize);
+    let (mut line_sum, mut line_count, mut prev_x) = (0.0f32, 0usize, 0.0f32);
+    let mut finish_line = |sum: f32, cnt: usize| {
+        if cnt >= 2 && sum.is_finite() && sum > avail {
+            let ex = sum - avail;
+            if ex <= 8.0 * ulp && ex > max_excess {
+                max_excess = ex;
+                best_count = cnt;
+            }
+        }
+    };
+    for &(_, _, x, item_w) in &items {
+        let wrapped = line_count > 0
+            && if main_ltr { x < prev_x - 1e-4 } else { x > prev_x + 1e-4 };
+        if wrapped {
+            finish_line(line_sum, line_count);
+            line_sum = item_w;
+            line_count = 1;
+        } else {
+            line_sum += if line_count > 0 { item_w + gap } else { item_w };
+            line_count += 1;
+        }
+        prev_x = x;
+    }
+    finish_line(line_sum, line_count);
+    engine.ph_scratch.dw_wrap_items = items;
+    if best_count == 0 || !ulp.is_finite() || ulp <= 0.0 || max_excess <= 0.0 {
         return false;
     }
-    let deficit = (fl_sum - avail) + ulp;
-    if ext.box_sizing == 0 {
-        if props.pad_right >= deficit {
-            props.pad_right -= deficit;
-            return true;
+    let deficit = max_excess + ulp;
+    let is_cb = ext.box_sizing == 1;
+    let shave_edge = |edge: &mut f32, width_val: &mut f32| -> bool {
+        if *edge >= deficit {
+            *edge -= deficit;
+            if is_cb {
+                *width_val += deficit;
+            }
+            true
+        } else {
+            false
         }
-        if props.pad_left >= deficit {
-            props.pad_left -= deficit;
-            return true;
-        }
-        if ext.has_pad_end != 0 && ext.pad_end >= deficit {
-            ext.pad_end -= deficit;
-            return true;
-        }
-        if ext.has_pad_start != 0 && ext.pad_start >= deficit {
-            ext.pad_start -= deficit;
-            return true;
-        }
-        if ext.border_width * 2.0 >= deficit {
-            ext.border_width -= deficit * 0.5;
-            return true;
-        }
+    };
+    if shave_edge(&mut props.pad_right, &mut props.width_val)
+        || shave_edge(&mut props.pad_left, &mut props.width_val)
+        || (ext.has_pad_end != 0 && shave_edge(&mut ext.pad_end, &mut props.width_val))
+        || (ext.has_pad_start != 0 && shave_edge(&mut ext.pad_start, &mut props.width_val))
+    {
+        return true;
     }
-    if count > 1 && gap > 0.0 {
-        let per_gap = deficit / (count - 1) as f32;
+    if ext.border_width * 2.0 >= deficit {
+        // Fold uniform border into all 4 pads and shave ONLY horizontal `pad_right` so vertical
+        // border height (`pad_top + pad_bottom`) stays exact.
+        if ext.has_pad_start != 0 || ext.has_pad_end != 0 {
+            let (pl, pr) = if host_rtl { (ext.pad_end, ext.pad_start) } else { (ext.pad_start, ext.pad_end) };
+            (props.pad_left, props.pad_right) = (pl, pr);
+            (ext.has_pad_start, ext.has_pad_end, ext.pad_start, ext.pad_end) = (0, 0, 0.0, 0.0);
+        }
+        let b = ext.border_width;
+        props.pad_top += b;
+        props.pad_bottom += b;
+        props.pad_left += b;
+        props.pad_right = (props.pad_right + b - deficit).max(0.0);
+        ext.border_width = 0.0;
+        if is_cb {
+            props.width_val += deficit;
+        }
+        return true;
+    }
+    if best_count > 1 && gap > 0.0 {
+        let per_gap = deficit / (best_count - 1) as f32;
         if props.column_gap >= per_gap {
             props.column_gap -= per_gap;
             return true;

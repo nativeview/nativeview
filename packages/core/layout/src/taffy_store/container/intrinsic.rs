@@ -16,7 +16,7 @@ use nativeview_tables::tables::{
     Layout as NvLayout, Position as NvPosition,
 };
 use taffy::geometry::Size;
-use taffy::style::{AvailableSpace, BoxSizing, CalcHandle, FlexDirection, FlexWrap, Overflow};
+use taffy::style::{AlignItems, AvailableSpace, BoxSizing, CalcHandle, FlexDirection, FlexWrap, Overflow};
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode};
 use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use taffy::{
@@ -24,9 +24,11 @@ use taffy::{
 };
 
 use super::column_clamp::clamped_column_definite_main_height;
+use super::ratio_clamp::{apply_content_size_ratio_clamp, compute_content_size_ratio_clamp};
 use super::super::flex1d::{Flex1dEntry, prepare_simple_flex_1d, try_compute_simple_flex_1d};
 use super::super::responsive::sync::NodeStyleFlags;
 use super::super::style::StyleView;
+use super::super::style::ratio::container_basis;
 use super::super::view::{LayoutView, ix, tid_from_nv};
 
 /// O(1)-reset generation-tagged memo for [`subtree_has_width_dependent_height`].
@@ -312,8 +314,9 @@ pub(super) fn dispatch_flexbox_with_style(
         .flatten();
     drop(p_style);
     tree.parent_cross_indefinite = cross_indef;
-    let prev_flex_ctx = tree.flex_item_ctx;
+    let (prev_flex_ctx, prev_basis) = (tree.flex_item_ctx, tree.container_basis);
     tree.flex_item_ctx = (child_basis, main_axis_tag);
+    tree.container_basis = container_basis(inputs, prev_indef);
     let mut res = match prepared {
         Some(Flex1dEntry::ShortCircuit(out)) => {
             #[cfg(test)]
@@ -352,152 +355,12 @@ pub(super) fn dispatch_flexbox_with_style(
             }
         }
     }
-    tree.flex_item_ctx = prev_flex_ctx;
+    (tree.flex_item_ctx, tree.container_basis) = (prev_flex_ctx, prev_basis);
     tree.parent_cross_indefinite = prev_indef;
     if let Some(rc) = ratio_clamp {
         apply_content_size_ratio_clamp(&mut res.0, rc);
     }
     res
-}
-
-/// Post-layout `SizingMode::ContentSize` ratio transfer specification shared by Flexbox and Grid
-/// containers (`P1-1`, `P1-2`, `P1-3`): handles both single-known-axis CSS Sizing 4 §5.1 ratio
-/// transfer (gating content-size flooring on `overflow == Visible && raw_min_*_is_auto()`) and
-/// `AvailableSpace::MinContent` Flexbox §4.5 transferred automatic minimum size when neither axis
-/// is known (`A4d`/`A4e`/`A4f`).
-enum ContentSizeRatioClamp {
-    KnownAxis {
-        w_known: bool,
-        ratio_target: f32,
-        content_floor: bool,
-        min_v: Option<f32>,
-        max_v: Option<f32>,
-    },
-    MinContentTransfer {
-        t_min_w: Option<f32>,
-        t_max_w: Option<f32>,
-        t_min_h: Option<f32>,
-        t_max_h: Option<f32>,
-    },
-}
-
-fn compute_content_size_ratio_clamp(
-    tree: &LayoutView<'_>,
-    p_style: &StyleView<'_>,
-    inputs: LayoutInput,
-    prev_indef: Size<bool>,
-) -> Option<ContentSizeRatioClamp> {
-    if inputs.run_mode != RunMode::ComputeSize || inputs.sizing_mode != SizingMode::ContentSize {
-        return None;
-    }
-    let ar = p_style.aspect_ratio()?;
-    let calc = |val, basis| tree.resolve_calc_value(val, basis);
-    let pb = (p_style.padding().resolve_or_zero(inputs.parent_size.width, calc)
-        + p_style.border().resolve_or_zero(inputs.parent_size.width, calc))
-    .sum_axes();
-    let cb = p_style.box_sizing() == BoxSizing::ContentBox;
-    let adj = if cb { pb } else { Size::ZERO };
-    let eff_parent = Size {
-        width: if prev_indef.width { None } else { inputs.parent_size.width },
-        height: if prev_indef.height { None } else { inputs.parent_size.height },
-    };
-    let raw_min = p_style.min_size().maybe_resolve(eff_parent, calc);
-    let raw_max = p_style.max_size().maybe_resolve(eff_parent, calc);
-    let min_w = (!p_style.raw_min_width_is_auto()).then_some(raw_min.width).flatten();
-    let min_h = (!p_style.raw_min_height_is_auto()).then_some(raw_min.height).flatten();
-    let max_w = (!p_style.raw_max_width_is_auto()).then_some(raw_max.width).flatten();
-    let max_h = (!p_style.raw_max_height_is_auto()).then_some(raw_max.height).flatten();
-
-    if inputs.known_dimensions.width.is_some() != inputs.known_dimensions.height.is_some() {
-        let w_known = inputs.known_dimensions.width.is_some();
-        let (ratio_target, content_floor, min_v, max_v) = if let Some(kw) = inputs.known_dimensions.width {
-            let rt = if cb { (kw - pb.width).max(0.0) / ar + pb.height } else { (kw / ar).max(pb.height) };
-            (
-                rt,
-                p_style.overflow().y == Overflow::Visible && p_style.raw_min_height_is_auto(),
-                min_h.map(|v| (v + adj.height).max(pb.height)),
-                max_h.map(|v| (v + adj.height).max(pb.height)),
-            )
-        } else {
-            let kh = inputs.known_dimensions.height?;
-            let rt = if cb { (kh - pb.height).max(0.0) * ar + pb.width } else { (kh * ar).max(pb.width) };
-            (
-                rt,
-                p_style.overflow().x == Overflow::Visible && p_style.raw_min_width_is_auto(),
-                min_w.map(|v| (v + adj.width).max(pb.width)),
-                max_w.map(|v| (v + adj.width).max(pb.width)),
-            )
-        };
-        return Some(ContentSizeRatioClamp::KnownAxis {
-            w_known,
-            ratio_target,
-            content_floor,
-            min_v,
-            max_v,
-        });
-    }
-
-    if inputs.known_dimensions.width.is_none() && inputs.known_dimensions.height.is_none() {
-        let to_w = |h: f32| {
-            if cb { h.max(0.0) * ar + pb.width } else { (h.max(pb.height) * ar).max(pb.width) }
-        };
-        let to_h = |w: f32| {
-            if cb { w.max(0.0) / ar + pb.height } else { (w.max(pb.width) / ar).max(pb.height) }
-        };
-        let xfer_w = inputs.axis != RequestedAxis::Vertical
-            && inputs.available_space.width == AvailableSpace::MinContent
-            && p_style.raw_min_width_is_auto();
-        let xfer_h = inputs.axis != RequestedAxis::Horizontal
-            && inputs.available_space.height == AvailableSpace::MinContent
-            && p_style.raw_min_height_is_auto();
-        let t_min_w = xfer_w.then(|| min_h.map(to_w).filter(|v| v.is_finite())).flatten();
-        let t_max_w = xfer_w.then(|| max_h.map(to_w).filter(|v| v.is_finite())).flatten();
-        let t_min_h = xfer_h.then(|| min_w.map(to_h).filter(|v| v.is_finite())).flatten();
-        let t_max_h = xfer_h.then(|| max_w.map(to_h).filter(|v| v.is_finite())).flatten();
-        if t_min_w.is_some() || t_max_w.is_some() || t_min_h.is_some() || t_max_h.is_some() {
-            return Some(ContentSizeRatioClamp::MinContentTransfer {
-                t_min_w,
-                t_max_w,
-                t_min_h,
-                t_max_h,
-            });
-        }
-    }
-    None
-}
-
-#[inline]
-fn apply_content_size_ratio_clamp(out: &mut LayoutOutput, clamp: ContentSizeRatioClamp) {
-    match clamp {
-        ContentSizeRatioClamp::KnownAxis {
-            w_known,
-            ratio_target,
-            content_floor,
-            min_v,
-            max_v,
-        } => {
-            let axis = if w_known { &mut out.size.height } else { &mut out.size.width };
-            let base = if ratio_target.is_finite() {
-                if content_floor { (*axis).max(ratio_target) } else { ratio_target }
-            } else {
-                *axis
-            };
-            *axis = base.maybe_clamp(min_v, max_v);
-        }
-        ContentSizeRatioClamp::MinContentTransfer {
-            t_min_w,
-            t_max_w,
-            t_min_h,
-            t_max_h,
-        } => {
-            if t_min_w.is_some() || t_max_w.is_some() {
-                out.size.width = out.size.width.maybe_clamp(t_min_w, t_max_w);
-            }
-            if t_min_h.is_some() || t_max_h.is_some() {
-                out.size.height = out.size.height.maybe_clamp(t_min_h, t_max_h);
-            }
-        }
-    }
 }
 
 /// Dispatches CSS Grid / Subgrid layout while preserving CSS Sizing 4 §5.1 `aspect-ratio`
@@ -509,7 +372,7 @@ pub(super) fn compute_grid_with_ratio_clamp(
     p_style: StyleView<'_>,
     mut inputs: LayoutInput,
 ) -> LayoutOutput {
-    let prev = (tree.parent_cross_indefinite, tree.flex_item_ctx);
+    let prev = (tree.parent_cross_indefinite, tree.flex_item_ctx, tree.container_basis);
     let calc = |val, basis| tree.resolve_calc_value(val, basis);
     if inputs.run_mode == RunMode::ComputeSize {
         if prev.0.width
@@ -525,16 +388,20 @@ pub(super) fn compute_grid_with_ratio_clamp(
             inputs.known_dimensions.height = None;
         }
     }
+    let item_tag = if p_style.align_items() == AlignItems::STRETCH { 3 } else { 4 };
     let ratio_clamp = compute_content_size_ratio_clamp(tree, &p_style, inputs, prev.0);
     drop(p_style);
-    (tree.parent_cross_indefinite, tree.flex_item_ctx) =
-        (Size { width: false, height: false }, (Size::NONE, 0));
+    (tree.parent_cross_indefinite, tree.flex_item_ctx, tree.container_basis) = (
+        Size { width: false, height: false },
+        (Size::NONE, item_tag),
+        container_basis(inputs, prev.0),
+    );
     let mut grid_out = if super::super::subgrid::has_subgrid_child(tree, n) {
         super::super::subgrid::compute_subgrid_grid_layout(tree, n, inputs)
     } else {
         compute_grid_layout(tree, n, inputs)
     };
-    (tree.parent_cross_indefinite, tree.flex_item_ctx) = prev;
+    (tree.parent_cross_indefinite, tree.flex_item_ctx, tree.container_basis) = prev;
     if let Some(rc) = ratio_clamp {
         apply_content_size_ratio_clamp(&mut grid_out, rc);
     }
@@ -556,7 +423,7 @@ pub(super) fn compute_column_with_settled_width(
         axis: RequestedAxis::Horizontal,
         ..inputs
     };
-    let p_style = tree.style(n);
+    let p_style = tree.container_style(n, inputs);
     let own_ar_spec = p_style.aspect_ratio().map(|ar| {
         let calc = |val, basis| tree.resolve_calc_value(val, basis);
         let pb = (p_style.padding().resolve_or_zero(inputs.parent_size.width, calc)
@@ -576,12 +443,16 @@ pub(super) fn compute_column_with_settled_width(
         // CSS Sizing 4 §5.1 transferred width constraints (`max-height -> max-width`,
         // `min-height -> min-width`) apply when width is auto and own `aspect-ratio` is set (`C4`).
         if let Some((ar, pb, cb, _, _, min_w, max_w, min_h, max_h)) = own_ar_spec {
-            let to_w = |h: f32| if cb { (h - pb.height).max(0.0) * ar + pb.width } else { h * ar };
+            let to_w = |h: f32| {
+                if cb { (h - pb.height).max(0.0) * ar + pb.width } else { (h.max(pb.height) * ar).max(pb.width) }
+            };
             // CSS Sizing 4 §5.1 / §4.1: `min-height` wins over `max-height` before transfer (`P3-2`).
             let eff_max_h = max_h.maybe_max(min_h);
             let t_max_w = eff_max_h.map(to_w).filter(|v| v.is_finite());
             let eff_max_w = max_w.maybe_min(t_max_w);
-            let t_min_w = min_h.map(to_w).filter(|v| v.is_finite()).maybe_min(eff_max_w);
+            // A border box is never lower than its padding and border, so that is a minimum as well.
+            let floor_h = min_h.or((!cb && pb.height > 0.0).then_some(pb.height));
+            let t_min_w = floor_h.map(to_w).filter(|v| v.is_finite()).maybe_min(eff_max_w);
             let eff_min_w = min_w.maybe_max(t_min_w);
             settled_w = settled_w.maybe_clamp(eff_min_w, eff_max_w).max(pb.width);
             out.size.width = settled_w;
@@ -594,7 +465,7 @@ pub(super) fn compute_column_with_settled_width(
         pass2.known_dimensions_are_definite.width = true;
         let prev_w_indef = tree.parent_cross_indefinite.width;
         tree.parent_cross_indefinite.width = false;
-        let p_style = tree.style(n);
+        let p_style = tree.container_style(n, inputs);
         let (mut pass2_out, mut pass2_markers) = dispatch_flexbox_with_style(tree, n, p_style, pass2);
         // Taffy 0.17 ignores `style.aspect_ratio()` on a flex container under `SizingMode::ContentSize`
         // (OOF / intrinsic measurement) even when `known_dimensions.width` is settled; apply CSS Sizing
@@ -617,7 +488,7 @@ pub(super) fn compute_column_with_settled_width(
                         let mut ar_pass = pass2;
                         ar_pass.known_dimensions.height = Some(target_h);
                         ar_pass.known_dimensions_are_definite.height = true;
-                        let p_style = tree.style(n);
+                        let p_style = tree.container_style(n, inputs);
                         (pass2_out, pass2_markers) =
                             dispatch_flexbox_with_style(tree, n, p_style, ar_pass);
                     } else {

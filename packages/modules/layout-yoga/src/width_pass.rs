@@ -442,12 +442,13 @@ impl YogaLayoutEngine {
         if self.deferred_width_count == 0 && self.post_width_resync_count == 0 {
             return self.invoke_yoga_measure_pass(store, root_yg, constraints, ideal, scale);
         }
-        let tight_w = constraints.max_w.is_finite() && (constraints.max_w - constraints.min_w).abs() <= 1e-6;
         let tight_h = constraints.max_h.is_finite() && (constraints.max_h - constraints.min_h).abs() <= 1e-6;
+        // Keep `min_w` active on intermediate passes so settled-width `calc(%)`/`aspect-ratio`
+        // children see the floored root width; only drop loose `min_h` floor until final pass.
         let pass_constraints = |s: f32| {
             if s == 0.0 {
                 SizeConstraints {
-                    min_w: if tight_w { constraints.min_w } else { 0.0 },
+                    min_w: constraints.min_w,
                     max_w: constraints.max_w,
                     min_h: if tight_h { constraints.min_h } else { 0.0 },
                     max_h: constraints.max_h,
@@ -518,16 +519,21 @@ impl YogaLayoutEngine {
                 if entry.is_display_none {
                     continue;
                 }
+                let mut has_deferred_w = false;
                 if let Some(host) = entry.deferred_width_host
                     && store.is_live(host)
                     && self.nodes.get(&host).is_some_and(|e| !e.is_display_none)
                 {
+                    has_deferred_w = true;
                     if host != id && is_ancestor_of(store, id, host) {
                         nested_pending.push((node_depth(store, host), host, cid));
                     } else {
                         direct_children.push(cid);
                     }
-                } else if entry.definite_pct_calc || entry.ar_pct_cb_dep || entry.ar_flex_resync {
+                }
+                if entry.ar_flex_resync
+                    || (!has_deferred_w && (entry.definite_pct_calc || entry.ar_pct_cb_dep))
+                {
                     post_resync.push((node_depth(store, cid), cid));
                 }
                 if !store.is_inline_context_root(cid) {

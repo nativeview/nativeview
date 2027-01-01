@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Boxes with a Ratio Have the Sizes of Chrome
+
+- **Grid** (`nativeview-layout`): a grid with an `aspect_ratio` item sizes its tracks like any other one. Rows had empty space below such an item, and sizing keywords and baselines of its neighbours did not work. By default the item keeps the height of its ratio and is not stretched to the row.
+- **`fixed` boxes and overlays**: percentages and limits apply before the ratio. `width: 20%` with a minimum of 160 by 60 and ratio 2 is 160 by 80 and not 160 by 60.
+- **Flex items**: `flex_basis` counts as a size, so a limit of the height does not change the width any more. Vertical padding is a minimum that goes through the ratio.
+- **Yoga** (`nativeview-layout-yoga`): images with a percentage minimum follow their parent when it changes, a line that fits exactly does not break, and an item that stretches in a container with a fixed size does so in spite of its ratio, as in Chrome and with Taffy.
+
 ## A Split Stops Where the App Wants, and a Page Knows How Far Back Went
 
 - **`SplitPane::snap_detents`**: the positions a released divider snaps to, for example thirds. They were always 25%, 50% and 75%. The nearest one wins.

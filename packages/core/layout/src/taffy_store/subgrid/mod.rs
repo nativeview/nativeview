@@ -19,7 +19,7 @@ mod sizing;
 mod spanning;
 mod types;
 
-use nativeview_tables::tables::{Display as NvDisplay, GridLayout, Layout as NvLayout};
+use nativeview_tables::tables::{Display as NvDisplay, GridLayout};
 
 use taffy::geometry::{AbsoluteAxis, AbstractAxis, Line, Point, Rect, Size};
 use taffy::style::{BoxGenerationMode, CoreStyle, GridContainerStyle, GridItemStyle};
@@ -51,28 +51,20 @@ use types::{AxisTrackFrame, BothAxes, OzPlacement, SubPlacement, SubTrack, Track
 pub(in crate::taffy_store) use types::SubgridScratch;
 
 /// O(direct children) zero-alloc fast-path predicate: returns `true` iff `node` has at least one
-/// direct in-flow box child with `display: grid` + `subgrid`, OR an `aspect-ratio` item needing
-/// resolved track `parent_basis` pre-ratio clamping (`P1-4`: `D1d`–`D1f`).
+/// direct in-flow box child with `display: grid` and `subgrid` on columns and/or rows.
 #[inline]
 pub(in crate::taffy_store) fn has_subgrid_child(tree: &LayoutView<'_>, node: NodeId) -> bool {
     let children = tree.box_children(node);
     let check_resp = tree.responsive_node_count > 0;
     for &cid in children {
-        if !check_resp
-            && tree.store.try_row::<GridLayout>(cid).is_none()
-            && !tree
-                .store
-                .try_row::<NvLayout>(cid)
-                .is_some_and(|l| l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0))
-        {
+        if !check_resp && tree.store.try_row::<GridLayout>(cid).is_none() {
             continue;
         }
         let s = tree.style(taffy::NodeId::from(cid.index() as u64));
         if !s.is_hidden()
             && !s.position().is_out_of_flow()
-            && ((s.effective_display() == NvDisplay::Grid
-                && (s.is_subgrid_columns() || s.is_subgrid_rows()))
-                || s.aspect_ratio().is_some())
+            && s.effective_display() == NvDisplay::Grid
+            && (s.is_subgrid_columns() || s.is_subgrid_rows())
         {
             return true;
         }
@@ -217,7 +209,7 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
     let inline_base = tree.subgrid_scratch.items.len();
     for di in direct_base..direct_end {
         let item = tree.subgrid_scratch.items[di];
-        let child = item.node.expect("direct item has node");
+        let Some(child) = item.node else { continue };
         let cs = tree.style(child);
         let is_grid = cs.effective_display() == NvDisplay::Grid;
         let sg_c = is_grid && cs.is_subgrid_columns();
@@ -338,12 +330,8 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
         height: (border_box.height - c.content_box_inset.vertical_axis_sum()).max(0.0),
     };
 
-    if inputs.run_mode == RunMode::ComputeSize {
-        tree.subgrid_scratch.restore(mark);
-        return LayoutOutput::from_outer_size(border_box);
-    }
-
-    // Percentage / intrinsic contribution re-run pass.
+    // Percentage / intrinsic contribution re-run pass (must run before returning `ComputeSize`
+    // so auto-column grids with aspect-ratio items pick up resolved row height).
     c.inner_node_size = content_box.map(Some);
     let has_pct_col = tree.subgrid_scratch.tracks[cols_range.clone()].iter().any(SubTrack::uses_percentage);
     let has_pct_row = tree.subgrid_scratch.tracks[rows_range.clone()].iter().any(SubTrack::uses_percentage);
@@ -416,6 +404,11 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
         let sum: f32 = tree.subgrid_scratch.tracks[rows_range.clone()].iter().map(|t| t.base_size).sum();
         border_box.height = resolved_style_size.height.unwrap_or(sum + c.content_box_inset.vertical_axis_sum()).maybe_clamp(c.min_size.height, c.max_size.height).max(c.padding_border_size.height);
         content_box.height = (border_box.height - c.content_box_inset.vertical_axis_sum()).max(0.0);
+    }
+
+    if inputs.run_mode == RunMode::ComputeSize {
+        tree.subgrid_scratch.restore(mark);
+        return LayoutOutput::from_outer_size(border_box);
     }
 
     // Track alignment.
@@ -495,9 +488,10 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
                 &mut oof_candidates,
             )
         } else {
+            let Some(child) = item.node else { continue };
             align_and_position_item(
                 tree,
-                item.node.expect("direct item"),
+                child,
                 ord as u32,
                 area,
                 cb,

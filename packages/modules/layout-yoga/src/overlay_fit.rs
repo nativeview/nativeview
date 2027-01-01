@@ -215,7 +215,9 @@ mod tests {
     };
 
     use crate::YogaLayoutEngine;
-    use crate::ffi::{nv_yg_node_calculate_layout, nv_yg_node_get_layout_rect};
+    use crate::ffi::{
+        nv_yg_node_calculate_layout, nv_yg_node_get_layout_rect, nv_yg_node_measure_layout,
+    };
 
     /// Non-vacuous `P2-1` verification: directly inspects the raw Yoga C++ node IMMEDIATELY
     /// after `measure_overlay` (WITHOUT running `compute_layout` / `run_post_width_resync_pass`)
@@ -276,5 +278,37 @@ mod tests {
             nv_yg_node_get_layout_rect(c_yg)
         };
         assert_eq!((rect.width, rect.height), (80.0, 40.0), "YGNode of `c` must be restored immediately after dry probe");
+    }
+
+    /// The limits that `nv_yg_node_measure_layout` sets for one call are gone in the next one.
+    #[test]
+    fn measure_layout_restores_the_limits_of_the_node() {
+        let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+        let panel = {
+            let mut tx = store.tx();
+            let (panel, c) = (tx.create(), tx.create());
+            tx.edit::<Layout>(panel).flex_direction(FlexDirection::Column).width(Length::points(200.0));
+            tx.edit::<Layout>(c)
+                .width(Length::points(100.0))
+                .height(Length::points(20.0))
+                .flex_shrink(0.0);
+            tx.set_children(panel, &[c]);
+            tx.set_children(NodeId::ROOT, &[panel]);
+            tx.commit_into(&mut changes);
+            panel
+        };
+        let mut yoga = YogaLayoutEngine::new().expect("yoga");
+        yoga.sync_changes(&store, &changes);
+        assert!(yoga.compute_layout(
+            &store,
+            NodeId::ROOT,
+            Viewport { width: 402.0, height: 874.0, scale_factor: 1.0 },
+        ));
+        let node = yoga.nodes[&panel].yg_node;
+        // SAFETY: `node` is owned by `yoga` and live for this test.
+        let measure = |min_h| unsafe { nv_yg_node_measure_layout(node, 0.0, 400.0, min_h, 800.0, 0) };
+        let (tall, loose) = (measure(200.0), measure(0.0));
+        assert_eq!((tall.width, tall.height), (200.0, 200.0));
+        assert_eq!((loose.width, loose.height), (200.0, 20.0));
     }
 }

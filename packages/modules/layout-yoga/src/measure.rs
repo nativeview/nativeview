@@ -52,6 +52,7 @@ pub(crate) struct PlaceholderYogaScratch {
     pub(crate) dw_calc_deferred: Vec<(usize, NodeId)>,
     pub(crate) dw_post_resync: Vec<(usize, NodeId)>,
     pub(crate) dw_subtree_stack: Vec<NodeId>,
+    pub(crate) dw_wrap_items: Vec<(i32, usize, f32, f32)>,
     pub(crate) ds_pending: Vec<(usize, NodeId, NodeId)>,
 }
 
@@ -72,6 +73,8 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) definite_pct_calc: bool,
     pub(crate) ar_pct_cb_dep: bool,
     pub(crate) ar_flex_resync: bool,
+    /// See [`crate::sizing_ratio::stretches_over_ratio`].
+    pub(crate) ratio_stretched: bool,
     pub(crate) deferred_width_host: Option<NodeId>,
     pub(crate) active_deferred_h: bool,
     pub(crate) active_deferred_w: bool,
@@ -115,6 +118,7 @@ impl YogaNodeEntry {
             definite_pct_calc: false,
             ar_pct_cb_dep: false,
             ar_flex_resync: false,
+            ratio_stretched: false,
             deferred_width_host: None,
             active_deferred_h: false,
             active_deferred_w: false,
