@@ -112,6 +112,8 @@ pub struct WebHistoryAdapter<R: Routable, H: HistoryBackend> {
     position: u32,
     /// Position of the last entry of this app.
     last: u32,
+    /// Where the app has sent the browser ([`Edit::Travel`]) and it has not arrived yet.
+    travel: Option<u32>,
     /// Views of the current entry, to tell a new view from a change of state.
     views: Option<Views>,
     offsets: std::collections::VecDeque<(u64, (f64, f64))>,
@@ -129,6 +131,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             positions: Vec::new(),
             position: 0,
             last: 0,
+            travel: None,
             views: None,
             offsets: Default::default(),
             last_title: None,
@@ -377,71 +380,11 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         Ok(plan)
     }
 
-    /// Where the browser went by itself, as a plan. `None` if it is where the router already is, or
-    /// at an address of someone else. A step the guards refuse is undone in the browser.
-    pub fn plan_arrival(&mut self, router: &mut RouterState<R>) -> Option<Result<Plan<R>, NavigationError>> {
-        if self.backend.is_going() {
-            return None;
-        }
-        let state = self.backend.current_state();
-        if state.as_ref().is_some_and(|s| s.entry_id == router.current().entry_id) {
-            // Our own step has arrived.
-            self.note_last(router.current());
-            return None;
-        }
-        let (target, anchor) = self.parse_href(&self.backend.current_href())?;
-        // An entry without a state is one the browser made after the current one.
-        let position = state.as_ref().map_or(self.position + 1, |s| s.position);
-        let plan = match state {
-            None => router.plan(Step::Adopt(target.clone())),
-            Some(state) => {
-                let instance_id = router
-                    .get_id_ref()
-                    .and_then(|f| f(&target))
-                    .or_else(|| target.route_instance_id().map(Cow::into_owned));
-                let views = Views::of_with_id(&target, instance_id.as_deref(), &state.serials, state.entry_id);
-                let entry = RouteEntry { entry_id: state.entry_id, route: target.clone(), instance_id, views };
-                let index = Some(self.index_for(router, position));
-                router.plan(Step::Visit(Visit { entry, position: Some(position), index, truncate: false }))
-            }
-        };
-        Some(match plan {
-            Ok(mut plan) => {
-                plan.position = Some(position);
-                if let Step::Visit(again) = &mut plan.again {
-                    again.position = Some(position);
-                }
-                // What the browser has may be older than what the router knows.
-                plan.redirected |= plan.entry.route != target;
-                plan.arrived = Some(anchor);
-                Ok(plan)
-            }
-            Err(err) => {
-                self.travel_from(position);
-                Err(err)
-            }
-        })
-    }
-
     /// Notes in the entry the browser shows how many follow it. After a reload nothing else tells,
     /// and what is written while a page goes away may be lost.
     fn note_last(&mut self, entry: &RouteEntry<R>) {
         if self.backend.current_state().is_some_and(|s| s.last != self.last) {
             self.identify_current(entry);
-        }
-    }
-
-    /// Leaves the entry of a plan nobody carries out, if the browser is there already.
-    pub fn refuse(&mut self, plan: &Plan<R>) {
-        if let (Some(_), Some(position)) = (&plan.arrived, plan.position) {
-            self.travel_from(position);
-        }
-    }
-
-    fn travel_from(&mut self, position: u32) {
-        let delta = self.position as isize - position as isize;
-        if delta != 0 {
-            self.backend.go(delta);
         }
     }
 
@@ -465,6 +408,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
 
     /// Carries out a plan in `router` and in the browser.
     pub fn commit(&mut self, router: &mut RouterState<R>, plan: Plan<R>) -> NavigationTransition<R> {
+        self.forget_travel(&plan);
         let switching = !plan.is_modal() && plan.entry.state_key() != router.current().state_key();
         if switching { self.save_window(router.current()); }
         if let Edit::Append { before: Some(before) } = &plan.edit {
@@ -475,7 +419,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             (plan.edit.clone(), plan.position, plan.redirected, plan.arrived.clone());
         let transition = router.commit(plan);
         match edit {
-            Edit::Travel(delta) => self.backend.go(delta),
+            Edit::Travel(delta) => self.travel(delta),
             Edit::OpenModal | Edit::CloseModals(_) => {}
             Edit::Append { .. } if arrived.is_some() => {
                 self.positions.retain(|&(_, at)| at <= self.position);
@@ -529,7 +473,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             }
         }
         if !(switching && self.restore_window(router.current()))
-            && let Some(anchor) = arrived.flatten().filter(|_| !redirected) {
+            && let Some(anchor) = arrived.and_then(|a| a.anchor).filter(|_| !redirected) {
             self.backend.scroll_to_anchor(&anchor);
         }
         if !transition.is_modal {
@@ -539,12 +483,6 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             self.sync_effective_head(router.modals(), router.current_route());
         }
         transition
-    }
-
-    /// Follows the browser to where it went by itself (`popstate`). Returns the new route, or `None`
-    /// when nothing changed or a guard refused.
-    pub fn handle_popstate(&mut self, router: &mut RouterState<R>) -> Option<R> {
-        self.handle_popstate_arrival(router).map(|a| a.route)
     }
 
     /// The route `link` leads to, if it is an address of this app: a path below the base path, or

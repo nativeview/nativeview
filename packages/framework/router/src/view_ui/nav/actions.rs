@@ -59,8 +59,19 @@ impl<R: Routable> Navigator<R> {
         *self.shared().on_history_arrival.borrow_mut() = cb;
     }
 
-    /// Like [`Self::handle_popstate`], and tells which entry was left and how far away it is.
+    /// Follows the browser to where it is (`popstate`). Returns the new route, or `None` when nothing
+    /// changed, a guard refused, or a leave guard asks first.
+    pub fn handle_popstate(&self) -> Option<R> {
+        self.follow_browser().map(|(done, _)| done.route)
+    }
+
+    /// Like [`Self::handle_popstate`], and tells which entry was left and how far away it is. `None`
+    /// also when the app itself had sent the browser there, as [`Self::pop`] does after a reload.
     pub fn handle_popstate_arrival(&self) -> Option<HistoryArrival<R>> {
+        self.follow_browser()?.1
+    }
+
+    fn follow_browser(&self) -> Option<(NavigationTransition<R>, Option<HistoryArrival<R>>)> {
         let driver = self.driver.with_untracked(Rc::clone);
         let attempted = driver.borrow().arrival_route();
         let plan = match driver.borrow_mut().plan_arrival()? {
@@ -73,14 +84,8 @@ impl<R: Routable> Navigator<R> {
             }
             Err(_) => return None,
         };
-        let (_, arrival) = self.go_on(Vec::new(), None, plan, true).ok()?;
-        arrival
-    }
-
-    /// Follows the browser to where it went by itself (`popstate`). Returns the new route, or `None`
-    /// when nothing changed, a guard refused, or a leave guard asks first.
-    pub fn handle_popstate(&self) -> Option<R> {
-        self.handle_popstate_arrival().map(|a| a.route)
+        let browser = plan.follows_browser();
+        self.go_on(Vec::new(), None, plan, browser).ok()
     }
 
     /// Navigates to a validated cross-origin HTTP(S) URL via the attached history backend.

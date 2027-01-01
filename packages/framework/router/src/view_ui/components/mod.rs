@@ -66,7 +66,8 @@ macro_rules! provider_builders {
         }
 
         /// Calls `f` after the browser went to another entry by itself (Back, Forward, an address
-        /// typed by hand) and the app followed, with the entry, the direction and the distance.
+        /// typed by hand, a click on a `#part` link) and the app followed, with the entry, the
+        /// direction and the distance.
         /// Navigation from the app itself is not reported, nor is one that a guard refused.
         pub fn on_history_arrival(
             mut self,

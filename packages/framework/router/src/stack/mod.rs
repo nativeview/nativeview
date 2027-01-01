@@ -30,7 +30,7 @@ pub use storage::{
     decode_path_hex, encode_path_hex, MemoryPathStorage, PathPersistence, PathStorage,
 };
 pub use plan::{Plan, Step, Visit};
-pub(crate) use plan::{Edit, GetIdFn, Planner};
+pub(crate) use plan::{Arrived, Edit, GetIdFn, Planner};
 pub use views::{ViewId, Views};
 
 /// Type-safe navigation history stack with cursor, forward history, isolated modal overlay stack,

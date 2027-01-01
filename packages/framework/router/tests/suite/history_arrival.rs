@@ -1,6 +1,8 @@
 //! [`HistoryArrival`]: what the app learns when the browser went to another entry by itself, one or
 //! several entries away, after a reload, past guards, and when the callback navigates.
 
+mod app;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -9,7 +11,7 @@ use std::sync::Arc;
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_router::prelude::*;
 use nativeview_router::Step;
-use nativeview_view::{Node, ReactiveSurface, Text};
+use nativeview_view::{AnyView, Node, ReactiveSurface, Text};
 
 use crate::parity::SharedMem;
 

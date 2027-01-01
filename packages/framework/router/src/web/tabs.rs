@@ -2,6 +2,7 @@
 //! [`TabHistoryMode::PerTabStack`], and [`TabHistoryMode::PushAll`].
 
 use super::*;
+use crate::stack::Arrived;
 use crate::TabRouterState;
 use std::collections::BTreeMap;
 
@@ -103,6 +104,14 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         Some(&self.visits.get(&u32::try_from(at).ok()?)?.1)
     }
 
+    /// The tab of `entry` at `position` in the browser.
+    fn tab_at(&self, position: u32, entry: &RouteEntry<R>) -> T {
+        match self.visits.get(&position) {
+            Some((tab, known)) if known.entry_id == entry.entry_id => *tab,
+            _ => (self.tab_for)(&entry.route),
+        }
+    }
+
     fn visit(
         &self,
         tabs: &mut TabRouterState<T, R>,
@@ -189,18 +198,17 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
             return tabs.plan(step);
         }
 
+        if let Step::Visit(Visit { entry, position: Some(position), .. }) = step {
+            if self.mode == TabHistoryMode::PerTabStack && self.tab_at(position, &entry) != active_tab {
+                return Err(NavigationError::NotShown);
+            }
+            return self.visit(tabs, position, Some(entry));
+        }
         if self.mode == TabHistoryMode::PerTabStack {
             return tabs.plan(step);
         }
 
         let delta = match step {
-            Step::Visit(visit) if visit.position.is_some() => {
-                return self.visit(
-                    tabs,
-                    visit.position.ok_or(NavigationError::NotShown)?,
-                    Some(visit.entry),
-                );
-            }
             Step::Pop => -1,
             Step::Go(delta) if delta != 0 => delta,
             _ => return tabs.plan(step),
@@ -230,12 +238,13 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         if self.adapter.backend.is_going() {
             return None;
         }
+        let travel = self.adapter.travel.take();
         let (route, anchor) = self.adapter.initial_route_with_anchor()?;
         let Some(state) = self.adapter.backend.current_state() else {
             let position = self.adapter.position.saturating_add(1);
             return Some(match tabs.plan(Step::Adopt(route)) {
                 Ok(mut plan) => {
-                    plan.arrived = Some(anchor);
+                    plan.arrived = Some(Arrived { anchor, sent: false });
                     plan.position = Some(position);
                     Ok(plan)
                 }
@@ -258,19 +267,14 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
             views,
         };
         if self.mode == TabHistoryMode::PerTabStack {
-            let target_tab = self
-                .visits
-                .get(&state.position)
-                .filter(|(_, e)| e.entry_id == entry.entry_id)
-                .map_or_else(|| (self.tab_for)(&entry.route), |(t, _)| *t);
-            if target_tab != tabs.active_tab() {
+            if self.tab_at(state.position, &entry) != tabs.active_tab() {
                 self.adapter.travel_from(state.position);
                 return None;
             }
         }
         Some(match self.visit(tabs, state.position, Some(entry)) {
             Ok(mut plan) => {
-                plan.arrived = Some(anchor);
+                plan.arrived = Some(Arrived { anchor, sent: travel == Some(state.position) });
                 Ok(plan)
             }
             Err(error) => {
@@ -286,7 +290,7 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
         plan: Plan<R>,
     ) -> NavigationTransition<R> {
         if let Edit::Travel(delta) = &plan.edit {
-            self.adapter.backend.go(*delta);
+            self.adapter.travel(*delta);
             let mut snapshot = tabs.snapshot();
             snapshot.can_go_back |= self.adapter.has_earlier_entry();
             snapshot.can_go_forward = self.adapter.has_later_entry();
@@ -298,6 +302,7 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
                 .sync_effective_head(tabs.modals(), tabs.current_route());
             return result;
         }
+        self.adapter.forget_travel(&plan);
         let switching = plan.entry.state_key() != tabs.current().state_key();
         if switching {
             self.adapter.save_window(tabs.current());
@@ -335,7 +340,7 @@ impl<T: Copy + Ord + 'static, R: Routable, H: HistoryBackend> TabHistory<T, R, H
                 } else {
                     self.adapter.note_last(tabs.current());
                 }
-                if let Some(Some(anchor)) = arrived {
+                if let Some(anchor) = arrived.and_then(|a| a.anchor) {
                     anchored = self.adapter.scroll_to_anchor(&anchor);
                 }
             }

@@ -1,14 +1,20 @@
 //! What a history traversal of the browser (Back, Forward, an address typed by hand) led to.
 
+use std::borrow::Cow;
+
 use crate::route::Routable;
-use crate::stack::{NavDirection, NavigationTransition, RouterState};
+use crate::stack::{
+    Arrived, Edit, NavDirection, NavigationError, NavigationTransition, Plan, RouteEntry, RouterState, Step, Views,
+    Visit,
+};
 
 use super::{HistoryBackend, WebHistoryAdapter};
 
 /// Reported when the browser went to another entry by itself and the router followed.
 ///
 /// `delta` can be more than one entry (a long press on Back), and the entry can come from before a
-/// reload: its identity is kept in `history.state`.
+/// reload: its identity is kept in `history.state`. A click on a `#part` link is a move of the
+/// browser as well: it makes an entry after the current one, so it is reported with `delta` 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryArrival<R> {
     /// [`RouteEntry::entry_id`](crate::RouteEntry::entry_id) that was left.
@@ -57,11 +63,103 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         self.position
     }
 
-    /// Like [`Self::handle_popstate`], and tells which entry was left and how far away it is.
+    /// Sends the browser `delta` entries away, to an entry that only it knows.
+    pub(super) fn travel(&mut self, delta: isize) {
+        // A second step before the first arrived goes on from there.
+        self.travel = self.travel.unwrap_or(self.position).checked_add_signed(delta as i32);
+        self.backend.go(delta);
+    }
+
+    /// Carrying out `plan` ends a travel under way, unless it is one or leaves the history alone.
+    pub(super) fn forget_travel(&mut self, plan: &Plan<R>) {
+        if !plan.is_modal() && !matches!(plan.edit, Edit::Travel(_)) {
+            self.travel = None;
+        }
+    }
+
+    /// Where the browser went by itself, as a plan. `None` if it is where the router already is, or
+    /// at an address of someone else. A step the guards refuse is undone in the browser.
+    pub fn plan_arrival(&mut self, router: &mut RouterState<R>) -> Option<Result<Plan<R>, NavigationError>> {
+        if self.backend.is_going() {
+            return None;
+        }
+        let travel = self.travel.take();
+        let state = self.backend.current_state();
+        if state.as_ref().is_some_and(|s| s.entry_id == router.current().entry_id) {
+            // Our own step has arrived.
+            self.note_last(router.current());
+            return None;
+        }
+        let (target, anchor) = self.parse_href(&self.backend.current_href())?;
+        // An entry without a state is one the browser made after the current one.
+        let position = state.as_ref().map_or(self.position + 1, |s| s.position);
+        let sent = state.is_some() && travel == Some(position);
+        let plan = match state {
+            None => router.plan(Step::Adopt(target.clone())),
+            Some(state) => {
+                let instance_id = router
+                    .get_id_ref()
+                    .and_then(|f| f(&target))
+                    .or_else(|| target.route_instance_id().map(Cow::into_owned));
+                let views = Views::of_with_id(&target, instance_id.as_deref(), &state.serials, state.entry_id);
+                let entry = RouteEntry { entry_id: state.entry_id, route: target.clone(), instance_id, views };
+                let index = Some(self.index_for(router, position));
+                router.plan(Step::Visit(Visit { entry, position: Some(position), index, truncate: false }))
+            }
+        };
+        Some(match plan {
+            Ok(mut plan) => {
+                plan.position = Some(position);
+                if let Step::Visit(again) = &mut plan.again {
+                    again.position = Some(position);
+                }
+                // What the browser has may be older than what the router knows.
+                plan.redirected |= plan.entry.route != target;
+                plan.arrived = Some(Arrived { anchor, sent });
+                Ok(plan)
+            }
+            Err(err) => {
+                self.travel_from(position);
+                Err(err)
+            }
+        })
+    }
+
+    /// Leaves the entry of a plan nobody carries out, if the browser is there already.
+    pub fn refuse(&mut self, plan: &Plan<R>) {
+        if let (Some(_), Some(position)) = (&plan.arrived, plan.position) {
+            self.travel_from(position);
+        }
+    }
+
+    pub(super) fn travel_from(&mut self, position: u32) {
+        let delta = self.position as isize - position as isize;
+        if delta != 0 {
+            self.backend.go(delta);
+        }
+    }
+
+    /// Follows the browser to where it is (`popstate`). Returns the new route, or `None` when nothing
+    /// changed or a guard refused.
+    pub fn handle_popstate(&mut self, router: &mut RouterState<R>) -> Option<R> {
+        self.follow(router).map(|(done, _)| done.route)
+    }
+
+    /// Like [`Self::handle_popstate`], and tells which entry was left and how far away it is. `None`
+    /// also when the app itself had sent the browser there, as [`Step::Pop`] does after a reload.
     pub fn handle_popstate_arrival(&mut self, router: &mut RouterState<R>) -> Option<HistoryArrival<R>> {
+        self.follow(router)?.1
+    }
+
+    fn follow(
+        &mut self,
+        router: &mut RouterState<R>,
+    ) -> Option<(NavigationTransition<R>, Option<HistoryArrival<R>>)> {
         let from = (router.current().entry_id, self.position);
         let plan = self.plan_arrival(router)?.ok()?;
+        let by_browser = plan.follows_browser();
         let done = self.commit(router, plan);
-        Some(HistoryArrival::new(from, self.position, &done))
+        let arrival = by_browser.then(|| HistoryArrival::new(from, self.position, &done));
+        Some((done, arrival))
     }
 }

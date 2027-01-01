@@ -105,6 +105,15 @@ pub(crate) enum Edit<R> {
     Travel(isize),
 }
 
+/// How the browser came to the place of a [`Plan`] before the router.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Arrived {
+    /// The `#part` of its address.
+    pub(crate) anchor: Option<String>,
+    /// Whether the app had sent it there ([`Edit::Travel`]).
+    pub(crate) sent: bool,
+}
+
 /// Where a [`Step`] leads, with every redirect followed. Made by `plan`, carried out by `commit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan<R> {
@@ -118,8 +127,8 @@ pub struct Plan<R> {
     pub(crate) tab: usize,
     /// Position of `entry` in the browser's history.
     pub(crate) position: Option<u32>,
-    /// Whether the browser is there already, and with which `#part`.
-    pub(crate) arrived: Option<Option<String>>,
+    /// Set when the browser is there already.
+    pub(crate) arrived: Option<Arrived>,
     /// The step that leads to the same place from wherever the history is by then.
     pub(crate) again: Step<R>,
 }
@@ -134,6 +143,11 @@ impl<R: Routable> Plan<R> {
     #[inline]
     pub fn direction(&self) -> NavDirection {
         self.direction
+    }
+
+    /// Whether the plan follows a move that the browser made by itself.
+    pub(crate) fn follows_browser(&self) -> bool {
+        self.arrived.as_ref().is_some_and(|arrived| !arrived.sent)
     }
 
     /// Whether the plan is about modals, and the history stays.

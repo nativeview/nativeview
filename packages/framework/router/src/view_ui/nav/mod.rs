@@ -285,8 +285,8 @@ impl<R: Routable> Navigator<R> {
     }
 
     /// Carries out `plan`, after asking the leave guards that did not agree yet. They agreed to
-    /// `agreed_to`; a plan that leads elsewhere by now asks everyone again. A plan that follows the
-    /// `browser` is reported as an arrival, also when a guard let it go on later.
+    /// `agreed_to`; a plan that leads elsewhere by now asks everyone again. A move that the
+    /// `browser` made by itself is reported as an arrival, also when a guard let it go on later.
     pub(super) fn go_on(
         &self,
         mut agreed: Vec<u64>,
