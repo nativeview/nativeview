@@ -10,8 +10,9 @@ use tempfile::tempdir;
 
 use super::tests::{minimal_valid_wasm_with_custom_name_section, sample_app};
 use super::{
-    post_process_wasm_guest, ExternalTool, WasmGuestMetadata, WasmGuestPostProcessOptions,
-    WASM_GUEST_META_FILENAME, WASM_GUEST_META_SCHEMA_VERSION, WASM_OPT_PASSES,
+    post_process_wasm_guest, wasm_guest_opt_passes, ExternalTool, WasmGuestMetadata,
+    WasmGuestPostProcessOptions, WASM_GUEST_META_FILENAME, WASM_GUEST_META_SCHEMA_VERSION,
+    WASM_OPT_PASSES,
 };
 use crate::build::pipeline::{format_built_app_summary, BuiltAppArtifact};
 use crate::cargo_env::sdk::sha256_file_hex;
@@ -194,7 +195,7 @@ fn post_process_runs_real_wasm_opt_and_brotli_when_available_and_rejects_corrupt
             raw.len()
         );
         assert_ne!(built.metadata.sha256, raw_sha, "sha256 must reflect post-opt bytes");
-        assert!(WASM_OPT_PASSES.contains(&"--strip-debug"));
+        assert!(wasm_guest_opt_passes().any(|pass| pass == "--strip-debug"));
 
         // Corrupt wasm must fail loudly when wasm-opt IS present (never silently ship bad bytes).
         let bad_wasm = dir.path().join("corrupt.wasm");
@@ -222,5 +223,16 @@ fn post_process_runs_real_wasm_opt_and_brotli_when_available_and_rejects_corrupt
             optimized: built.metadata.optimized,
         });
         assert!(summary.contains("demo_guest.wasm.br"));
+    }
+}
+
+#[test]
+fn a_guest_gets_every_shared_pass_and_none_that_slows_an_interpreter() {
+    let passes: Vec<&str> = wasm_guest_opt_passes().collect();
+    for shared in WASM_OPT_PASSES {
+        assert!(passes.contains(shared), "{shared} is missing");
+    }
+    for slow in ["--merge-similar-functions", "-Oz", "-Os"] {
+        assert!(!passes.contains(&slow), "{slow} costs speed in JavaScriptCore");
     }
 }

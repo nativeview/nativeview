@@ -47,6 +47,34 @@ pub(crate) const WASM_GUEST_INITIAL_MEMORY_FLAG: &str = "-C link-arg=--initial-m
 /// single-sourced in `nativeview_web_pack::wasm_opt`.
 pub(crate) use nativeview_web_pack::wasm_opt::WASM_OPT_PASSES;
 
+/// Passes a guest gets on top of [`WASM_OPT_PASSES`]. What the Companion limits is the plain size
+/// of a guest, while a browser only cares for the compressed one.
+///
+/// Measured on the guest of the docs site (17.86 MB before): -633 KB plain, -0.3 % compressed, and
+/// as many instructions per page as before in the interpreter of JavaScriptCore. Two passes that
+/// save more are left out because they cost speed there: `--merge-similar-functions` (-767 KB, 18 %
+/// more instructions) and `-Oz` (-1.4 MB, 6 % more, and 4 % more to download).
+pub(crate) const WASM_GUEST_EXTRA_PASSES: &[&str] = &[
+    "--simplify-locals",
+    "--coalesce-locals",
+    "--vacuum",
+    "--reorder-locals",
+    "--merge-blocks",
+    "--remove-unused-brs",
+    "--code-folding",
+    "--rse",
+    "--local-cse",
+    "--duplicate-function-elimination",
+    "--optimize-instructions",
+    "--precompute",
+    "--reorder-functions",
+];
+
+/// The `wasm-opt` arguments for a guest, without its input and output.
+pub(crate) fn wasm_guest_opt_passes() -> impl Iterator<Item = &'static str> {
+    WASM_OPT_PASSES.iter().chain(WASM_GUEST_EXTRA_PASSES).copied()
+}
+
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 struct TempFileGuard(Option<PathBuf>);
@@ -277,7 +305,7 @@ pub(crate) fn format_wasm_guest_plan(
     if plan.release {
         out.push_str(&format!(
             "[2/4] Post-link WASM optimization (optional; graceful fallback if wasm-opt absent)\n  cmd  wasm-opt {} <wasm> -o {}\n\n",
-            WASM_OPT_PASSES.join(" "),
+            wasm_guest_opt_passes().collect::<Vec<_>>().join(" "),
             wasm_path.display(),
         ));
         out.push_str(&format!(
@@ -360,7 +388,7 @@ fn run_optional_wasm_opt(
     run_optional_external_tool(
         tool,
         |cmd| {
-            cmd.args(WASM_OPT_PASSES).arg(&safe_in).arg("-o").arg(&safe_out);
+            cmd.args(wasm_guest_opt_passes()).arg(&safe_in).arg("-o").arg(&safe_out);
         },
         output,
         format!(
