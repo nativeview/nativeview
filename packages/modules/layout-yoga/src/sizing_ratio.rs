@@ -15,6 +15,7 @@ use nativeview_tables::tables::{
 use crate::ffi::{NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_get_layout_rect};
 use crate::real::YogaLayoutEngine;
 use crate::responsive::resolve_len_against_basis;
+use crate::overlay_fit::{box_margins, outside_lengths};
 use crate::sizing::{
     HeightDefiniteness, YogaLayoutCtx, is_stretched_row_item, layout_parent_is_column,
     layout_parent_of, parent_height_definiteness,
@@ -305,7 +306,7 @@ pub(crate) fn apply_ratio_after_main_size(
         return;
     }
     if item.definite == DefiniteStretch::Ratio {
-        ext.flex_basis_tag = 0;
+        apply_ratio_of_stretched_size(props, ext, cb.0, is_col, pb);
         return;
     }
     let stretched = item.definite == DefiniteStretch::Lengths;
@@ -384,6 +385,50 @@ pub(crate) fn apply_ratio_after_main_size(
         ext.has_aspect_ratio = 0;
         (*other.0, *other.1) = (1, max_o.max(min_o));
     }
+}
+
+/// Gives an item the main size that its ratio makes of its stretched cross size. Yoga alone takes it
+/// from the whole size of the container, and applies the limits of the cross size afterwards.
+fn apply_ratio_of_stretched_size(
+    props: &mut NvYogaLayoutProps,
+    ext: &mut NvYogaLayoutExt,
+    cb_w: Option<f32>,
+    is_col: bool,
+    pb: OverlaySize,
+) {
+    let basis = resolve_dim_opt(ext.flex_basis_tag, ext.flex_basis_val, None);
+    ext.flex_basis_tag = 0;
+    let Some(room) = cb_w.filter(|_| is_col) else {
+        // A row can fit its contents, and its width is settled before its height is known here. Pixels
+        // are known from the start.
+        let (ratio, max_o, max) = if is_col {
+            (1.0 / ext.aspect_ratio, (props.max_width_tag, props.max_width_val), (&mut props.max_height_tag, &mut props.max_height_val))
+        } else {
+            (ext.aspect_ratio, (props.max_height_tag, props.max_height_val), (&mut props.max_width_tag, &mut props.max_width_val))
+        };
+        if let Some(through) = resolve_dim_opt(max_o.0, max_o.1, None).map(|v| v * ratio)
+            && resolve_dim_opt(*max.0, *max.1, None).is_none_or(|v| through < v)
+        {
+            (*max.0, *max.1) = (1, through);
+        }
+        return;
+    };
+    let floor = if ext.box_sizing == 0 { pb } else { OverlaySize::new(0.0, 0.0) };
+    let limit = |tag, val| resolve_dim_opt(tag, val, Some(room));
+    let width = (room - outside_lengths(props, ext).width - box_margins(props, ext).width)
+        .min(limit(props.max_width_tag, props.max_width_val).unwrap_or(f32::INFINITY))
+        .max(limit(props.min_width_tag, props.min_width_val).unwrap_or(0.0))
+        .max(floor.width);
+    // The column has no height, so a percentage of it is none either.
+    let max = resolve_dim_opt(props.max_height_tag, props.max_height_val, None).unwrap_or(f32::INFINITY);
+    // CSS Flexbox §4.5: the height through the ratio is the least one.
+    let least = (width / ext.aspect_ratio).min(max).max(floor.height);
+    let height = basis.unwrap_or(0.0).min(max).max(least);
+    (props.height_tag, props.height_val) = (1, height);
+    if height <= least {
+        props.flex_shrink = 0.0;
+    }
+    ext.has_aspect_ratio = 0;
 }
 
 pub(crate) fn definite_stretch(ctx: &YogaLayoutCtx<'_>, id: NodeId, hook_mask: u128) -> DefiniteStretch {

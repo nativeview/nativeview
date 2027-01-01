@@ -128,6 +128,7 @@ fn apply(tx: &mut Transaction<'_>, id: NodeId, style: &str) {
                 let p = length(value);
                 l.padding_left(p).padding_right(p).padding_top(p).padding_bottom(p)
             }
+            "ml" => l.margin_left(length(value)),
             "il" => l.inset_left(length(value)),
             "it" => l.inset_top(length(value)),
             "ib" => l.inset_bottom(length(value)),

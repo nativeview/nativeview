@@ -294,3 +294,51 @@ box w=400 h=700 | 0 0 400 700
   box dir=row gap=8 | 0 0 400 200
     box w=100% maxh=200 ar=1.5 p=8 | 0 0 356.53 200
     box w=40 h=64 maxw=100% => w=40 h=64 maxw=100% dir=row | 364.53 0 35.47 64
+
+# col_basis0_maxw
+box w=360 => w=280 | 0 0 360 178 | 0 0 280 178
+  box gap=8 | 0 0 360 178 | 0 0 280 178
+    box ar=1 basis=0 grow=1 maxw=150 | 0 0 150 150
+    txt:3:30 | 0 158 360 20 | 0 158 280 20
+
+# col_basis_maxw
+box w=360 => w=280 | 0 0 360 178 | 0 0 280 178
+  box gap=8 | 0 0 360 178 | 0 0 280 178
+    box ar=1 basis=80 maxw=150 | 0 0 150 150
+    txt:3:30 | 0 158 360 20 | 0 158 280 20
+
+# col_basis_maxw_percent
+box w=360 => w=280 | 0 0 360 208 | 0 0 280 168
+  box gap=8 | 0 0 360 208 | 0 0 280 168
+    box ar=1 basis=30% grow=1 maxw=50% | 0 0 180 180 | 0 0 140 140
+    txt:3:30 | 0 188 360 20 | 0 148 280 20
+
+# col_basis0_maxw_margin
+box w=360 => w=280 | 0 0 360 368 | 0 0 280 288
+  box gap=8 | 0 0 360 368 | 0 0 280 288
+    box ar=1 basis=0 grow=1 maxw=345 ml=20 | 20 0 340 340 | 20 0 260 260
+    txt:3:30 | 0 348 360 20 | 0 268 280 20
+
+# col_basis_larger_than_ratio yoga
+box w=360 => w=280 | 0 0 360 108 | 0 0 280 108
+  box gap=8 | 0 0 360 108 | 0 0 280 108
+    box ar=2 basis=80 shrink=0 maxw=150 | 0 0 150 80
+    txt:3:30 | 0 88 360 20 | 0 88 280 20
+
+# col_basis0_minw
+box w=360 => w=280 | 0 0 360 528 | 0 0 280 528
+  box gap=8 | 0 0 360 528 | 0 0 280 528
+    box ar=1 basis=0 grow=1 minw=500 | 0 0 500 500
+    txt:3:30 | 0 508 360 20 | 0 508 280 20
+
+# col_basis_maxw_maxh_content_box
+box w=360 => w=280 | 0 0 360 148 | 0 0 280 148
+  box gap=8 | 0 0 360 148 | 0 0 280 148
+    box ar=1 basis=80 maxw=150 maxh=100 cb p=10 | 0 0 170 120
+    txt:3:30 | 0 128 360 20 | 0 128 280 20
+
+# row_basis0_maxh
+box w=360 dir=row ai=start | 0 0 360 120 | 0 0 360 90
+  box dir=row gap=8 h=120 => dir=row gap=8 h=90 | 0 0 158 120 | 0 0 158 90
+    box ar=1 basis=0 grow=1 maxh=60 | 0 0 60 60
+    txt:3:30 | 68 0 90 120 | 68 0 90 90

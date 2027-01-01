@@ -251,8 +251,11 @@ pub(crate) fn ratio_cb_deps(store: &NodeStore, id: NodeId, l: &LayoutRef<'_>, pa
         return (false, false);
     }
     let dep = |x: Length| x.is_percent() || (natural && x.calc_slot().is_some());
+    let limits = [l.min_width(), l.max_width(), l.max_height()];
+    // Such an item can stretch, and take its height from there.
+    let stretches = has_ar && parent_is_col && !l.flex_basis().is_auto() && limits.iter().any(|v| !v.is_auto());
     (
-        dep(l.width()) || dep(l.min_width()) || dep(l.max_width()) || (!parent_is_col && dep(l.flex_basis())),
+        stretches || dep(l.width()) || dep(l.min_width()) || dep(l.max_width()) || (!parent_is_col && dep(l.flex_basis())),
         dep(l.height()) || dep(l.min_height()) || dep(l.max_height()) || (parent_is_col && dep(l.flex_basis())),
     )
 }

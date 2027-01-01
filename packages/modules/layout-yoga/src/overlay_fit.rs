@@ -34,6 +34,16 @@ pub(crate) fn box_insets(props: &NvYogaLayoutProps, ext: &NvYogaLayoutExt) -> Si
     Size::new(sides + border, props.pad_top + props.pad_bottom + border)
 }
 
+/// What the margins add around a box. An `auto` one is 0.
+pub(crate) fn box_margins(props: &NvYogaLayoutProps, ext: &NvYogaLayoutExt) -> Size {
+    let sides = if ext.has_mar_start != 0 || ext.has_mar_end != 0 {
+        ext.mar_start + ext.mar_end
+    } else {
+        props.margin_left + props.margin_right
+    };
+    Size::new(sides, props.margin_top + props.margin_bottom)
+}
+
 /// What the lengths of a box leave out: its padding and border, unless they are those of its border box.
 pub(crate) fn outside_lengths(props: &NvYogaLayoutProps, ext: &NvYogaLayoutExt) -> Size {
     if ext.box_sizing == 0 { Size::new(0.0, 0.0) } else { box_insets(props, ext) }
