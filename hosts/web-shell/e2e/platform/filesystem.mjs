@@ -71,11 +71,31 @@ async function waitUntil(what, check, timeoutMs = 10000) {
   }
 }
 
+/**
+ * Saves the downloads of the browser into `dir`. Returns `read(name)`, which waits until the browser
+ * says that the download `name` is complete: the file is there before its content is.
+ */
+async function trackDownloads(cdp, dir) {
+  const names = new Map();
+  const states = new Map();
+  cdp.on("Browser.downloadWillBegin", ({ guid, suggestedFilename }) => names.set(guid, suggestedFilename));
+  cdp.on("Browser.downloadProgress", ({ guid, state }) => states.set(names.get(guid), state));
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dir, eventsEnabled: true });
+  return async (name) => {
+    await waitUntil(`the download of ${name}`, () => {
+      assert.notEqual(states.get(name), "canceled", `the browser canceled the download of ${name}`);
+      return states.get(name) === "completed";
+    });
+    return fs.readFileSync(path.join(dir, name), "utf8");
+  };
+}
+
 export async function runFilesystemWebSuite({ cdp, evalJs, waitForCondition, clickElement, capturePng, qaDir }) {
   console.log("  [Filesystem] generated web host binding (OPFS, pickers, grants, downloads)");
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nv-web-e2e-fs-")));
   const downloads = path.join(dir, "downloads");
   fs.mkdirSync(downloads);
+  const readDownload = await trackDownloads(cdp, downloads);
 
   const ready = async () => {
     await waitForCondition(
@@ -108,9 +128,9 @@ export async function runFilesystemWebSuite({ cdp, evalJs, waitForCondition, cli
   try {
     await ready();
     await opfsSection({ cdp, evalJs, call });
-    await domFallbackSection({ cdp, evalJs, call, callWithGesture, choose, interceptDialogs, dir, downloads });
+    await domFallbackSection({ cdp, evalJs, call, callWithGesture, choose, interceptDialogs, dir, readDownload });
     await grantSection({ cdp, evalJs, call, callWithGesture, interceptDialogs, ready, dir });
-    await studioSection({ capturePng, qaDir, cdp, evalJs, waitForCondition, clickElement, choose, interceptDialogs, dir, downloads });
+    await studioSection({ capturePng, qaDir, cdp, evalJs, waitForCondition, clickElement, choose, interceptDialogs, dir, readDownload });
   } finally {
     await cdp.send("Page.setInterceptFileChooserDialog", { enabled: false });
     fs.rmSync(dir, { recursive: true, force: true });
@@ -164,7 +184,7 @@ async function opfsSection({ cdp, evalJs, call }) {
   console.log("    PASS filesystem: OPFS read/write/delete, directory and URI errors, quota");
 }
 
-async function domFallbackSection({ cdp, evalJs, call, callWithGesture, choose, interceptDialogs, dir, downloads }) {
+async function domFallbackSection({ cdp, evalJs, call, callWithGesture, choose, interceptDialogs, dir, readDownload }) {
   fs.writeFileSync(path.join(dir, "a b.txt"), "file a");
   fs.writeFileSync(path.join(dir, "c.txt"), "file c");
   const tree = path.join(dir, "my proj");
@@ -197,13 +217,10 @@ async function domFallbackSection({ cdp, evalJs, call, callWithGesture, choose, 
   finish = await callWithGesture("pick", "txt");
   assert.deepEqual(await finish(), [], "dismissing the dialog is an empty selection");
 
-  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
   const uri = await (await callWithGesture("save", "../my report.csv"))();
   assert.match(uri, /^nv-download:\/\/\d+\/my%20report\.csv$/);
   assert.equal(await call("write", uri, 0, "a,b\n1,2"), true);
-  const saved = path.join(downloads, "my report.csv");
-  await waitUntil("the download", () => fs.existsSync(saved));
-  assert.equal(fs.readFileSync(saved, "utf8"), "a,b\n1,2");
+  assert.equal(await readDownload("my report.csv"), "a,b\n1,2");
   assert.deepEqual(await call("delete", uri), { err: UNSUPPORTED });
   await evalJs(cdp, RESTORE_PICKERS);
   console.log("    PASS filesystem: <input> files, directory and dismissal, <a download> on disk");
@@ -314,7 +331,7 @@ async function waitUntilReloaded(cdp, evalJs) {
   }
 }
 
-async function studioSection({ capturePng, qaDir, cdp, evalJs, waitForCondition, clickElement, choose, interceptDialogs, dir, downloads }) {
+async function studioSection({ capturePng, qaDir, cdp, evalJs, waitForCondition, clickElement, choose, interceptDialogs, dir, readDownload }) {
   const source = path.join(dir, "field notes.md");
   fs.writeFileSync(source, "Observed at dawn.\n");
   await evalJs(cdp, HIDE_PICKERS);
@@ -332,8 +349,6 @@ async function studioSection({ capturePng, qaDir, cdp, evalJs, waitForCondition,
   });
   if (qaDir) await capturePng(cdp, qaDir, "studio-docs-import");
   await clickElement(cdp, button("doc-save-md"), "Save .md");
-  const saved = path.join(downloads, "field-notes.md");
-  await waitUntil("the saved Markdown file", () => fs.existsSync(saved));
-  assert.match(fs.readFileSync(saved, "utf8"), /Observed at dawn\./);
+  assert.match(await readDownload("field-notes.md"), /Observed at dawn\./);
   console.log("    PASS filesystem: Studio imports a Markdown file and saves it as a download");
 }
