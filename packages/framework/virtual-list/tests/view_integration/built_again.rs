@@ -598,6 +598,8 @@ fn nothing_moves_a_list_that_people_scroll_before_it_is_there() {
         second.h.pump_layout(1);
         assert_eq!(second.memory.capture(), left.positions, "it is not there yet");
         let list = second.h.find("list");
+        // No host tells of this commit only after it has told of the next scroll.
+        second.h.backend.drain_events(&mut EventBatchBuf::new());
         second.h.backend.scene_mut().set_scroll_offset_clamped(second.h.surface.store(), list, 0.0, 120.0);
         second.h.dispatch_scroll(list, 0.0, 120.0, 16);
         second.wait(20);

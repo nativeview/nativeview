@@ -1,6 +1,6 @@
 //! What a container tells those who listen to it when nobody scrolled it. A browser says the same.
 
-use nativeview_abi::{EventBatchBuf, EventFlags, EventSet, ScrollEvent, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, EventFlags, EventSet, LayoutEvent, ScrollEvent, SurfaceId, TimestampUs};
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::interaction::FocusModality;
@@ -46,6 +46,11 @@ fn told(scene: &mut LaidOutScene<TaffyStoreLayout>, store: &NodeStore, changes: 
     told_all(scene, store, changes).into_iter().map(|(node, (_, y), _)| (node, y)).collect()
 }
 
+/// A frame passes without news, so nothing that the app asks for next answers an event.
+fn hear_nothing(scene: &mut LaidOutScene<TaffyStoreLayout>, store: &NodeStore) {
+    assert_eq!(told(scene, store, &ChangeSet::default()), []);
+}
+
 /// A container that people have scrolled to 700, with content for 2000.
 fn scrolled(listens: bool) -> (NodeStore, LaidOutScene<TaffyStoreLayout>, NodeId) {
     let (mut store, mut scene, sc) = make_single_scroller(ScrollAxes::Vertical, 200.0, 200.0, 200.0, 2000.0);
@@ -58,6 +63,7 @@ fn scrolled(listens: bool) -> (NodeStore, LaidOutScene<TaffyStoreLayout>, NodeId
     scene.commit_frame(&store, &changes);
     let first = if listens { vec![(sc, 0.0)] } else { vec![] };
     assert_eq!(told(&mut scene, &store, &changes), first);
+    hear_nothing(&mut scene, &store);
     scene.set_scroll_offset_clamped(&store, sc, 0.0, 700.0);
     (store, scene, sc)
 }
@@ -127,6 +133,7 @@ fn a_container_says_where_it_is_if_it_cannot_go_there() {
         scene.commit_frame(&store, &changes);
         assert_eq!(told(&mut scene, &store, &changes).len(), 1);
         for (step, &((x, y), at, is_told)) in steps.iter().enumerate() {
+            hear_nothing(&mut scene, &store);
             let mut tx = store.tx();
             let seq = step as u32 + 1;
             tx.edit::<Scroll>(sc).requested_scroll_x(x).requested_scroll_y(y).requested_scroll_seq(seq);
@@ -137,6 +144,64 @@ fn a_container_says_where_it_is_if_it_cannot_go_there() {
             assert_eq!(scene.scroll_offset(sc), at, "{axes:?}, step {step}");
         }
     }
+}
+
+/// An event says where the container was when it was made. If the app asks for another place while it hears that, it also
+/// hears where the container went, once.
+#[test]
+fn the_last_place_an_app_hears_of_is_where_the_container_is() {
+    let (mut store, mut scene, sc) = scrolled(true);
+    // Shorter content moves it, and the app answers with a place of its own.
+    let changes = resize_content(&mut store, sc, 800.0);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(told(&mut scene, &store, &changes), [(sc, 600.0)]);
+    let changes = request(&mut store, sc, 1, 300.0, false);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(told(&mut scene, &store, &changes), [(sc, 300.0)]);
+    // What answers a request is no reason to answer the next one: two containers that follow each other come to rest.
+    let changes = request(&mut store, sc, 2, 200.0, false);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(told(&mut scene, &store, &changes), []);
+
+    // People scroll, and the app asks in `on_scroll`: for another place, and for the one where it is.
+    for (seq, people, asked, answer) in [(3, 250.0, 100.0, vec![(sc, 100.0)]), (4, 260.0, 260.0, vec![])] {
+        scene.set_scroll_offset_clamped(&store, sc, 0.0, people);
+        let mut out = EventBatchBuf::new();
+        scene.push_scroll_events(&store, SurfaceId::ROOT, TimestampUs(1), &[sc], &mut out);
+        assert_eq!(out.len(), 1);
+        let changes = request(&mut store, sc, seq, asked, false);
+        scene.commit_frame(&store, &changes);
+        assert_eq!(scene.scroll_offset(sc).1, asked);
+        assert_eq!(told(&mut scene, &store, &changes), answer);
+        hear_nothing(&mut scene, &store);
+    }
+}
+
+/// The answer comes together with the new size of another node, and the handler of that node asks for one more place.
+#[test]
+fn an_answer_among_other_events_can_be_out_of_date_too() {
+    let (mut store, mut scene, sc) = scrolled(true);
+    let content = store.children(sc)[0];
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<Layout>(content).listeners(EventSet::one(LayoutEvent::Layout));
+    tx.commit_into(&mut changes);
+    scene.commit_frame(&store, &changes);
+    let _ = told(&mut scene, &store, &changes);
+    let changes = resize_content(&mut store, sc, 800.0);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(told(&mut scene, &store, &changes).last(), Some(&(sc, 600.0)));
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<Layout>(content).height(Length::points(900.0));
+    tx.edit::<Scroll>(sc).requested_scroll_y(Some(300.0)).requested_scroll_seq(1);
+    tx.commit_into(&mut changes);
+    scene.commit_frame(&store, &changes);
+    let heard = told(&mut scene, &store, &changes);
+    assert!(heard.len() == 2 && heard.contains(&(sc, 300.0)), "{heard:?}");
+    let changes = request(&mut store, sc, 2, 200.0, false);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(told(&mut scene, &store, &changes), [(sc, 200.0)]);
 }
 
 /// The app asks for one axis. In the same frame, content that got shorter moves the container along the other one.

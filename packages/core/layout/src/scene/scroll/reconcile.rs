@@ -142,7 +142,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             if entry.is_refused || (entry.changed && !entry.is_where_asked) {
                 self.scroll.tell(entry.id);
-            } else if entry.changed {
+            } else if !(entry.is_where_asked && self.scroll.answer(entry.id, (entry.x, entry.y))) && entry.changed {
                 self.scroll.untold.retain(|&id| id != entry.id);
             }
         }

@@ -473,6 +473,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if store.try_row::<Scroll>(id).is_some_and(|s| s.listeners().contains(ScrollEvent::Scroll)) {
                 let (x, y) = self.scroll.get(id);
                 let (cw, ch) = self.scroll_content_size(store, id).unwrap_or_default();
+                self.scroll.note_told(id, (x, y));
                 out.push_scroll(nativeview_abi::ScrollEventInput { surface, node: id, timestamp, x, y, content_width: cw, content_height: ch });
             }
         }

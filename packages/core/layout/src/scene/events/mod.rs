@@ -444,7 +444,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Emits the offset of every container in `resized`, of those that a commit left at a place that nobody asked for just
     /// then, because their content got shorter or grew or is too short for the request, and of those newly subscribed in
-    /// `changes`. Each once, and never as an echo of a `requested_scroll_seq` that is not held. Returns the number of events.
+    /// `changes`. Each once, and never as an echo of a `requested_scroll_seq` that is not held, unless the events that the
+    /// request answers said something else. Returns the number of events.
     pub fn push_commit_scroll_events(
         &mut self, store: &NodeStore, changes: &ChangeSet, resized: &[NodeId],
         surface: SurfaceId, timestamp: TimestampUs, out: &mut EventBatchBuf,
@@ -461,6 +462,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         for &id in changes.removed.iter().chain(table.iter().flat_map(|tc| &tc.detached)) {
             if let Some(s) = self.scroll_seeded_gen.get_mut(id.index()) { *s = 0; }
         }
+        self.scroll.begin_telling();
         let mut emitted = 0usize;
         let mut untold = std::mem::take(&mut self.scroll.untold);
         for &id in resized.iter().chain(&untold).filter(|id| listens(**id)) {
@@ -476,6 +478,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 emitted += self.push_scroll_offset(store, id, surface, timestamp, out);
             }
         }
+        self.scroll.end_telling(out.len());
         emitted
     }
 
@@ -492,6 +495,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let ((x, y), size) = (self.scroll_offset(node), self.scroll_content_size(store, node));
         let (content_width, content_height) = size.unwrap_or((0.0, 0.0));
         let input = ScrollEventInput { surface, node, timestamp, x, y, content_width, content_height };
+        self.scroll.note_told(node, (x, y));
         out.push_scroll_held(input, self.scroll.is_held(node));
         1
     }

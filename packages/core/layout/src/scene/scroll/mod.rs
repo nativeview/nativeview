@@ -66,6 +66,15 @@ pub struct ScrollChainOutcome {
     pub active_physics: bool,
 }
 
+/// Where `on_scroll` says that containers are. The app gets its events in a batch, and what it asks for while it handles them
+/// is carried out by the next commit. So any of them can tell of a place that the container has left by then.
+#[derive(Debug, Default, Clone)]
+struct ToldScrolls {
+    heard: Vec<(NodeId, (f32, f32))>,
+    /// Containers whose next event answers a request. If nothing else is in the batch, it leads to no other answer.
+    answers: Vec<NodeId>,
+}
+
 /// Per-surface scroll offset map plus generation-safe dense `requested_scroll_seq` deduplication
 /// and reusable Layer-1 scroll anchor / scratch buffers (0-alloc steady state).
 #[derive(Debug, Default, Clone)]
@@ -90,6 +99,7 @@ pub struct ScrollOffsets {
     /// Containers that a commit left at a place that nobody asked for just then. Whoever listens to them has not heard of
     /// it yet.
     pub(super) untold: Vec<NodeId>,
+    told: std::cell::RefCell<ToldScrolls>,
     /// Set whenever an offset moves; consumed by the next overlay reconcile, so anchored
     /// top-layer geometry follows scrolling exactly once per frame.
     moved: bool,
@@ -171,6 +181,41 @@ impl ScrollOffsets {
         push_unique_node(&mut self.untold, id);
     }
 
+    /// Notes that an event says that `id` is at `at`.
+    pub(crate) fn note_told(&self, id: NodeId, at: (f32, f32)) {
+        let mut told = self.told.borrow_mut();
+        told.heard.retain(|heard| heard.0 != id);
+        told.heard.push((id, at));
+    }
+
+    /// The container is at `at`, where the app asked for. The app knows that, unless the last event said something else.
+    pub(super) fn answer(&mut self, id: NodeId, at: (f32, f32)) -> bool {
+        let told = self.told.get_mut();
+        let is_elsewhere = |heard: &(NodeId, (f32, f32))| {
+            heard.0 == id && ((heard.1.0 - at.0).abs() > 1e-3 || (heard.1.1 - at.1).abs() > 1e-3)
+        };
+        let is_out_of_date = told.heard.iter().any(is_elsewhere);
+        if is_out_of_date {
+            push_unique_node(&mut told.answers, id);
+            self.tell(id);
+        }
+        is_out_of_date
+    }
+
+    /// The commit that answers what the app heard is done. What it has to say itself comes next.
+    pub(crate) fn begin_telling(&self) {
+        self.told.borrow_mut().heard.clear();
+    }
+
+    /// Ends what [`Self::begin_telling`] began. Nothing else is in the batch if there are only as many `events` as answers.
+    pub(crate) fn end_telling(&self, events: usize) {
+        let ToldScrolls { heard, answers } = &mut *self.told.borrow_mut();
+        if events <= answers.len() {
+            heard.retain(|told| !answers.contains(&told.0));
+        }
+        answers.clear();
+    }
+
     /// Forgets the request that `id` waits for content with: it was scrolled.
     pub(super) fn let_go(&mut self, id: NodeId) {
         self.held.retain(|h| h.node != id);
@@ -208,6 +253,7 @@ impl ScrollOffsets {
         self.offsets.clear();
         self.held.clear();
         self.untold.clear();
+        *self.told.get_mut() = ToldScrolls::default();
         self.last_requested_seq.fill(EMPTY_SEQ_SLOT);
         self.reconcile_scratch.clear();
         self.changed_scratch.clear();
