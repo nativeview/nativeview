@@ -13,7 +13,7 @@ pub(super) const MIN_OZ_LINE: i16 = -(MAX_GRID_TRACKS as i16);
 pub(super) const MAX_OZ_LINE: i16 = MAX_GRID_TRACKS as i16;
 
 /// Horizontal + vertical pair (local replacement for Taffy's private `InBothAbsAxis`).
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub(super) struct BothAxes<T> {
     pub(super) horizontal: T,
     pub(super) vertical: T,
@@ -70,8 +70,8 @@ impl<T: Copy> AxisExt<T> for Point<T> {
 
 /// `Send + Sync` value-type mirror of `taffy::CompactLength` (stores `CalcHandle` as `u64` bits
 /// so `SubgridScratch` stays strictly `Send + Sync` without any `unsafe`).
-#[derive(Copy, Clone, Debug)]
-pub(super) enum SendCompact {
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(in crate::taffy_store) enum SendCompact {
     Length(f32),
     Percent(f32),
     Auto,
@@ -113,12 +113,12 @@ impl SendCompact {
     }
 
     #[inline]
-    pub(super) fn from_dim(d: Dimension) -> Self {
+    pub(in crate::taffy_store) fn from_dim(d: Dimension) -> Self {
         Self::from_cl(d.into_raw())
     }
 
     #[inline]
-    pub(super) fn from_lpa(d: LengthPercentageAuto) -> Self {
+    pub(in crate::taffy_store) fn from_lpa(d: LengthPercentageAuto) -> Self {
         Self::from_cl(d.into_raw())
     }
 
@@ -138,7 +138,7 @@ impl SendCompact {
     }
 
     #[inline]
-    pub(super) fn to_dim(self) -> Dimension {
+    pub(in crate::taffy_store) fn to_dim(self) -> Dimension {
         match self {
             Self::Length(v) => Dimension::length(v),
             Self::Percent(v) => Dimension::percent(v),
@@ -156,7 +156,7 @@ impl SendCompact {
     }
 
     #[inline]
-    pub(super) fn to_lpa(self) -> LengthPercentageAuto {
+    pub(in crate::taffy_store) fn to_lpa(self) -> LengthPercentageAuto {
         match self {
             Self::Length(v) => LengthPercentageAuto::length(v),
             Self::Percent(v) => LengthPercentageAuto::percent(v),

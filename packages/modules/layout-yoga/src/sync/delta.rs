@@ -13,7 +13,7 @@ use crate::responsive::display_env_of;
 use crate::sizing::{
     YogaLayoutCtx, preserve_scroll_child_intrinsic_size, static_node_forms_containing_block,
 };
-use crate::sizing_ratio::{child_pct_height_state, stretches_over_ratio};
+use crate::sizing_ratio::{child_pct_height_state, definite_stretch};
 use crate::width_sizing::{child_pct_width_state, child_post_width_flags};
 
 impl YogaLayoutEngine {
@@ -82,7 +82,7 @@ impl YogaLayoutEngine {
                 || entry.definite_pct_calc != next_def_calc
                 || entry.ar_pct_cb_dep != next_ar_dep
                 || entry.ar_flex_resync != next_ar_flex
-                || entry.ratio_stretched != stretches_over_ratio(&ctx, cid, hook_mask);
+                || entry.definite_stretch != definite_stretch(&ctx, cid, hook_mask);
             if (shrink_flip || pct_h_flip) && (epoch == 0 || entry.synced_epoch != epoch) {
                 self.sync_node_props_with_interaction(store, cid, epoch, interaction);
                 self.layout_dirty = true;

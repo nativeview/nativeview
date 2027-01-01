@@ -1,5 +1,5 @@
 //! Pass-4 adversarial cross-engine parity regressions (Taffy == Yoga == Chrome Blink):
-//! - `P1-1`: `suppress_yoga_min_height_width_backprop` Frame 1 + dynamic `40px <-> 200px` resize,
+//! - `P1-1`: the minimum of the other axis in Frame 1 + dynamic `40px <-> 200px` resize,
 //!   `flex-grow: 1` row item, and `%` `min-width` / `max-width`.
 //! - `P1-2`: `indef_row_ar` `min-width -> min-height` transfer and `%` `min-width` preservation.
 //! - `P1-3`: `run_post_width_resync_pass` ordering after deferred fit-content convergence (`Repro A`)

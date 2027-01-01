@@ -18,9 +18,12 @@ use nativeview_store::{ContainerUnit, Length, NodeStore, ResourceId};
 use nativeview_tables::media::MediaEnv;
 use nativeview_tables::tables::{CalcEvalEnv, CalcExprView, CalcTable};
 use taffy::style::{CalcHandle, Dimension, LengthPercentage, LengthPercentageAuto};
+use taffy::util::{MaybeMath, MaybeResolve};
+
+use super::subgrid::SendCompact;
 
 /// Compact `Copy` record resolved by [`CalcContext::resolve_handle`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum CalcEntry {
     /// Keyed `CalcTable` RPN program.
     Table {
@@ -36,6 +39,13 @@ enum CalcEntry {
         b_raw: u32,
         cq_w_bits: u32,
         cq_h_bits: u32,
+    },
+    /// A size with its limits, for a percentage that only Taffy knows the basis of.
+    Clamp {
+        size: SendCompact,
+        min: SendCompact,
+        max: SendCompact,
+        floor: f32,
     },
 }
 
@@ -232,7 +242,24 @@ impl<'a> CalcContext<'a> {
                 let out = if is_max { va.max(vb) } else { va.min(vb) };
                 if out.is_finite() { out.max(0.0) } else { 0.0 }
             }
+            CalcEntry::Clamp { size, min, max, floor } => {
+                let calc = |h, b| self.resolve_handle(store, h, b);
+                size.to_dim().maybe_resolve(basis, calc)
+                    .unwrap_or(0.0)
+                    .maybe_clamp(min.to_lpa().maybe_resolve(basis, calc), max.to_lpa().maybe_resolve(basis, calc))
+                    .max(floor)
+            }
         }
+    }
+
+    /// `size` within `min`, `max` and `floor`, resolved as soon as Taffy knows the basis.
+    pub(crate) fn clamped(&self, size: Dimension, min: LengthPercentageAuto, max: LengthPercentageAuto, floor: f32) -> Dimension {
+        Dimension::calc(self.scratch.borrow_mut().register_entry(CalcEntry::Clamp {
+            size: SendCompact::from_dim(size),
+            min: SendCompact::from_lpa(min),
+            max: SendCompact::from_lpa(max),
+            floor,
+        }))
     }
 
     #[inline(always)]

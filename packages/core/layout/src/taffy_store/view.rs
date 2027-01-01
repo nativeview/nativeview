@@ -155,8 +155,8 @@ pub(super) struct LayoutView<'s> {
     /// is indefinite (`width` for auto-width columns, `height` for auto-height rows), so
     /// speculative cross-axis stretch is never transferred through `aspect_ratio` or replaced hooks.
     pub(super) parent_cross_indefinite: Size<bool>,
-    /// What the children of the active container are laid out in: the definite inner size and
-    /// `0` none, `1` row, `2` column, `3` grid that stretches its items, `4` any other grid.
+    /// Definite inner size and main axis (`0` none, `1` horizontal, `2` vertical) of the active flex
+    /// container.
     pub(super) flex_item_ctx: (Size<Option<f32>>, u8),
     /// What the percentages of the active container's own size resolve against.
     pub(super) container_basis: Size<Option<f32>>,
@@ -248,8 +248,6 @@ impl<'s> LayoutView<'s> {
         flags.set(StyleViewFlags::HAS_MEASURE_HOOK, has_hook);
         flags.set(StyleViewFlags::FLEX_ITEM_MAIN_H, flex_main_axis == 1);
         flags.set(StyleViewFlags::FLEX_ITEM_MAIN_V, flex_main_axis == 2);
-        flags.set(StyleViewFlags::GRID_ITEM, flex_main_axis >= 3);
-        flags.set(StyleViewFlags::GRID_PARENT_STRETCH, flex_main_axis == 3);
         StyleView {
             store: self.store,
             source,
@@ -633,5 +631,5 @@ impl LayoutGridContainer for LayoutView<'_> {
     type GridContainerStyle<'a> = StyleView<'a> where Self: 'a;
     type GridItemStyle<'a> = StyleView<'a> where Self: 'a;
     #[inline] fn get_grid_container_style(&self, n: taffy::NodeId) -> Self::GridContainerStyle<'_> { self.style_with_ctx(n, self.container_basis, 0) }
-    #[inline] fn get_grid_child_style(&self, n: taffy::NodeId) -> Self::GridItemStyle<'_> { self.style_with_ctx(n, self.flex_item_ctx.0, self.flex_item_ctx.1) }
+    #[inline] fn get_grid_child_style(&self, n: taffy::NodeId) -> Self::GridItemStyle<'_> { self.style(n) }
 }

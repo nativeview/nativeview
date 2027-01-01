@@ -18,7 +18,7 @@ use taffy::style::{
 };
 
 use super::super::calc::{CalcContext, ResolvedCalc};
-use super::{StyleView, StyleViewFlags};
+use super::StyleView;
 
 #[allow(clippy::ptr_arg)]
 fn line_names(v: &Vec<String>) -> core::slice::Iter<'_, String> {
@@ -506,23 +506,12 @@ impl GridContainerStyle for StyleView<'_> {
         FlexboxContainerStyle::justify_content(self)
     }
 
+    /// The default means `normal` in a grid: it does not stretch an item with an aspect ratio.
     fn align_items(&self) -> AlignItems {
-        FlexboxContainerStyle::align_items(self)
-    }
-}
-
-impl StyleView<'_> {
-    /// `normal`, which is what the default `align_items` means, aligns a grid item with an aspect
-    /// ratio like `start` and not like `stretch` (CSS Grid §6.2).
-    fn ratio_keeps_grid_height(&self) -> bool {
-        self.raw_aspect_ratio().is_some() && self.layout().height().is_auto()
-    }
-
-    /// The alignment of this item in the rows of a grid with `parent` as its `align_items`.
-    pub(in crate::taffy_store) fn align_in_grid(&self, parent: AlignItems) -> AlignSelf {
-        FlexboxItemStyle::align_self(self).unwrap_or(
-            if parent == AlignItems::STRETCH && self.ratio_keeps_grid_height() { AlignSelf::START } else { parent },
-        )
+        match FlexboxContainerStyle::align_items(self) {
+            AlignItems::STRETCH => AlignItems::NORMAL,
+            other => other,
+        }
     }
 }
 
@@ -552,17 +541,7 @@ impl GridItemStyle for StyleView<'_> {
     }
 
     fn align_self(&self) -> Option<AlignSelf> {
-        FlexboxItemStyle::align_self(self).or_else(|| {
-            (self.flags.contains(StyleViewFlags::GRID_PARENT_STRETCH) && self.ratio_keeps_grid_height())
-                .then_some(AlignSelf::START)
-        })
-    }
-
-    fn justify_self(&self) -> Option<AlignSelf> {
-        if self.defers_grid_item_ratio() && self.layout().width().is_auto() {
-            return Some(AlignSelf::START);
-        }
-        None
+        FlexboxItemStyle::align_self(self)
     }
 }
 

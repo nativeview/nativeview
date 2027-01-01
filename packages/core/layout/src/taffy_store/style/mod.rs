@@ -53,10 +53,6 @@ define_bitflags! {
         const FLEX_ITEM_MAIN_H = 1 << 9;
         /// Read as a flex item of a vertical (`Column`/`ColumnReverse`) container.
         const FLEX_ITEM_MAIN_V = 1 << 10;
-        /// Read as a CSS Grid item (via `LayoutGridContainer::get_grid_child_style`).
-        const GRID_ITEM = 1 << 11;
-        /// Enclosing CSS Grid container has `align_items == Stretch` (nativeview-tables default).
-        const GRID_PARENT_STRETCH = 1 << 12;
     }
 }
 
@@ -260,17 +256,6 @@ impl<'a> StyleView<'a> {
         self.layout().aspect_ratio().filter(|&r| r.is_finite() && r > 0.0)
     }
 
-    /// Whether a grid item takes its `auto` axis from the other, explicit one. Taffy would transfer
-    /// the size through the ratio before it applies the limits, so it gets no ratio for such an
-    /// item. `compute_child_layout` transfers it, with the grid area to resolve percentages.
-    #[inline]
-    pub(crate) fn defers_grid_item_ratio(&self) -> bool {
-        self.flags.contains(StyleViewFlags::GRID_ITEM)
-            && self.raw_aspect_ratio().is_some()
-            && !self.store.is_inline_context_root(self.id)
-            && self.layout().width().is_auto() != self.layout().height().is_auto()
-    }
-
     #[inline]
     fn can_zero_min_for_ratio(&self, vertical: bool) -> bool {
         let main_flag = if vertical { StyleViewFlags::FLEX_ITEM_MAIN_V } else { StyleViewFlags::FLEX_ITEM_MAIN_H };
@@ -466,7 +451,9 @@ impl CoreStyle for StyleView<'_> {
             } else {
                 Size { width: Some(0.0), height: Some(0.0) }
             };
-            return ratio::clamped_size(raw, min, max, pb_resolved, basis, is_bb, calc);
+            return ratio::clamped_size(raw, min, max, pb_resolved, basis, calc, |d, lo, hi, floor| {
+                self.calc_ctx.clamped(d, lo, hi, floor)
+            });
         }
         raw
     }
@@ -513,9 +500,6 @@ impl CoreStyle for StyleView<'_> {
     fn aspect_ratio(&self) -> Option<f32> {
         let ar = self.raw_aspect_ratio()?;
         let l = self.layout();
-        if self.defers_grid_item_ratio() {
-            return None;
-        }
         // On a non-text flex item with a definite main size (`width`/`height` or `flex-basis`) and
         // `auto` cross size, suppress Taffy's pre-flex `item.size.maybe_apply_aspect_ratio` +
         // transferred `min_size` (#1418) so:
@@ -533,7 +517,7 @@ impl CoreStyle for StyleView<'_> {
                 return None;
             }
             if self.flags.contains(StyleViewFlags::FLEX_ITEM_MAIN_V)
-                && (self.has_definite_dim(l.height(), true) || self.has_definite_dim(l.flex_basis(), true))
+                && (self.has_definite_dim(l.height(), true) || (self.can_zero_min_for_ratio(true) && self.has_definite_dim(l.flex_basis(), true)))
                 && l.width().is_auto()
             {
                 return None;

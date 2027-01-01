@@ -73,8 +73,7 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) definite_pct_calc: bool,
     pub(crate) ar_pct_cb_dep: bool,
     pub(crate) ar_flex_resync: bool,
-    /// See [`crate::sizing_ratio::stretches_over_ratio`].
-    pub(crate) ratio_stretched: bool,
+    pub(crate) definite_stretch: crate::sizing_ratio::DefiniteStretch,
     pub(crate) deferred_width_host: Option<NodeId>,
     pub(crate) active_deferred_h: bool,
     pub(crate) active_deferred_w: bool,
@@ -118,7 +117,7 @@ impl YogaNodeEntry {
             definite_pct_calc: false,
             ar_pct_cb_dep: false,
             ar_flex_resync: false,
-            ratio_stretched: false,
+            definite_stretch: Default::default(),
             deferred_width_host: None,
             active_deferred_h: false,
             active_deferred_w: false,

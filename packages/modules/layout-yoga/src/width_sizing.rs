@@ -242,7 +242,7 @@ pub(crate) fn child_pct_width_state(
 /// Which axes of the containing block `(width, height)` a box needs to transfer its lengths through
 /// a ratio: its own `aspect-ratio`, or the natural one of a replaced leaf, which only counts if it
 /// has a minimum size.
-pub(crate) fn ratio_cb_deps(store: &NodeStore, id: NodeId, l: &LayoutRef<'_>, hook_mask: u128) -> (bool, bool) {
+pub(crate) fn ratio_cb_deps(store: &NodeStore, id: NodeId, l: &LayoutRef<'_>, parent_is_col: bool, hook_mask: u128) -> (bool, bool) {
     let has_ar = l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0);
     let natural = !has_ar
         && (!l.min_width().is_auto() || !l.min_height().is_auto())
@@ -252,8 +252,8 @@ pub(crate) fn ratio_cb_deps(store: &NodeStore, id: NodeId, l: &LayoutRef<'_>, ho
     }
     let dep = |x: Length| x.is_percent() || (natural && x.calc_slot().is_some());
     (
-        dep(l.width()) || dep(l.min_width()) || dep(l.max_width()),
-        dep(l.height()) || dep(l.min_height()) || dep(l.max_height()),
+        dep(l.width()) || dep(l.min_width()) || dep(l.max_width()) || (!parent_is_col && dep(l.flex_basis())),
+        dep(l.height()) || dep(l.min_height()) || dep(l.max_height()) || (parent_is_col && dep(l.flex_basis())),
     )
 }
 
@@ -282,7 +282,7 @@ pub(crate) fn child_post_width_flags(
             return (false, false, ar_flex);
         }
         let def_calc = has_calc_pct_horizontal(ctx.store, l, resolved, is_row_child && !is_oof);
-        let (dep_w, dep_h) = ratio_cb_deps(ctx.store, id, l, hook_mask);
+        let (dep_w, dep_h) = ratio_cb_deps(ctx.store, id, l, is_col_child, hook_mask);
         (def_calc, dep_w || dep_h, ar_flex)
     })
 }
@@ -316,7 +316,7 @@ pub(crate) fn is_axis_overflow_clipped(
 }
 
 /// Returns `true` when an in-flow flex item with `aspect-ratio` and an explicit main size (or
-/// definite `flex-basis`) + orthogonal `min_*` can flex (`flex-grow > 0 || flex-shrink > 0`),
+/// definite `flex-basis`) + orthogonal `min_*` or `max_*` can flex (`flex-grow > 0 || flex-shrink > 0`),
 /// requiring Pass-1 `aspectRatio` suppression followed by Pass-2 evaluation against its laid-out
 /// main size + CSS Flexbox §4.5 transferred automatic minimum size.
 #[inline]
@@ -326,9 +326,9 @@ pub(crate) fn is_flex_ar_resync_layout(l: &LayoutRef<'_>, parent_is_col: bool) -
     }
     let has_fb = !l.flex_basis().is_auto() && !l.flex_basis().is_intrinsic_keyword();
     if parent_is_col {
-        (!l.height().is_auto() || has_fb) && l.width().is_auto() && !l.min_width().is_auto()
+        (!l.height().is_auto() || has_fb) && l.width().is_auto() && !(l.min_width().is_auto() && l.max_width().is_auto())
     } else {
-        (!l.width().is_auto() || has_fb) && l.height().is_auto() && !l.min_height().is_auto()
+        (!l.width().is_auto() || has_fb) && l.height().is_auto() && !(l.min_height().is_auto() && l.max_height().is_auto())
     }
 }
 

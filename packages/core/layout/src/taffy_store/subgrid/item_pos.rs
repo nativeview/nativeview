@@ -17,6 +17,7 @@ use super::super::flex1d::helpers::{
     finalize_scrollable_overflow,
 };
 use super::super::view::LayoutView;
+use super::measure::ratio_of_border_box;
 use super::scope::resolve_oof_grid_area;
 use super::types::{AxisTrackFrame, BothAxes, OzPlacement};
 
@@ -230,7 +231,8 @@ pub(super) fn align_and_position_item(
         .unwrap_or(container_align.horizontal)
         .resolve_self_relative(item_dir, direction, true);
     let align_self = style
-        .align_in_grid(container_align.vertical)
+        .align_self()
+        .unwrap_or(container_align.vertical)
         .resolve_self_relative(item_dir, direction, false);
     let position = style.position();
     let inset_h = style
@@ -305,14 +307,12 @@ pub(super) fn align_and_position_item(
             .then_some(area_minus_margin.width)
     });
     let Size { width, height } =
-        Size { width, height: inherent.height }.maybe_apply_aspect_ratio(aspect_ratio);
+        ratio_of_border_box(Size { width, height: inherent.height }, aspect_ratio, bsa);
     let height = height.or_else(|| {
         (margin.top.is_some() && margin.bottom.is_some() && align_v == AlignSelf::STRETCH)
             .then_some(area_minus_margin.height)
     });
-    let size = Size { width, height }
-        .maybe_apply_aspect_ratio(aspect_ratio)
-        .maybe_clamp(min_sz, max_sz);
+    let size = ratio_of_border_box(Size { width, height }, aspect_ratio, bsa).maybe_clamp(min_sz, max_sz);
 
     let mut out = tree.compute_child_layout(
         node,

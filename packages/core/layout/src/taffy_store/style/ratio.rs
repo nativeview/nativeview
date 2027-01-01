@@ -61,66 +61,39 @@ fn near_zero(size: Dimension) -> LengthPercentageAuto {
     }
 }
 
-/// Clamps a single explicit axis of `size` against `(min, max)` and the `border-box`
-/// padding+border floor BEFORE Taffy transfers it through `aspect-ratio` (CSS Sizing 4 §5.1).
-/// Resolves `%` and `calc(...)` whenever `parent_basis` is definite, and falls back to same-unit
-/// `px`/`%` static clamping otherwise; leaves `size` untouched when bounds do not alter it.
+/// Limits the only size that is set to `(min, max)` and, for a border box, to its padding and border,
+/// because Taffy would apply the `aspect-ratio` first (CSS Sizing 4 §5.1). A percentage of a parent
+/// that is not known here keeps its limits with it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn clamped_size(
     size: Size<Dimension>,
     min: Size<LengthPercentageAuto>,
     max: Size<LengthPercentageAuto>,
-    pb_resolved: Size<Option<f32>>,
+    pb: Size<Option<f32>>,
     parent_basis: Size<Option<f32>>,
-    is_border_box: bool,
     calc: impl Fn(CalcHandle, f32) -> f32 + Copy,
+    deferred: impl Fn(Dimension, LengthPercentageAuto, LengthPercentageAuto, f32) -> Dimension,
 ) -> Size<Dimension> {
-    let lpa_pct = |x: LengthPercentageAuto| {
-        (x.into_raw().tag() == taffy::CompactLength::PERCENT_TAG).then(|| x.into_raw().value())
-    };
-    let clamp_axis = |dim: Dimension,
-                      lo: LengthPercentageAuto,
-                      hi: LengthPercentageAuto,
-                      pb: Option<f32>,
-                      basis: Option<f32>| {
-        if let Some(v) = dim.maybe_resolve(basis, calc).filter(|x| x.is_finite()) {
-            let lo_v = if lo.is_auto() { None } else { lo.maybe_resolve(basis, calc).filter(|x| x.is_finite()) };
-            let hi_v = if hi.is_auto() { None } else { hi.maybe_resolve(basis, calc).filter(|x| x.is_finite()) };
-            if (!lo.is_auto() && lo_v.is_none()) || (!hi.is_auto() && hi_v.is_none()) {
-                return dim;
-            }
-            let mut c = v.maybe_clamp(lo_v, hi_v).max(0.0);
-            if is_border_box {
-                let Some(floor) = pb else { return dim };
-                c = c.max(floor);
-            }
-            if (c - v).abs() > 1e-5 {
-                return Dimension::length(c);
-            }
+    let clamp_axis = |dim: Dimension, lo: LengthPercentageAuto, hi: LengthPercentageAuto, pb: Option<f32>, basis: Option<f32>| {
+        let floor = pb.unwrap_or(0.0);
+        if dim.is_sizing_keyword() || (lo.is_auto() && hi.is_auto() && floor <= 0.0) {
             return dim;
         }
-        if dim.into_raw().tag() == taffy::CompactLength::PERCENT_TAG {
-            let lo_p = if lo.is_auto() { None } else { lpa_pct(lo) };
-            let hi_p = if hi.is_auto() { None } else { lpa_pct(hi) };
-            if (!lo.is_auto() && lo_p.is_none()) || (!hi.is_auto() && hi_p.is_none()) {
-                return dim;
-            }
-            let orig = dim.into_raw().value();
-            let c = orig.maybe_clamp(lo_p, hi_p).max(0.0);
-            if (c - orig).abs() > 1e-6 {
-                return Dimension::percent(c);
-            }
+        let limit = |l: LengthPercentageAuto| if l.is_auto() { Some(None) } else { l.maybe_resolve(basis, calc).map(Some) };
+        match (dim.maybe_resolve(basis, calc), limit(lo), limit(hi)) {
+            (Some(v), Some(lo), Some(hi)) => Dimension::length(v.maybe_clamp(lo, hi).max(floor)),
+            (Some(_), ..) => dim,
+            (None, ..) => deferred(dim, lo, hi, floor),
         }
-        dim
     };
     match (size.width.is_auto(), size.height.is_auto()) {
         (false, true) => Size {
-            width: clamp_axis(size.width, min.width, max.width, pb_resolved.width, parent_basis.width),
+            width: clamp_axis(size.width, min.width, max.width, pb.width, parent_basis.width),
             height: size.height,
         },
         (true, false) => Size {
             width: size.width,
-            height: clamp_axis(size.height, min.height, max.height, pb_resolved.height, parent_basis.height),
+            height: clamp_axis(size.height, min.height, max.height, pb.height, parent_basis.height),
         },
         _ => size,
     }

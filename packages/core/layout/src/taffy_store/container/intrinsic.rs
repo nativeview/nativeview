@@ -16,7 +16,7 @@ use nativeview_tables::tables::{
     Layout as NvLayout, Position as NvPosition,
 };
 use taffy::geometry::Size;
-use taffy::style::{AlignItems, AvailableSpace, BoxSizing, CalcHandle, FlexDirection, FlexWrap, Overflow};
+use taffy::style::{AvailableSpace, BoxSizing, CalcHandle, FlexDirection, FlexWrap, Overflow};
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode};
 use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use taffy::{
@@ -388,12 +388,11 @@ pub(super) fn compute_grid_with_ratio_clamp(
             inputs.known_dimensions.height = None;
         }
     }
-    let item_tag = if p_style.align_items() == AlignItems::STRETCH { 3 } else { 4 };
     let ratio_clamp = compute_content_size_ratio_clamp(tree, &p_style, inputs, prev.0);
     drop(p_style);
     (tree.parent_cross_indefinite, tree.flex_item_ctx, tree.container_basis) = (
         Size { width: false, height: false },
-        (Size::NONE, item_tag),
+        (Size::NONE, 0),
         container_basis(inputs, prev.0),
     );
     let mut grid_out = if super::super::subgrid::has_subgrid_child(tree, n) {

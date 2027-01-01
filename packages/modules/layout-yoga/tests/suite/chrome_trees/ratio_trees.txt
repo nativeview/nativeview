@@ -1,0 +1,296 @@
+// Trees with `aspect-ratio` as apps write them, with the boxes that Chrome 159 gives them.
+//
+// `# <name>` starts a tree, followed by `yoga` if Taffy is known to differ. A grid runs in Taffy only.
+// One line is one box, indented below its parent: `<kind> <style> | <x y width height>`. If the
+// style changes later, `=>` precedes the new one, and a second rectangle says where the box is then
+// (left out if it stays where it was).
+// `img:<w>:<h>` is an image with that size, `txt:<n>:<w>` a text of `n` words, each `w` wide and 20 high.
+//
+// Chrome's numbers: the same tree in a window of 400 x 800, each box
+// `display: flex; flex-direction: column; box-sizing: border-box; position: relative`, each image
+// `display: block`, each word an `inline-block`, read with `getBoundingClientRect()`.
+
+# thumb_sq_beside_text_grid
+box w=360 => w=280 | 0 0 360 40 | 0 0 280 40
+  box grid cols=auto,1fr gap=12 | 0 0 360 40 | 0 0 280 40
+    box ar=1 | 0 0 40 40
+    txt:8:45 | 52 0 308 40 | 52 0 228 40
+
+# thumb_grid_w100
+box w=360 => w=280 | 0 0 360 40 | 0 0 280 40
+  box grid cols=auto,1fr gap=12 | 0 0 360 40 | 0 0 280 40
+    box w=100% ar=1 | 0 0 40 40
+    txt:8:45 | 52 0 308 40 | 52 0 228 40
+
+# thumb_grid_h100
+box w=360 => w=280 | 0 0 360 40 | 0 0 280 40
+  box grid cols=auto,1fr gap=12 | 0 0 360 40 | 0 0 280 40
+    box h=100% ar=1 | 0 0 40 40
+    txt:8:45 | 52 0 308 40 | 52 0 228 40
+
+# thumb_stretch
+box w=360 => w=280 | 0 0 360 80 | 0 0 280 80
+  box grid cols=auto,1fr gap=12 rows=80 | 0 0 360 80 | 0 0 280 80
+    box ar=1 | 0 0 80 80
+    txt:8:45 | 92 0 268 80 | 92 0 188 80
+
+# hero_minh_row_p
+box w=360 => w=280 | 0 0 360 202.48 | 0 0 280 157.48
+  box dir=row | 0 0 360 202.48 | 0 0 280 157.48
+    box w=100% ar=1.7778 minh=40 p=12 | 0 0 360 202.48 | 0 0 280 157.48
+
+# tile_row_minh
+box w=360 => w=280 | 0 0 360 108 | 0 0 280 84
+  box dir=row gap=8 | 0 0 360 108 | 0 0 280 84
+    box w=30% ar=1 minh=40 p=8 | 0 0 108 108 | 0 0 84 84
+    box w=30% ar=1 minh=40 p=8 | 116 0 108 108 | 92 0 84 84
+    box w=30% ar=1 minh=40 p=8 | 232 0 108 108 | 184 0 84 84
+
+# tile_row_minh_wrap
+box w=360 => w=280 | 0 0 360 296 | 0 0 280 232
+  box dir=row gap=8 wrap | 0 0 360 296 | 0 0 280 232
+    box w=30% ar=1 minh=40 p=8 | 0 0 108 108 | 0 0 84 84
+    box w=30% ar=1 minh=40 p=8 | 116 0 108 108 | 92 0 84 84
+    box w=50% ar=1 minh=40 p=8 | 0 116 180 180 | 0 92 140 140
+
+# tile_grow
+box w=360 => w=280 | 0 0 360 176 | 0 0 280 136
+  box dir=row gap=8 | 0 0 360 176 | 0 0 280 136
+    box basis=0 grow=1 ar=1 | 0 0 176 176 | 0 0 136 136
+    box basis=0 grow=1 ar=1 | 184 0 176 176 | 144 0 136 136
+
+# avatar_row_h
+box w=360 => w=280 | 0 0 360 72 | 0 0 280 72
+  box dir=row gap=8 h=72 | 0 0 360 72 | 0 0 280 72
+    box w=48 ar=1 | 0 0 48 72
+    txt:3:45 | 56 0 135 72
+
+# avatar_px_minh_start
+box w=360 => w=280 | 0 0 360 48 | 0 0 280 48
+  box dir=row gap=8 ai=start | 0 0 360 48 | 0 0 280 48
+    box w=48 ar=1 minh=32 | 0 0 48 48
+    txt:3:45 | 56 0 135 20
+
+# col_media_basis
+box w=360 h=600 => w=280 h=600 | 0 0 360 600 | 0 0 280 600
+  box gap=8 | 0 0 360 268 | 0 0 280 214.66
+    box basis=30% grow=1 ar=1.5 | 0 0 360 240 | 0 0 280 186.66
+    txt:3:30 | 0 248 360 20 | 0 194.66 280 20
+
+# col_media_basis0
+box w=360 h=600 => w=280 h=600 | 0 0 360 600 | 0 0 280 600
+  box gap=8 | 0 0 360 268 | 0 0 280 214.66
+    box basis=0 grow=1 ar=1.5 | 0 0 360 240 | 0 0 280 186.66
+    txt:3:30 | 0 248 360 20 | 0 194.66 280 20
+
+# col_media_flex1
+box w=360 h=600 => w=280 h=600 | 0 0 360 600 | 0 0 280 600
+  box gap=8 h=400 | 0 0 360 400 | 0 0 280 400
+    box basis=0 grow=1 ar=1.5 | 0 0 360 372 | 0 0 280 372
+    txt:3:30 | 0 380 360 20 | 0 380 280 20
+
+# col_media_flex1_noH
+box w=360 => w=280 | 0 0 360 268 | 0 0 280 214.66
+  box gap=8 | 0 0 360 268 | 0 0 280 214.66
+    box basis=0 grow=1 ar=1.5 | 0 0 360 240 | 0 0 280 186.66
+    txt:3:30 | 0 248 360 20 | 0 194.66 280 20
+
+# dialog_img
+box w=400 h=700 => w=280 h=700 | 0 0 400 700 | 0 0 280 700
+  box pos=abs il=20 it=20 minw=200 maxw=90% p=16 gap=8 | 20 20 200 154.5
+    img:160:90 w=100% | 36 36 168 94.5
+    txt:2:45 | 36 138.5 168 20
+
+# dialog_ratio
+box w=400 h=700 => w=280 h=700 | 0 0 400 700 | 0 0 280 700
+  box pos=abs il=20 it=20 minw=200 maxw=90% p=16 gap=8 | 20 20 200 172
+    box w=100% ar=1.5 | 36 36 168 112
+    txt:2:45 | 36 156 168 20
+
+# dialog_ratio_fixed
+box w=400 h=700 => w=280 h=700 | 0 0 400 700 | 0 0 280 700
+  box pos=fixed il=20 it=20 minw=280 maxw=320 p=16 gap=8 | 20 20 280 225.33
+    box w=100% ar=1.5 minh=60 | 36 36 248 165.33
+    txt:2:45 | 36 209.33 248 20
+
+# card_grid_img
+box w=360 => w=280 | 0 0 360 177.33 | 0 0 280 150.66
+  box grid cols=1fr,1fr gap=8 | 0 0 360 177.33 | 0 0 280 150.66
+    box ov | 0 0 176 177.33 | 0 0 136 150.66
+      img:300:200 w=100% ar=1.5 | 0 0 176 117.33 | 0 0 136 90.66
+      txt:3:45 | 0 117.33 176 20 | 0 90.66 136 20
+    box ov | 184 0 176 177.33 | 144 0 136 150.66
+      img:300:200 w=100% | 184 0 176 117.33 | 144 0 136 90.66
+      txt:8:45 | 184 117.33 176 60 | 144 90.66 136 60
+
+# gallery_mixed
+box w=360 => w=280 | 0 0 360 275.55 | 0 0 280 213.33
+  box grid cols=1fr,1fr,1fr gap=8 | 0 0 360 275.55 | 0 0 280 213.33
+    box w=100% ar=1 | 0 0 152.88 152.88 | 0 0 117.33 117.33
+    box w=100% ar=1 | 160.88 0 152.88 152.88 | 125.33 0 117.33 117.33
+    box w=100% ar=0.75 | 321.75 0 114.67 152.89 | 250.66 0 88 117.33
+    box ar=1 | 0 160.89 152.88 152.88 | 0 125.33 117.33 117.33
+    box ar=1 | 160.88 160.89 152.88 152.88 | 125.33 125.33 117.33 117.33
+    box ar=1 | 321.75 160.89 114.67 114.67 | 250.66 125.33 88 88
+
+# tile_text_grid
+box w=360 => w=280 | 0 0 360 140 | 0 0 280 280
+  box grid cols=1fr,1fr,1fr gap=8 | 0 0 360 140 | 0 0 280 280
+    box w=100% ar=1 | 0 0 140 140 | 0 0 280 280
+    txt:14:45 | 148 0 64 280 | 288 0 45 280
+    box w=100% ar=1 | 220 0 140 140 | 341 0 280 280
+
+# tile_text_grid2
+box w=360 => w=280 | 0 0 360 117.33 | 0 0 280 90.66
+  box grid cols=1fr,1fr gap=8 | 0 0 360 117.33 | 0 0 280 90.66
+    box ar=1.5 | 0 0 176 117.33 | 0 0 136 90.66
+    txt:14:30 | 184 0 176 117.33 | 144 0 136 90.66
+
+# hero_maxh
+box w=360 => w=280 | 0 0 360 140 | 0 0 280 140
+  box | 0 0 360 140 | 0 0 280 140
+    box w=100% ar=2 maxh=120 | 0 0 360 120 | 0 0 280 120
+    txt:3:45 | 0 120 360 20 | 0 120 280 20
+
+# hero_maxh_img
+box w=360 => w=280 | 0 0 360 140 | 0 0 280 140
+  box | 0 0 360 140 | 0 0 280 140
+    img:300:200 w=100% maxh=120 | 0 0 360 120 | 0 0 280 120
+    txt:3:45 | 0 120 360 20 | 0 120 280 20
+
+# grid_auto_img
+box w=360 => w=280 | 0 0 360 64 | 0 0 280 64
+  box grid cols=auto,1fr gap=8 | 0 0 360 64 | 0 0 280 64
+    img:64:64 | 0 0 64 64
+    txt:8:45 | 72 0 288 64 | 72 0 208 64
+
+# grid_auto_img_w
+box w=360 => w=280 | 0 0 360 96 | 0 0 280 96
+  box grid cols=auto,1fr gap=8 | 0 0 360 96 | 0 0 280 96
+    img:300:200 w=96 ar=1 | 0 0 96 96
+    txt:8:45 | 104 0 256 96 | 104 0 176 96
+
+# grid_area_rowspan
+box w=360 => w=280 | 0 0 360 176 | 0 0 280 136
+  box grid cols=1fr,1fr gap=8 | 0 0 360 176 | 0 0 280 136
+    box w=100% ar=1 rspan=2 | 0 0 176 176 | 0 0 136 136
+    txt:3:45 | 184 0 176 84 | 144 0 136 64
+    txt:3:45 | 184 92 176 84 | 144 72 136 64
+
+# resize_img_text
+box w=360 h=500 => w=240 h=500 | 0 0 360 500 | 0 0 240 500
+  box dir=row gap=8 | 0 0 360 144 | 0 0 240 100
+    img:64:64 minw=40% | 0 0 144 144 | 0 0 96 100
+    txt:14:45 | 152 0 208 144 | 104 0 136 100
+
+# resize_grid
+box w=360 => w=240 | 0 0 360 100 | 0 0 240 100
+  box grid cols=1fr,1fr gap=8 | 0 0 360 100 | 0 0 240 100
+    box w=100% ar=1.5 maxw=150 | 0 0 150 100
+    txt:14:30 | 184 0 176 100 | 158 0 82 140
+
+# centered_row
+box w=360 => w=280 | 0 0 360 96 | 0 0 280 96
+  box dir=row gap=8 h=96 as=center | 80 0 200 96 | 40 0 200 96
+    box w=30% ar=1 | 80 0 60 96 | 40 0 60 96
+    box w=30% ar=1 | 148 0 60 96 | 108 0 60 96
+
+# centered_row_txt
+box w=360 ai=center => w=280 ai=center | 0 0 360 96 | 0 0 280 96
+  box dir=row gap=8 h=96 | 60.5 0 239 96 | 20.5 0 239 96
+    box w=30% ar=1 | 60.5 0 71.69 96 | 20.5 0 71.69 96
+    txt:3:45 | 140.19 0 135 96 | 100.19 0 135 96
+
+# abs_row
+box w=360 h=400 => w=280 h=400 | 0 0 360 400 | 0 0 280 400
+  box pos=abs dir=row gap=8 h=96 il=8 it=8 | 8 8 239 96
+    box w=30% ar=1 | 8 8 71.69 96
+    txt:3:45 | 87.69 8 135 96
+
+# centered_row_basis
+box w=360 ai=center => w=280 ai=center | 0 0 360 96 | 0 0 280 96
+  box dir=row gap=8 h=96 | 60.5 0 239 96 | 20.5 0 239 96
+    box basis=30% ar=1 | 60.5 0 96 96 | 20.5 0 96 96
+    txt:3:45 | 164.5 0 135 96 | 124.5 0 135 96
+
+# thumb_minw0
+box w=360 => w=280 | 0 0 360 40 | 0 0 280 40
+  box grid cols=auto,1fr gap=12 | 0 0 360 40 | 0 0 280 40
+    box w=100% ar=1 minw=0 | 0 0 40 40
+    txt:8:45 minw=0 | 52 0 308 40 | 52 0 228 40
+
+# tiles3_minw0
+box w=360 => w=280 | 0 0 360 140 | 0 0 280 280
+  box grid cols=1fr,1fr,1fr gap=8 | 0 0 360 140 | 0 0 280 280
+    box w=100% ar=1 minw=0 | 0 0 114.66 114.66 | 0 0 88 88
+    txt:14:45 minw=0 | 122.66 0 114.67 140 | 96 0 88 280
+    box w=100% ar=1 minw=0 | 245.33 0 114.66 114.66 | 192 0 88 88
+
+# tile_shrink1
+box w=360 => w=280 | 0 0 360 108 | 0 0 280 84
+  box dir=row gap=8 | 0 0 360 108 | 0 0 280 84
+    box w=30% ar=1 minh=40 p=8 | 0 0 108 108 | 0 0 84 84
+    txt:2:30 | 116 0 60 108 | 92 0 60 84
+
+# tile_img
+box w=360 => w=280 | 0 0 360 108 | 0 0 280 84
+  box dir=row gap=8 | 0 0 360 108 | 0 0 280 84
+    img:300:300 w=30% ar=1 minh=40 p=8 | 0 0 108 108 | 0 0 84 84
+    txt:2:30 | 116 0 60 108 | 92 0 60 84
+
+# hero_beside_an_image_and_a_ratio_box
+box w=320 h=700 => w=300 h=700 | 0 0 320 700 | 0 0 300 700
+  box dir=row w=100% | 0 0 320 125.98 | 0 0 300 118.11
+    box w=100% ar=1.7778 minh=40 p=12 | 0 0 224 125.98 | 0 0 210 118.11
+    img:1200:800 w=30% shrink=0 | 224 0 96 125.98 | 210 0 90 118.11
+    box ar=1.5 as=center cb | 320 62.98 0 0 | 300 59.05 0 0
+
+# col_basis_automatic_height
+box w=360 h=700 | 0 0 360 700
+  box gap=8 | 0 0 360 230.48 | 0 0 360 320.48
+    box basis=80 grow=0 ar=1.7778 | 0 0 360 202.48
+    txt:2:30 => h=110 | 0 210.48 360 20 | 0 210.48 360 110
+
+# col_basis0_automatic_height
+box w=320 h=500 => w=300 h=500 | 0 0 320 500 | 0 0 300 500
+  box p=16 ov w=50% | 0 0 160 163.98 | 0 0 150 158.36
+    box basis=0 grow=1 ar=1.7778 | 16 16 128 71.98 | 16 16 118 66.36
+    txt:14:20 | 16 87.98 128 60 | 16 82.36 118 60
+
+# col_basis_percent_automatic_height
+box w=320 h=500 => w=240 h=500 | 0 0 320 500 | 0 0 240 500
+  box gap=8 | 0 0 320 241.33 | 0 0 240 188
+    box basis=30% grow=1 ar=1.5 | 0 0 320 213.33 | 0 0 240 160
+    txt:1:30 | 0 221.33 320 20 | 0 168 240 20
+
+# clipped_basis0_minh yoga
+box w=400 h=700 p=16 dir=row | 0 0 400 700
+  box dir=row gap=12 ai=start | 16 16 368 668
+    box basis=0 grow=1 ar=0.75 minh=40 ov | 16 16 0 40
+      txt:3:45 | 16 16 0 60
+    box gap=4 => gap=4 ar=1.25 | 28 16 356 64 | 28 16 356 284.8
+      txt:14:30 | 28 16 356 40
+      txt:1:20 | 28 60 356 20
+
+# centered_row_maxh_beside_text
+box w=280 p=16 dir=row => w=240 p=16 dir=row | 0 0 280 168 | 0 0 240 268
+  box dir=row gap=12 ai=center as=center | 16 16 248 136 | 16 16 208 236
+    box w=100% maxh=120 ar=2 minh=80 | 16 44 160 80 | 16 94 160 80
+      txt:1:30 pos=abs ib=8 il=8 | 24 96 30 20 | 24 146 30 20
+    box gap=8 | 188 16 76 136 | 188 16 36 236
+      txt:8:30 | 188 16 76 80 | 188 16 36 160
+      txt:1:20 | 188 104 76 20 | 188 184 36 20
+      txt:2:30 | 188 132 76 20 | 188 212 36 40
+
+# grid_hero_maxw
+box w=360 | 0 0 360 80
+  box grid cols=1fr,1fr,1fr gap=8 | 0 0 360 80
+    txt:8:45 => w=90 | 0 0 100.89 80 | 0 0 90 80
+    box w=100% ar=1.7778 maxw=240 | 108.89 0 142.22 79.98
+      img:200:300 pos=abs ib=8 il=8 | 116.89 -228.02 200 300
+
+# row_hero_maxh
+box w=400 h=700 | 0 0 400 700
+  box dir=row gap=8 | 0 0 400 200
+    box w=100% maxh=200 ar=1.5 p=8 | 0 0 356.53 200
+    box w=40 h=64 maxw=100% => w=40 h=64 maxw=100% dir=row | 364.53 0 35.47 64

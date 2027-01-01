@@ -48,6 +48,7 @@ use distribute::align_tracks;
 use sizing::{resolve_item_track_indexes_and_flags, track_sizing_algorithm};
 use types::{AxisTrackFrame, BothAxes, OzPlacement, SubPlacement, SubTrack, TrackCounts};
 
+pub(in crate::taffy_store) use compact::SendCompact;
 pub(in crate::taffy_store) use types::SubgridScratch;
 
 /// O(direct children) zero-alloc fast-path predicate: returns `true` iff `node` has at least one

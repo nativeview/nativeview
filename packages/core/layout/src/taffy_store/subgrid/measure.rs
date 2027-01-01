@@ -124,36 +124,10 @@ fn item_margins_sum(
     }
 }
 
-/// Pre-clamps a single explicit axis of `raw_size` against `(raw_min, raw_max, border-box pb)`
-/// before applying `aspect_ratio`. Returns it with the resolved minimum and maximum.
-#[inline]
-fn pre_clamp_item_size(
-    item: &SubGridItem,
-    grid_area: Size<Option<f32>>,
-    pb: Size<f32>,
-    calc: impl Fn(taffy::style::CalcHandle, f32) -> f32 + Copy,
-) -> [Size<Option<f32>>; 3] {
-    let raw_size = item.size.map(SendCompact::to_dim).maybe_resolve(grid_area, calc);
-    let raw_min = item.min_size.map(SendCompact::to_lpa).maybe_resolve(grid_area, calc);
-    let mut raw_max = item.max_size.map(SendCompact::to_lpa).maybe_resolve(grid_area, calc);
-    if item.box_sizing == BoxSizing::BorderBox {
-        raw_max.width = raw_max.width.map(|v| v.max(pb.width));
-        raw_max.height = raw_max.height.map(|v| v.max(pb.height));
-    }
-    let pre_clamped =
-        if item.aspect_ratio.is_some() && raw_size.width.is_some() != raw_size.height.is_some() {
-            let clamp_ax = |v: f32, lo: Option<f32>, hi: Option<f32>, pb_a: f32| {
-                let c = v.maybe_clamp(lo, hi).max(0.0);
-                if item.box_sizing == BoxSizing::BorderBox { c.max(pb_a) } else { c }
-            };
-            Size {
-                width: raw_size.width.map(|w| clamp_ax(w, raw_min.width, raw_max.width, pb.width)),
-                height: raw_size.height.map(|h| clamp_ax(h, raw_min.height, raw_max.height, pb.height)),
-            }
-        } else {
-            raw_size
-        };
-    [pre_clamped, raw_min, raw_max]
+/// Gives the unknown axis of a border-box `size` the length that the ratio of the box that
+/// `box_sizing` names gives it. `outside` is the padding and border around that box.
+pub(super) fn ratio_of_border_box(size: Size<Option<f32>>, ratio: Option<f32>, outside: Size<f32>) -> Size<Option<f32>> {
+    size.maybe_sub(outside).maybe_apply_aspect_ratio(ratio).maybe_add(outside)
 }
 
 fn item_known_dimensions(
@@ -177,8 +151,12 @@ fn item_known_dimensions(
     } else {
         Size::ZERO
     };
-    let [pre_clamped, raw_min, raw_max] = pre_clamp_item_size(item, grid_area_size, pb, calc);
-    let inherent = pre_clamped
+    let raw_min = item.min_size.map(SendCompact::to_lpa).maybe_resolve(grid_area_size, calc);
+    let raw_max = item.max_size.map(SendCompact::to_lpa).maybe_resolve(grid_area_size, calc);
+    let inherent = item
+        .size
+        .map(SendCompact::to_dim)
+        .maybe_resolve(grid_area_size, calc)
         .maybe_apply_aspect_ratio(item.aspect_ratio)
         .maybe_add(bsa);
     let min_sz = raw_min
@@ -201,11 +179,8 @@ fn item_known_dimensions(
             None
         }
     });
-    let Size { width, height } = Size {
-        width,
-        height: inherent.height,
-    }
-    .maybe_apply_aspect_ratio(item.aspect_ratio);
+    let Size { width, height } =
+        ratio_of_border_box(Size { width, height: inherent.height }, item.aspect_ratio, bsa);
     let height = height.or_else(|| {
         if !item.margin.top.to_lpa().is_auto()
             && !item.margin.bottom.to_lpa().is_auto()
@@ -216,9 +191,7 @@ fn item_known_dimensions(
             None
         }
     });
-    Size { width, height }
-        .maybe_apply_aspect_ratio(item.aspect_ratio)
-        .maybe_clamp(min_sz, max_sz)
+    ratio_of_border_box(Size { width, height }, item.aspect_ratio, bsa).maybe_clamp(min_sz, max_sz)
 }
 
 fn measure_item_raw(
@@ -482,15 +455,27 @@ pub(super) fn minimum_contribution(
             } else {
                 Size::ZERO
             };
-            let [pre_clamped, raw_min, raw_max] = pre_clamp_item_size(&item, grid_area, pb, calc);
-            let explicit = pre_clamped
+            let explicit = item
+                .size
+                .map(SendCompact::to_dim)
+                .maybe_resolve(grid_area, calc)
                 .maybe_apply_aspect_ratio(item.aspect_ratio)
                 .maybe_add(bsa)
                 .axis_get(axis)
                 .map(|sz| {
+                    let mn = item
+                        .min_size
+                        .axis_get(axis)
+                        .to_lpa()
+                        .maybe_resolve(grid_area.axis_get(axis), calc);
+                    let mx = item
+                        .max_size
+                        .axis_get(axis)
+                        .to_lpa()
+                        .maybe_resolve(grid_area.axis_get(axis), calc);
                     sz.maybe_clamp(
-                        raw_min.axis_get(axis).maybe_add(bsa.axis_get(axis)),
-                        raw_max.axis_get(axis).maybe_add(bsa.axis_get(axis)),
+                        mn.maybe_add(bsa.axis_get(axis)),
+                        mx.maybe_add(bsa.axis_get(axis)),
                     )
                 })
                 .or_else(|| {

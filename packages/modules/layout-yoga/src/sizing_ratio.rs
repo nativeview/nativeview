@@ -19,7 +19,7 @@ use crate::sizing::{
     HeightDefiniteness, YogaLayoutCtx, is_stretched_row_item, layout_parent_is_column,
     layout_parent_of, parent_height_definiteness,
 };
-use crate::width_sizing::{WidthDefiniteness, is_stretched_col_item, parent_width_definiteness};
+use crate::width_sizing::{WidthDefiniteness, is_axis_overflow_clipped, is_stretched_col_item, parent_width_definiteness};
 
 #[inline]
 fn is_indefinite_row_aspect_child(ctx: &YogaLayoutCtx<'_>, id: NodeId, l: &LayoutRef<'_>) -> bool {
@@ -263,171 +263,163 @@ pub(crate) fn apply_dual_min_aspect_ratio(
     }
 }
 
-/// Shared single-axis pre-ratio clamping + orthogonal `min_*` backprop suppression
-/// handling BOTH horizontal (`width`/`flex-basis` explicit, `height: auto`, `ratio_div = ar`)
-/// and vertical (`height`/`flex-basis` explicit, `width: auto`, `ratio_div = 1.0 / ar`), including
-/// CSS Flexbox §4.5 transferred automatic minimum size when `overflow == Visible && min_* == auto`.
-#[allow(clippy::too_many_arguments)]
-#[inline]
-fn clamp_and_suppress_axis_backprop(
-    e_tag: &mut u8,
-    e_val: &mut f32,
-    has_explicit_dim: bool,
-    min_e_tag: &mut u8,
-    min_e_val: &mut f32,
-    max_e_tag: u8,
-    max_e_val: f32,
-    min_o_tag: u8,
-    min_o_val: f32,
-    cb_e: Option<f32>,
-    cb_o: Option<f32>,
-    pb_e: f32,
-    pb_o: f32,
-    ratio_div: f32,
-    is_flex_resync_candidate: bool,
-    in_post_width_resync: bool,
-    ov_clipped: bool,
-    actual_self_e: Option<f32>,
-    ext: &mut NvYogaLayoutExt,
-) {
-    let Some(raw_e) = resolve_dim_opt(*e_tag, *e_val, cb_e) else {
-        return;
-    };
-    let max_e = resolve_dim_opt(max_e_tag, max_e_val, cb_e);
-    if max_e_tag == 2 && max_e.is_none() {
-        return;
-    }
-    let min_e = resolve_dim_opt(*min_e_tag, *min_e_val, cb_e);
-    if *min_e_tag == 2 && min_e.is_none() {
-        return;
-    }
-    let pb_floor = if ext.box_sizing == 0 { pb_e } else { 0.0 };
-    let mut eff_e = raw_e;
-    if let Some(mx) = max_e { eff_e = eff_e.min(mx); }
-    if let Some(mn) = min_e { eff_e = eff_e.max(mn); }
-    eff_e = eff_e.max(pb_floor);
-    if has_explicit_dim && (eff_e - raw_e).abs() > 1e-5 {
-        (*e_tag, *e_val) = (1, eff_e);
-    }
-    let Some(min_o) = resolve_dim_opt(min_o_tag, min_o_val, cb_o) else {
-        return;
-    };
-    if is_flex_resync_candidate && !in_post_width_resync {
-        // Pass 1 suppresses `aspectRatio` on flexible items so Yoga computes their true
-        // uncontaminated grown/shrunk main size before Pass 2 evaluates backprop.
-        ext.has_aspect_ratio = 0;
-        return;
-    }
-    let check_e = if is_flex_resync_candidate {
-        let actual = actual_self_e.unwrap_or(eff_e);
-        if !ov_clipped && *min_e_tag == 0 {
-            let min_o_eff = if ext.box_sizing == 0 { min_o.max(pb_o) } else { min_o };
-            let mut t_min = (min_o_eff * ratio_div).max(pb_floor);
-            if let Some(mx) = max_e {
-                t_min = t_min.min(mx).max(pb_floor);
-            }
-            let auto_min = if has_explicit_dim { eff_e.min(t_min) } else { t_min };
-            if auto_min.is_finite() && auto_min > actual + 1e-4 {
-                (*min_e_tag, *min_e_val) = (1, auto_min);
-                auto_min
-            } else {
-                actual
-            }
-        } else {
-            actual
-        }
-    } else {
-        eff_e
-    };
-    let ratio_o = check_e / ratio_div;
-    if ratio_o.is_finite() && ratio_o <= min_o {
-        ext.has_aspect_ratio = 0;
-    }
+/// What gives an item with an `aspect-ratio` its main size if it stretches to a definite cross size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum DefiniteStretch {
+    /// It does not stretch, or to a size that is not definite.
+    #[default]
+    No,
+    /// Its own lengths, so it has no use for the ratio (CSS Flexbox §9.4).
+    Lengths,
+    /// The ratio, as its automatic minimum is larger than its `flex-basis`.
+    Ratio,
 }
 
-/// Prevents Yoga from back-propagating orthogonal `min_* * aspectRatio` onto an explicit axis
-/// (`width`/`height` OR definite `flex-basis` — symmetric dual), clamps the
-/// explicit axis against `(min_*, max_*, border-box pb)` before Yoga transfers through
-/// `aspect-ratio`, and applies CSS Flexbox §4.5 transferred automatic minimum size on Pass 2.
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub(crate) fn suppress_yoga_min_height_width_backprop(
+/// What a flex item with an `aspect-ratio` does beside its own lengths.
+pub(crate) struct FlexedItem {
+    /// It grows or shrinks, so its main size is known after a first pass only.
+    pub(crate) resync: bool,
+    /// It clips its contents along the main axis.
+    pub(crate) clipped: bool,
+    /// It stretches along the cross axis of its container.
+    pub(crate) stretches: bool,
+    pub(crate) definite: DefiniteStretch,
+    /// Its `(width, height)` after the first pass.
+    pub(crate) size: (Option<f32>, Option<f32>),
+}
+
+/// Gives Yoga the main size of an item within its limits, and the `aspect-ratio` only if the cross
+/// size follows from it. Yoga applies the ratio before the limits, takes a minimum of the cross size
+/// back through the ratio, and lets the ratio win over stretching.
+///
+/// `cb` is the containing block. Nothing happens to a length that it does not resolve.
+pub(crate) fn apply_ratio_after_main_size(
     props: &mut NvYogaLayoutProps,
     ext: &mut NvYogaLayoutExt,
-    cb_w: Option<f32>,
-    cb_h: Option<f32>,
+    cb: (Option<f32>, Option<f32>),
     is_col: bool,
     pb: OverlaySize,
-    is_ar_flex_resync: bool,
-    in_post_width_resync: bool,
-    ov_clipped: bool,
-    actual_self: (Option<f32>, Option<f32>),
+    item: FlexedItem,
 ) {
-    if ext.has_aspect_ratio == 0
-        || !ext.aspect_ratio.is_finite()
-        || ext.aspect_ratio <= 0.0
-    {
+    if ext.has_aspect_ratio == 0 || !ext.aspect_ratio.is_finite() || ext.aspect_ratio <= 0.0 {
         return;
     }
-    let ar = ext.aspect_ratio;
-    if (props.width_tag != 0 || (!is_col && ext.flex_basis_tag != 0)) && props.height_tag == 0 {
-        let has_dim = props.width_tag != 0;
-        let (mut fb_t, mut fb_v) = (ext.flex_basis_tag, ext.flex_basis_val);
-        let (e_t, e_v) = if has_dim { (&mut props.width_tag, &mut props.width_val) } else { (&mut fb_t, &mut fb_v) };
-        clamp_and_suppress_axis_backprop(
-            e_t, e_v, has_dim,
-            &mut props.min_width_tag, &mut props.min_width_val,
-            props.max_width_tag, props.max_width_val,
-            props.min_height_tag, props.min_height_val,
-            cb_w, cb_h, pb.width, pb.height, ar,
-            is_ar_flex_resync && !is_col, in_post_width_resync, ov_clipped, actual_self.0,
-            ext,
-        );
-    } else if (props.height_tag != 0 || (is_col && ext.flex_basis_tag != 0)) && props.width_tag == 0 {
-        let has_dim = props.height_tag != 0;
-        let (mut fb_t, mut fb_v) = (ext.flex_basis_tag, ext.flex_basis_val);
-        let (e_t, e_v) = if has_dim { (&mut props.height_tag, &mut props.height_val) } else { (&mut fb_t, &mut fb_v) };
-        clamp_and_suppress_axis_backprop(
-            e_t, e_v, has_dim,
-            &mut props.min_height_tag, &mut props.min_height_val,
-            props.max_height_tag, props.max_height_val,
-            props.min_width_tag, props.min_width_val,
-            cb_h, cb_w, pb.height, pb.width, 1.0 / ar,
-            is_ar_flex_resync && is_col, in_post_width_resync, ov_clipped, actual_self.1,
-            ext,
-        );
+    if item.definite == DefiniteStretch::Ratio {
+        ext.flex_basis_tag = 0;
+        return;
+    }
+    let stretched = item.definite == DefiniteStretch::Lengths;
+    let basis = (ext.flex_basis_tag, ext.flex_basis_val);
+    let p = props;
+    // The axis that is set, and the other one that follows.
+    let along_w = (p.width_tag != 0 || (!is_col && basis.0 != 0)) && p.height_tag == 0;
+    let along_h = (p.height_tag != 0 || (is_col && basis.0 != 0)) && p.width_tag == 0;
+    let (size, min, max, other, other_min, other_max, cb_e, cb_o, pb_e, pb_o, ratio, actual) = if along_w {
+        (
+            (&mut p.width_tag, &mut p.width_val), (p.min_width_tag, p.min_width_val),
+            (p.max_width_tag, p.max_width_val), (&mut p.height_tag, &mut p.height_val),
+            (p.min_height_tag, p.min_height_val), (p.max_height_tag, p.max_height_val),
+            cb.0, cb.1, pb.width, pb.height, ext.aspect_ratio, item.size.0,
+        )
+    } else if along_h {
+        (
+            (&mut p.height_tag, &mut p.height_val), (p.min_height_tag, p.min_height_val),
+            (p.max_height_tag, p.max_height_val), (&mut p.width_tag, &mut p.width_val),
+            (p.min_width_tag, p.min_width_val), (p.max_width_tag, p.max_width_val),
+            cb.1, cb.0, pb.height, pb.width, 1.0 / ext.aspect_ratio, item.size.1,
+        )
+    } else {
+        return;
+    };
+    let flexes = item.resync && along_h == is_col;
+    let min_o = resolve_dim_opt(other_min.0, other_min.1, cb_o);
+    let max_o = resolve_dim_opt(other_max.0, other_max.1, cb_o);
+    if flexes && min_o.is_some() && actual.is_none() {
+        // Yoga finds the main size without the ratio first.
+        ext.has_aspect_ratio = 0;
+        return;
+    }
+    let is_set = *size.0 != 0;
+    let (tag, val) = if is_set { (*size.0, *size.1) } else { basis };
+    let Some(raw) = resolve_dim_opt(tag, val, cb_e) else { return };
+    if stretched {
+        ext.has_aspect_ratio = 0;
+    }
+    let limit = |tag: u8, val: f32| (tag == 0).then_some(None).or_else(|| resolve_dim_opt(tag, val, cb_e).map(Some));
+    let (Some(lo), Some(hi)) = (limit(min.0, min.1), limit(max.0, max.1)) else { return };
+    let border_box = ext.box_sizing == 0;
+    let floor = if border_box { pb_e } else { 0.0 };
+    let mut main = raw.min(hi.unwrap_or(f32::INFINITY)).max(lo.unwrap_or(0.0)).max(floor);
+    if is_set && (main - raw).abs() > 1e-5 {
+        (*size.0, *size.1) = (1, main);
+    }
+    if stretched || (min_o.is_none() && max_o.is_none()) {
+        return;
+    }
+    let min_o = min_o.unwrap_or(0.0);
+    if flexes {
+        // CSS Flexbox §4.5: the minimum of the cross size is one of the main size too.
+        let auto_min = if item.clipped || lo.is_some() {
+            0.0
+        } else {
+            let through = (if border_box { min_o.max(pb_o) } else { min_o }) * ratio;
+            through.max(floor).min(hi.unwrap_or(f32::INFINITY)).min(if is_set { main } else { f32::INFINITY })
+        };
+        main = actual.unwrap_or(main);
+        if auto_min.is_finite() && auto_min > main + 1e-4 {
+            // The item stays at its minimum, and its neighbours share the rest. As a `min_*`, Yoga
+            // would let all of them overflow if the item alone is as large as the container.
+            main = auto_min;
+            (*size.0, *size.1) = (1, main);
+            (ext.flex_basis_tag, ext.flex_basis_val) = (1, main);
+            (p.flex_grow, p.flex_shrink) = (0.0, 0.0);
+        }
+    }
+    if main / ratio <= min_o {
+        ext.has_aspect_ratio = 0;
+        if !item.stretches {
+            (*other.0, *other.1) = (1, min_o);
+        }
+    } else if let Some(max_o) = max_o.filter(|max| main / ratio > *max) {
+        ext.has_aspect_ratio = 0;
+        (*other.0, *other.1) = (1, max_o.max(min_o));
     }
 }
 
-/// Whether a flex item with a main size and an automatic cross size stretches to the definite cross
-/// size of its container and not to the one that its `aspect-ratio` gives (CSS Flexbox §9.4). Yoga
-/// lets the ratio win, so it gets none for such an item.
-pub(crate) fn stretches_over_ratio(ctx: &YogaLayoutCtx<'_>, id: NodeId, hook_mask: u128) -> bool {
+pub(crate) fn definite_stretch(ctx: &YogaLayoutCtx<'_>, id: NodeId, hook_mask: u128) -> DefiniteStretch {
     if (ctx.store.node_tables(id).raw() & hook_mask) != 0 || ctx.store.is_inline_context_root(id) {
-        return false;
+        return DefiniteStretch::No;
     }
     let is_col = layout_parent_is_column(ctx, id);
-    let sizes_fit = ctx.with_layout(id, |l| {
-        l.is_some_and(|l| {
-            let (main, margins) = if is_col {
-                (l.height(), [l.margin_left(), l.margin_right()])
-            } else {
-                (l.width(), [l.margin_top(), l.margin_bottom()])
-            };
-            l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0)
-                && (!main.is_auto() || !l.flex_basis().is_auto())
-                && !margins.iter().any(|m| m.is_auto())
-        })
-    });
-    sizes_fit
-        && layout_parent_of(ctx, id).is_some_and(|p| {
-            ctx.with_layout(p, |l| l.is_none_or(|l| l.flex_wrap() == FlexWrap::NoWrap))
-        })
-        && if is_col {
-            is_stretched_col_item(ctx, id) && parent_width_definiteness(ctx, id) == WidthDefiniteness::Definite
+    let (fits, sized) = ctx.with_resolved_layout(id, |l, resolved| {
+        let Some(l) = l else { return (false, false) };
+        let (main, main_min, margins) = if is_col {
+            (l.height(), l.min_height(), [l.margin_left(), l.margin_right()])
         } else {
-            is_stretched_row_item(ctx, id) && parent_height_definiteness(ctx, id) == HeightDefiniteness::Definite
-        }
+            (l.width(), l.min_width(), [l.margin_top(), l.margin_bottom()])
+        };
+        (
+            l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0) && !margins.iter().any(|m| m.is_auto()),
+            !main.is_auto() || !main_min.is_auto() || is_axis_overflow_clipped(ctx.store, id, resolved, is_col),
+        )
+    });
+    if !fits || !layout_parent_of(ctx, id).is_some_and(|p| {
+        ctx.with_layout(p, |l| l.is_none_or(|l| l.flex_wrap() == FlexWrap::NoWrap))
+    }) {
+        return DefiniteStretch::No;
+    }
+    let width = || parent_width_definiteness(ctx, id) == WidthDefiniteness::Definite;
+    let height = || parent_height_definiteness(ctx, id) == HeightDefiniteness::Definite;
+    let (stretches, along) = if is_col {
+        (is_stretched_col_item(ctx, id) && width(), sized || height())
+    } else {
+        (is_stretched_row_item(ctx, id) && height(), sized || width())
+    };
+    match (stretches, along) {
+        (false, _) => DefiniteStretch::No,
+        (true, true) => DefiniteStretch::Lengths,
+        (true, false) => DefiniteStretch::Ratio,
+    }
 }
 
 /// Clears indefinite or Pass-1-deferred percentage height/min-height/max-height/column-basis on
