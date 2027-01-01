@@ -333,46 +333,24 @@ fn an_image_follows_the_limits_of_its_parent_without_allocating() {
     assert_eq!(wh(&taffy, img), (100.0, 50.0), "Frame 1 taffy");
     assert_eq!(wh(&yoga, img), (100.0, 50.0), "Frame 1 yoga");
 
-    // Frame 2: mutate `b.max_height` to `60px` => `(60, 30)`.
-    {
+    // Every step changes only a parent, and leaves 60 for the image to take its half of.
+    let steps: [(&str, Length, Length, Length); 3] = [
+        ("max height 60", px(200.0), px(60.0), px(0.0)),
+        ("height 120 above", px(120.0), px(100.0), px(0.0)),
+        ("padding 10%", px(200.0), px(100.0), Length::percent(10.0)),
+    ];
+    for (label, outer_h, max_h, pad) in steps {
         let mut tx = store.tx();
-        tx.edit::<Layout>(b).max_height(px(60.0));
+        tx.edit::<Layout>(outer).height(outer_h);
+        tx.edit::<Layout>(b).max_height(max_h).padding_top(pad).padding_bottom(pad);
         tx.commit_into(&mut changes);
+        taffy.sync_changes(&store, &changes);
+        yoga.sync_changes(&store, &changes);
+        assert!(taffy.compute_layout(&store, NodeId::ROOT, VP));
+        assert!(yoga.compute_layout(&store, NodeId::ROOT, VP));
+        assert_eq!(wh(&taffy, img), (60.0, 30.0), "{label} taffy");
+        assert_eq!(wh(&yoga, img), (60.0, 30.0), "{label} yoga");
     }
-    taffy.sync_changes(&store, &changes);
-    yoga.sync_changes(&store, &changes);
-    assert!(taffy.compute_layout(&store, NodeId::ROOT, VP));
-    assert!(yoga.compute_layout(&store, NodeId::ROOT, VP));
-    assert_eq!(wh(&taffy, img), (60.0, 30.0), "Frame 2 max_height=60 taffy");
-    assert_eq!(wh(&yoga, img), (60.0, 30.0), "Frame 2 max_height=60 yoga");
-
-    // Frame 3: restore `b.max_height = 100px`, mutate `outer.height = 120px` => `(60, 30)`.
-    {
-        let mut tx = store.tx();
-        tx.edit::<Layout>(b).max_height(px(100.0));
-        tx.edit::<Layout>(outer).height(px(120.0));
-        tx.commit_into(&mut changes);
-    }
-    taffy.sync_changes(&store, &changes);
-    yoga.sync_changes(&store, &changes);
-    assert!(taffy.compute_layout(&store, NodeId::ROOT, VP));
-    assert!(yoga.compute_layout(&store, NodeId::ROOT, VP));
-    assert_eq!(wh(&taffy, img), (60.0, 30.0), "Frame 3 outer.height=120 taffy");
-    assert_eq!(wh(&yoga, img), (60.0, 30.0), "Frame 3 outer.height=120 yoga");
-
-    // Frame 4: restore `outer.height = 200px`, add `b.padding_top/bottom = 10%` (= 40px -> inner 60px) => `(60, 30)`.
-    {
-        let mut tx = store.tx();
-        tx.edit::<Layout>(outer).height(px(200.0));
-        tx.edit::<Layout>(b).padding_top(Length::percent(10.0)).padding_bottom(Length::percent(10.0));
-        tx.commit_into(&mut changes);
-    }
-    taffy.sync_changes(&store, &changes);
-    yoga.sync_changes(&store, &changes);
-    assert!(taffy.compute_layout(&store, NodeId::ROOT, VP));
-    assert!(yoga.compute_layout(&store, NodeId::ROOT, VP));
-    assert_eq!(wh(&taffy, img), (60.0, 30.0), "Frame 4 % padding taffy");
-    assert_eq!(wh(&yoga, img), (60.0, 30.0), "Frame 4 % padding yoga");
 
     // Steady-state dirty frame allocates zero Rust heap memory.
     {
