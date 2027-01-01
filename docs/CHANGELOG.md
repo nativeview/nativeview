@@ -28,6 +28,28 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **`RouterProvider::on_history_arrival`** and **`Tabs::on_history_arrival`** (`nativeview-router`): one call when Back, Forward or an address typed by hand led somewhere, with both entries, the direction and the distance, also over several entries and after a reload. `handle_popstate_arrival` returns the same.
 - **Web, `on_layout` of an open overlay**: an overlay in a scrolled pane or page, and what is in it, report where they are shown, as on native hosts. They were off by what the pane was scrolled.
 
+## A Table and a List Scroll From Every Place
+
+- **`VirtualGrid2D`**: frozen rows and columns are `position: sticky` boxes in the scroller. They were layers beside it that the app moved after every scroll event. A swipe or a wheel on them now scrolls the grid by the host itself, pulling a table past its end on an iPhone no longer tears its rows apart, and a scroll that needs no new cells changes no style. On a phone, the first column of a `CollectionView` table is half of its width, and no swipe that began there did anything.
+- **`VirtualList` and `SliverScrollView`**: pinned headers lie in the scroller too, on one shared shelf without extent (`view/sticky.rs`). A swipe or a wheel on a pinned header did not scroll.
+- **Web, `ScrollEdge::Hold`**: the cells beside and below frozen ones are held like all others, by the same amount as the frozen ones of their row or column. They only moved with the frames of the app.
+- **Stacking**: the rows or cells that scroll are a stacking context of their own, so a raised part in a row never covers a pinned header.
+- **Android**: a sticky box stays in view when its parent is laid out again; a pinned heading could be gone until the next touch. A fling to the side gives the focus to nobody any more, which made a table at its end jump.
+- **Fewer elements**: a grid, a list with pinned headers and a sliver view have no box around their scroller any more. `nv_style` applies to the scroller, as with a plain list. The test ids `*-wrapper` and `*-sticky-wrapper` are gone, and the cells of a grid that scroll are in `*-body`.
+
+## One Swipe Does One Thing
+
+- **Gestures** (`nativeview-gestures`): a gesture that activates claims its contacts for its node, on every host. On iOS, Android, Flutter, GTK, Qt, Windows and in browsers, whoever followed the same finger from further out did not learn of it: a swipe that uncovered *Delete* in a list also changed the tab. A control that claimed a contact first keeps it.
+- **`EventCx::claim_implicit_pointers`** and **`ViewInputCtx::claim_pointer`** (`nativeview-view`): give a contact that nobody claimed to the node of a recognizer. `GestureHost::take_over` gets that node.
+- **`TopTabNavigator::swipeable`**: whether a swipe on a page goes to the tab beside it. By default it does with a bar at the top, and no longer with one at the bottom, where a swipe belongs to what is on the page.
+- **`CollectionView`, table**: only a mouse drags the edge of a column. For a finger it was an invisible strip of 44 points in every title that made the column narrower instead of scrolling. The menu of the column makes it wider and narrower.
+
+## Search Fields, the Size of the Text and the Bars of the System on Phones
+
+- **`Input::blur_on_submit`** (on for search fields) and `blur_request_gen`: Return closes the on-screen keyboard, and an app can give up the focus from code, on all hosts.
+- **`TextScale`**: every host reports the size of the text that people chose in the system, also when it changes while the app runs. Compose, Android Views and Flutter no longer scale such text twice.
+- **Android, `NvMainActivity`**: the surface has the whole window, behind the bars of the system, and the app gets the `SafeAreaInsets`, as on iOS.
+
 ## The Keys Pass a Page by, and a Sheet Gives the Focus Back
 
 - **What can have the focus** (`nativeview_engine::is_focusable_self`): a `Focus` or `Blur` listener no longer makes an element a focus target, as in a browser. On native hosts, Tab stopped at every routed page, at a `MiddleTruncate` whose text fits, and at every container that a visibility observer watches. Android put a gray veil over the whole page then.
