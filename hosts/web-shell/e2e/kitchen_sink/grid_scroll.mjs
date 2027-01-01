@@ -237,11 +237,15 @@ async function scrollEveryWay({ cdp, evalJs, waitForCondition }, edge) {
     }
     await Promise.all(sent);
     const fail = (msg, detail) => { throw new Error(`Grid ${edge} ${name}: ${msg}: ${JSON.stringify(detail)}`); };
+    // The cells can be in place between two wheel events, so the position has to rest too.
     let state;
-    for (let i = 0; i < 40; i++) {
+    let last;
+    for (let i = 0; i < 100; i++) {
       await new Promise((r) => setTimeout(r, 50));
+      const offset = await evalJs(cdp, "__grid.offset().join()");
       state = await evalJs(cdp, "__grid.settled()");
-      if (settled(state)) break;
+      if (settled(state) && offset === last) break;
+      last = offset;
     }
     const after = await evalJs(cdp, "(__grid.running = false, [...__grid.offset(), __grid.rules(), __grid.frames, __grid.empty])");
     if (Math.abs(after[0] - before[0]) < Math.abs(dx) * Math.min(3, steps) || Math.abs(after[1] - before[1]) < Math.abs(dy) * Math.min(10, steps)) {
