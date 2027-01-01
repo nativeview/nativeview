@@ -1,6 +1,7 @@
 use crate::common;
 
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::measure_allocs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -156,8 +157,10 @@ fn frame0_nv02_and_state_file_boot_restore_and_responsive_viewport() {
     let _ = std::fs::remove_dir_all(&snap_dir);
 }
 
+/// What a jump costs depends on the rows on the screen, not on the length of the list. Counted in
+/// memory and changes, so a busy machine cannot change the result.
 #[test]
-fn stream_100k_virtualized_list_sub_2ms_jumps_and_fenwick_expand() {
+fn stream_100k_virtualized_list_jumps_touch_only_what_is_visible_and_fenwick_expand() {
     let mut h = MultiBackendHarness::new(960.0, 640.0);
 
     h.press("nav-stream");
@@ -186,22 +189,23 @@ fn stream_100k_virtualized_list_sub_2ms_jumps_and_fenwick_expand() {
         "expected 100,000-row virtual document height > 3.5M px, got {total_h_initial}"
     );
 
-    let mut frontend_frame_us = Vec::new();
-    let mut e2e_frame_us = Vec::new();
-    for tid in [
+    let rows = nativeview_studio_workspace_app::DEFAULT_STREAM_ROW_COUNT;
+    for (jump, tid) in [
         "stream-jump-50k",
         "stream-jump-end",
         "stream-jump-top",
         "stream-jump-50k",
         "stream-jump-end",
         "stream-jump-50k",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let nid = h.find_by_test_id(tid).unwrap();
         let rect = h.headless.layout_of(nid).unwrap();
         let cx = rect.x + rect.width * 0.5;
         let cy = rect.y + rect.height * 0.5;
 
-        let t0 = Instant::now();
         let mut batch = EventBatchBuf::new();
         batch.push_press(
             SurfaceId::ROOT,
@@ -210,26 +214,25 @@ fn stream_100k_virtualized_list_sub_2ms_jumps_and_fenwick_expand() {
             cx,
             cy,
         );
-        let handled =
-            nativeview_engine::RuntimeApp::dispatch_events(&mut h.surface, batch.as_validated());
-        assert!(handled);
-        let t_disp = t0.elapsed().as_micros();
         let fid = h.next_frame;
         h.next_frame += 1;
-        let t_rec = Instant::now();
-        let _ = h.surface.reconcile(FrameId(fid));
-        let rec_us = t_rec.elapsed().as_micros();
-        let fe_us = t0.elapsed().as_micros();
+        let (handled, work) = measure_allocs(|| {
+            let handled =
+                nativeview_engine::RuntimeApp::dispatch_events(&mut h.surface, batch.as_validated());
+            let _ = h.surface.reconcile(FrameId(fid));
+            handled
+        });
+        assert!(handled);
         let store = h.surface.surface().store();
         let changes = h.surface.surface().last_changes();
-        let stats = h.headless.commit(store, changes).unwrap();
-        let total_us = t0.elapsed().as_micros();
-        eprintln!(
-            "  [{tid}] fe={fe_us}us total={total_us}us | disp={t_disp}us rec={rec_us}us | lay={}us diff={}us | muts={}",
-            stats.layout_us, stats.diff_us, stats.mutation_count,
+        let (stats, layout) = measure_allocs(|| h.headless.commit(store, changes).unwrap());
+        assert!(stats.mutation_count < 500, "{tid}: {} changes", stats.mutation_count);
+        // Work for every row would need more than one byte for each. The first jump also grows the
+        // buffers that the later ones use again.
+        assert!(
+            jump == 0 || work.bytes + layout.bytes < rows,
+            "{tid}: {work:?} in the app and {layout:?} in the layout"
         );
-        frontend_frame_us.push(fe_us);
-        e2e_frame_us.push(total_us);
         h.skia.commit(store, changes).unwrap();
         h.web.commit(store, changes).unwrap();
     }
@@ -272,40 +275,22 @@ fn stream_100k_virtualized_list_sub_2ms_jumps_and_fenwick_expand() {
     h.press("stream-toggle-heights");
     assert!(h.ascii().contains("Fenwick VarH"));
 
-    frontend_frame_us.sort_unstable();
-    e2e_frame_us.sort_unstable();
-    let fe_median_us = frontend_frame_us[frontend_frame_us.len() / 2];
-    let e2e_median_us = e2e_frame_us[e2e_frame_us.len() / 2];
-
     let v_idx = nativeview_studio_workspace_app::stream_row_heights(
         nativeview_studio_workspace_app::DEFAULT_STREAM_ROW_COUNT,
         DensityMode::Normal,
         true,
         &[50_000, 99_999],
     );
-    let t_slice = Instant::now();
-    let mut acc_rows = 0usize;
-    for step in 0..1_000usize {
-        let target = (step * 97) % nativeview_studio_workspace_app::DEFAULT_STREAM_ROW_COUNT;
-        let off = v_idx.offset_of(target) as f64;
-        let w = v_idx.slice(off, 480.0, 2);
-        acc_rows += w.visible_count;
-    }
-    let slice_1k_us = t_slice.elapsed().as_micros();
-    assert!(acc_rows > 10_000);
-
-    eprintln!(
-        "[100k stream] mounted={mounted_50k} rows | frontend jump median={fe_median_us}us (all={frontend_frame_us:?}) | e2e debug median={e2e_median_us}us (all={e2e_frame_us:?}) | 1000x Fenwick slices={slice_1k_us}us ({:.2}us/slice)",
-        slice_1k_us as f64 / 1000.0
-    );
-    assert!(
-        fe_median_us < 2_000,
-        "expected 100k-row virtualized incremental frame time < 2ms (2000us) in debug, got {fe_median_us}us ({frontend_frame_us:?})"
-    );
-    assert!(
-        e2e_median_us < 8_330,
-        "expected 100k-row end-to-end jump (incl. debug layout) within 8.33ms 120fps budget, got {e2e_median_us}us"
-    );
+    let (shown, work) = measure_allocs(|| {
+        (0..1_000usize)
+            .map(|step| {
+                let offset = v_idx.offset_of((step * 97) % rows) as f64;
+                v_idx.slice(offset, 480.0, 2).visible_count
+            })
+            .sum::<usize>()
+    });
+    assert!(shown > 10_000);
+    assert_eq!(work.allocs, 0, "finding the rows on the screen needs no memory");
 }
 
 struct HostMirrorLayoutEngine {

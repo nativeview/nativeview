@@ -37,6 +37,8 @@ fn counting_allocator_self_check() {
     assert!(allocs > 0, "CountingAlloc self-check failed");
 }
 
+/// Not with `origins`: there every write of a style also records its place in the source.
+#[cfg(not(feature = "origins"))]
 #[test]
 fn fixed_surface_and_text_style_allocate_zero() {
     let bg = ColorRgba::rgb(255, 255, 255);

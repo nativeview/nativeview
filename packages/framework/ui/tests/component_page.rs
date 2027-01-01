@@ -263,7 +263,7 @@ fn real_ui_button_badge_and_card_expose_their_variant_axes_on_component_page() {
     assert!(find_by_test_id(&surface, "nv-comp-page-variant-Destructive").is_some());
     assert!(find_by_test_id(&surface, "nv-comp-page-axis-size-Lg").is_some());
 
-    // 2. Badge -> primary axis `variant` (6 cases: Neutral..Hairline), active Success.
+    // 2. Badge -> primary axis `variant` (7 cases: Neutral..Glass), active Success.
     let badge_node = find_by_test_id(&surface, "real-badge").expect("real-badge");
     let badge_st = surface
         .component_page(&ComponentPageRequest::Open {
@@ -279,7 +279,7 @@ fn real_ui_button_badge_and_card_expose_their_variant_axes_on_component_page() {
     let badge_var = badge_st.axes.iter().find(|a| a.name == "variant").expect("Badge variant axis");
     assert_eq!(
         badge_var.cases,
-        vec!["Neutral", "Accent", "Success", "Warning", "Danger", "Hairline"]
+        vec!["Neutral", "Accent", "Success", "Warning", "Danger", "Hairline", "Glass"]
     );
     assert_eq!(badge_var.active_case, Some(2)); // Success
 
