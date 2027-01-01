@@ -28,15 +28,48 @@ import java.util.List;
  * {@code ScrollAxes.BOTH} containers from their inner horizontal + outer vertical scroll views.
  */
 final class NvStickyOffset {
-    static final class Binding {
+    /**
+     * Holds the view of a sticky node at its shift. A layout of its parent, which any view around it may ask for, puts the
+     * view back to its margins, so the shift is applied again in that same layout.
+     */
+    static final class Binding implements View.OnLayoutChangeListener {
         final int nodeId;
         StickyPosition.Constraint constraint; // null for all-auto sticky (no scroll clamp)
         float cumDxDp;
         float cumDyDp;
+        private NvViewNode node;
+        private View held;
+        private float dxDp;
+        private float dyDp;
+        private float density;
 
         Binding(int nodeId, StickyPosition.Constraint constraint) {
             this.nodeId = nodeId;
             this.constraint = constraint;
+        }
+
+        void hold(NvViewNode node, float dxDp, float dyDp, float density) {
+            if (held != node.view) {
+                release();
+                held = node.view;
+                held.addOnLayoutChangeListener(this);
+            }
+            this.node = node;
+            this.dxDp = dxDp;
+            this.dyDp = dyDp;
+            this.density = density;
+            place(node, dxDp, dyDp, density);
+        }
+
+        void release() {
+            if (held != null) held.removeOnLayoutChangeListener(this);
+            held = null;
+            node = null;
+        }
+
+        @Override
+        public void onLayoutChange(View v, int l, int t, int r, int b, int oldL, int oldT, int oldR, int oldB) {
+            if (held == v) place(node, dxDp, dyDp, density);
         }
     }
 
@@ -55,6 +88,7 @@ final class NvStickyOffset {
     private final StickyPosition.DfsScratch dfsScratch = new StickyPosition.DfsScratch();
 
     void clear() {
+        for (int i = 0; i < bindings.size(); i++) bindings.get(i).release();
         bindings.clear();
         byId.clear();
     }
@@ -97,7 +131,7 @@ final class NvStickyOffset {
             final int idx = s.resolve(b.nodeId);
             if (idx <= 0 || !StickyPosition.isSticky(s, layout, idx)) {
                 final NvViewNode n = r.node(b.nodeId);
-                if (n != null) applyStackingOnly(n, b, density);
+                if (n != null) applyStackingOnly(n, b, density); else b.release();
                 byId.remove(b.nodeId);
                 bindings.remove(i);
             } else {
@@ -174,8 +208,7 @@ final class NvStickyOffset {
             final NvViewNode n = r.node(b.nodeId);
             if (n != null) applyStackingOnly(n, b, density);
         }
-        bindings.clear();
-        byId.clear();
+        clear();
     }
 
     private static int baseLeftPx(NvViewNode node, View v, float density) {
@@ -186,16 +219,21 @@ final class NvStickyOffset {
                 : Math.round(baseX * density);
     }
 
-    void applyStackingOnly(NvViewNode node, Binding b, float density) {
+    /** Moves the view of {@code node} to its place in the scene, and from there by the shift. */
+    private static void place(NvViewNode node, float dxDp, float dyDp, float density) {
         final View v = node.view;
-        if (v == null) return;
-        b.cumDxDp = 0f;
-        b.cumDyDp = 0f;
         final float baseY = node.stackingHostId != 0 ? node.promotedY : node.y;
-        final int deltaX = baseLeftPx(node, v, density) - v.getLeft();
-        final int deltaY = Math.round(baseY * density) - v.getTop();
+        final int deltaX = baseLeftPx(node, v, density) + Math.round(dxDp * density) - v.getLeft();
+        final int deltaY = Math.round((baseY + dyDp) * density) - v.getTop();
         if (deltaX != 0) v.offsetLeftAndRight(deltaX);
         if (deltaY != 0) v.offsetTopAndBottom(deltaY);
+    }
+
+    void applyStackingOnly(NvViewNode node, Binding b, float density) {
+        b.release();
+        b.cumDxDp = 0f;
+        b.cumDyDp = 0f;
+        if (node.view != null) place(node, 0f, 0f, density);
     }
 
     void applyBinding(NvViewNode node, Binding b, float scrollXDp, float scrollYDp, float density) {
@@ -204,18 +242,11 @@ final class NvStickyOffset {
 
     void applyBinding(NvViewNode node, Binding b, float scrollXDp, float scrollYDp,
                       float ancDxDp, float ancDyDp, float density) {
-        final View v = node.view;
-        if (v == null) return;
+        if (node.view == null) return;
         if (b.constraint == null) { applyStackingOnly(node, b, density); return; }
         StickyPosition.computeOffset(b.constraint, scrollXDp, scrollYDp, ancDxDp, ancDyDp, scratchXY);
         b.cumDxDp = ancDxDp + scratchXY[0];
         b.cumDyDp = ancDyDp + scratchXY[1];
-        final float baseY = node.stackingHostId != 0 ? node.promotedY : node.y;
-        final int wantLeft = baseLeftPx(node, v, density) + Math.round(scratchXY[0] * density);
-        final int wantTop = Math.round((baseY + scratchXY[1]) * density);
-        final int deltaX = wantLeft - v.getLeft();
-        final int deltaY = wantTop - v.getTop();
-        if (deltaX != 0) v.offsetLeftAndRight(deltaX);
-        if (deltaY != 0) v.offsetTopAndBottom(deltaY);
+        b.hold(node, scratchXY[0], scratchXY[1], density);
     }
 }

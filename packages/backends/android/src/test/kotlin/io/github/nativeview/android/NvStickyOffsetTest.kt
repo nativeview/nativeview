@@ -98,11 +98,16 @@ class NvStickyOffsetTest {
         assertEquals(20, vB.top) // base 10 + 10
         assertEquals(35, vC.top) // base 20 + 15
 
-        // Relayout reset + re-apply reconciles to 200; actual removal restores base top=0 & Z=0!
+        // A layout puts the view back to its margins, and it stays in view. Removal gives it back its place.
         vA.layout(0, 0, 300, 180)
-        helper.applyBinding(nA, bA, 0f, 200f, 0f, 0f, 1f)
         assertEquals(200, vA.top)
+        vA.layout(0, 0, 300, 190)
+        assertEquals("also with another size", 200, vA.top)
+        helper.applyBinding(nA, bA, 0f, 150f, 0f, 0f, 1f)
+        vA.layout(0, 0, 300, 180)
+        assertEquals(150, vA.top)
         helper.remove(nA, 1f)
+        vA.layout(0, 0, 300, 170)
         assertEquals(0, vA.top)
         assertEquals(0f, vA.translationZ, 1e-4f)
         helper.remove(nAuto, 1f)
@@ -120,6 +125,51 @@ class NvStickyOffsetTest {
         val scNode = NvViewNode(reader.nodeId(2), SceneSemantics.Kind.SCROLL, outer2d, inner2d, NvTables.Values.ScrollAxes.BOTH)
         assertEquals(80f, NvStickyOffset.liveScrollX(scNode, 1f), 1e-4f)
         assertEquals(120f, NvStickyOffset.liveScrollY(scNode, 1f), 1e-4f)
+    }
+
+    /** Whatever else asks for a layout, as a heading that is new on its shelf does, must not move what is pinned. */
+    @Test
+    fun stickyBoxStaysInViewThroughLayoutsOfTheContent() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        val renderer = NvSceneRenderer(activity, root, 1f)
+        val b = PackedSceneBuilder(6, 1L, 1)
+        b.rect(1, 0f, 0f, 300f, 200f)
+        b.node(2, 1, 0f, 0f, 300f, 200f)
+        b.node(3, 2, 0f, 0f, 300f, 900f)
+        b.node(4, 3, 0f, 0f, 300f, 0f)
+        b.node(5, 4, 0f, 0f, 300f, 40f)
+        b.table(NvTables.Scroll.KEY, 1, NvTables.Scroll.WORDS, NvTables.Scroll.DENSE)
+            .withDefaults(NvTables.Scroll.defaults())
+            .set(2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        b.table(NvTables.Visual.KEY, 2, NvTables.Visual.WORDS, NvTables.Visual.DENSE)
+            .withDefaults(NvTables.Visual.defaults())
+            .set(2, NvTables.Visual.OVERFLOW_Y, NvTables.Values.Overflow.SCROLL)
+        b.table(NvTables.Layout.KEY, 3, NvTables.Layout.WORDS, NvTables.Layout.DENSE)
+            .withDefaults(NvTables.Layout.defaults())
+            .set(4, NvTables.Layout.POSITION, NvTables.Values.Position.STICKY)
+            .set(4, NvTables.Layout.INSET_TOP, lengthPoints(0f))
+        val reader = b.attach(SceneReader())
+        renderer.apply(reader, FakeFrameHost())
+        val scroller = renderer.viewOf(reader.nodeId(2))
+        fun layOut() {
+            scroller.measure(
+                View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY),
+            )
+            scroller.layout(0, 0, 300, 200)
+        }
+        layOut()
+        val shelf = renderer.viewOf(reader.nodeId(4))
+        for (y in intArrayOf(120, 60)) {
+            scroller.scrollTo(0, y)
+            assertEquals(y, shelf.top)
+            renderer.viewOf(reader.nodeId(5)).requestLayout()
+            layOut()
+            assertEquals("a layout does not take it out of view", y, shelf.top)
+        }
+        scroller.scrollTo(0, 0)
+        assertEquals(0, shelf.top)
     }
 
     @Test
