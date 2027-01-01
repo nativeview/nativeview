@@ -9,6 +9,7 @@ use nativeview_abi::{
     ColorRgba, EventBatchBuf, FrameId, KeyEventInput, SurfaceId, TimestampUs,
 };
 use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::StoreBackend;
 use nativeview_interop::traits::{Locale, ReactiveTraitStore, ReducedMotion, TraitStore};
 #[cfg(feature = "linking")]
 use nativeview_linking::Link as LinkTable;
@@ -157,6 +158,35 @@ fn desktop_collapses_ancestors_into_clickable_spines_with_overflow_counter() {
     assert!(find_by_test_id(&surface, "body-2-active").is_some());
     assert!(find_by_test_id(&surface, "body-1-ref").is_some());
     assert!(find_by_test_id(&surface, "desk-spine-p3").is_some());
+}
+
+#[test]
+fn the_active_pane_is_no_wider_than_the_spines_leave_room_for() {
+    for (width, active, expected) in [(330.0, 0, 242.0), (330.0, 1, 242.0), (1_000.0, 0, 912.0)] {
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            Node::new().style(nativeview_style::TypedStyle::new().width_px(width).height_px(300.0)).child(
+                SlidingPanes::builder()
+                    .panes(make_panes(3))
+                    .active_index(active)
+                    .pane_width_px(900.0)
+                    .active_min_width_px(280.0)
+                    .test_id("narrow")
+                    .build(),
+            )
+        });
+        let mut backend = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut backend).expect("committed");
+        let pane = find_by_test_id(&surface, &format!("narrow-pane-p{active}")).expect("the active pane");
+        assert_eq!(backend.layout_of(pane).expect("laid out").width, expected, "pane {active} in {width}, not measured");
+        for frame in 2..5 {
+            surface.commit_to(FrameId(frame), &mut backend).expect("committed");
+            let mut events = EventBatchBuf::new();
+            backend.drain_events(&mut events);
+            surface.dispatch_events(events.as_validated());
+        }
+        let pane = find_by_test_id(&surface, &format!("narrow-pane-p{active}")).expect("the active pane");
+        assert_eq!(backend.layout_of(pane).expect("laid out").width, expected, "pane {active} of 3 in {width}");
+    }
 }
 
 #[test]

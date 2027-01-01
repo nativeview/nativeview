@@ -132,6 +132,14 @@ pub fn SlidingPanes(
         )
     });
 
+    // What the spines leave for the panes. Nothing is measured at first and in a page from the server: one pane is there then,
+    // and takes what it gets.
+    let room = Memo::new(move || {
+        let width = resolve_container_width(cw_copy.get(), measured_rect.get());
+        let spines = layout.with(|l| l.leading_spine_slots() + l.trailing_spine_slots()) as f32;
+        if width > 0.0 { (width - spines * spine_w_copy.get()).max(1.0) } else { 0.0 }
+    });
+
     let is_rtl = move || use_is_rtl(dir_copy.get());
     let resolved_spine_w = move || {
         valid_positive(Some(spine_w_copy.get())).unwrap_or(DEFAULT_SPINE_WIDTH_PX)
@@ -283,8 +291,7 @@ pub fn SlidingPanes(
                 active_min_copy,
                 pane_w_copy,
                 pane_widths_copy,
-                cw_copy,
-                measured_rect,
+                room,
                 is_rtl,
                 select_cb,
             )

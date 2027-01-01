@@ -247,8 +247,7 @@ pub fn build_visible_pane_node(
     active_min_copy: CopyProp<f32>,
     pane_w_copy: CopyProp<f32>,
     pane_widths_copy: CopyProp<Option<HashMap<Cow<'static, str>, f32>>>,
-    cw_copy: CopyProp<Option<f32>>,
-    measured_rect: ReadSignal<Option<nativeview_engine::LayoutRect>>,
+    room: Memo<f32>,
     is_rtl: impl Fn() -> bool + Copy + 'static,
     select_cb: Callback<usize>,
 ) -> Node {
@@ -313,9 +312,10 @@ pub fn build_visible_pane_node(
                     s = s.max_width_px(max_w);
                 }
             } else if is_active {
-                let cw = resolve_container_width(cw_copy.get(), measured_rect.get());
+                // No pane is wider than its room: the spines would cover the rest of it.
+                let room = room.get();
                 if let Some(explicit_w) = external_w {
-                    let eff_w = if cw > 0.0 { explicit_w.min(cw) } else { explicit_w };
+                    let eff_w = explicit_w.min(room);
                     if is_last {
                         s = s.flex_grow(1.0).flex_shrink(1.0).min_width_px(eff_w);
                     } else {
@@ -328,8 +328,7 @@ pub fn build_visible_pane_node(
                 } else {
                     let min_w = valid_positive(Some(active_min_copy.get()))
                         .unwrap_or(DEFAULT_ACTIVE_MIN_WIDTH_PX);
-                    let eff_min = if cw > 0.0 { min_w.min(cw) } else { min_w };
-                    s = s.flex_grow(1.0).flex_shrink(1.0).min_width_px(eff_min);
+                    s = s.flex_grow(1.0).flex_shrink(1.0).min_width_px(min_w.min(room));
                 }
             } else {
                 let ref_w = external_w
