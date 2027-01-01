@@ -39,7 +39,8 @@ pub use frame_job::{
     register_frame_job,
 };
 pub use modifiers::{CustomEventModifier, RawEventModifier, TypedEventModifier};
-pub use notice::{ContactNotice, ContactWatcher};
+pub use nativeview_engine::ext::gesture::ContactNotice;
+pub use notice::ContactWatcher;
 pub use post_dispatch::{
     PostDispatchHookId, PostDispatchModifier, ReconcileEndModifier, on_dispatch_batch_end,
     on_reconcile_end,

@@ -96,7 +96,7 @@ pub use devtools::{
 pub use engine::{
     CommandAction, GestureCommand, GestureCommandQueue, GestureEngineState, GestureHost,
     GestureStateManager, HostEngineMark, MAX_ATTACHED_NODES, MAX_INSTANCES, MAX_PENDING_COMMANDS,
-    Notice, Said, host_engine_installed,
+    Said, host_engine_installed,
 };
 pub use events::{
     CustomEvent, GestureCommon, GestureEvent, GestureTarget, LongPressEvent, PanEvent, PinchEvent,

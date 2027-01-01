@@ -5,24 +5,11 @@
 use std::rc::Rc;
 
 use nativeview_abi::{InteractionEvent, SurfaceId, ValidatedEvent};
+use nativeview_engine::ext::gesture::ContactNotice;
 use nativeview_engine::tracker::PointerKey;
 use nativeview_store::{NodeId, NodeStore};
 
 use super::{EventCx, EventRegistry, capture::pointer_key_of};
-
-/// What a node says about a contact.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContactNotice {
-    /// The node has the first say and still decides, as a navigator does about a press at its edge. Drags of other nodes
-    /// wait for it. Taps and holds do not.
-    Deciding,
-    /// The node does not want the contact. Whoever waited goes on.
-    Declined,
-    /// The node dragged first. The contact is out for every recognizer.
-    Taken,
-    /// The node claimed the contact as it went down, as a slider does. It is out for the gestures around the node.
-    Grabbed,
-}
 
 /// Hears of the notices of a surface: the contact, and the node that says it.
 pub type ContactWatcher = Rc<dyn Fn(&NodeStore, SurfaceId, PointerKey, NodeId, ContactNotice)>;

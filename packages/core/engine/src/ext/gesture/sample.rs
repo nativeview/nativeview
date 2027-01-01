@@ -41,6 +41,21 @@ impl PointerPhase {
     }
 }
 
+/// What a node says about a contact that is down. A gesture engine sees every sample before the listeners of the app do,
+/// so it is told who else wants the contact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactNotice {
+    /// The node has the first say and still decides, as a navigator does about a press at its edge. Drags of other nodes
+    /// wait for it. Taps and holds do not.
+    Deciding,
+    /// The node does not want the contact. Whoever waited goes on.
+    Declined,
+    /// The node dragged first. The contact is out for every recognizer.
+    Taken,
+    /// The node claimed the contact as it went down, as a slider does. It is out for the gestures around the node.
+    Grabbed,
+}
+
 /// One raw pointer sample, as the core pointer stage sees it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointerSample {

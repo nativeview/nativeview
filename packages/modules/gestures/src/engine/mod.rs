@@ -30,7 +30,7 @@ pub use command::{
     MAX_PENDING_COMMANDS, host_engine_installed,
 };
 pub use host::GestureHost;
-pub use notice::{Notice, Said};
+pub use notice::Said;
 
 use crate::custom::RecognizerRegistry;
 use crate::events::TouchSnapshot;

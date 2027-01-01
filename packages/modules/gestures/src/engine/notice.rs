@@ -1,10 +1,10 @@
 //! What the surface says about a contact that is down, and what recognizers make of it. They see every sample before the
 //! app does, so a navigator that watches the edge of the screen could not stop the row under the finger in time. It says
-//! with the press that it [decides first](Notice::Deciding), and a control says that the contact [is its
-//! own](Notice::Grabbed).
+//! with the press that it [decides first](ContactNotice::Deciding), and a control says that the contact [is its
+//! own](ContactNotice::Grabbed).
 
 use nativeview_abi::NodeId;
-use nativeview_engine::ext::gesture::{GestureState, PointerPhase, PointerSample};
+use nativeview_engine::ext::gesture::{ContactNotice, GestureState, PointerPhase, PointerSample};
 use nativeview_engine::ext::input::capture_owner;
 use nativeview_engine::semantics::is_within_subtree;
 use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey};
@@ -15,28 +15,15 @@ use super::pointers::POINTER_BITS;
 use super::recognize::Rec;
 use super::{GestureEngineState, Input, MAX_ATTACHED_NODES, MAX_INSTANCES};
 
-/// What is said about a contact.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Notice {
-    /// The node decides first. Drags wait for it.
-    Deciding,
-    /// The node does not want the contact.
-    Declined,
-    /// The node has the contact. No recognizer may use it.
-    Taken,
-    /// A control in the node has the contact. The gestures of the node that would take it let go.
-    Grabbed,
-}
-
 /// `notice` about contact `key`, said by or for `node`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Said {
     /// The contact.
     pub key: PointerKey,
-    /// The node that decides, or for [`Notice::Grabbed`] the gesture node around the control.
+    /// The node that decides, or for [`ContactNotice::Grabbed`] the gesture node around the control.
     pub node: NodeId,
     /// What is said.
-    pub notice: Notice,
+    pub notice: ContactNotice,
 }
 
 /// One contact can be grabbed from every attached node, and the others can each have somebody who decides.
@@ -135,19 +122,19 @@ impl GestureEngineState {
         for Said { key, node, notice } in self.commands.take_notices().0.into_iter().flatten() {
             let Some(k) = self.pointers.index_of(key) else { continue };
             match notice {
-                Notice::Deciding => {
+                ContactNotice::Deciding => {
                     if let Some(contact) = self.pointers.get_mut(k) {
                         contact.deciders.add(node);
                     }
                 }
-                Notice::Declined => {
+                ContactNotice::Declined => {
                     if let Some(contact) = self.pointers.get_mut(k) {
                         contact.deciders.remove(node);
                         self.retry = true;
                     }
                 }
-                Notice::Taken => self.drop_contact(cx, k, false),
-                Notice::Grabbed => self.let_go(cx, k, node),
+                ContactNotice::Taken => self.drop_contact(cx, k, false),
+                ContactNotice::Grabbed => self.let_go(cx, k, node),
             }
         }
     }

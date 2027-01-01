@@ -7,10 +7,10 @@ use nativeview_abi::{
 };
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{
-    PointerPhase, PointerSample, TrackpadGestureKind, TrackpadSample,
+    ContactNotice, PointerPhase, PointerSample, TrackpadGestureKind, TrackpadSample,
 };
 use nativeview_engine::tracker::{PointerKey, PointerType};
-use nativeview_gestures::{GestureEngineState, GestureNodeFlags, HostEngineMark, Notice, Said};
+use nativeview_gestures::{GestureEngineState, GestureNodeFlags, HostEngineMark, Said};
 use nativeview_store::NodeStore;
 
 use crate::click::OwedClick;
@@ -283,7 +283,7 @@ impl GestureCore {
         }
         self.with_host(surface, chain.hit(), |e, h| e.on_pointer(h, s, out));
         for &node in chain.around_control() {
-            self.engine.commands().notify(Said { key: s.key, node, notice: Notice::Grabbed });
+            self.engine.commands().notify(Said { key: s.key, node, notice: ContactNotice::Grabbed });
         }
         if self.no_contacts() {
             self.block_menu = false;

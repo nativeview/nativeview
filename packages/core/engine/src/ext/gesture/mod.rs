@@ -51,7 +51,7 @@ use nativeview_abi::NodeId;
 pub use arena::{ArenaDecision, GestureArenas, PointerArena, MAX_ARENA_MEMBERS};
 pub use deadline::{Deadline, MultiDeadline};
 pub use pinch::{PinchConfig, PinchPhase, PinchSample, PinchTransformRecognizer, PinchUpdate};
-pub use sample::{PointerPhase, PointerSample, TrackpadGestureKind, TrackpadSample};
+pub use sample::{ContactNotice, PointerPhase, PointerSample, TrackpadGestureKind, TrackpadSample};
 pub use state::{GestureState, GestureTransition};
 
 /// The closed core recognizer set (see the module docs).
