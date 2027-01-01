@@ -29,6 +29,7 @@ pub mod overlay_motion;
 pub mod pan;
 #[cfg(feature = "overlays")]
 pub mod positioning;
+pub mod pointer_near;
 pub mod presentation;
 pub mod pressable;
 pub mod scroll_affordance;
@@ -104,13 +105,14 @@ pub use hover_corridor::{
 #[cfg(feature = "overlays")]
 pub use hover_intent::{
     FOCUS_RETURN_SUPPRESS_MS, HoverGroupState, HoverIntent, HoverIntentAction,
-    HoverIntentController, HoverIntentGroup, HoverIntentGroupConfig, HoverIntentKind, PointerNear,
+    HoverIntentController, HoverIntentGroup, HoverIntentGroupConfig, HoverIntentKind,
     HoverOpenKind, WarmGroupSnapshot, clear_focus_return_suppression,
     is_focus_return_suppressed_at, provide_hover_intent_group, provide_hover_intent_group_for,
     suppress_focus_return, suppress_focus_return_ms, use_hover_intent, use_hover_intent_group,
-    use_hover_intent_with_kind, use_pointer_near,
+    use_hover_intent_with_kind,
 };
 pub use id::use_instance_id;
+pub use pointer_near::{PointerNear, use_pointer_near};
 pub use into_view::{
     DEFAULT_SCROLL_INTO_VIEW_DURATION_MS, MAX_SCROLL_ANCESTORS, RevealAlign, ScrollAncestorMetric,
     ScrollIntoViewBehavior, ScrollIntoViewContainer, ScrollIntoViewController, ScrollIntoViewItem,

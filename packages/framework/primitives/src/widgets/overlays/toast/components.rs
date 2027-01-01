@@ -18,7 +18,7 @@ use nativeview_view::{
 };
 
 use super::{ToastController, ToastPriority};
-use crate::hover_intent::{PointerNear, use_pointer_near};
+use crate::pointer_near::{PointerNear, use_pointer_near};
 use crate::pressable::Pressable;
 
 /// How far beside a card and its buttons the pointer still holds the timer, in logical pixels.

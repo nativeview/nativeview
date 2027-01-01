@@ -8,8 +8,9 @@ use nativeview_primitives::hover_intent::{
     HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HoverGroupState, HoverIntent,
     HoverIntentAction as A, HoverIntentGroupConfig, HoverIntentKind, HoverOpenKind,
     TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, WarmGroupSnapshot, default_hover_intent_group,
-    is_hover_pointer, reset_warm_group,
+    reset_warm_group,
 };
+use nativeview_primitives::pointer_near::is_hover_pointer;
 use nativeview_primitives::positioning::Rect;
 
 const TRIGGER: Rect = Rect::new(180.0, 30.0, 80.0, 28.0);

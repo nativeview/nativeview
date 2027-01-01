@@ -3,21 +3,25 @@
 //! Nothing is laid over what surrounds the boxes, so the page beside them keeps its hover and its
 //! clicks.
 
-use nativeview_abi::InteractionEvent;
-use nativeview_layout::overlay::{Point, Rect};
+use nativeview_abi::{InteractionEvent, NV_POINTER_TYPE_TOUCH};
+use nativeview_engine::LayoutRect;
 use nativeview_reactive::{Signal, StoredValue, create_effect, on_cleanup};
 use nativeview_view::{NodeRef, use_node_rect, use_node_ref, use_root_pointer};
 
-use super::is_hover_pointer;
-use crate::hover_corridor::layout_to_rect;
+/// Whether a pointer event of `pointer_type` counts as hover (touch contacts never do: a tap
+/// fires enter/leave around the press, which must neither open nor close hover content).
+#[inline]
+pub const fn is_hover_pointer(pointer_type: u8) -> bool {
+    pointer_type != NV_POINTER_TYPE_TOUCH
+}
 
 /// Says whether a pointer that can hover is within some distance of any watched box
 /// (see [`use_pointer_near`]).
 #[derive(Clone, Copy)]
 pub struct PointerNear {
     reach_px: f32,
-    at: StoredValue<Option<Point>>,
-    boxes: StoredValue<Vec<(NodeRef, Option<Rect>)>>,
+    at: StoredValue<Option<(f32, f32)>>,
+    boxes: StoredValue<Vec<(NodeRef, Option<LayoutRect>)>>,
     watches: Signal<bool>,
     near: Signal<bool>,
 }
@@ -36,7 +40,7 @@ pub fn use_pointer_near(reach_px: f32) -> PointerNear {
     use_root_pointer(InteractionEvent::PointerMove, active, move |cx| {
         let ev = cx.event();
         if is_hover_pointer(ev.pointer_type()) {
-            near.pointer_at(Some(Point::new(ev.x(), ev.y())));
+            near.pointer_at(Some((ev.x(), ev.y())));
         }
     });
     use_root_pointer(InteractionEvent::PointerLeave, active, move |cx| {
@@ -63,7 +67,7 @@ impl PointerNear {
         let _ = self.boxes.try_write(|boxes| boxes.push((node, None)));
         let _ = self.watches.try_set(true);
         create_effect(move || {
-            let rect = rect.get().map(layout_to_rect);
+            let rect = rect.get();
             let _ = self.boxes.try_write(|boxes| {
                 if let Some(entry) = boxes.iter_mut().find(|(other, _)| *other == node) {
                     entry.1 = rect;
@@ -86,7 +90,7 @@ impl PointerNear {
         node
     }
 
-    fn pointer_at(self, at: Option<Point>) {
+    fn pointer_at(self, at: Option<(f32, f32)>) {
         let _ = self.at.try_set(at);
         self.update();
     }
@@ -97,7 +101,7 @@ impl PointerNear {
             self.boxes
                 .try_with(|boxes| {
                     boxes.iter().any(|(_, rect)| {
-                        rect.is_some_and(|rect| rect.distance_to_point(at) <= self.reach_px)
+                        rect.is_some_and(|rect| is_within(rect, at, self.reach_px))
                     })
                 })
                 .unwrap_or(false)
@@ -106,4 +110,11 @@ impl PointerNear {
             let _ = self.near.try_set(near);
         }
     }
+}
+
+/// Whether `(x, y)` is in `rect` or at most `reach_px` away from it.
+fn is_within(rect: LayoutRect, (x, y): (f32, f32), reach_px: f32) -> bool {
+    let dx = (rect.x - x).max(x - rect.x - rect.width).max(0.0);
+    let dy = (rect.y - y).max(y - rect.y - rect.height).max(0.0);
+    dx.hypot(dy) <= reach_px
 }

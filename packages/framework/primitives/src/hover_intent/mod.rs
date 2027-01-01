@@ -8,7 +8,6 @@
 //! returning a `Copy` [`HoverIntentController`] whose `bind_*` methods attach the listeners.
 
 mod group;
-mod near;
 mod state;
 
 pub use group::{
@@ -19,10 +18,9 @@ pub use group::{
     reset_warm_group, suppress_focus_return, suppress_focus_return_for, suppress_focus_return_ms,
     use_hover_intent_group,
 };
-pub use near::{PointerNear, use_pointer_near};
 pub use state::{
     FOCUS_RETURN_SUPPRESS_MS, HoverGroupState, HoverIntent, HoverIntentAction, HoverIntentKind,
-    HoverOpenKind, HoverReasons, WARM_GROUP_WINDOW_MS, WarmGroupSnapshot, is_hover_pointer,
+    HoverOpenKind, HoverReasons, WARM_GROUP_WINDOW_MS, WarmGroupSnapshot,
 };
 
 use nativeview_abi::InteractionEvent;
@@ -35,6 +33,7 @@ use nativeview_store::ValidatedEvent;
 use nativeview_view::{EventCx, Node, NodeRef, use_node_rect, use_node_ref, use_root_pointer};
 
 use crate::hover_corridor::{PointerSample, layout_to_rect};
+use crate::pointer_near::is_hover_pointer;
 
 /// Tooltip open delay (ms): long enough that sweeping across controls shows nothing.
 pub const TOOLTIP_OPEN_DELAY_MS: u32 = 350;

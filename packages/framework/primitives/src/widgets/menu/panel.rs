@@ -48,12 +48,7 @@ pub(crate) fn is_submenu_close_repeat(key: &str, repeat: bool, is_rtl: bool) -> 
     repeat && is_submenu_close_trigger_key(key, is_rtl)
 }
 
-#[cfg(feature = "overlays")]
-pub(crate) use crate::hover_intent::is_hover_pointer;
-#[cfg(not(feature = "overlays"))]
-pub(crate) const fn is_hover_pointer(pointer_type: u8) -> bool {
-    pointer_type != nativeview_abi::NV_POINTER_TYPE_TOUCH
-}
+pub(crate) use crate::pointer_near::is_hover_pointer;
 
 /// Touch generates an enter before the press. Only an already-held contact
 /// scrubbing across the menu should open a panel on enter.

@@ -3,7 +3,6 @@
 //! [`HoverCorridor`] bridging pointer travel from a trigger to its floating content. Every timer
 //! decision is returned as a [`HoverIntentAction`] for the caller to run.
 
-use nativeview_abi::NV_POINTER_TYPE_TOUCH;
 
 use crate::hover_corridor::{
     CorridorConfig, CorridorDecision, DEFAULT_CORRIDOR_BUFFER_PX, DEFAULT_CORRIDOR_PEN_SLOP_PX,
@@ -470,13 +469,6 @@ impl HoverIntent {
         self.is_open = false;
         HoverIntentAction::CloseNow
     }
-}
-
-/// Whether a pointer event of `pointer_type` counts as hover (touch contacts never do: a tap
-/// fires enter/leave around the press, which must neither open nor close hover content).
-#[inline]
-pub const fn is_hover_pointer(pointer_type: u8) -> bool {
-    pointer_type != NV_POINTER_TYPE_TOUCH
 }
 
 #[inline]
