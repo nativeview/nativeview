@@ -14,6 +14,7 @@ use nativeview_abi::{
     InteractionEvent, NV_POINTER_ID_ALL, ValidatedEvent, is_pointer_kind,
 };
 use nativeview_engine::ext::input::capture_owner;
+use nativeview_engine::semantics::is_within_subtree;
 use nativeview_engine::tracker::{
     MAX_ACTIVE_POINTERS, PointerCaptureRequest, PointerCaptureRequests, PointerKey, PointerType,
 };
@@ -193,10 +194,6 @@ impl CaptureMirror {
     }
 }
 
-fn is_within(store: &NodeStore, node: NodeId, around: NodeId) -> bool {
-    std::iter::successors(Some(node), |&at| store.parent(at)).any(|at| at == around)
-}
-
 /// A pointer that a recognizer of `node` took. `before` had claimed it by then.
 #[derive(Clone, Copy)]
 pub(crate) struct Taken {
@@ -217,7 +214,7 @@ pub(crate) fn claim(
 ) -> bool {
     let is_free = captures
         .claimant(key)
-        .is_none_or(|owner| before == Some(owner) && !is_within(store, owner, node));
+        .is_none_or(|owner| before == Some(owner) && !is_within_subtree(store, owner, node));
     if !is_free {
         return false;
     }
@@ -235,7 +232,7 @@ fn claim_kept(
     node: NodeId,
 ) -> bool {
     let is_free = captures.get(key).is_some_and(|c| {
-        !c.node.is_null() && (!c.explicit || (c.taken && c.node != node && is_within(store, c.node, node)))
+        !c.node.is_null() && (!c.explicit || (c.taken && c.node != node && is_within_subtree(store, c.node, node)))
     });
     is_free && request(captures, capture_requests, key, node, true, true)
 }

@@ -128,7 +128,12 @@ impl Motion {
                     return;
                 };
                 if s.begin(e.pointer_id(), e.x(), e.y(), width, e.timestamp().0) {
-                    press.follow(cx, s.config().drag_slop);
+                    // A closed panel takes presses at its edge only. There, the swipe of a row waits for it.
+                    if bounded && s.position() == 0. {
+                        press.follow_first(cx, s.config().drag_slop);
+                    } else {
+                        press.follow(cx, s.config().drag_slop);
+                    }
                     if !bounded {
                         cx.stop_propagation();
                     }

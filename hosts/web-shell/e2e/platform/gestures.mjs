@@ -143,23 +143,85 @@ async function checkDerivedClicks(cdp, evalJs) {
   }
 }
 
-/** Drags through `(from, y)` to the left in small steps, so that no threshold is skipped. */
+/** Where a drag from `from` to `to` stops on its way. Small steps meet every threshold on its own. */
+function stops(from, to, step) {
+  const count = Math.floor(Math.abs(to - from) / step);
+  return Array.from({ length: count }, (_, i) => from + Math.sign(to - from) * step * (i + 1));
+}
+
+/** Controls that the browser drags by itself keep their drag in a row that swipes. */
+async function checkControlsKeepTheirDrag(evalJs, drags, take) {
+  // Like a control that an app puts there: 300 wide, at the left of the row, one below the other.
+  await evalJs(`document.querySelector('[data-testid="gc-row"]').insertAdjacentHTML("beforeend", [
+    '<input type=range min=0 max=100 value=0 data-c=range>',
+    '<input type=range min=0 max=100 value=0 disabled data-c=off>',
+    '<input value="words that people select with a mouse in this field" data-c=field>',
+  ].map((html, i) => html.replace(">", ' style="position:absolute;box-sizing:border-box;border:0;padding:0;margin:0;'
+    + 'left:0;width:300px;height:20px;top:' + (10 + i * 30) + 'px">')).join(""))`);
+  const control = (name, what) => evalJs(`((el) => ${what})(document.querySelector('[data-c=${name}]'))`);
+  for (const [device, drag] of Object.entries(drags)) {
+    for (const step of [1, 7, 60]) {
+      await control("range", "{ el.value = 0; }");
+      await drag(120, step, 30, 270);
+      await sleep(50);
+      const [did, value] = [await take(), Number(await control("range", "el.value"))];
+      assert(did === "" && value >= 75, `${device} drags a slider in the row in steps of ${step}: "${did}", at ${value}`);
+      // Nobody can drag this one, so the row has the press.
+      await drag(150, step, 30, 270);
+      await sleep(50);
+      const off = await take();
+      assert(off === "row", `${device} drags over a disabled slider in steps of ${step}: "${off}"`);
+    }
+  }
+  await drags.mouse(180, 7, 30, 270);
+  await sleep(50);
+  const [did, selected] = [await take(), await control("field", "el.selectionEnd - el.selectionStart")];
+  assert(did === "" && selected > 10, `the mouse selects the text of a field in the row: "${did}", ${selected} characters`);
+  await evalJs(`document.querySelectorAll("[data-c]").forEach((el) => el.remove())`);
+
+  // A minute of silence, 8 kHz and 8 bit.
+  await evalJs(`(async () => {
+    const samples = 60 * 8000, head = new DataView(new ArrayBuffer(44));
+    const text = (at, word) => [...word].forEach((c, i) => head.setUint8(at + i, c.charCodeAt(0)));
+    text(0, "RIFF"); head.setUint32(4, 36 + samples, true); text(8, "WAVEfmt "); head.setUint32(16, 16, true);
+    head.setUint16(20, 1, true); head.setUint16(22, 1, true); head.setUint32(24, 8000, true); head.setUint32(28, 8000, true);
+    head.setUint16(32, 1, true); head.setUint16(34, 8, true); text(36, "data"); head.setUint32(40, samples, true);
+    const el = document.createElement("audio");
+    Object.assign(el, { controls: true, src: URL.createObjectURL(new Blob([head, new Uint8Array(samples).fill(128)], { type: "audio/wav" })) });
+    el.dataset.c = "audio";
+    el.style.cssText = "position:absolute;left:0;top:20px;width:400px;height:54px";
+    document.querySelector('[data-testid="gc-row"]').append(el);
+    await new Promise((ready) => el.addEventListener("canplay", ready, { once: true }));
+  })()`);
+  await sleep(200);
+  for (const [device, drag] of Object.entries(drags)) {
+    await control("audio", "{ el.currentTime = 0; }");
+    await drag(147, 5, 170, 250);
+    await sleep(50);
+    const [did, time] = [await take(), await control("audio", "el.currentTime")];
+    assert(did === "" && time > 20, `${device} drags the time of a player in the row: "${did}", at ${time} s`);
+  }
+  await control("audio", "{ URL.revokeObjectURL(el.src); el.remove(); }");
+  console.log("    a slider, a field and a player in the row keep their drag");
+}
+
 async function checkOneDragDoesOneThing(cdp, evalJs) {
   const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", {
     type, touchPoints: points.map(([x, y]) => ({ x, y, id: 1, radiusX: 1, radiusY: 1, force: 1 })),
   });
   const drags = {
-    mouse: async (y, step) => {
-      await mouse(cdp, "mousePressed", 300, y, { buttons: 1 });
-      for (let x = 300 - step; x >= 180; x -= step) await mouse(cdp, "mouseMoved", x, y, { buttons: 1 });
-      await mouse(cdp, "mouseReleased", 180, y, { buttons: 0 });
+    mouse: async (y, step, from = 300, to = 180) => {
+      await mouse(cdp, "mousePressed", from, y, { buttons: 1 });
+      for (const x of stops(from, to, step)) await mouse(cdp, "mouseMoved", x, y, { buttons: 1 });
+      await mouse(cdp, "mouseReleased", to, y, { buttons: 0 });
     },
-    touch: async (y, step) => {
-      await touch("touchStart", [[300, y]]);
-      for (let x = 300 - step; x >= 180; x -= step) await touch("touchMove", [[x, y]]);
+    touch: async (y, step, from = 300, to = 180) => {
+      await touch("touchStart", [[from, y]]);
+      for (const x of stops(from, to, step)) await touch("touchMove", [[x, y]]);
       await touch("touchEnd", []);
     },
   };
+  const take = () => evalJs(cdp, `window.__nvWasmMod.nv_probe_gesture_claims_take()`);
   const mount = () => evalJs(cdp, `window.__nvWasmMod.nv_probe_gesture_claims_mount()`);
   const unmount = () => evalJs(cdp, `window.__nvWasmMod.nv_probe_gesture_claims_unmount()`);
   // The first app on the page with pointer listeners makes the other one attach its own, once.
@@ -177,8 +239,21 @@ async function checkOneDragDoesOneThing(cdp, evalJs) {
         for (const [where, y, expected] of [["the row", 150, "row"], ["the row", 150, "row"], ["the page", 250, "pager"]]) {
           await drag(y, step);
           await sleep(50);
-          const did = await evalJs(cdp, `window.__nvWasmMod.nv_probe_gesture_claims_take()`);
+          const did = await take();
           assert(did === expected, `${device} drags ${where} in steps of ${step}: "${did}"`);
+        }
+      }
+    }
+    await checkControlsKeepTheirDrag((js) => evalJs(cdp, js), drags, take);
+    for (const [device, drag] of Object.entries(drags)) {
+      for (const step of [1, 7, 60]) {
+        // The page watches its edge, also under the row. What goes to the other side, it gives up.
+        for (const [where, from, to, expected] of [["the edge", 5, 245, "pager"], ["the edge outwards", 18, 0, "row"]]) {
+          if (step > Math.abs(to - from)) continue;
+          await drag(150, step, from, to);
+          await sleep(50);
+          const did = await take();
+          assert(did === expected, `${device} drags from ${where} over the row in steps of ${step}: "${did}"`);
         }
       }
     }

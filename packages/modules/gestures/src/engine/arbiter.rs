@@ -239,7 +239,7 @@ impl GestureEngineState {
         if self.pool[i].is_none_or(|x| x.state != GestureState::Began) {
             return false;
         }
-        let mut blocked = false;
+        let mut blocked = self.must_wait(i);
         for j in 0..MAX_INSTANCES {
             let Some(other) = self.pool[j].filter(|x| j != i && x.state.is_live()) else {
                 continue;
@@ -375,7 +375,7 @@ impl GestureEngineState {
     fn break_deadlock<H: GestureHost>(&mut self, cx: &mut Cx<'_, H>) -> bool {
         let mut stuck = 0u32;
         for i in 0..MAX_INSTANCES {
-            if self.pending_finish(i).is_some() {
+            if self.pending_finish(i).is_some() && !self.must_wait(i) {
                 stuck |= 1 << i;
             }
         }

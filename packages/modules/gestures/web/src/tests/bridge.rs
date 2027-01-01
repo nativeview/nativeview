@@ -626,3 +626,33 @@ fn a_gesture_says_which_contacts_it_took() {
         f.pointer(Up, kind, 1, 2_016, [100.0, 50.0], row);
     }
 }
+
+/// The DOM side says where a control ends that the browser drags, such as `<input type=range>`.
+#[test]
+fn a_control_that_drags_by_itself_keeps_the_press_from_the_gestures_around_it() {
+    let mut f = Fx::new();
+    let (row, card, button) = (f.row, f.card, f.button);
+    let press = |f: &mut Fx, chain: &GestureChain, ms: u64| {
+        for (phase, x, ms) in [(Down, 100.0, ms), (Move, 145.0, ms + 16), (Move, 190.0, ms + 32), (Up, 190.0, ms + 48)] {
+            let sample = f.sample(phase, PointerType::Touch, 1, ms, [x, 50.0]);
+            let chain = if phase == Down { *chain } else { GestureChain::EMPTY };
+            f.system.lock().pointer(S, &sample, &chain, &mut f.out);
+        }
+        f.system.commands().taken_by(row).into_iter().flatten().count()
+    };
+    let around = |f: &Fx, inner: &[NodeId], outer: &[NodeId]| {
+        let core = f.system.lock();
+        let mut chain = GestureChain::collect(core.scene(), inner.iter().copied());
+        chain.leave_control();
+        outer.iter().for_each(|&node| chain.visit(core.scene(), node));
+        chain
+    };
+    let in_row = around(&f, &[], &[row]);
+    assert_eq!(in_row.around_control(), [row]);
+    assert_eq!(press(&mut f, &in_row, 0), 0, "the slider has it");
+    let beside = f.chain(row);
+    assert!(beside.around_control().is_empty());
+    assert_eq!(press(&mut f, &beside, 1_000), 1, "beside the slider, the row has it");
+    // What is inside the control is its own business.
+    assert_eq!(around(&f, &[button], &[card]).around_control(), [card]);
+}

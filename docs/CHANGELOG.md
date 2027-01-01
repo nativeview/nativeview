@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## The Edge Belongs to the Navigator, the Slider to Itself
+
+- **Back and drawers over rows** (`nativeview-gestures`, `nativeview-router`): a swipe from the edge goes back, or opens the drawer, also when the finger goes down on a row that people can swipe. The row used to take it. It now waits for the navigator, and goes on with the same finger when the navigator gives up. On a page that cannot go back, the edge is the row's.
+- **Sliders in rows**: a control that claims the press keeps the contact from the gestures around it. A row does not move with the thumb of a slider, and holding the thumb is no long press on the row. In browsers this is also so for `<input type=range>`, the controls of a video, and for the text of a field that people select with a mouse. `<input type=range>` used to stop after a few pixels.
+- **`PointerContact::follow_first`** follows a contact with the first say about it, for navigators of your own.
+- **Contacts that end unheard**: a surface that recognizes gestures by itself does not hear where a contact ends that a control keeps. The next primary contact now ends it, and it does not fill up the table of contacts.
+
 ## Panels That People Arrange (`DockLayout`)
 
 - **A panel is mounted once** (`packages/framework/ui/src/components/layout/dock/`): splitting, moving, closing a neighbour, folding, maximizing and loading a layout keep its node, scroll position, caret and state. `DockLayoutGeometry` computes where everything is, and a flat layer of panels follows it. The nested flex boxes, which mounted every panel again after a change of structure, are gone.

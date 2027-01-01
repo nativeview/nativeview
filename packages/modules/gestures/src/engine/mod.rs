@@ -13,6 +13,7 @@ mod command;
 mod feed;
 mod host;
 mod nodes;
+mod notice;
 mod pointers;
 mod recognize;
 
@@ -29,6 +30,7 @@ pub use command::{
     MAX_PENDING_COMMANDS, host_engine_installed,
 };
 pub use host::GestureHost;
+pub use notice::{Notice, Said};
 
 use crate::custom::RecognizerRegistry;
 use crate::events::TouchSnapshot;
@@ -159,6 +161,7 @@ impl GestureEngineState {
         self.run_takeovers(cx);
         self.sweep_removed(cx);
         self.refresh_order();
+        self.run_notices(cx);
         self.run_commands(cx);
         self.settle(cx);
     }
@@ -267,6 +270,7 @@ impl GestureEngineState {
         self.clear();
         let mut sink = [None; MAX_PENDING_COMMANDS];
         let _ = self.commands.drain(&mut sink);
+        let _ = self.commands.take_notices();
     }
 
     fn clear(&mut self) {

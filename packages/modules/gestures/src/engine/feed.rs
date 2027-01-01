@@ -5,12 +5,13 @@ use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{
     GestureState, PointerSample, TrackpadGestureKind, TrackpadSample,
 };
-use nativeview_engine::tracker::PointerType;
+use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerType};
 
 use super::command::{CommandAction, MAX_PENDING_COMMANDS};
 use super::host::{Cx, GestureHost};
 use super::nodes::Pending;
 use super::nodes::hit_chain;
+use super::notice::Grabber;
 use super::pointers::{POINTER_BITS, TRACKPAD_BITS, TRACKPAD_MAGNIFY, TRACKPAD_ROTATE, count};
 use super::recognize::{Rec, Step, StepCx};
 use super::{GestureEngineState, Input, MAX_INSTANCES, NODE_DEADLINE};
@@ -163,6 +164,13 @@ impl GestureEngineState {
             }
             self.drop_contact(cx, k, true); // the host lost this contact's end
         }
+        // A device has one primary contact at a time, so a new one ends the others. A control that kept a contact to
+        // itself also kept its end.
+        for k in 0..MAX_ACTIVE_POINTERS {
+            if s.primary && self.pointers.get(k).is_some_and(|contact| contact.key.kind == s.key.kind) {
+                self.drop_contact(cx, k, true);
+            }
+        }
         let Some(k) = self.pointers.insert(s) else {
             return;
         };
@@ -192,6 +200,7 @@ impl GestureEngineState {
         // Live recognizers first (a second tap, a joining finger), then the idle ones may begin
         // (including those that just finished on this very contact, but not those still holding
         // earlier contacts).
+        let grabber = Grabber::under(cx.host.store(), cx.host.hit());
         self.fresh = bit;
         for pass_live in [true, false] {
             for k in 0..self.order_len.as_usize() {
@@ -208,6 +217,8 @@ impl GestureEngineState {
                     || blocked
                     || busy
                     || !x.filter.accepts(s.key.kind, s.button)
+                    || self.nodes[x.node as usize]
+                        .is_some_and(|node| grabber.keeps_from(cx.host.store(), node.id, &x.rec))
                     || (x.ptrs != 0 && self.app_drag_grip(cx.host.store(), i).is_some())
                 {
                     continue;
@@ -256,6 +267,8 @@ impl GestureEngineState {
             }
         }
         self.release_bit(bit);
+        // Whoever had the first say about it made nothing of it.
+        self.retry |= self.pointers.get(k).is_some_and(|contact| !contact.deciders.is_empty());
         self.pointers.remove(k);
     }
 

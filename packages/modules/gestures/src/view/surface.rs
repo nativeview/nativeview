@@ -27,7 +27,7 @@ use nativeview_reactive::{
     ScopeId, catch_boundary_panic, in_scope, is_scope_alive, is_scope_faulted, throw_error,
 };
 use nativeview_store::{NodeSlotTable, NodeStore, Transaction};
-use nativeview_view::{EventCx, ViewInputCtx};
+use nativeview_view::{ContactNotice, EventCx, ViewInputCtx};
 
 pub(crate) use super::attached::Needs;
 use super::attached::{
@@ -37,7 +37,7 @@ use super::gesture::Gesture;
 use super::handlers::terminal;
 use crate::compose::TreePriority;
 use crate::engine::{
-    GestureCommandQueue, GestureEngineState, GestureStateManager, host_engine_installed,
+    GestureCommandQueue, GestureEngineState, GestureStateManager, Notice, Said, host_engine_installed,
 };
 use crate::events::GestureEvent;
 
@@ -403,6 +403,31 @@ impl ViewGestures {
             let _is_new = cx.claim_pointer(key, node);
         }
         self.dispatch(node, slot, &g, Some(entry), queue);
+    }
+
+    /// Passes on to the engine what `node` decided about the contact `key`. Only this side knows what is around a control.
+    pub(crate) fn on_notice(
+        &self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        key: PointerKey,
+        node: NodeId,
+        notice: ContactNotice,
+    ) {
+        let inner = self.inner.borrow();
+        let queue = GestureCommandQueue::published(surface).unwrap_or_else(|| inner.local.commands());
+        let notice = match notice {
+            ContactNotice::Deciding => Notice::Deciding,
+            ContactNotice::Declined => Notice::Declined,
+            ContactNotice::Taken => Notice::Taken,
+            ContactNotice::Grabbed => {
+                std::iter::successors(store.parent(node), |&at| store.parent(at))
+                    .filter(|&around| inner.nodes.get(around).is_some())
+                    .for_each(|node| queue.notify(Said { key, node, notice: Notice::Grabbed }));
+                return;
+            }
+        };
+        queue.notify(Said { key, node, notice });
     }
 
     /// Whether the surface-local engine recognizes: gestures are attached and neither a host

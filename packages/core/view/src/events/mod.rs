@@ -10,6 +10,7 @@ mod frame;
 mod frame_job;
 mod listeners;
 mod modifiers;
+mod notice;
 mod post_dispatch;
 
 use std::any::Any;
@@ -38,6 +39,7 @@ pub use frame_job::{
     register_frame_job,
 };
 pub use modifiers::{CustomEventModifier, RawEventModifier, TypedEventModifier};
+pub use notice::{ContactNotice, ContactWatcher};
 pub use post_dispatch::{
     PostDispatchHookId, PostDispatchModifier, ReconcileEndModifier, on_dispatch_batch_end,
     on_reconcile_end,
@@ -67,6 +69,7 @@ pub struct EventRegistry {
     pub(crate) interceptors: InputChain<ViewInputInterceptor>,
     interceptor_keys: SmallVec<[u64; 4]>,
     surface_state: SmallVec<[(u64, Rc<dyn Any>); 2]>,
+    contact_watchers: SmallVec<[(u64, ContactWatcher); 1]>,
     frame_ticks: frame::FrameTicks,
     pub(crate) frame_jobs: FrameJobs,
     next_token: u64,

@@ -47,6 +47,21 @@ pub fn target_to_element(target: Option<web_sys::EventTarget>) -> Option<web_sys
     }
 }
 
+/// What a contact drags in the browser itself: the thumb of a slider, the time of a video.
+const DRAGS: &str = "[data-nv-capture=primary],input[type=range],[data-nv-slider],video[controls],audio[controls]";
+/// A mouse also selects the text of a field.
+const SELECTS: &str = "input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],\
+    input[type=tel],input[type=password],input[type=number],textarea,[contenteditable]:not([contenteditable=false])";
+
+/// The element at or around `target` that drags by itself with a press of this kind. The press belongs to it as if it had
+/// captured the pointer, so neither a gesture nor a navigator around it takes it. None if it is disabled, as nobody can
+/// drag it then.
+pub fn drag_owner(target: &web_sys::Element, is_mouse: bool) -> Option<web_sys::Element> {
+    let around = |selector| target.closest(selector).ok().flatten();
+    let owner = around(DRAGS).or_else(|| is_mouse.then(|| around(SELECTS)).flatten())?;
+    owner.closest("[disabled],[aria-disabled=true]").ok().flatten().is_none().then_some(owner)
+}
+
 /// [`is_derived_click`](super::is_derived_click) of a `click` event.
 pub fn derived_click(ev: &web_sys::Event) -> bool {
     let detail = ev.dyn_ref::<web_sys::MouseEvent>().map_or(0, |m| m.detail());

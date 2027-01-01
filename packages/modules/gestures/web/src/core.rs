@@ -10,7 +10,7 @@ use nativeview_engine::ext::gesture::{
     PointerPhase, PointerSample, TrackpadGestureKind, TrackpadSample,
 };
 use nativeview_engine::tracker::{PointerKey, PointerType};
-use nativeview_gestures::{GestureEngineState, GestureNodeFlags, HostEngineMark};
+use nativeview_gestures::{GestureEngineState, GestureNodeFlags, HostEngineMark, Notice, Said};
 use nativeview_store::NodeStore;
 
 use crate::click::OwedClick;
@@ -282,6 +282,9 @@ impl GestureCore {
             _ => return,
         }
         self.with_host(surface, chain.hit(), |e, h| e.on_pointer(h, s, out));
+        for &node in chain.around_control() {
+            self.engine.commands().notify(Said { key: s.key, node, notice: Notice::Grabbed });
+        }
         if self.no_contacts() {
             self.block_menu = false;
         }

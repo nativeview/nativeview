@@ -2,7 +2,8 @@
 //! `hosts/web-shell/e2e/platform/gestures.mjs` drags it with a trusted mouse and a trusted finger.
 //!
 //! ```text
-//! #nv-gesture-claims 400×300 (fixed at 0,0)   follows contacts as a pager does, and records "pager"
+//! #nv-gesture-claims 400×300 (fixed at 0,0)   follows contacts as a pager does, and records "pager". It has the first say
+//! │                                           in the 20 px at its left, as a navigator does
 //! └─ gc-row (0,100) 400×100                   horizontal pan, records "row"
 //! ```
 
@@ -21,6 +22,7 @@ use nativeview_tables::tables::{Position, TouchAction};
 use nativeview_view::{ContactFollower, Node, PointerContact, ReactiveSurface};
 use wasm_bindgen::prelude::*;
 
+const EDGE: f32 = 20.0;
 const HOST_ID: &str = "nv-gesture-claims";
 const SURFACE: SurfaceId = SurfaceId::new(7, 0);
 
@@ -32,8 +34,9 @@ fn record(what: &'static str) {
     HAPPENED.with_borrow_mut(|happened| happened.push(what));
 }
 
+/// Whether it drags, while it follows a contact, and where one began that it has the first say about.
 #[derive(Clone, Default)]
-struct Pager(Rc<Cell<Option<bool>>>);
+struct Pager(Rc<Cell<Option<bool>>>, Rc<Cell<Option<f32>>>);
 
 impl ContactFollower for Pager {
     fn dragging(&self) -> Option<bool> {
@@ -56,12 +59,23 @@ fn page() -> Node {
         })
         .on_pointer(InteractionEvent::PointerDown, move |cx| {
             if press.accepts(cx) {
+                let (x, slop) = (cx.event().x(), NvGestureSettings::DEFAULT.touch_slop_dp);
                 pressed.0.set(Some(false));
-                press.follow(cx, NvGestureSettings::DEFAULT.touch_slop_dp);
+                pressed.1.set((x <= EDGE).then_some(x));
+                if x <= EDGE {
+                    press.follow_first(cx, slop);
+                } else {
+                    press.follow(cx, slop);
+                }
             }
         })
         .on_pointer(InteractionEvent::PointerMove, move |cx| {
-            if motion.accepts_move(cx) && moved.0.replace(Some(true)) == Some(false) {
+            if !motion.accepts_move(cx) {
+                return;
+            }
+            if moved.0.get() == Some(false) && moved.1.get().is_some_and(|start| cx.event().x() < start) {
+                motion.give_up(cx);
+            } else if moved.0.replace(Some(true)) == Some(false) {
                 cx.set_pointer_capture(cx.current_target());
                 record("pager");
             }

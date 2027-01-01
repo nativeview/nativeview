@@ -14,6 +14,8 @@ use crate::scene::GestureScene;
 pub struct GestureChain {
     ids: [NodeId; MAX_ATTACHED_NODES],
     len: usize,
+    /// How many of them are in the control that drags by itself under the contact.
+    inner: usize,
     flags: GestureNodeFlags,
 }
 
@@ -28,6 +30,7 @@ impl GestureChain {
     pub const EMPTY: Self = Self {
         ids: [NodeId::NULL; MAX_ATTACHED_NODES],
         len: 0,
+        inner: MAX_ATTACHED_NODES,
         flags: GestureNodeFlags::empty(),
     };
 
@@ -50,6 +53,17 @@ impl GestureChain {
             self.len += 1;
             self.flags = self.flags.union(flags);
         }
+    }
+
+    /// The nodes visited from here on are around a control that drags by itself, such as a slider.
+    pub fn leave_control(&mut self) {
+        self.inner = self.inner.min(self.len);
+    }
+
+    /// The gesture nodes around that control.
+    #[inline]
+    pub fn around_control(&self) -> &[NodeId] {
+        &self.ids[self.inner.min(self.len)..self.len]
     }
 
     /// The gesture nodes, innermost first.

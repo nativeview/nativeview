@@ -14,7 +14,7 @@ use super::ListenedNodes;
 pub(crate) use crate::events_dom::RootEventDelegator;
 #[cfg(target_arch = "wasm32")]
 pub use super::wasm_helpers::{
-    collect_ancestors, collect_ancestors_into, derived_click, find_owned_by_id, for_each_owned_ancestor,
+    collect_ancestors, collect_ancestors_into, derived_click, drag_owner, find_owned_by_id, for_each_owned_ancestor,
     node_element_target, now_us, owned_child_index, owned_target, project_active, root_active_element,
     target_to_element, DomListenerGuard,
 };

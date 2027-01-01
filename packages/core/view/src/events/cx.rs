@@ -6,7 +6,7 @@ use nativeview_abi::{
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_store::{NodeId, NodeStore};
 
-use super::{EventRegistry, PostDispatchHookId, capture, post_dispatch};
+use super::{ContactWatcher, EventRegistry, PostDispatchHookId, capture, post_dispatch};
 use crate::context::NodeRectRegistry;
 
 /// Zero-alloc borrowed view over a decoded [`DragPayload`] backed by [`EventRegistry`]'s reusable
@@ -69,6 +69,7 @@ pub struct EventCx<'a, E> {
     touch_slop_dp: f32,
     pub(super) captures: &'a mut capture::CaptureMirror,
     pub(super) post_dispatch: &'a mut post_dispatch::PostDispatchQueue,
+    pub(super) contact_watchers: &'a [(u64, ContactWatcher)],
 }
 
 impl<'a, E> EventCx<'a, E> {
@@ -95,6 +96,7 @@ impl<'a, E> EventCx<'a, E> {
             touch_slop_dp: registry.touch_slop_dp,
             captures: &mut registry.pointer_captures,
             post_dispatch: &mut registry.post_dispatch,
+            contact_watchers: &registry.contact_watchers,
         }
     }
 

@@ -5,6 +5,7 @@ use nativeview_abi::TimestampUs;
 use nativeview_engine::ext::gesture::PointerSample;
 use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey, PointerType};
 
+use super::notice::Deciders;
 use crate::events::{TouchPoint, TouchSnapshot};
 
 /// Mask bit of a trackpad pinch stream (no contact).
@@ -31,6 +32,8 @@ pub(crate) struct Contact {
     pub(crate) primary: bool,
     /// The host took the contact (a core scroll / menu won): no recognizer may use it.
     pub(crate) stolen: bool,
+    /// Who has the first say about it.
+    pub(crate) deciders: Deciders,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -57,6 +60,7 @@ impl PointerTable {
             button: s.button,
             primary: s.primary,
             stolen: false,
+            deciders: Deciders::default(),
         });
         Some(i)
     }

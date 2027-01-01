@@ -34,7 +34,7 @@ pub(crate) use hover::{attach_pointer_hover, SharedHover};
 use crate::events::capture_slots::{CaptureSlot, CaptureSlots};
 use crate::events::drag::on_root;
 use crate::events::{
-    collect_ancestors_into, find_capture_target_in_chain, for_each_owned_ancestor, owned_target,
+    collect_ancestors_into, drag_owner, find_capture_target_in_chain, for_each_owned_ancestor, owned_target,
     resolve_pointerdown_dispatch, target_to_element, DomListenerGuard, WebEventState,
 };
 use crate::events_dom::EventSinks;
@@ -348,6 +348,19 @@ fn attach_pointerdown(
             };
             if let Some((id, el)) = owner.map(|i| &chain[i]) {
                 captured = start_capture(&captures, pid, *id, el, false);
+            } else if existing.is_none() {
+                let is_mouse = pointer_type_code(pe) == NV_POINTER_TYPE_MOUSE;
+                let control = target_to_element(ev.target()).and_then(|target| drag_owner(&target, is_mouse));
+                let node = control.as_ref().and_then(|el| chain.iter().find(|(_, node)| node.contains(Some(el.as_ref()))));
+                if let (Some(control), Some((id, _))) = (&control, node) {
+                    // The browser keeps a finger at the thumb in the control. To capture it would take it from there. The
+                    // drag is its own, so it is no claim of the app, which would stop it.
+                    captured = if is_mouse {
+                        start_capture(&captures, pid, *id, control, false)
+                    } else {
+                        captures.borrow_mut().begin(pid, *id, control.clone(), false).is_ok()
+                    };
+                }
             }
         }
         let st = sinks.state.borrow();

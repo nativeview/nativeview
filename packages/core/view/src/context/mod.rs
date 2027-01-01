@@ -336,6 +336,12 @@ impl<'a> MountCx<'a> {
         )
     }
 
+    /// Calls `watcher` with every [`crate::ContactNotice`] of this surface. Registers it once per `key`.
+    #[inline]
+    pub fn ensure_contact_watcher(&mut self, key: u64, watcher: impl FnOnce() -> crate::ContactWatcher) {
+        self.events.ensure_contact_watcher(key, watcher);
+    }
+
     /// Last committed scroll offset `(x, y)` delivered to `node` on this surface, if any.
     #[inline]
     pub fn last_scroll_offset(&self, node: NodeId) -> Option<(f32, f32)> {

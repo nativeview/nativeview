@@ -10,7 +10,7 @@ use std::{cell::Cell, rc::Rc};
 use nativeview_abi::{InteractionEvent, NV_POINTER_ID_ALL, ValidatedEvent};
 use nativeview_engine::tracker::PointerKey;
 
-use super::{EventCx, PostDispatchHookId, on_dispatch_batch_end};
+use super::{ContactNotice, EventCx, PostDispatchHookId, on_dispatch_batch_end};
 use crate::node::Node;
 
 type Pointer<'a, 'e> = EventCx<'a, ValidatedEvent<'e>>;
@@ -29,6 +29,8 @@ pub trait ContactFollower: Clone + 'static {
 struct Press {
     key: PointerKey,
     held: bool,
+    /// Recognizers wait for what the gesture decides.
+    goes_first: bool,
     start: (f32, f32),
     slop: f32,
     claim_hook: Option<PostDispatchHookId>,
@@ -88,6 +90,7 @@ impl<G: ContactFollower> PointerContact<G> {
             self.pointer.set(Press {
                 key,
                 held: event.pointer_buttons() != 0,
+                goes_first: false,
                 start: (event.x(), event.y()),
                 slop,
                 claim_hook,
@@ -96,6 +99,29 @@ impl<G: ContactFollower> PointerContact<G> {
                 cx.watch_pointer_claim(hook);
             }
         }
+    }
+
+    /// [Follows](Self::follow) the contact with the first say about it, as at the edge that a navigator watches: drags that
+    /// gestures recognize wait until this one drags or gives up, and they are out once it drags.
+    pub fn follow_first(&self, cx: &mut Pointer<'_, '_>, drag_slop: f32) {
+        self.follow(cx, drag_slop);
+        self.pointer.set(Press { goes_first: true, ..self.pointer.get() });
+        cx.notify_contact(ContactNotice::Deciding);
+    }
+
+    /// Tells the recognizers that wait what the gesture made of the sample.
+    fn tell(&self, cx: &Pointer<'_, '_>) {
+        let press = self.pointer.get();
+        if !press.goes_first || cx.pointer_key() != Some(press.key) {
+            return;
+        }
+        let notice = match self.gesture.dragging() {
+            Some(false) => return,
+            Some(true) => ContactNotice::Taken,
+            None => ContactNotice::Declined,
+        };
+        self.pointer.set(Press { goes_first: false, ..press });
+        cx.notify_contact(notice);
     }
 
     /// The scroll arena gets first refusal. Once dragging, track even a reversal to the origin.
@@ -152,6 +178,9 @@ impl<G: ContactFollower> PointerContact<G> {
                 }
             },
         ));
+        // It runs after the listener of the gesture.
+        let contact = self.clone();
+        let node = node.on_pointer(InteractionEvent::PointerMove, move |cx| contact.tell(cx));
         [PointerCancel, LostPointerCapture, GotPointerCapture, PointerLeave]
             .into_iter()
             .fold(node, |node, kind| {

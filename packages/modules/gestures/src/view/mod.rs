@@ -166,6 +166,11 @@ impl Modifier for GestureModifier {
             .apply(cx, node);
         }
 
+        let st = Rc::clone(&state);
+        cx.ensure_contact_watcher(VIEW_GESTURES_KEY, move || {
+            Rc::new(move |store, surface, key, node, notice| st.on_notice(store, surface, key, node, notice))
+        });
+
         // Stage 3 needs the samples; with a host engine on this thread they would only cost
         // hover traffic.
         if !host_engine_installed() {

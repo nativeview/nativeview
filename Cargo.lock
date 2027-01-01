@@ -6770,6 +6770,7 @@ dependencies = [
  "nativeview-module-build",
  "nativeview-physics",
  "nativeview-reactive",
+ "nativeview-router",
  "nativeview-store",
  "nativeview-style",
  "nativeview-tables",

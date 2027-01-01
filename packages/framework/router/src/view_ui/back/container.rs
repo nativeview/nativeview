@@ -185,7 +185,12 @@ pub(in crate::view_ui) fn container(
                 }
             });
             if outcome == EdgeSwipeOutcome::Pending {
-                press.follow(ev_cx, config.drag_slop);
+                // At the edge, the swipe of a row waits for this one. Elsewhere on a page the row comes first.
+                if gesture.tracking.with(|t| t.presentation.is_armed()) {
+                    press.follow(ev_cx, config.drag_slop);
+                } else {
+                    press.follow_first(ev_cx, config.drag_slop);
+                }
                 ev_cx.stop_propagation();
             }
         })

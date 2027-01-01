@@ -24,7 +24,7 @@ use std::sync::atomic::Ordering;
 use nativeview_abi::EventFlags;
 use nativeview_backend_web::events::for_each_owned_ancestor;
 use nativeview_backend_web::{
-    DomListenerGuard, WebRootEventSinks, WebRootEventsCtx, derived_click, now_us, pointer_event_ext,
+    DomListenerGuard, WebRootEventSinks, WebRootEventsCtx, derived_click, drag_owner, now_us, pointer_event_ext,
     target_to_element,
 };
 use nativeview_engine::ext::frame::TickDemand;
@@ -180,10 +180,22 @@ impl Driver {
 
     /// The gesture nodes over `target` (`None` outside this surface or inside a nested one).
     fn chain(&self, target: Option<web_sys::EventTarget>) -> Option<GestureChain> {
+        self.chain_around(&target_to_element(target)?, None)
+    }
+
+    /// [`Self::chain`] of a press, which a control under it can keep to itself.
+    fn chain_of_press(&self, target: Option<web_sys::EventTarget>, kind: PointerType) -> Option<GestureChain> {
         let target = target_to_element(target)?;
+        self.chain_around(&target, drag_owner(&target, kind == PointerType::Mouse).as_ref())
+    }
+
+    fn chain_around(&self, target: &web_sys::Element, control: Option<&web_sys::Element>) -> Option<GestureChain> {
         let core = self.core.lock();
         let mut chain = GestureChain::EMPTY;
-        let owned = for_each_owned_ancestor(&target, &self.root, |id, _| {
+        let owned = for_each_owned_ancestor(target, &self.root, |id, el| {
+            if control.is_some_and(|control| !control.contains(Some(el))) {
+                chain.leave_control();
+            }
             chain.visit(core.scene(), id);
         });
         owned.then_some(chain)
@@ -287,7 +299,7 @@ impl Driver {
         };
         let key = PointerKey::new(kind, pe.pointer_id().max(0) as u32);
         let chain = if phase == PointerPhase::Down {
-            let Some(chain) = self.chain(ev.target()) else {
+            let Some(chain) = self.chain_of_press(ev.target(), kind) else {
                 return;
             };
             self.measure();

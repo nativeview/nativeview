@@ -437,6 +437,7 @@ impl EventRegistry {
                 }
             }
             if ev.table() == NV_TABLE_INTERACTION {
+                self.notify_grab(store, &ev);
                 self.pointer_captures.observe_end(&ev);
             }
             if is_key_down {

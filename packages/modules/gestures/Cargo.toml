@@ -56,6 +56,7 @@ nativeview-gestures = { path = ".", features = ["layout", "view"] }
 nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-reactive = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
+nativeview-router = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-virtual-list = { workspace = true }

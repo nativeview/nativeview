@@ -144,7 +144,8 @@ pub use control::{
 #[cfg(feature = "devtools")]
 pub use devtools::{ComponentFrame, ComponentId, ComponentTrace};
 pub use events::{
-    ContactFollower, CustomEventModifier, DragPayloadView, EventCx, EventListener, EventRegistry, FocusWithin,
+    ContactFollower, ContactNotice, ContactWatcher, CustomEventModifier, DragPayloadView, EventCx, EventListener,
+    EventRegistry, FocusWithin,
     FrameJob, FrameJobHandle, FrameRank, FrameShare, FrameStep, ListenerToken, PointerContact, PostDispatchHookId,
     PostDispatchModifier, RawEventModifier, ReconcileEndModifier, TypedEventModifier,
     ViewFrameTick, ViewInputCtx, ViewInputInterceptor, create_deferred_effect,

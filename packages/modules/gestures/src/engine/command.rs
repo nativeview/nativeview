@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{NodeId, SurfaceId};
 use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey};
 
+use super::notice::{Notices, Said};
+
 /// Commands buffered between two engine callbacks.
 pub const MAX_PENDING_COMMANDS: usize = 16;
 
@@ -93,6 +95,8 @@ struct Ring {
     len: usize,
     /// The pointers that recognizers took, until the view layer learns of them.
     taken: [Option<(PointerKey, NodeId)>; MAX_ACTIVE_POINTERS],
+    /// What the surface says about contacts, until the engine hears of it.
+    notices: Notices,
 }
 
 impl Ring {
@@ -100,6 +104,7 @@ impl Ring {
         for taken in &mut self.taken {
             let _old = taken.take_if(|(taken, _)| *taken == key);
         }
+        self.notices.forget(key);
     }
 }
 
@@ -169,9 +174,20 @@ impl GestureCommandQueue {
         }
     }
 
-    /// Commands are waiting.
+    /// Tells the engine what the surface decided about a contact. It applies at the next callback, before the next sample.
+    pub fn notify(&self, said: Said) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).notices.push(said);
+        self.wake();
+    }
+
+    pub(crate) fn take_notices(&self) -> Notices {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()).notices)
+    }
+
+    /// Commands or notices are waiting.
     pub fn is_pending(&self) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).len > 0
+        let r = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        r.len > 0 || !r.notices.is_empty()
     }
 
     /// Moves every waiting command into `out` (in order), returning how many.
