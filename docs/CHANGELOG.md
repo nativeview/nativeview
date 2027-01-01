@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Borders on One Edge of a Rounded Box
+
+- **Straight borders**: a border on one edge of a rounded box, or on two opposite edges, is a straight bar that the corners cut off, on every host. It used to bend around the corners and end in thin points. `border-follow-curve` brings that shape back, `border-flat-clip` is the default.
+- **Accent stripes**: `stripe-s-4 stripe-primary` and the `accent_edge` builders draw a colored bar along one edge, inside the border and without a place in the layout. `stripe-s` and `stripe-e` follow the layout direction, `stripe-none` removes the stripe in a state variant.
+- **Web**: the background of a card with a stripe also lies under its border, as on the other hosts. A translucent border looked darker than the one of the card beside it.
+- The styling guide has a section and a demo for both, and the Kitchen Sink a row of cards.
+
 ## Boxes with a Ratio Have the Sizes of Chrome
 
 - **Grid** (`nativeview-layout`): a grid with an `aspect_ratio` item sizes its tracks like any other one. Rows had empty space below such an item, and sizing keywords and baselines of its neighbours did not work. By default the item keeps the height of its ratio and is not stretched to the row.

@@ -20,6 +20,7 @@ const PLAYGROUND_SNIPPETS: &[&str] = &[
     "snippets/collection.rs",
     "snippets/media_header.rs",
     "snippets/rounded_drawer.rs",
+    "snippets/styling.rs",
     "snippets/ui_components.rs",
 ];
 

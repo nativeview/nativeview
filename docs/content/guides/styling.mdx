@@ -411,6 +411,40 @@ pub fn PricingGrid() -> impl View {
 - **Child dividers (`divide-*`)**: `divide-y-2 divide-dashed divide-border` and `divide-x` automatically paint dividers between visible siblings and drop the leading divider when the first item is hidden.
 - **Composable corners**: per-corner, side-pair, and logical radii (`rounded-t-2xl`, `rounded-s-xl`, `rounded-tl-xl`) compose dynamically with corner curve utilities (`corner-squircle`, `hover:corner-scoop`, `corner-bevel`, `corner-notch`) across base and state rules.
 
+### Flat borders on rounded boxes
+
+A border on one edge of a rounded box, or on two opposite edges, is a straight bar that the rounded corners cut off. In plain CSS, such a border bends around the corners and ends in thin points. Borders on adjacent edges, and dashed, dotted or double borders, follow the corners as usual.
+
+Add `border-follow-curve` if you want the CSS shape. Add `border-flat-clip` to go back to the straight bar, for example in a `hover:` variant.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/styling.rs region=flat_rounded_borders
+```
+
+</LangOnly>
+
+### Accent stripes
+
+An accent stripe is a colored bar along one edge of a card, inside the card's own border. Use it when a card needs a thin border on all sides and an accent on one of them. The stripe takes no space in the layout, so add padding on that side to keep the text clear of it.
+
+| Utility | Builder | Effect |
+| :--- | :--- | :--- |
+| `stripe-s` `stripe-s-4` `stripe-t-[3px]` | `.stripe_side_width(...)` | Draws a stripe on one edge: `t`, `r`, `b`, `l`, or `s` and `e` for start and end. The default width is 4 px. |
+| `stripe-primary` `stripe-[#2563eb]` | `.stripe_color(...)` | Sets the color. Without one, the stripe has the primary color of the theme. |
+| `stripe-none` | `.stripe_none()` | Removes the stripe, for example in a state variant. |
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/styling.rs region=edge_stripes
+```
+
+</LangOnly>
+
+In this demo, switch the two cards at the top between straight and curved borders. Right-to-left layout moves the start border and the stripe to the other side.
+
+<LiveDemo id="rounded-borders" hydrate="interaction" height={240} />
+
 ## Conic Gradients, Skew, Decorations, Blend Modes & Masks
 
 - **Conic gradients**: `bg-conic from-red-500 via-emerald-500 to-blue-500` or arbitrary hard stops `bg-conic-[from_45deg,#ef4444_0%,#ef4444_25%,#3b82f6_25%,#3b82f6_100%]`.

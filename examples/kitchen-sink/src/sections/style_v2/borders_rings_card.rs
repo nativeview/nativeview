@@ -1,11 +1,12 @@
-//! Pillar 5a showcase (S7): Composable corners (`rounded-t-2xl hover:corner-scoop`,
-//! `corner-squircle`, logical `rounded-s-xl`), per-side borders & styles, decoupled rings +
-//! outlines (`ring-*` + `outline-*` + `ring-inset`), and `divide-y-2 divide-dashed` with dynamic
-//! first-item hide proving `NOT_FIRST_CHILD` updates.
+//! Pillar 5a showcase (S7): flat-clipped borders on one or two edges of a rounded box, with the
+//! `border-follow-curve` opt-out, accent stripes (`stripe-s-4`), composable corners
+//! (`rounded-t-2xl hover:corner-scoop`, `corner-squircle`, logical `rounded-s-xl`), per-side borders
+//! & styles, decoupled rings + outlines (`ring-*` + `outline-*` + `ring-inset`), and
+//! `divide-y-2 divide-dashed` with dynamic first-item hide proving `NOT_FIRST_CHILD` updates.
 
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{tw, StyleSpec};
-use nativeview_ui::{Button, ButtonSize, ButtonVariant};
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, Spinner, SpinnerSize};
 use nativeview_view::{component, view, Prop, View};
 
 use crate::i18n_copy::copy;
@@ -22,13 +23,48 @@ pub fn BordersRingsCard(pseudo: Prop<bool>) -> impl View {
     view! {
         DemoStage(
             test_id: "ks-style-v2-borders-rings",
-            title: move || Some(copy("4. Composable Corners, Per-Side Borders, Rings & divide-*", pseudo.get())),
+            title: move || Some(copy("4. Rounded Borders, Accent Stripes, Rings & Dividers", pseudo.get())),
             description: move || Some(copy(
-                "Scalar corner composition (rounded-* + corner-squircle/scoop), per-side widths/styles, decoupled ring + outline, and divide-y-2 with dynamic NOT_FIRST_CHILD updates.",
+                "Borders on one or two edges of a rounded box, accent stripes, composed corners, per-side widths and styles, ring + outline, and dividers that follow the first visible item.",
                 pseudo.get(),
             )),
         ) {
-            // 1. Composable corners row
+            // 1. Borders on one or two edges, accent stripe & `border-follow-curve`
+            Node(class: "w-full grid grid-cols-1 sm:grid-cols-2 gap-3") {
+                Node(
+                    test_id: "ks-style-v2-flat-single",
+                    class: "flex-col gap-1 px-3.5 py-2.5 rounded-xl bg-surface border-s-4 border-s-primary min-w-0",
+                ) {
+                    Text("Deploy preview ready", class: "text-sm font-semibold text-foreground")
+                    Text("border-s-4", class: "text-xs font-mono text-muted-foreground")
+                }
+                Node(
+                    test_id: "ks-style-v2-flat-opposite",
+                    class: "flex-col gap-1 px-3.5 py-2.5 rounded-xl corner-squircle bg-surface border-y-4 border-primary min-w-0",
+                ) {
+                    Text("Billing cycle ends today", class: "text-sm font-semibold text-foreground")
+                    Text("border-y-4 corner-squircle", class: "text-xs font-mono text-muted-foreground")
+                }
+                Node(
+                    test_id: "ks-style-v2-edge-stripe",
+                    class: "flex-col gap-1 ps-5 pe-3.5 py-2.5 rounded-xl bg-surface/80 border border-border stripe-s-4 stripe-primary min-w-0",
+                ) {
+                    Text("Invoice overdue", class: "text-sm font-semibold text-foreground")
+                    Text("border stripe-s-4", class: "text-xs font-mono text-muted-foreground")
+                }
+                Node(
+                    test_id: "ks-style-v2-follow-curve",
+                    class: "flex-row items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-surface border-s-4 border-s-primary border-follow-curve min-w-0",
+                ) {
+                    Node(class: "flex-col gap-1 min-w-0 flex-1") {
+                        Text("Syncing workspace", class: "text-sm font-semibold text-foreground")
+                        Text("border-s-4 border-follow-curve", class: "text-xs font-mono text-muted-foreground")
+                    }
+                    Spinner(size: SpinnerSize::Md, label: "Syncing workspace")
+                }
+            }
+
+            // 2. Composable corners row
             Node(class: "w-full flex-row flex-wrap items-center gap-3") {
                 Node(
                     test_id: "ks-style-v2-corner-scoop",
@@ -59,7 +95,7 @@ pub fn BordersRingsCard(pseudo: Prop<bool>) -> impl View {
                 }
             }
 
-            // 2. Per-side borders + border styles
+            // 3. Per-side borders + border styles
             Node(class: "w-full flex-row flex-wrap items-center gap-3") {
                 Node(
                     test_id: "ks-style-v2-per-side-border",
@@ -84,7 +120,7 @@ pub fn BordersRingsCard(pseudo: Prop<bool>) -> impl View {
                 }
             }
 
-            // 3. Decoupled rings & outlines
+            // 4. Decoupled rings & outlines
             Node(class: "w-full flex-row flex-wrap items-center gap-5 py-1.5") {
                 Node(
                     test_id: "ks-style-v2-ring-outline",
@@ -106,7 +142,7 @@ pub fn BordersRingsCard(pseudo: Prop<bool>) -> impl View {
                 }
             }
 
-            // 4. `divide-y-2 divide-dashed divide-border` with toggleable hidden first item
+            // 5. `divide-y-2 divide-dashed divide-border` with toggleable hidden first item
             Node(class: "w-full flex-col gap-2") {
                 Node(class: "flex-row items-center justify-between gap-2") {
                     Text(

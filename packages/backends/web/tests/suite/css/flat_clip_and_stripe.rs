@@ -426,7 +426,7 @@ fn edge_stripe_paints_in_padding_box_coexists_with_border_fill_ring_outline_and_
         css.contains("--nv-es-img:linear-gradient(calc(90deg + 180deg * var(--nv-rtl,0)),var(--nv-es-c) var(--nv-es-w),transparent var(--nv-es-w));"),
         "{css}"
     );
-    assert!(css.contains("background-image:var(--nv-es-img),var(--nv-bg-img,none);background-origin:padding-box;background-clip:padding-box;"), "{css}");
+    assert!(css.contains("background-image:var(--nv-es-img),var(--nv-bg-img,none);background-origin:padding-box;background-clip:padding-box,border-box;"), "only the stripe layer clips to the padding box; the card's own background stays under a translucent border:\n{css}");
     assert!(!css.contains("::before") && !css.contains("::after") && !css.contains("overflow:hidden"), "{css}");
 
     // Composable state patches on Card 1:

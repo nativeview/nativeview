@@ -18,6 +18,7 @@ pub mod media_header;
 pub mod modules;
 pub mod motion_stage;
 pub mod native_controls;
+pub mod rounded_borders;
 pub mod rounded_drawer;
 pub mod router_sandbox;
 pub mod sidebar_glide;
@@ -42,6 +43,7 @@ use fading_scroll_edges::{FadingScrollEdgesDemo, fading_scroll_edges_source};
 use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
 use media_header::{MediaHeaderDemo, media_header_source};
 use native_controls::NATIVE_CONTROLS_SOURCE;
+use rounded_borders::{RoundedBordersDemo, rounded_borders_source};
 use rounded_drawer::{RoundedDrawerDemo, rounded_drawer_source};
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
 use sidebar_glide::{SIDEBAR_GLIDE_SOURCE, SidebarGlideDemo};
@@ -94,6 +96,7 @@ pub(crate) const PG_SYS_ROUNDED_DRAWER: u8 = 9;
 pub(crate) const PG_SYS_FADING_SCROLL_EDGES: u8 = 10;
 pub(crate) const PG_SYS_COLLECTION: u8 = 11;
 pub(crate) const PG_SYS_MEDIA_HEADER: u8 = 12;
+pub(crate) const PG_SYS_ROUNDED_BORDERS: u8 = 13;
 
 #[cfg(feature = "devtools")]
 define_split_view!(pg_devtools_split, "pg_devtools", || {
@@ -117,6 +120,7 @@ define_split_view!(
         PG_SYS_FADING_SCROLL_EDGES => AnyView::new(FadingScrollEdgesDemo::new()),
         PG_SYS_COLLECTION => AnyView::new(CollectionDemo::new()),
         PG_SYS_MEDIA_HEADER => AnyView::new(MediaHeaderDemo::new()),
+        PG_SYS_ROUNDED_BORDERS => AnyView::new(RoundedBordersDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -173,6 +177,19 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
         )
         .with_default_height(420),
         || pg_systems_split(PG_SYS_FADING_SCROLL_EDGES),
+    );
+
+    reg.register_split(
+        PlaygroundMeta::new(
+            "rounded-borders",
+            "Rounded borders and accent stripes",
+            rounded_borders_source(),
+        )
+        .with_description(
+            "Cards with a border on one or two edges, and one with an accent stripe, with straight or curved borders, both corner shapes and both layout directions.",
+        )
+        .with_default_height(240),
+        || pg_systems_split(PG_SYS_ROUNDED_BORDERS),
     );
 
     reg.register_split(

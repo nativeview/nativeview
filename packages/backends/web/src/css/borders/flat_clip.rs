@@ -323,6 +323,9 @@ pub(super) fn write_es_img_decl(side: EdgeStripeSide, out: &mut String) {
     out.push_str(",var(--nv-es-c) var(--nv-es-w),transparent var(--nv-es-w));");
 }
 
+/// Stacks the flat-clip, stripe and fill layers. `background-color` takes the clip of the last
+/// layer, so that one stays `border-box`: the fill lies under a translucent border, as on a box
+/// without a stripe and as on the native hosts.
 pub(super) fn write_layered_bg_stack_css(fb_layers: u8, has_stripe: bool, out: &mut String) {
     match (fb_layers, has_stripe) {
         (0, false) => out.push_str("background-image:var(--nv-bg-img,none);"),
@@ -330,7 +333,7 @@ pub(super) fn write_layered_bg_stack_css(fb_layers: u8, has_stripe: bool, out: &
             "background-image:var(--nv-fb-img),var(--nv-bg-img,none);background-origin:border-box;background-clip:border-box;",
         ),
         (0, true) => out.push_str(
-            "background-image:var(--nv-es-img),var(--nv-bg-img,none);background-origin:padding-box;background-clip:padding-box;",
+            "background-image:var(--nv-es-img),var(--nv-bg-img,none);background-origin:padding-box;background-clip:padding-box,border-box;",
         ),
         (1, true) => out.push_str(
             "background-image:var(--nv-fb-img),var(--nv-es-img),var(--nv-bg-img,none);background-origin:border-box,padding-box,border-box;background-clip:border-box,padding-box,border-box;",

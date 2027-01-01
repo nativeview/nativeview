@@ -256,7 +256,11 @@ async fn pure_css_flat_clip_edge_stripe_rtl_angles_and_non_inheriting_vars_in_li
     assert_eq!(st_cs.get_property_value("border-left-width").unwrap(), "1px");
     assert_eq!(st_cs.get_property_value("border-left-color").unwrap(), "rgb(203, 213, 225)");
     assert_eq!(st_cs.get_property_value("background-origin").unwrap(), "padding-box");
-    assert_eq!(st_cs.get_property_value("background-clip").unwrap(), "padding-box");
+    assert_eq!(
+        st_cs.get_property_value("background-clip").unwrap(),
+        "padding-box, border-box",
+        "only the stripe clips to the padding box; the card background stays under the border"
+    );
     let st_img_ltr = st_cs.get_property_value("background-image").unwrap();
     assert!(st_img_ltr.contains("linear-gradient(90deg, rgb(16, 185, 129) 4px"), "LTR stripe: {st_img_ltr}");
 
