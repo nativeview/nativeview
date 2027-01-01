@@ -1,8 +1,8 @@
 //! On-disk Skia Ganesh `GrContextOptions::PersistentCache` backed by a compact checksummed
 //! binary file keyed by OS version + GPU device name + Skia ABI version.
 //!
-//! Caches translated backend shader sources (MSL on Metal, SPIR-V/GLSL on Vulkan) across process
-//! launches under `~/Library/Caches/nativeview/skia-pso/` (macOS) or `$XDG_CACHE_HOME/nativeview/skia-pso/`.
+//! Keeps the shaders that Skia has translated for Metal (MSL) between launches, under
+//! `Library/Caches/nativeview/skia-pso/` in the home directory (on iOS that of the app).
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -12,9 +12,7 @@ use std::sync::{Mutex, OnceLock, RwLock};
 
 use nativeview_abi::xxh64;
 use skia_safe::gpu::ContextOptions;
-#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
 use skia_safe::wrapper::PointerWrapper;
-#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
 use skia_safe::Data;
 
 const MAGIC: &[u8; 4] = b"NVPC";
@@ -32,7 +30,6 @@ pub(crate) struct PersistentCacheStats {
     pub(crate) entries: usize,
 }
 
-#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
 unsafe extern "C" {
     fn C_SkData_ref(data: *const c_void);
     fn C_SkData_unref(data: *const c_void);
@@ -57,27 +54,7 @@ pub(crate) fn default_cache_dir() -> Option<PathBuf> {
     {
         return Some(PathBuf::from(dir));
     }
-    #[cfg(target_os = "macos")]
-    {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Caches/nativeview/skia-pso"))
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME")
-            && !xdg.is_empty()
-        {
-            return Some(PathBuf::from(xdg).join("nativeview/skia-pso"));
-        }
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/nativeview/skia-pso"))
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("nativeview\\skia-pso"))
-    }
-    #[cfg(not(any(unix, target_os = "windows")))]
-    {
-        None
-    }
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Caches/nativeview/skia-pso"))
 }
 
 /// Returns an OS version fingerprint without spawning a subprocess.
@@ -322,7 +299,6 @@ fn decode_cache_file(
     true
 }
 
-#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
 mod native_bridge {
     use super::*;
 
@@ -546,26 +522,20 @@ pub(crate) fn attach_persistent_cache(
     if persistent_cache_disabled() {
         return;
     }
-    #[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
     if let Some(dir) = default_cache_dir() {
         let path = cache_file_path(&dir, backend, device_name);
         if let Some((_, cpp_ptr)) = native_bridge::get_or_open_native(path) {
             native_bridge::attach_to_options(opts, cpp_ptr);
         }
     }
-    #[cfg(not(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix)))]
-    {
-        let _ = (opts, backend, device_name);
-    }
 }
 
 /// Flushes any dirty on-disk shader caches atomically to disk.
 pub(crate) fn flush_persistent_cache() {
-    #[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
     native_bridge::flush_all_native();
 }
 
-#[cfg(all(test, any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+#[cfg(test)]
 pub(crate) fn attach_persistent_cache_at_path(
     opts: &mut ContextOptions,
     path: PathBuf,
@@ -575,12 +545,12 @@ pub(crate) fn attach_persistent_cache_at_path(
     Some(cache)
 }
 
-#[cfg(all(test, any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+#[cfg(test)]
 pub(crate) fn verify_skia_abi() -> bool {
     native_bridge::verify_skia_abi()
 }
 
-#[cfg(all(test, any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+#[cfg(test)]
 pub(crate) fn persistent_cache_stats_for_path(path: &Path) -> Option<PersistentCacheStats> {
     native_bridge::stats_for_path(path)
 }

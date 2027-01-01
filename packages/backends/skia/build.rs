@@ -1,18 +1,14 @@
-//! Compiles the tiny `GrContextOptions::PersistentCache` C++ ABI bridge on Unix when a Ganesh
-//! GPU backend (`skia-metal` / `skia-vulkan`) is enabled.
+//! Compiles the tiny `GrContextOptions::PersistentCache` C++ ABI bridge for `skia-metal`.
 
 use std::env;
 
 fn main() {
     println!("cargo:rerun-if-changed=src/gpu/pso/cache_bridge.cpp");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_SKIA_METAL");
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_SKIA_VULKAN");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 
-    let is_unix = env::var_os("CARGO_CFG_UNIX").is_some();
-    let has_ganesh = env::var_os("CARGO_FEATURE_SKIA_METAL").is_some()
-        || env::var_os("CARGO_FEATURE_SKIA_VULKAN").is_some();
-    if !is_unix || !has_ganesh {
+    let is_apple = env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple");
+    if !is_apple || env::var_os("CARGO_FEATURE_SKIA_METAL").is_none() {
         return;
     }
 

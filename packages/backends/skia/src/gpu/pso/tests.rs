@@ -18,7 +18,7 @@ fn tuned_context_options_sets_expected_ganesh_defaults() {
     assert!(opts.suppress_prints);
 }
 
-#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+#[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 #[test]
 fn skia_abi_probe_verifies_data_roundtrip_and_refcount_balance() {
     assert!(
