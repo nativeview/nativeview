@@ -86,5 +86,7 @@ fn a_scroll_reuses_its_cells() {
     let ((), lines) = measure_allocs(|| sheet.scroll(0.0, y + 2.0 + 5.0 * ROW));
     assert!(still.allocs < 20, "{still:?}");
     // The content of the cells that come into sight is new: 15 of them, plus those beyond the edge.
-    assert!(lines.allocs < 500, "{lines:?}");
+    // A dev build with `origins` also notes for each new node where in the source it comes from.
+    let limit = if cfg!(feature = "origins") { 1_200 } else { 500 };
+    assert!(lines.allocs < limit, "{lines:?}");
 }
