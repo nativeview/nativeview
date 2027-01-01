@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Toast Waits for a Pointer That Is Only Near It
+
+- **Reach** (`nativeview_primitives::toast`): the timer stands still up to 8 logical pixels beside a card and beside its buttons, also where a close button sticks out (`HOLD_REACH_PX`, set with `hit_outset`, so your own `hit_outset` replaces it). A press on those pixels beside a button presses the button. What lies behind them gets no mouse clicks. For a finger the card does not grow, and the page keeps its touches.
+- **No sudden end**: a toast that had almost run out stays for one more second (`RESUME_MIN_MS`) after the pointer or the focus leaves, or a swipe lets go of it. A toast that lasts less than a second starts again.
+- **After a click on "Dismiss"**: the next toast runs out again. Its timer stood still until the pointer went over it, because a viewport that went away with the pointer over it left the pause behind. `ManagedToastController::clear_drag_pauses` is gone: `set_paused(false)` releases every pause.
+- **`hit_outset` beside a border** (`nativeview-backend-web`): the grown area counts from the outside of the border, as on native hosts. It was smaller by the width of the border.
+- **`hit_outset` on containers** (`nativeview-backend-web`): the grown area lies behind what is in the view. It used to cover children without a position of their own and took their clicks. A view with a `hit_outset` is now a stacking context.
+
 ## The App Guest of the Docs Site Fits Again, and Stays Open on Long Visits
 
 - **Size**: the guest of `nativeview.org` had 17.9 MB, and a Companion refuses more than 16 MiB, so the site could not be deployed. It now has 16.4 MB, and nothing was taken out of it.

@@ -350,13 +350,6 @@ impl ManagedToastController {
         self.sync_effective_pause();
     }
 
-    /// Releases all swipe-drag pause tokens (used on viewport teardown).
-    #[inline]
-    pub fn clear_drag_pauses(&self) {
-        let _ = self.drag_tokens.try_write(Vec::clear);
-        self.sync_effective_pause();
-    }
-
     /// Sets swipe-drag pause independently of viewport hover/focus pause so releasing a swipe
     /// preserves an active hover or focus pause.
     #[inline]
@@ -368,7 +361,8 @@ impl ManagedToastController {
         }
     }
 
-    /// Pauses or resumes auto-dismiss timers directly.
+    /// Pauses or resumes auto-dismiss timers directly. Resuming also releases every hover, focus
+    /// and swipe pause, as a viewport does when it goes away.
     #[inline]
     pub fn set_paused(&self, paused: bool) {
         let _ = self.viewport_paused.try_set(paused);

@@ -5,6 +5,10 @@
 /// Default auto-dismiss duration for transient toasts (4 seconds).
 pub const DEFAULT_TOAST_DURATION_MS: u64 = 4_000;
 
+/// The least time a toast still shows after its timer was held (1 second), or its whole duration
+/// when that is shorter.
+pub const RESUME_MIN_MS: u64 = 1_000;
+
 /// Live-region announcement priority for a toast notification.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -119,9 +123,16 @@ impl<M> ToastQueue<M> {
         self.paused
     }
 
-    /// Pauses or resumes auto-dismiss timers.
-    #[inline]
+    /// Pauses or resumes auto-dismiss timers. A toast that had almost run out when it was paused
+    /// does not vanish at once: it still shows for [`RESUME_MIN_MS`].
     pub fn set_paused(&mut self, paused: bool) {
+        if self.paused && !paused {
+            for item in &mut self.items {
+                if let Some(limit) = item.duration_ms {
+                    item.elapsed_ms = item.elapsed_ms.min(limit.saturating_sub(RESUME_MIN_MS));
+                }
+            }
+        }
         self.paused = paused;
     }
 

@@ -82,7 +82,8 @@ pub fn IslandToastViewport(
     };
 
     on_cleanup(move || {
-        ctrl.clear_drag_pauses();
+        // `on_pause_change` belongs to this scope and is no longer called once the scope goes.
+        ctrl.set_paused(false);
         if let Some(t) = anim_task.try_write(Option::take).ok().flatten() {
             t.cancel();
         }

@@ -159,9 +159,13 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where([data-nv-capture=\"primary\"]){touch-action:none;user-select:none}",
     // Hit outset (`Interaction::hit_outset_*`): an invisible, unpainted `::before` ring grown by the
     // four `--nv-ho*` sides (`:not(.nv-mk)` avoids list-marker `::before`). A static node becomes
-    // `position: relative` to anchor it.
-    ":where(.nv-ho){position:relative}",
-    ":where(.nv-ho:not(.nv-mk))::before{content:\"\";position:absolute;top:calc(-1*var(--nv-hot,0px));right:calc(-1*var(--nv-hor,0px));bottom:calc(-1*var(--nv-hob,0px));left:calc(-1*var(--nv-hol,0px))}",
+    // `position: relative` to anchor it. The ring lies behind what is in the node (`z-index:-1` in
+    // a stacking context of its own), so a container does not take the clicks of its children.
+    ":where(.nv-ho){position:relative;isolation:isolate}",
+    // Insets count from inside the border, and the ring must count from its outside: it is as large as
+    // the node with the same borders (`content-box`), plus its sides as padding, and centered. Borders
+    // of different widths on opposite sides move it by half of the difference.
+    ":where(.nv-ho:not(.nv-mk))::before{content:\"\";position:absolute;z-index:-1;box-sizing:content-box;width:100%;height:100%;border-width:inherit;border-style:inherit;border-color:transparent;forced-color-adjust:none;padding:var(--nv-hot,0px) var(--nv-hor,0px) var(--nv-hob,0px) var(--nv-hol,0px);left:calc(50% + (var(--nv-hor,0px) - var(--nv-hol,0px))/2);top:calc(50% + (var(--nv-hob,0px) - var(--nv-hot,0px))/2);translate:-50% -50%}",
     // Overlays are their own surfaces on native hosts: text wrapping does not follow the anchor's
     // DOM parent (a hover card inside a code block's `<pre>` must still wrap).
     ":where(dialog.nv,.nv[popover]){margin:0;padding:0;background:transparent;color:inherit;white-space:normal;inset:auto;max-width:none;max-height:none;overflow:visible}",

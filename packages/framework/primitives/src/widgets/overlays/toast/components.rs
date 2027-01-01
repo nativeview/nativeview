@@ -12,16 +12,32 @@ use nativeview_tables::tables::{
 };
 use nativeview_view::{
     AnyModifier, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop,
-    TypedEventModifier, View, component, table_effect,
+    TypedEventModifier, View, component, table_effect, use_style_env,
 };
 
 use super::{ToastController, ToastPriority};
 use crate::pressable::Pressable;
 
+/// How far past a card and its buttons the pointer still holds the timer, in logical pixels.
+///
+/// [`Root`], [`Action`] and [`Close`] grow by it with `hit_outset`, so a `hit_outset` of your own
+/// replaces it. What lies behind the grown area gets no clicks, so a [`Root`] only grows for a
+/// pointer that can hover. On the web the area also lies over a neighbour that was painted before:
+/// keep cards and buttons this far apart, as `gap-2` does, or give them a smaller `hit_outset`.
+pub const HOLD_REACH_PX: f32 = 8.0;
+
 /// Returns the nearest enclosing [`ToastController`], if mounted inside a [`Provider`].
 #[inline]
 pub fn use_toast_controller() -> Option<ToastController> {
     try_use_context::<ToastController>()
+}
+
+/// Puts the reach of `reach()` below `class`.
+fn with_hold_reach(class: Prop<StyleSpec>, reach: impl Fn() -> f32 + 'static) -> Prop<StyleSpec> {
+    let class = class.into_copy();
+    Prop::Derived(Box::new(move || {
+        StyleSpec::from_owned(TypedStyle::new().hit_outset(reach())).merge(class.get())
+    }))
 }
 
 /// Root provider installing a [`ToastController`] in context.
@@ -101,7 +117,9 @@ fn push_focus_pause_modifiers(mods: &mut ModifierList) {
 ///
 /// Hoisted above `OverlayLayer::Modal` in `TopLayerIndex` and Web top layer so toasts remain
 /// interactive above open modal dialogs and sheets. Automatically pauses auto-dismiss timers while
-/// hovered or focused, and resets `paused` to `false` on unmount.
+/// focused or hovered, up to [`HOLD_REACH_PX`] beside a [`Root`] and its buttons, and resets
+/// `paused` of the [`ToastController`] to `false` on unmount. An `on_pause_change` that was created in
+/// the scope that unmounts is not called then: resume your own queue in an `on_cleanup`.
 #[component]
 pub fn Viewport(
     #[prop(default)] open: OptProp<bool>,
@@ -208,6 +226,14 @@ pub fn Root(
 ) -> impl View {
     let priority_copy = priority.into_copy();
     let nv_copy = nv_style.into_copy();
+    // A finger does not hover, so there the page keeps its touches right up to the card.
+    let class = with_hold_reach(class, || {
+        if use_style_env().coarse_pointer {
+            0.0
+        } else {
+            HOLD_REACH_PX
+        }
+    });
     let mut mods = ModifierList::new();
     push_focus_pause_modifiers(&mut mods);
     mods.extend_list(with);
@@ -289,7 +315,7 @@ pub fn Action(
         .data_slot("toast-action")
         .accessibility_label(accessibility_label)
         .on_press(on_press)
-        .class(class)
+        .class(with_hold_reach(class, || HOLD_REACH_PX))
         .nv_style(nv_style)
         .with(mods)
         .children(children)
@@ -327,7 +353,7 @@ pub fn Close(
         .test_id(test_id)
         .data_slot("toast-close")
         .accessibility_label(accessibility_label)
-        .class(class)
+        .class(with_hold_reach(class, || HOLD_REACH_PX))
         .nv_style(nv_style)
         .with(mods)
         .children(children);

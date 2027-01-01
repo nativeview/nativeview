@@ -350,6 +350,9 @@ mod focus;
 #[path = "wasm_dom/decorations.rs"]
 mod decorations;
 
+#[path = "wasm_dom/hit_outset.rs"]
+mod hit_outset;
+
 #[path = "wasm_dom/menu_requests.rs"]
 mod menu_requests;
 

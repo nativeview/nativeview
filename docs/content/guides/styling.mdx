@@ -682,7 +682,7 @@ When the grown area overlaps something else, these rules decide who gets the inp
 
 The devtools accessibility audit counts the grown area when it checks the 24×24pt minimum target size, and its `SMALL_TOUCH_TARGET` warning suggests the outset that would fix a small control.
 
-On the web, the grown area is an invisible `::before` element of the view, so hover styles and the cursor apply in it too. That has three consequences there: a view with an outset becomes the containing block of its absolutely positioned children (`position: relative` when it is static); the browser resolves overlaps by paint order, so the grown area also covers a neighbour painted before (below) the view; and elements that cannot have `::before` content, such as `<img>` and `<input>`, list markers, and views that clip their own overflow get no grown area.
+On the web, the grown area is an invisible `::before` element of the view, so hover styles and the cursor apply in it too. It lies behind the view's own children, which keep their clicks. That has three consequences there: a view with an outset becomes a stacking context (`isolation: isolate`) and the containing block of its absolutely positioned children (`position: relative` when it is static); the browser resolves overlaps by paint order, so the grown area also covers a neighbour painted before (below) the view; and elements that cannot have `::before` content, such as `<img>` and `<input>`, list markers, and views that clip their own overflow get no grown area.
 
 ## OpenType Features & Superscripts
 

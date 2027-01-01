@@ -82,7 +82,8 @@ pub fn ToastViewport(
     Show::new(
         move || !ctrl.is_empty(),
         move || {
-            on_cleanup(move || ctrl.clear_drag_pauses());
+            // `on_pause_change` belongs to this scope and is no longer called once the scope goes.
+            on_cleanup(move || ctrl.set_paused(false));
             let base_id_stack = base_id.clone();
             let base_id_items = base_id.clone();
             let sv = slot_viewport.clone();
