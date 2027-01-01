@@ -166,7 +166,7 @@ impl WebBackend {
         if changes.is_empty() && !has_pending_css {
             if let Some(anchors) = self.anchor_fallback.as_deref_mut() { anchors.reposition_if_dirty(); }
             if let Some(obs) = self.layout_observer.as_deref_mut() {
-                { let (st, tr) = (self.event_state.borrow(), self.interaction_tracker.borrow()); obs.refresh_style_visibility(store, &st, &self.media_env, Some(&tr)); }
+                { let (st, tr) = (self.event_state.borrow(), self.interaction_tracker.borrow()); obs.refresh_style_visibility(store, &st, crate::wasm::layout_observer::ShownWhen { media: &self.media_env, interaction: Some(&tr) }); }
                 obs.flush_visibility_transitions();
             }
             self.sync_dom_listeners();
@@ -208,7 +208,7 @@ impl WebBackend {
         // DOM mutation per subtree instead of one per node).
         for &id in changes.removed.iter().rev() {
             self.clear_scroll_seq(id);
-            let idx = id.index() as usize;
+            let idx = id.index();
             if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == id) { self.last_focus_request[idx] = (NodeId::NULL, 0); }
             if let Some(a) = self.anchor_fallback.as_deref_mut() { let _ = a.remove(id); }
             if let Some(s) = self.box_shapes.as_deref_mut() { s.remove(id); }
@@ -220,7 +220,7 @@ impl WebBackend {
         }
         if let Some(tc) = changes.table(Interaction::slot()) {
             for &id in &tc.detached {
-                let idx = id.index() as usize;
+                let idx = id.index();
                 if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == id) { self.last_focus_request[idx] = (NodeId::NULL, 0); }
             }
         }
@@ -463,7 +463,7 @@ impl WebBackend {
             let sinks = need_attach.then(|| self.event_sinks());
             if let Some(obs) = crate::wasm::hooks::ensure_layout_observer(&mut self.layout_observer) {
                 if let Some(sinks) = sinks { obs.attach(mount_root.clone(), sinks); }
-                { let (st, tr) = (self.event_state.borrow(), self.interaction_tracker.borrow()); obs.sync(store, changes, &st, &self.live_elements, &self.retagged_scratch, &self.media_env, Some(&tr)); }
+                { let (st, tr) = (self.event_state.borrow(), self.interaction_tracker.borrow()); obs.sync(store, changes, &st, &self.live_elements, &self.retagged_scratch, crate::wasm::layout_observer::ShownWhen { media: &self.media_env, interaction: Some(&tr) }); }
                 obs.flush_visibility_transitions();
             }
         }

@@ -113,7 +113,7 @@ fn callers_lead_out_of_the_library() {
     let element = recorded::element(|n| n)
         .title("a")
         .extra()
-        .from_c()
+        .through_c()
         .tracked();
     let places: Vec<_> = element.0.iter().map(|place| (place.file(), place.line())).collect();
     assert_eq!(places, [(file!(), line), (file!(), line + 1), (file!(), line + 2)]);
@@ -122,7 +122,7 @@ fn callers_lead_out_of_the_library() {
 #[test]
 fn without_the_attribute_callers_stay_in_the_library() {
     use plain::Extra as _;
-    let element = plain::element(|n| n).title("a").extra().from_c().tracked();
+    let element = plain::element(|n| n).title("a").extra().through_c().tracked();
     assert_eq!(element.0.len(), 3);
     for place in element.0 {
         assert!(place.file().ends_with("library.rs"), "{place}");

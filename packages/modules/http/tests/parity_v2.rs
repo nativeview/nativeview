@@ -1,4 +1,5 @@
 //! Rules that every engine shares, found by comparing them with each other.
+#![cfg(test)]
 #![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 

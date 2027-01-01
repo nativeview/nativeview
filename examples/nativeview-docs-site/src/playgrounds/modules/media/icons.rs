@@ -29,13 +29,14 @@ fn find_icons(icons: &IconRegistry, query: &str) -> Vec<String> {
 
 #[component]
 fn IconTile(name: String) -> impl View {
+    let (test_id, icon) = (format!("icon-{name}"), IconSource::from(format!("app:{name}")));
     view! {
         Node(
-            test_id: format!("icon-{name}"),
+            test_id: test_id,
             style: TypedStyle::col().width_pct(25.0).align_items(FlexAlign::Center).gap(6.0).padding_y(10.0),
         ) {
             // Arrows point the other way in right-to-left layouts.
-            Icon(icon: IconSource::from(format!("app:{name}")), size: IconSize::Lg)
+            Icon(icon: icon, size: IconSize::Lg)
             Text(
                 name,
                 style: move || TypedStyle::new().font_size(12.0).color(use_theme().text.secondary),

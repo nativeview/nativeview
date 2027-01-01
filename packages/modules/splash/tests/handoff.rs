@@ -41,6 +41,7 @@ unsafe extern "C" fn test_get_host_ops(
     if env_ctx.is_null() {
         return core::ptr::null();
     }
+    // SAFETY: the test passes a live `TestDirectHost` as `env_ctx`, and it is not null.
     let host = unsafe { &*(env_ctx as *const TestDirectHost) };
     let ops = host.ops.as_ref();
     if interface_id == ops.interface_id

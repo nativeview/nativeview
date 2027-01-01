@@ -80,10 +80,9 @@ pub fn HorizontalFilterStrip(active: Signal<String>) -> impl View {
     let mut mods = ModifierList::new();
     mods.push(ScrollAffordance::horizontal());
 
-    let pills: Vec<AnyView> = ["All", "Design", "Engineering", "Product", "Research"]
+    let pills: Vec<AnyView> = [("all", "All"), ("design", "Design"), ("engineering", "Engineering"), ("product", "Product"), ("research", "Research")]
         .into_iter()
-        .map(|label| {
-            let value = label.to_ascii_lowercase();
+        .map(|(value, label)| {
             AnyView::new(
                 choice_group::Item::builder()
                     .value(value)

@@ -60,18 +60,12 @@ pub fn install_sentry_panic_hook() {
     PANIC_HOOK_ONCE.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let message = if let Some(s) = info.payload().downcast_ref::<&str>() {
-                (*s).to_owned()
-            } else if let Some(s) = info.payload().downcast_ref::<String>() {
-                s.clone()
-            } else {
-                "Rust panic".to_owned()
-            };
+            let message = info.payload_as_str().unwrap_or("Rust panic");
             let location = match info.location() {
                 Some(loc) => format!("{}:{}:{}", loc.file(), loc.line(), loc.column()),
                 None => "unknown".to_owned(),
             };
-            capture_wasm_panic(&message, &location);
+            capture_wasm_panic(message, &location);
             previous(info);
         }));
     });

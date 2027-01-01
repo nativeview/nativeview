@@ -603,10 +603,10 @@ impl NvManifest {
             None => PrivacyScreenMode::Off,
             Some(RawPrivacyScreen::Bool(false)) => PrivacyScreenMode::Off,
             Some(RawPrivacyScreen::Bool(true)) => PrivacyScreenMode::Secure,
-            Some(RawPrivacyScreen::Str(s)) => match s.trim().to_ascii_lowercase().as_str() {
-                "off" | "false" => PrivacyScreenMode::Off,
-                "true" | "secure" => PrivacyScreenMode::Secure,
-                "recents" => PrivacyScreenMode::Recents,
+            Some(RawPrivacyScreen::Str(s)) => match s.trim() {
+                s if is_one_of(s, &["off", "false"]) => PrivacyScreenMode::Off,
+                s if is_one_of(s, &["true", "secure"]) => PrivacyScreenMode::Secure,
+                s if is_one_of(s, &["recents"]) => PrivacyScreenMode::Recents,
                 other => {
                     return Err(ManifestError::InvalidField {
                         field: "app.privacy_screen",
@@ -664,4 +664,9 @@ impl NvManifest {
             ui: ui_section,
         })
     }
+}
+
+/// Whether `text` is one of `names`, in upper or lower case.
+fn is_one_of(text: &str, names: &[&str]) -> bool {
+    names.iter().any(|name| text.eq_ignore_ascii_case(name))
 }

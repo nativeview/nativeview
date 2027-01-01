@@ -1,4 +1,5 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
+use std::hint::black_box;
 use nativeview_backend_tui::TuiBackend;
 use nativeview_engine::StoreBackend;
 use nativeview_glass::GlassSpec;
@@ -28,7 +29,7 @@ fn bench_glass_tui(c: &mut Criterion) {
     tx.set_children(NodeId::ROOT, &[card]);
     let mut cs = ChangeSet::default();
     tx.commit_into(&mut cs);
-    backend.commit(&store, &cs).unwrap();
+    backend.commit(&store, &cs).expect("benchmark setup");
     backend.paint_with_store(&store);
 
     c.bench_function("glass_tui_paint", |b| {

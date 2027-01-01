@@ -22,7 +22,8 @@ wasm_bindgen_test_configure!(run_in_browser);
 #[wasm_bindgen(inline_js = r#"
 export function installLoader(hostKey, loaderKey) {
   const previous = document[hostKey];
-  const host = { calls: 0 };
+  // Without `isChunkLoaded` a host counts as not split.
+  const host = { calls: 0, isChunkLoaded: () => false };
   host[loaderKey] = function (id) {
     if (this !== host) throw new Error("loader receiver was lost");
     if (id === "throws") throw new Error("synchronous failure");

@@ -3,6 +3,7 @@
 //! demo viewfinder → requesting → live (zoom, switch, shutter) → stopped → denied → retry, and
 //! session release on unmount. Async completions only land on `settle()`, so every transitional
 //! state is observable.
+#![cfg(test)]
 
 use std::sync::{Arc, Mutex};
 use std::task::Waker;

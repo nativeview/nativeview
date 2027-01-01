@@ -48,7 +48,7 @@ pub unsafe extern "C" fn nv_assets_owned_bytes_release(token: *mut c_void) {
 }
 
 enum ResolvedSource {
-    Hybrid(HybridAssetSource),
+    Hybrid(Box<HybridAssetSource>),
     Bundle(BundleAssetSource),
 }
 
@@ -75,7 +75,7 @@ fn build_source(root: Option<PathBuf>, cache_dir: Option<PathBuf>) -> Option<NvH
     let root = root.or_else(bundle_asset_root)?;
     if let Ok(Some(hybrid)) = HybridAssetSource::try_from_bundle_root(&root, cache_dir) {
         return Some(NvHybridAssetSource {
-            inner: ResolvedSource::Hybrid(hybrid),
+            inner: ResolvedSource::Hybrid(Box::new(hybrid)),
         });
     }
     Some(NvHybridAssetSource {
@@ -130,6 +130,7 @@ pub unsafe extern "C" fn nv_assets_hybrid_create(
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: caller guarantees valid slices when pointers are non-null.
         let root = unsafe { slice_str(root_ptr, root_len) }.map(PathBuf::from);
+        // SAFETY: as above, for the cache directory.
         let cache_dir = unsafe { slice_str(cache_dir_ptr, cache_dir_len) }.map(PathBuf::from);
         match build_source(root, cache_dir) {
             Some(src) => Box::into_raw(Box::new(src)),

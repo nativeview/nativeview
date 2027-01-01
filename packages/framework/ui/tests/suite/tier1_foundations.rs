@@ -190,13 +190,7 @@ fn error_boundary_isolates_result_and_throw_errors_preserves_sibling_and_resets_
 #[component]
 fn PanickingChild(should_panic: Signal<bool>) -> impl View {
     if should_panic.peek() {
-        #[expect(
-            clippy::panic,
-            reason = "intentionally panics to verify ErrorBoundary recovery"
-        )]
-        {
-            panic!("simulated subtree panic");
-        }
+        panic!("simulated subtree panic");
     }
     Text("Recovered from panic").test_id("panic-child-ok")
 }

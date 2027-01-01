@@ -7,7 +7,8 @@ mod card;
 mod catalog_page;
 mod stage_page;
 mod studio_panels;
-#[cfg(all(test, not(target_arch = "wasm32"), feature = "web"))]
+#[cfg(test)]
+#[cfg(all(not(target_arch = "wasm32"), feature = "web"))]
 mod tests;
 
 use nativeview_view::{AnyView, LazyView, MountCx, define_split_view};

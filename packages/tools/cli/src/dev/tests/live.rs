@@ -549,7 +549,7 @@ fn a_dragged_value_is_on_screen_before_it_is_saved() {
     let daemon = Daemon::start("drag");
     let mut host = connect(&daemon.hub);
     for n in [5, 6, 7] {
-        let answer = daemon.ask(SourceRequest::Preview(page_edit(&format!("p-{n}"))));
+        let answer = daemon.ask(SourceRequest::preview(page_edit(&format!("p-{n}"))));
         assert_eq!(answer, SourceAnswer::default());
         assert_eq!(
             next_edits(&mut host),
@@ -560,12 +560,12 @@ fn a_dragged_value_is_on_screen_before_it_is_saved() {
     // Something that no class is does not take away what is shown.
     assert!(
         daemon
-            .ask(SourceRequest::Preview(page_edit("p-")))
+            .ask(SourceRequest::preview(page_edit("p-")))
             .needs_build
             .is_some()
     );
 
-    let answer = daemon.ask(SourceRequest::Edit(page_edit("p-7")));
+    let answer = daemon.ask(SourceRequest::edit(page_edit("p-7")));
     assert!(!answer.saved.is_empty() && answer.needs_build.is_none() && answer.can_undo);
     assert_eq!(daemon.text(), PAGE.replace("p-4", "p-7"));
 
@@ -589,12 +589,12 @@ fn a_dragged_value_is_on_screen_before_it_is_saved() {
 fn a_preview_that_ends_shows_what_is_saved() {
     let daemon = Daemon::start("end-preview");
     let mut host = connect(&daemon.hub);
-    daemon.ask(SourceRequest::Edit(page_edit("p-5")));
+    daemon.ask(SourceRequest::edit(page_edit("p-5")));
     assert_eq!(
         next_edits(&mut host),
         [edit("page.rs", 3, 21, class("p-5"))]
     );
-    daemon.ask(SourceRequest::Preview(page_edit("p-9")));
+    daemon.ask(SourceRequest::preview(page_edit("p-9")));
     assert_eq!(
         next_edits(&mut host),
         [edit("page.rs", 3, 21, class("p-9"))]
@@ -606,7 +606,7 @@ fn a_preview_that_ends_shows_what_is_saved() {
     );
 
     // Somebody else saves the same file, with nothing in it that is on screen.
-    daemon.ask(SourceRequest::Preview(page_edit("p-9")));
+    daemon.ask(SourceRequest::preview(page_edit("p-9")));
     assert_eq!(
         next_edits(&mut host),
         [edit("page.rs", 3, 21, class("p-9"))]
@@ -639,7 +639,7 @@ fn an_edit_that_needs_a_build_is_built() {
     };
     // `nv` takes the name for a constant, and only the app knows that it has none of this name.
     let mut host = connect(&daemon.hub);
-    assert_eq!(daemon.ask(SourceRequest::Edit(gap)).needs_build, None);
+    assert_eq!(daemon.ask(SourceRequest::edit(gap)).needs_build, None);
     let HotPatchMsg::SourceEdits { generation, .. } = next(&mut host) else {
         panic!("the edit is sent")
     };
@@ -670,7 +670,7 @@ fn an_edit_that_needs_a_build_is_built() {
         component: None,
     };
     let why = daemon
-        .ask(SourceRequest::Edit(calculated))
+        .ask(SourceRequest::edit(calculated))
         .needs_build
         .unwrap();
     assert!(why.contains("sizes[0]"), "{why}");
@@ -706,7 +706,7 @@ fn the_devtools_inside_of_an_app_reach_the_source() {
             }
         }
     };
-    let edit = DevToolsRequest::Source(SourceRequest::Edit(page_edit("p-6")));
+    let edit = DevToolsRequest::Source(SourceRequest::edit(page_edit("p-6")));
     assert!(
         matches!(ask(&mut host, 5, edit), DevToolsResponse::Source(answer) if !answer.saved.is_empty())
     );
@@ -723,7 +723,7 @@ fn a_host_that_leaves_takes_what_it_tried_out_along() {
     let daemon = Daemon::start("leave");
     let mut stays = connect(&daemon.hub);
     let mut leaves = connect(&daemon.hub);
-    let preview = DevToolsRequest::Source(SourceRequest::Preview(page_edit("p-9")));
+    let preview = DevToolsRequest::Source(SourceRequest::preview(page_edit("p-9")));
     send(
         &mut leaves,
         &HotPatchMsg::DebugRequest {
@@ -753,14 +753,14 @@ fn requests_are_carried_out_in_their_order() {
             ask(
                 &mut host,
                 round * 10 + n,
-                SourceRequest::Preview(page_edit(&format!("p-{n}"))),
+                SourceRequest::preview(page_edit(&format!("p-{n}"))),
             );
         }
         let saved = format!("m-{}", round + 1);
         ask(
             &mut host,
             round * 10 + 9,
-            SourceRequest::Edit(page_edit(&saved)),
+            SourceRequest::edit(page_edit(&saved)),
         );
         let expected = [edit("page.rs", 3, 21, class(&saved))];
         let (mut answers, mut shown) = (0, Vec::new());
@@ -812,10 +812,10 @@ fn what_hosts_refuse_is_built_once_and_only_when_it_is_saved() {
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    refuse(SourceRequest::Preview(page_edit("p-9")));
+    refuse(SourceRequest::preview(page_edit("p-9")));
     refuse(SourceRequest::EndPreview);
     assert!(daemon.builds.is_empty(), "{:?}", daemon.builds.try_recv());
-    refuse(SourceRequest::Edit(page_edit("p-5")));
+    refuse(SourceRequest::edit(page_edit("p-5")));
     assert!(
         daemon
             .builds
@@ -830,7 +830,7 @@ fn what_hosts_refuse_is_built_once_and_only_when_it_is_saved() {
 fn a_change_of_a_tool_counts_once() {
     let daemon = Daemon::start("once");
     let mut host = connect(&daemon.hub);
-    daemon.ask(SourceRequest::Edit(page_edit("p-6")));
+    daemon.ask(SourceRequest::edit(page_edit("p-6")));
     let HotPatchMsg::SourceEdits { generation, .. } = next(&mut host) else {
         panic!("the edit is sent")
     };

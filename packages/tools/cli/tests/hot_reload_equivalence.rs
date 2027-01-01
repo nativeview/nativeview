@@ -4,6 +4,7 @@
 //!
 //! Each case compares the real `before.rs` with the same text in which only that case's item is
 //! replaced by its `after.rs` version, so the places are those of the compiled `before.rs`.
+#![cfg(test)]
 
 #[path = "hot_reload_equivalence/after.rs"]
 mod after;
@@ -36,7 +37,6 @@ fn Chip() -> impl View {
 }
 
 /// Byte range of the item `fn <name>` (including a leading `pub` and `#[...]` attributes).
-#[expect(clippy::panic, reason = "test helper: a missing fixture item fails the test")]
 fn item_range(src: &str, name: &str) -> Range<usize> {
     let tables = LexTables::tokenize(src).expect("fixture lexes");
     let lex = tables.lex(src);
@@ -82,7 +82,6 @@ fn keyframe(surface: &ReactiveSurface) -> Vec<u8> {
     out
 }
 
-#[expect(clippy::panic, reason = "test assertion with a byte-offset diagnostic")]
 fn assert_same_scene(patched: &ReactiveSurface, fresh: &ReactiveSurface, case: &str) {
     let (p, f) = (keyframe(patched), keyframe(fresh));
     if p != f {
@@ -98,7 +97,6 @@ fn assert_same_scene(patched: &ReactiveSurface, fresh: &ReactiveSurface, case: &
     }
 }
 
-#[expect(clippy::panic, reason = "test helper: a case that needs a build fails the test")]
 fn message(case: &str, structural: bool) -> Vec<u8> {
     let edits = diff_case(case).unwrap_or_else(|why| panic!("case `{case}` needs a build: {why}"));
     assert!(!edits.is_empty(), "case `{case}`: nothing to show");

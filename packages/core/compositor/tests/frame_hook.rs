@@ -101,7 +101,7 @@ fn collect_active_animations_aggregates_registered_hooks() {
     hooks.register(HookB(Arc::new(AtomicUsize::new(0))));
     let active = hooks.collect_active_animations();
     assert_eq!(active.len(), 1);
-    assert_eq!(active[0].node_id, 7);
+    assert_eq!(active[0].node_id.raw(), 7);
     assert_eq!(active[0].label, "hook_a.opacity");
 }
 

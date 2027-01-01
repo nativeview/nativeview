@@ -1,5 +1,6 @@
 //! HTTP/2 and TLS of the Rust engine: multiplexing, connection lifetimes, flow control,
 //! certificate pins, client certificates, TLS versions, and logins over HTTP/2.
+#![cfg(test)]
 #![cfg(all(feature = "https", not(target_arch = "wasm32")))]
 #![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 

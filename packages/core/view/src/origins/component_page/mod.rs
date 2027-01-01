@@ -65,7 +65,7 @@ pub(crate) enum PendingPageCmd {
         defined: Option<SourcePlace>,
         stack_index: Option<u16>,
         surroundings: ComponentPageSurroundings,
-        meta: Option<ComponentInfo>,
+        meta: Option<Box<ComponentInfo>>,
     },
     UpdateSurroundings(ComponentPageSurroundings),
     ToggleInteractive,
@@ -179,7 +179,7 @@ impl ComponentPageHost {
                     defined: defined.clone(),
                     stack_index: *stack_index,
                     surroundings: sanitized,
-                    meta: meta.as_deref().cloned(),
+                    meta: meta.clone(),
                 });
                 Ok(status)
             }
@@ -430,7 +430,7 @@ fn open_overlay(
     defined: Option<&SourcePlace>,
     stack_index: Option<u16>,
     surroundings: ComponentPageSurroundings,
-    meta: Option<ComponentInfo>,
+    meta: Option<Box<ComponentInfo>>,
 ) -> Result<(), String> {
     close_overlay(cx);
 
@@ -438,7 +438,7 @@ fn open_overlay(
         let Some(trace) = cx.component_trace.as_deref() else {
             return Err("component tracing is disabled on this surface".to_owned());
         };
-        resolve_target(trace, node, defined, stack_index, meta.as_ref())?
+        resolve_target(trace, node, defined, stack_index, meta.as_deref())?
     };
 
     let parent_scope = if is_scope_alive(resolved.parent_scope) {

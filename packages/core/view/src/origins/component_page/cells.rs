@@ -20,7 +20,7 @@ use nativeview_tables::interaction::{
 };
 use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction, PointerEvents};
 
-use super::super::capture::ComponentPageMountGuard;
+use super::super::capture::{ComponentPageMountGuard, RepeatableComponentFactory};
 use super::ui::MONO_FONT;
 use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::node::{Node, Text};
@@ -123,7 +123,7 @@ impl View for GuardedMount {
 pub(super) struct ForcedPseudoCell {
     pub(super) pseudo_mask: u8,
     pub(super) surroundings: ReadSignal<ComponentPageSurroundings>,
-    pub(super) factory: Rc<dyn Fn(&[(usize, usize)]) -> AnyView>,
+    pub(super) factory: RepeatableComponentFactory,
 }
 
 impl View for ForcedPseudoCell {

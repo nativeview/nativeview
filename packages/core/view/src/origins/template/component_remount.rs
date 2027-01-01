@@ -176,117 +176,81 @@ fn current_input_overrides(inputs: &[Option<Place>]) -> Vec<Option<Code>> {
         .collect()
 }
 
-fn mount_plain_component(
-    cx: &mut MountCx<'_>,
-    target: &mut ChildTarget<'_>,
-    parent_scope: ScopeId,
-    call_place: Place,
+/// A component that is about to be mounted, as the component trace sees it.
+struct TracedMount<'a> {
     name: &'static str,
     defined: Place,
     places: ComponentPlaces,
     captured: Option<CapturedComponentUse>,
-    initial_render: impl FnOnce() -> AnyView,
-) {
-    let comp_place = ChildPlace::reserve_at(parent_scope, call_place);
-    let Some(scope) = comp_place.create_scope() else {
-        return;
-    };
-    let parent_node = target.parent(cx);
-    let frame_id = cx
-        .component_trace
-        .as_deref_mut()
-        .map(|trace| trace.push_frame(name, scope, parent_scope, parent_node));
-    if let Some(id) = frame_id {
-        if let Some(trace) = cx.component_trace.as_deref_mut() {
-            trace.note_places(places);
-            if let Some(cap) = captured {
-                trace.note_capture(cap);
-            }
-        }
-        on_node_cleanup_in_scope(scope, scope, move |payload, _| {
-            let _ = with_mount_cx(payload, |cx| {
-                if let Some(trace) = cx.component_trace.as_deref_mut() {
-                    trace.dispose_frame(id);
-                }
-            });
-        });
-    }
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        in_scope(scope, || {
-            with_component_mount(|| {
-                let _writer = enter(Writer::Component(defined));
-                initial_render().mount(cx, target);
-            });
-        });
-    }));
-    if let Some(id) = frame_id
-        && let Some(trace) = cx.component_trace.as_deref_mut()
-    {
-        trace.pop_frame(id);
-    }
-    if let Err(payload) = result {
-        std::panic::resume_unwind(payload);
-    }
+    parent_scope: ScopeId,
+    parent_node: NodeId,
+    /// The signals of the instance that this one replaces.
+    snapshot: Option<&'a [u8]>,
 }
 
-fn mount_component_into_scope(
-    cx: &mut MountCx<'_>,
-    scope: ScopeId,
-    parent_scope: ScopeId,
-    comp_region: RegionId,
-    palette: Option<TokenPaletteId>,
-    name: &'static str,
-    defined: Place,
-    places: ComponentPlaces,
-    captured: Option<CapturedComponentUse>,
-    snapshot: Option<&[u8]>,
-    render_view: impl FnOnce() -> AnyView,
-) -> Option<ComponentId> {
-    let parent_node = cx.regions.root_parent(comp_region).unwrap_or(NodeId::NULL);
-    let frame_id = cx
-        .component_trace
-        .as_deref_mut()
-        .map(|trace| trace.push_frame(name, scope, parent_scope, parent_node));
-    if let Some(id) = frame_id {
-        if let Some(trace) = cx.component_trace.as_deref_mut() {
-            trace.note_places(places);
-            if let Some(cap) = captured {
-                trace.note_capture(cap);
+impl TracedMount<'_> {
+    /// Runs `mount` in `scope` with a frame of its own in the component trace.
+    fn run(
+        self,
+        cx: &mut MountCx<'_>,
+        scope: ScopeId,
+        mount: impl FnOnce(&mut MountCx<'_>),
+    ) -> Option<ComponentId> {
+        let frame_id = cx.component_trace.as_deref_mut().map(|trace| {
+            let id = trace.push_frame(self.name, scope, self.parent_scope, self.parent_node);
+            trace.note_places(self.places);
+            if let Some(captured) = self.captured {
+                trace.note_capture(captured);
             }
-        }
-        on_node_cleanup_in_scope(scope, scope, move |payload, _| {
-            let _ = with_mount_cx(payload, |cx| {
-                if let Some(trace) = cx.component_trace.as_deref_mut() {
-                    trace.dispose_frame(id);
-                }
-            });
+            id
         });
-    }
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let do_mount = || {
-            with_component_mount(|| {
-                let _writer = enter(Writer::Component(defined));
-                let view = render_view();
-                let mut sub = ChildTarget::region(comp_region, palette);
-                view.mount(cx, &mut sub);
+        if let Some(id) = frame_id {
+            on_node_cleanup_in_scope(scope, scope, move |payload, _| {
+                let _ = with_mount_cx(payload, |cx| {
+                    if let Some(trace) = cx.component_trace.as_deref_mut() {
+                        trace.dispose_frame(id);
+                    }
+                });
             });
-        };
-        match snapshot {
-            Some(bytes) => {
-                let _ = with_scope_snapshot(scope, bytes, do_mount);
-            }
-            None => in_scope(scope, do_mount),
         }
-    }));
-    if let Some(id) = frame_id
-        && let Some(trace) = cx.component_trace.as_deref_mut()
-    {
-        trace.pop_frame(id);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mount = || {
+                with_component_mount(|| {
+                    let _writer = enter(Writer::Component(self.defined));
+                    mount(cx);
+                });
+            };
+            match self.snapshot {
+                Some(bytes) => {
+                    let _ = with_scope_snapshot(scope, bytes, mount);
+                }
+                None => in_scope(scope, mount),
+            }
+        }));
+        if let Some(id) = frame_id
+            && let Some(trace) = cx.component_trace.as_deref_mut()
+        {
+            trace.pop_frame(id);
+        }
+        if let Err(payload) = result {
+            std::panic::resume_unwind(payload);
+        }
+        frame_id
     }
-    if let Err(payload) = result {
-        std::panic::resume_unwind(payload);
+
+    /// Mounts at `call_place` straight into `target`, for a component that is never mounted again
+    /// on its own.
+    fn run_plain(
+        self,
+        cx: &mut MountCx<'_>,
+        target: &mut ChildTarget<'_>,
+        call_place: Place,
+        render: impl FnOnce() -> AnyView,
+    ) {
+        if let Some(scope) = ChildPlace::reserve_at(self.parent_scope, call_place).create_scope() {
+            self.run(cx, scope, |cx| render().mount(cx, target));
+        }
     }
-    frame_id
 }
 
 /// Mounts a `#[component_with_origins]` instance inside its own `Region::Switch` + `ChildPlace` so
@@ -318,17 +282,8 @@ pub fn mount_remountable_component<const N: usize>(
     let places = ComponentPlaces::new(defined, origin, prop_names);
 
     if !has_inputs {
-        mount_plain_component(
-            cx,
-            target,
-            parent_scope,
-            call_place,
-            name,
-            defined,
-            places,
-            captured,
-            initial_render,
-        );
+        TracedMount { name, defined, places, captured, parent_scope, parent_node: target.parent(cx), snapshot: None }
+            .run_plain(cx, target, call_place, initial_render);
         return;
     }
 
@@ -342,17 +297,8 @@ pub fn mount_remountable_component<const N: usize>(
         on_cleanup_in_scope(parent_scope, move || {
             unregister_global_inputs_once(&reg_cleanup, id);
         });
-        mount_plain_component(
-            cx,
-            target,
-            parent_scope,
-            call_place,
-            name,
-            defined,
-            places,
-            captured,
-            initial_render,
-        );
+        TracedMount { name, defined, places, captured, parent_scope, parent_node: target.parent(cx), snapshot: None }
+            .run_plain(cx, target, call_place, initial_render);
         return;
     };
 
@@ -387,25 +333,21 @@ pub fn mount_remountable_component<const N: usize>(
     let used_override_init = Rc::clone(&used_override);
     let remount_for_init = Rc::clone(&remount_fn);
     let overrides_for_init = overrides.clone();
-    let frame_id = mount_component_into_scope(
-        cx,
-        scope,
-        parent_scope,
-        comp_region,
-        palette,
+    let frame_id = TracedMount {
         name,
         defined,
-        places.clone(),
-        captured.clone(),
-        None,
-        move || {
-            if has_active_override && let Ok(view) = (remount_for_init)(&overrides_for_init) {
-                used_override_init.set(true);
-                return view;
-            }
-            initial_render()
-        },
-    );
+        places: places.clone(),
+        captured: captured.clone(),
+        parent_scope,
+        parent_node: cx.regions.root_parent(comp_region).unwrap_or(NodeId::NULL),
+        snapshot: None,
+    }
+    .run(cx, scope, |cx| {
+        let edited = has_active_override.then(|| (remount_for_init)(&overrides_for_init).ok()).flatten();
+        used_override_init.set(edited.is_some());
+        let view = edited.unwrap_or_else(initial_render);
+        view.mount(cx, &mut ChildTarget::region(comp_region, palette));
+    });
 
     if live_view_slots.iter().any(LiveViewSlot::is_non_hoisted) {
         disable_global_inputs_remount(id);
@@ -557,19 +499,19 @@ pub(crate) fn follow_component_prop_edits(cx: &mut MountCx<'_>) {
             slot.set_comp_scope(new_scope);
         }
         let overrides_for_render = next_overrides.clone();
-        let new_frame_id = mount_component_into_scope(
-            cx,
-            new_scope,
-            parent_scope,
-            comp_region,
-            palette,
+        let new_frame_id = TracedMount {
             name,
             defined,
             places,
             captured,
-            Some(&snapshot),
-            move || (remount)(&overrides_for_render).unwrap_or_else(|_| AnyView::empty()),
-        );
+            parent_scope,
+            parent_node: cx.regions.root_parent(comp_region).unwrap_or(NodeId::NULL),
+            snapshot: Some(&snapshot),
+        }
+        .run(cx, new_scope, |cx| {
+            let view = (remount)(&overrides_for_render).unwrap_or_else(|_| AnyView::empty());
+            view.mount(cx, &mut ChildTarget::region(comp_region, palette));
+        });
 
         // 5. Reconnect `ComponentTrace` parent stack for hoisted live children.
         if let (Some(old_id), Some(new_id)) = (old_frame_id, new_frame_id)

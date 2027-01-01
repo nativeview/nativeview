@@ -401,13 +401,8 @@ struct Utf8PanickingHook;
 
 impl FrameTickHook for Utf8PanickingHook {
     fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
-        #[expect(
-            clippy::panic,
-            reason = "intentional UTF-8 panic to verify rt_last_error char-boundary truncation"
-        )]
-        {
-            panic!("boom🔥é");
-        }
+        // Intentional UTF-8 panic to verify rt_last_error char-boundary truncation.
+        panic!("boom🔥é");
     }
 }
 

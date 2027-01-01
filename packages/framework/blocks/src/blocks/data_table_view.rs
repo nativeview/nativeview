@@ -1,8 +1,7 @@
 //! Starter block: Searchable, sortable data-table view (`data-table-view`).
 //! Composes `nativeview_ui::{Card, Input, Badge, Button}`.
 
-use std::cmp::Ordering;
-
+use nativeview_abi::contains_ignore_ascii_case;
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_style::tw;
 use nativeview_ui::{
@@ -46,39 +45,27 @@ pub fn filter_and_sort_rows(
     col: DataTableSortColumn,
     dir: SortDirection,
 ) -> Vec<DataTableRow> {
-    let q = query.trim().to_ascii_lowercase();
-    let mut visible: Vec<DataTableRow> = if q.is_empty() {
+    let query = query.trim();
+    let mut visible: Vec<DataTableRow> = if query.is_empty() {
         rows
     } else {
         rows.into_iter()
-            .filter(|r| {
-                r.name.to_ascii_lowercase().contains(&q)
-                    || r.status.to_ascii_lowercase().contains(&q)
-                    || r.metric.to_ascii_lowercase().contains(&q)
-            })
+            .filter(|r| [&r.name, &r.status, &r.metric].into_iter().any(|text| contains_ignore_ascii_case(text, query)))
             .collect()
     };
-    visible.sort_by(|a, b| {
-        let ord = match col {
-            DataTableSortColumn::Name => {
-                a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())
-            }
-            DataTableSortColumn::Status => a
-                .status
-                .to_ascii_lowercase()
-                .cmp(&b.status.to_ascii_lowercase()),
-            DataTableSortColumn::Metric => a
-                .metric
-                .to_ascii_lowercase()
-                .cmp(&b.metric.to_ascii_lowercase()),
+    fn sorted_by(row: &DataTableRow, col: DataTableSortColumn) -> impl Iterator<Item = u8> {
+        let text = match col {
+            DataTableSortColumn::Name => &row.name,
+            DataTableSortColumn::Status => &row.status,
+            DataTableSortColumn::Metric => &row.metric,
         };
+        text.bytes().map(|byte| byte.to_ascii_lowercase())
+    }
+    visible.sort_by(|a, b| {
+        let ord = sorted_by(a, col).cmp(sorted_by(b, col));
         match dir {
             SortDirection::Ascending => ord,
-            SortDirection::Descending => match ord {
-                Ordering::Less => Ordering::Greater,
-                Ordering::Greater => Ordering::Less,
-                Ordering::Equal => Ordering::Equal,
-            },
+            SortDirection::Descending => ord.reverse(),
         }
     });
     visible

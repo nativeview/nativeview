@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_abi::{ColorRgba, SurfaceId};
-use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, SkiaBackend};
+use nativeview_backend_skia::{CpuSkiaSurface, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_particles::{EmissionMode, ParticleSpec};
 use nativeview_particles_skia::ParticlesSkiaSystem;
@@ -25,14 +25,14 @@ fn bench_particles_skia(c: &mut Criterion) {
     tx.set_children(NodeId::ROOT, &[n]);
     let mut cs = ChangeSet::default();
     tx.commit_into(&mut cs);
-    backend.commit(&store, &cs).unwrap();
+    backend.commit(&store, &cs).expect("benchmark setup");
 
-    let mut surface = CpuSkiaSurface::new_with_scale(240, 180, 1.0).unwrap();
+    let mut surface = CpuSkiaSurface::new_with_scale(240, 180, 1.0).expect("benchmark setup");
     c.bench_function("particles_skia_warm_frame", |b| {
         b.iter(|| {
             sys.advance_test_clock(Duration::from_millis(16));
             let (scene, reg) = backend.scene_paint_parts();
-            surface.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg))).unwrap();
+            surface.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg))).expect("benchmark setup");
             black_box(sys.active_count(n));
         });
     });

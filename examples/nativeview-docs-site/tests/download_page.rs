@@ -1,5 +1,6 @@
 //! Integration tests for the `/download` Companion Shell page and `DocsWorkbench` handoff
 //! inside `examples/nativeview-docs-site`.
+#![cfg(test)]
 
 use nativeview_docs::DocsViewport;
 use nativeview_docs_site::render_nv_docs_ssr;

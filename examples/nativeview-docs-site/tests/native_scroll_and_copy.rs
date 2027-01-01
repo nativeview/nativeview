@@ -1,4 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
+#![cfg(test)]
 //! Native Skia + `DocsSiteModule` integration tests verifying cross-platform scroll-spy,
 //! declarative ToC click-to-scroll, and `nativeview-timer` timed copy-reset without any browser glue.
 

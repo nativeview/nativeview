@@ -79,7 +79,7 @@ fn page() -> impl View {
         },
         component: None,
     };
-    let DevToolsResponse::Source(answer) = sources.serve(SourceRequest::Edit(edit), &triggers)
+    let DevToolsResponse::Source(answer) = sources.serve(SourceRequest::edit(edit), &triggers)
     else {
         panic!("expected Source answer");
     };
@@ -123,7 +123,7 @@ fn h2_client_timeout_scales_for_add_variant_and_server_timeout_returns_504_never
     use nativeview_engine::devtools::DevToolsRequest;
     use std::time::Duration;
 
-    let add_req = DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+    let add_req = DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
         place: SourcePlace::default(),
         change: SourceChange::AddVariant {
             name: "Compact".into(),
@@ -157,7 +157,7 @@ fn h2_client_timeout_scales_for_add_variant_and_server_timeout_returns_504_never
     // Channel whose receiver is held alive without ever replying (simulates build exceeding wait).
     let (triggers, _hold_rx) = unbounded::<WatchTrigger>();
     let started = sources.start(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/card.rs".into(),
                 line: 0,
@@ -223,7 +223,7 @@ pub fn SettingsPage() -> impl View {
         },
         component: None,
     };
-    let resp = sources.serve(SourceRequest::Edit(edit), &triggers);
+    let resp = sources.serve(SourceRequest::edit(edit), &triggers);
     match resp {
         DevToolsResponse::Error { message, .. } => {
             assert!(message.contains("FancyButton"), "{message}");
@@ -296,7 +296,7 @@ pub fn OuterWithRecipe() -> impl View {
             ..SourcePlace::default()
         }),
     };
-    let resp = sources.serve(SourceRequest::Edit(stale_edit), &triggers);
+    let resp = sources.serve(SourceRequest::edit(stale_edit), &triggers);
     match resp {
         DevToolsResponse::Error { message, .. } => {
             assert!(message.contains("changed in the meantime"), "{message}");
@@ -384,7 +384,7 @@ fn low_app_component_with_builtin_name_is_targeted_before_builtin_tags() {
 
     let use_col = page_src.lines().nth(4).unwrap().find("Image(").unwrap() as u32 + 1;
     let resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/page.rs".into(),
                 line: 0,

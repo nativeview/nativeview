@@ -131,7 +131,7 @@ fn insert_wrap_unwrap_remove_and_undo_redo_with_focus_place() {
     let (tx, _seen) = mock_watch_loop();
 
     // 1. Insert a new Text element after Text("First"), verify focus_place, and chain an edit on it.
-    let insert_req = SourceRequest::Edit(SourceEdit {
+    let insert_req = SourceRequest::edit(SourceEdit {
         place: app.place_of("Text(\"First\")"),
         change: SourceChange::Insert {
             placement: SourcePlacement::After,
@@ -170,7 +170,7 @@ fn insert_wrap_unwrap_remove_and_undo_redo_with_focus_place() {
     // 2. Wrap the newly inserted element directly using `focus_place`!
     let wrap_ans = serve_ok(
         &app.sources,
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: focus,
             change: SourceChange::Wrap {
                 tag: "Node".into(),
@@ -191,7 +191,7 @@ fn insert_wrap_unwrap_remove_and_undo_redo_with_focus_place() {
 
     // 3. Unwrap with force=false refuses because wrapper carries props; force=true succeeds!
     let err = app.sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: wrap_focus.clone(),
             change: SourceChange::Unwrap { force: false },
             component: None,
@@ -205,7 +205,7 @@ fn insert_wrap_unwrap_remove_and_undo_redo_with_focus_place() {
 
     let unwrap_ans = serve_ok(
         &app.sources,
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: wrap_focus,
             change: SourceChange::Unwrap { force: true },
             component: None,
@@ -220,7 +220,7 @@ fn insert_wrap_unwrap_remove_and_undo_redo_with_focus_place() {
     // 4. Remove using `unwrap_focus`.
     let rem_ans = serve_ok(
         &app.sources,
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: unwrap_focus,
             change: SourceChange::Remove,
             component: None,
@@ -287,7 +287,7 @@ fn dup() -> impl View {
     // Swap duplicate siblings via Move(After): `Document::live_edits_since` uses tracked ElementIds!
     let ans = serve_ok(
         &sources,
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/a.rs".into(),
                 now: Some((l1, c1)),
@@ -318,7 +318,7 @@ fn dup() -> impl View {
 
     // Cross-file Move is refused cleanly.
     let err = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/a.rs".into(),
                 now: Some((l1, c1)),
@@ -350,7 +350,7 @@ fn extract_component_awaits_tier2_and_structural_preview_and_library_refusal() {
     let app = Fixture::new();
     let (tx, seen) = mock_watch_loop();
 
-    let extract_req = SourceRequest::Edit(SourceEdit {
+    let extract_req = SourceRequest::edit(SourceEdit {
         place: app.place_of("Text(\"First\")"),
         change: SourceChange::ExtractComponent {
             name: "FirstLabel".into(),
@@ -363,7 +363,7 @@ fn extract_component_awaits_tier2_and_structural_preview_and_library_refusal() {
 
     // Previewing ExtractComponent is cleanly refused.
     let preview_err = app.sources.serve(
-        SourceRequest::Preview(SourceEdit {
+        SourceRequest::preview(SourceEdit {
             place: app.place_of("Text(\"First\")"),
             change: SourceChange::ExtractComponent {
                 name: "FirstLabel".into(),
@@ -380,7 +380,7 @@ fn extract_component_awaits_tier2_and_structural_preview_and_library_refusal() {
     // Previewing Insert works without touching disk.
     let preview_ok = serve_ok(
         &app.sources,
-        SourceRequest::Preview(SourceEdit {
+        SourceRequest::preview(SourceEdit {
             place: app.place_of("Text(\"First\")"),
             change: SourceChange::Insert {
                 placement: SourcePlacement::Before,
@@ -410,7 +410,7 @@ fn extract_component_awaits_tier2_and_structural_preview_and_library_refusal() {
 
     // Structural edits targeting nativeview-ui library files are refused cleanly.
     let lib_err = app.sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "packages/framework/ui/src/components/inputs/actions/button.rs".into(),
                 line: 40,

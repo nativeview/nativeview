@@ -7,7 +7,7 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{DebugId, Overlay, Responsive};
 
 #[inline]
-fn anchor_ref_of<'a>(store: &'a NodeStore, id: NodeId) -> Option<&'a str> {
+fn anchor_ref_of(store: &NodeStore, id: NodeId) -> Option<&str> {
     if !store.is_connected(id) {
         return None;
     }

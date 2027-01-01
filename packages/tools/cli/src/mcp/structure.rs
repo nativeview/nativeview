@@ -263,7 +263,7 @@ fn decode_insert(args: &Value) -> Result<DevToolsRequest, String> {
     };
     let props = decode_props(map)?;
     let text = opt_str(map, "text")?;
-    Ok(DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+    Ok(DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
         place,
         change: SourceChange::Insert {
             placement,
@@ -278,7 +278,7 @@ fn decode_insert(args: &Value) -> Result<DevToolsRequest, String> {
 fn decode_remove(args: &Value) -> Result<DevToolsRequest, String> {
     let map = require_object(args, &["place"])?;
     let place = parse_place(req_str(map, "place")?)?;
-    Ok(DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+    Ok(DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
         place,
         change: SourceChange::Remove,
         component: None,
@@ -293,7 +293,7 @@ fn decode_move(args: &Value) -> Result<DevToolsRequest, String> {
         .get("placement")
         .ok_or_else(|| "missing required argument `placement`".to_owned())?;
     let placement = decode_placement_value(placement_val)?;
-    Ok(DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+    Ok(DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
         place,
         change: SourceChange::Move { target, placement },
         component: None,
@@ -305,7 +305,7 @@ fn decode_wrap(args: &Value) -> Result<DevToolsRequest, String> {
     let place = parse_place(req_str(map, "place")?)?;
     let tag = req_str(map, "tag")?.to_owned();
     let props = decode_props(map)?;
-    Ok(DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+    Ok(DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
         place,
         change: SourceChange::Wrap { tag, props },
         component: None,
@@ -316,7 +316,7 @@ fn decode_unwrap(args: &Value) -> Result<DevToolsRequest, String> {
     let map = require_object(args, &["place", "force"])?;
     let place = parse_place(req_str(map, "place")?)?;
     let force = opt_bool(map, "force")?;
-    Ok(DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+    Ok(DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
         place,
         change: SourceChange::Unwrap { force },
         component: None,
@@ -327,7 +327,7 @@ fn decode_extract(args: &Value) -> Result<DevToolsRequest, String> {
     let map = require_object(args, &["place", "name"])?;
     let place = parse_place(req_str(map, "place")?)?;
     let name = req_str(map, "name")?.to_owned();
-    Ok(DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+    Ok(DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
         place,
         change: SourceChange::ExtractComponent { name },
         component: None,
@@ -386,7 +386,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             ins,
-            DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
                 place: parse_place("src/app.rs:5:9").unwrap(),
                 change: SourceChange::Insert {
                     placement: SourcePlacement::Before,
@@ -410,7 +410,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             mv,
-            DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
                 place: parse_place("src/app.rs:5:9").unwrap(),
                 change: SourceChange::Move {
                     target: parse_place("src/app.rs:9:9").unwrap(),
@@ -424,7 +424,7 @@ mod tests {
             decode_structural_tool_call("nv_remove_element", &json!({ "place": "a.rs:2:3" }))
                 .unwrap()
                 .unwrap(),
-            DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
                 place: parse_place("a.rs:2:3").unwrap(),
                 change: SourceChange::Remove,
                 component: None,
@@ -438,7 +438,7 @@ mod tests {
             )
             .unwrap()
             .unwrap(),
-            DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
                 place: parse_place("a.rs:2:3").unwrap(),
                 change: SourceChange::Wrap {
                     tag: "Card".into(),
@@ -455,7 +455,7 @@ mod tests {
             )
             .unwrap()
             .unwrap(),
-            DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
                 place: parse_place("a.rs:2:3").unwrap(),
                 change: SourceChange::Unwrap { force: true },
                 component: None,
@@ -469,7 +469,7 @@ mod tests {
             )
             .unwrap()
             .unwrap(),
-            DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+            DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
                 place: parse_place("a.rs:2:3").unwrap(),
                 change: SourceChange::ExtractComponent {
                     name: "Header".into(),

@@ -12,7 +12,7 @@ use smallvec::SmallVec;
 
 use super::apply::{apply_live_template, collect_active_slots, validate_template_for_built};
 use super::live_slot::LiveTemplateSlotGuard;
-use super::{BuiltOp, BuiltTemplate};
+use super::{BuiltOp, BuiltTemplate, OpenSlotMount, SlotMount};
 use crate::context::{ChildTarget, MountCx};
 use crate::node::template::{NO_STYLE, mount_bare_node};
 use crate::origins::{Place, enter_at, template_at, template_revision};
@@ -90,8 +90,8 @@ impl LiveTemplateInstance {
         site_place: Place,
         owner_scope: ScopeId,
         built: &'static BuiltTemplate,
-        slots: &mut [&mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>)],
-        open_slots: &mut [&mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>) -> NodeId],
+        slots: &mut [SlotMount<'_>],
+        open_slots: &mut [OpenSlotMount<'_>],
     ) -> MountOutcome {
         let palette = target.token_palette();
         let (_, [active_region, parking_region]) = target.push_switch(cx, 0);
@@ -124,8 +124,8 @@ impl LiveTemplateInstance {
         // 1. Reserve every compiled slot's `ChildPlace` ONCE directly on `owner_scope` in
         //    canonical `0..slot_count` order so StateSlab `path_hash` matches release builds.
         let mut slot_scopes = Vec::with_capacity(slot_count);
-        for i in 0..slot_count {
-            let scope = ChildPlace::reserve_at(owner_scope, built.slot_places[i])
+        for &place in &built.slot_places[..slot_count] {
+            let scope = ChildPlace::reserve_at(owner_scope, place)
                 .create_scope()
                 .unwrap_or(owner_scope);
             slot_scopes.push(scope);

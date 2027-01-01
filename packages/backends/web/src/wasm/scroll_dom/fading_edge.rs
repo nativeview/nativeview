@@ -282,18 +282,10 @@ impl Drop for FadingEdgeEntry {
     }
 }
 
+#[derive(Default)]
 struct SharedResizeState {
     elements: HashMap<NodeId, Rc<RefCell<EntryState>>>,
     element_to_id: Option<js_sys::WeakMap>,
-}
-
-impl Default for SharedResizeState {
-    fn default() -> Self {
-        Self {
-            elements: HashMap::default(),
-            element_to_id: None,
-        }
-    }
 }
 
 struct ActiveTimelineObserver {

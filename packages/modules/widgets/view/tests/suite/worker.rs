@@ -128,13 +128,7 @@ impl WidgetProducer for FlakyProducer {
         config: &[u8],
     ) -> Result<WidgetTimelineMeta, nativeview_widgets::WidgetError> {
         if SHOULD_PANIC.load(Ordering::SeqCst) {
-            #[expect(
-                clippy::panic,
-                reason = "intentional panic to verify WidgetLocalWorker catch_unwind isolation"
-            )]
-            {
-                panic!("simulated timeline panic");
-            }
+            panic!("simulated timeline panic");
         }
         self.inner.get_timeline(kind, family, config)
     }
@@ -147,13 +141,7 @@ impl WidgetProducer for FlakyProducer {
     ) -> Result<Box<dyn nativeview_widgets::WidgetBatchSession>, nativeview_widgets::WidgetError>
     {
         if SHOULD_PANIC.load(Ordering::SeqCst) {
-            #[expect(
-                clippy::panic,
-                reason = "intentional panic to verify WidgetLocalWorker catch_unwind isolation"
-            )]
-            {
-                panic!("simulated batch render panic");
-            }
+            panic!("simulated batch render panic");
         }
         self.inner.begin_batch(kind, family, config)
     }

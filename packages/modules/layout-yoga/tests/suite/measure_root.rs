@@ -44,10 +44,8 @@ struct TogglePanicMeasurer(Arc<AtomicBool>);
 impl TextMeasurer for TogglePanicMeasurer {
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
         if self.0.load(Ordering::Acquire) {
-            #[expect(clippy::panic, reason = "synthetic yoga dry-run measurer panic test")]
-            {
-                panic!("synthetic yoga dry-run text measurer panic");
-            }
+            // Synthetic yoga dry-run measurer panic test.
+            panic!("synthetic yoga dry-run text measurer panic");
         }
         WrappingCharMeasurer.measure(text, style, max_width)
     }

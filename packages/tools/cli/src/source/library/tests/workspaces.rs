@@ -91,7 +91,7 @@ pub fn WebApp() -> impl View {
     let controls_src = fs::read_to_string(&controls_path).unwrap();
     let (line, col) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_path.display().to_string(),
                 line,
@@ -192,7 +192,7 @@ pub fn WebShell() -> impl View {
     let controls_src = fs::read_to_string(&controls_path).unwrap();
     let (l, c) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let r_l2 = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_path.display().to_string(),
                 line: l,
@@ -219,7 +219,7 @@ pub fn WebShell() -> impl View {
     let badge_lib_src = fs::read_to_string(&badge_lib).unwrap();
     let (bl, bc) = line_col_of(&badge_lib_src, "\"badge-root\"");
     let r_l3 = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: badge_lib.display().to_string(),
                 line: bl,
@@ -313,7 +313,7 @@ pub fn WebShell() -> impl View {
     let badge_src = fs::read_to_string(&badge_lib).unwrap();
     let (bl, bc) = line_col_of(&badge_src, "\"badge-root\"");
     let resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: badge_lib.display().to_string(),
                 line: bl,

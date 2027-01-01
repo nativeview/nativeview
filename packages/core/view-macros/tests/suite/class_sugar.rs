@@ -1,11 +1,26 @@
 //! Tests for string-literal `class: "..."` sugar in `view!`.
 
-use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexDirection};
+use std::cell::RefCell;
+
+use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexDirection, FrameId, SurfaceId};
 use nativeview_style::{tw, IntoStyleSpec, SemanticColor, StyleEnv, StyleSpec, ThemeValues};
 use nativeview_view::prelude::*;
+use nativeview_view::{ChildTarget, MountCx};
 
-/// Minimal test element accepting `.class(impl IntoStyleSpec)` so `view!` `class: "..."`
-/// lowering can be verified end-to-end with `nativeview_style::tw!`.
+thread_local! {
+    /// The `class` of the element that was mounted last.
+    static CLASS: RefCell<StyleSpec> = const { RefCell::new(StyleSpec::Empty) };
+}
+
+/// Mounts `view` and returns the class that reached its element.
+fn mounted_class<V: View + 'static>(view: impl Fn() -> V + 'static) -> StyleSpec {
+    CLASS.take();
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, view);
+    surface.reconcile(FrameId(1));
+    CLASS.take()
+}
+
+/// An element of an app with a `.class(impl IntoStyleSpec)` of its own.
 struct StyledBox {
     spec: StyleSpec,
 }
@@ -23,30 +38,38 @@ impl StyledBox {
     }
 }
 
+impl View for StyledBox {
+    fn mount(self, _cx: &mut MountCx<'_>, _target: &mut ChildTarget<'_>) {
+        CLASS.set(self.spec);
+    }
+}
+
 #[component]
 fn SugarButton(
     #[prop(default)] label: TextProp,
     #[prop(default)] class: StyleSpec,
 ) -> impl View {
-    let _ = (label, class);
-    Node::new()
+    CLASS.set(class);
+    Text(label)
 }
 
 #[component]
 fn RequiredClassCard(class: StyleSpec) -> impl View {
-    let _ = class;
+    CLASS.set(class);
     Node::new()
 }
 
 #[test]
 fn view_class_string_literal_lowers_to_tw_and_dynamic_expr_passes_through() {
-    let literal_box = view! {
-        StyledBox(class: "flex-row items-center gap-2 px-4 rounded-lg bg-primary")
-    };
-    assert!(literal_box.spec.is_theme_dependent());
+    let literal = mounted_class(|| {
+        view! {
+            StyledBox(class: "flex-row items-center gap-2 px-4 rounded-lg bg-primary")
+        }
+    });
+    assert!(literal.is_theme_dependent());
     let theme = ThemeValues::light();
     let env = StyleEnv::default();
-    let resolved = literal_box.spec.resolve(&theme, &env);
+    let resolved = literal.resolve(&theme, &env);
     assert_eq!(resolved.layout().flex_direction, FlexDirection::Row);
     assert_eq!(resolved.layout().align_items, FlexAlign::Center);
     assert_eq!(resolved.layout().gap, 8.0);
@@ -54,27 +77,25 @@ fn view_class_string_literal_lowers_to_tw_and_dynamic_expr_passes_through() {
     assert_eq!(resolved.style().background, theme.color(SemanticColor::Primary));
 
     // Dynamic `class: expr` (including tuples & Option) passes through untouched to `.class(...)`.
-    let active = true;
-    let dynamic_box = view! {
-        StyledBox(class: (
-            tw!("flex-col p-[8px]"),
-            active.then(|| tw!("bg-[#2563eb]")),
-        ))
-    };
-    let d_resolved = dynamic_box.spec.resolve(&theme, &env);
-    assert_eq!(d_resolved.layout().flex_direction, FlexDirection::Column);
-    assert_eq!(d_resolved.layout().padding.left, 8.0);
-    assert_eq!(d_resolved.style().background, ColorRgba::rgb(0x25, 0x63, 0xeb));
+    let dynamic = mounted_class(|| {
+        let active = true;
+        view! {
+            StyledBox(class: (
+                tw!("flex-col p-[8px]"),
+                active.then(|| tw!("bg-[#2563eb]")),
+            ))
+        }
+    });
+    let resolved = dynamic.resolve(&theme, &env);
+    assert_eq!(resolved.layout().flex_direction, FlexDirection::Column);
+    assert_eq!(resolved.layout().padding.left, 8.0);
+    assert_eq!(resolved.style().background, ColorRgba::rgb(0x25, 0x63, 0xeb));
 
-    // `#[component]` taking optional or required `class: StyleSpec` lowers `class: "w-full"`
-    // cleanly to `.class(::nativeview_style::tw!("w-full"))`.
-    let btn: SugarButton = view! { SugarButton(label: "Save", class: "w-full") };
-    let _ = btn;
-    let card_builder = view! { RequiredClassCard(class: "w-full h-[40px]") };
-    let card: RequiredClassCard = card_builder.build();
-    let _ = card;
-
-    // Verify `tw!("w-full")` resolves to 100% width.
-    let w_full = tw!("w-full").resolve(&theme, &env);
-    assert_eq!(w_full.layout().width, Dimension::Percent(100.0));
+    // `#[component]` with an optional or a required `class: StyleSpec` gets the same.
+    let button = mounted_class(|| view! { SugarButton(label: "Save", class: "w-full") });
+    let card = mounted_class(|| view! { RequiredClassCard(class: "w-full h-[40px]") });
+    for class in [&button, &card, &tw!("w-full")] {
+        assert_eq!(class.resolve(&theme, &env).layout().width, Dimension::Percent(100.0));
+    }
+    assert_eq!(card.resolve(&theme, &env).layout().height, Dimension::Points(40.0));
 }

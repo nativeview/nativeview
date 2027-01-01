@@ -308,10 +308,8 @@ impl HostServiceProvider for MockProvider {
             cb();
         }
         if self.panic_method != 0 && method_id == self.panic_method {
-            #[expect(clippy::panic, reason = "synthetic provider panic test")]
-            {
-                panic!("synthetic provider panic");
-            }
+            // Synthetic provider panic test.
+            panic!("synthetic provider panic");
         }
         self.exec_count.fetch_add(1, Ordering::AcqRel);
         match method_id {

@@ -1,4 +1,5 @@
 //! Consolidated integration test suite for `nativeview-repo-tools`.
+#![cfg(test)]
 
 mod common;
 

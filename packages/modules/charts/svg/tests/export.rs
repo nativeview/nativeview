@@ -1,4 +1,6 @@
 //! Exercise the public layout, plugin dispatch and export boundary with all three leaves.
+#![cfg(test)]
+
 use nativeview_abi::SurfaceId;
 use nativeview_backend_svg::SvgBackend;
 use nativeview_charts::{Chart, ChartColorSlot, ChartPalette, ChartSeries, ChartSpec};

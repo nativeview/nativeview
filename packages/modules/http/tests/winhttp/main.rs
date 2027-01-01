@@ -1,6 +1,7 @@
 //! `HttpEngine::Platform` sessions over WinHTTP against loopback servers.
 //!
 //! Wine implements WinHTTP itself, so a pass there says nothing about Windows.
+#![cfg(test)]
 #![cfg(all(windows, feature = "native", feature = "https"))]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::disallowed_methods)]
 

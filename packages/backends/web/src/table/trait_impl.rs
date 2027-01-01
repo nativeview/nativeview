@@ -106,7 +106,7 @@ impl WebBackend {
             {
                 let st = self.event_state.borrow();
                 let tr = self.interaction_tracker.borrow();
-                obs.refresh_style_visibility(_store, &st, &self.media_env, Some(&tr));
+                obs.refresh_style_visibility(_store, &st, crate::wasm::layout_observer::ShownWhen { media: &self.media_env, interaction: Some(&tr) });
             }
             obs.flush_visibility_transitions();
         }
@@ -219,7 +219,7 @@ impl StoreBackend for WebBackend {
 
     fn drain_events(&mut self, out: &mut EventBatchBuf) {
         #[cfg(target_arch = "wasm32")]
-        self.held_scrolls.shared.deliver();
+        self.held_scrolls.shared.deliver(self.pending_events.borrow().len() + self.renderer.events.len());
         {
             let mut pending = self.pending_events.borrow_mut();
             if !pending.is_empty() {

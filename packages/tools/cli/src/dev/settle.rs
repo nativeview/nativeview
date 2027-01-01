@@ -34,7 +34,6 @@ pub(crate) enum WaitForMode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
-#[expect(clippy::large_enum_variant, reason = "single-shot local IPC control request")]
 pub(crate) enum ControlRequest {
     Status,
     Settle {

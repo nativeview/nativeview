@@ -138,7 +138,7 @@ pub fn App() -> impl View {
     let badge_src = fs::read_to_string(&badge_lib).unwrap();
     let (bl, bc) = line_col_of(&badge_src, "\"badge-root\"");
     let r1 = sources1.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: badge_lib.display().to_string(),
                 line: bl,
@@ -217,7 +217,7 @@ pub fn App() -> impl View {
         .adopt_build([(&lib2_canon, &lib2_src.to_owned())]);
 
     let r2 = sources2.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: badge_lib.display().to_string(),
                 line: bl,
@@ -311,7 +311,7 @@ pub fn App() -> impl View {
         .lock()
         .adopt_build([(&lib1_canon, &lib1_src.to_owned())]);
     let r1 = sources1.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: badge_lib.display().to_string(),
                 line: bl,
@@ -404,7 +404,7 @@ pub fn PagesView() -> impl View {
     ]);
 
     let r2 = sources2.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: badge_lib.display().to_string(),
                 line: bl,

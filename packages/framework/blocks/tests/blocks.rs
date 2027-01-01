@@ -1,5 +1,6 @@
 //! Integration and `CountingAlloc` zero-allocation tests covering all 20 compiled items in
 //! `nativeview-blocks` (`blocks`, `hooks`, `themes`, `effects`).
+#![cfg(test)]
 
 use std::cell::{Cell, RefCell};
 use std::hint::black_box;
@@ -487,8 +488,7 @@ fn pricing_card_interactive_billing_toggle_progressive_disclosure_and_a11y() {
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         // Reduced motion snaps NumberTicker immediately so we assert exact settled price figures.
-        let mut env = nativeview_style::StyleEnv::default();
-        env.reduced_motion = true;
+        let env = nativeview_style::StyleEnv { reduced_motion: true, ..Default::default() };
         let on_sel = Rc::clone(&selected_cap);
         ThemeProvider::builder()
             .theme(Theme::LIGHT)
@@ -782,8 +782,7 @@ fn invalid_controlled_tab_value_stays_keyboard_reachable_and_nan_ticker_recovers
     // 1. Invalid controlled value on AnimatedTabsPill / PricingCard falls back to tab 0 so
     //    roving focus keeps tabIndex=0 and aria-selected=true.
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
-        let mut env = nativeview_style::StyleEnv::default();
-        env.is_rtl = true;
+        let env = nativeview_style::StyleEnv { is_rtl: true, ..Default::default() };
         ThemeProvider::builder()
             .theme(Theme::LIGHT)
             .children(AnyView::new(
@@ -1046,9 +1045,7 @@ fn marquee_measured_dual_track_wraps_dynamically_supports_rtl_hover_pause_and_re
             .theme(Theme::DARK)
             .children(AnyView::new(
                 ScopedTheme::with_env(move || {
-                    let mut env = nativeview_style::StyleEnv::default();
-                    env.reduced_motion = local_rm.get();
-                    env
+                    nativeview_style::StyleEnv { reduced_motion: local_rm.get(), ..Default::default() }
                 })
                 .children(AnyView::new(
                     Marquee::builder()

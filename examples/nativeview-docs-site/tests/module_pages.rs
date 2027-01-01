@@ -2,6 +2,7 @@
 //! reference link; pages declaring `stage:` render their live playground beside the text (no
 //! inner tab bar, no showcase banner); the stage footer hands the page off to a phone by QR
 //! code; and the SDK language chosen anywhere applies site-wide.
+#![cfg(test)]
 
 mod support;
 

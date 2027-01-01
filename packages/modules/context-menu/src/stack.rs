@@ -180,8 +180,7 @@ fn resolve_auto_edge(
 /// Resolves cross-axis `(position, length, pinned_to_viewport)` for an accessory alignment.
 #[inline]
 fn align_cross_axis(
-    target_start: f32,
-    target_len: f32,
+    (target_start, target_len): (f32, f32),
     item_len: f32,
     offset: f32,
     align: AccessoryAlignment,
@@ -401,8 +400,7 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
         let (rect, pin_x, pin_y) = match edge {
             AccessoryEdge::Top | AccessoryEdge::Auto => {
                 let (x, w, px) = align_cross_axis(
-                    target.x,
-                    target.w,
+                    (target.x, target.w),
                     aw,
                     ox,
                     acc.alignment,
@@ -416,8 +414,7 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
             }
             AccessoryEdge::Bottom => {
                 let (x, w, px) = align_cross_axis(
-                    target.x,
-                    target.w,
+                    (target.x, target.w),
                     aw,
                     ox,
                     acc.alignment,
@@ -433,8 +430,7 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
                 let eff_ox = if input.is_rtl { -ox } else { ox };
                 let x = target.x - aw + eff_ox - stack_off;
                 let (y, h, py) = align_cross_axis(
-                    target.y,
-                    target.h,
+                    (target.y, target.h),
                     ah,
                     oy,
                     acc.alignment,
@@ -449,8 +445,7 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
                 let eff_ox = if input.is_rtl { -ox } else { ox };
                 let x = target.right() + eff_ox + stack_off;
                 let (y, h, py) = align_cross_axis(
-                    target.y,
-                    target.h,
+                    (target.y, target.h),
                     ah,
                     oy,
                     acc.alignment,

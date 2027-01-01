@@ -1,5 +1,6 @@
 //! Integration & Skia visual verification for `/docs/guides/devtools` and the live
 //! `"devtools-sandbox"` interactive playground.
+#![cfg(test)]
 
 use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};

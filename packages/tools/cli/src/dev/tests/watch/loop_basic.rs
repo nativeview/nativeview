@@ -663,7 +663,7 @@ fn page() -> impl View {
         },
         component: None,
     };
-    let resp = coord.sources().serve(SourceRequest::Edit(edit), &triggers);
+    let resp = coord.sources().serve(SourceRequest::edit(edit), &triggers);
     match resp {
         DevToolsResponse::Error { code, message } => {
             assert_eq!(code, 422);

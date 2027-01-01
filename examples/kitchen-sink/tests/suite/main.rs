@@ -1,4 +1,5 @@
 //! Consolidated integration test suite for `nativeview-example-kitchen-sink-app`.
+#![cfg(test)]
 
 mod common;
 mod design_system;

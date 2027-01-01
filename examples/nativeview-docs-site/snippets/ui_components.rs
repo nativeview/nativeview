@@ -548,11 +548,11 @@ pub fn OrdersTable() -> impl View {
                 rows.with(|l| match col.as_str() { "id" => l[i].0.clone(), "customer" => l[i].1.clone(), "status" => l[i].2.clone(), _ => l[i].3.to_string() })
             },
             validate_edit: move |(_, col, val): (String, String, String)| if col == "total" && val.trim().parse::<u32>().is_err() { Err("Total must be a whole number".to_owned()) } else { Ok(()) },
-            on_action: move |a: DataTableAction| if let DataTableAction::EditCommitted { row_key, col_id, value } = a {
-                if let Some(i) = row_key.strip_prefix("row-").and_then(|s| s.parse::<usize>().ok()) {
-                    rows.with_mut(|l| if let Some(r) = l.get_mut(i) { match col_id.as_str() { "id" => r.0 = value, "customer" => r.1 = value, "status" => r.2 = value, "total" => if let Ok(n) = value.trim().parse() { r.3 = n; }, _ => {} } });
-                    if col_id == "status" { rebuild_facets(); } else { table.refresh_rows(); }
-                }
+            on_action: move |a: DataTableAction| if let DataTableAction::EditCommitted { row_key, col_id, value } = a
+                && let Some(i) = row_key.strip_prefix("row-").and_then(|s| s.parse::<usize>().ok())
+            {
+                rows.with_mut(|l| if let Some(r) = l.get_mut(i) { match col_id.as_str() { "id" => r.0 = value, "customer" => r.1 = value, "status" => r.2 = value, "total" => if let Ok(n) = value.trim().parse() { r.3 = n; }, _ => {} } });
+                if col_id == "status" { rebuild_facets(); } else { table.refresh_rows(); }
             },
             render_footer: move |()| AnyView::new(Text(move || exported.get())),
             bulk_actions: ChildrenFn::new(move || AnyView::new(view! {
@@ -676,7 +676,7 @@ pub fn ActivityFeedCard() -> impl View {
         .map(|label| {
             AnyView::new(
                 TabTrigger::builder()
-                    .value(label.to_ascii_lowercase())
+                    .value(label)
                     .children(AnyView::new(Text(label)))
                     .build(),
             )
@@ -686,7 +686,7 @@ pub fn ActivityFeedCard() -> impl View {
         .class(tw!("flex-col gap-3 rounded-xl border border-border p-4"))
         .child(
             TabsRoot::builder()
-                .default_value("overview")
+                .default_value("Overview")
                 .has_panels(false)
                 .children(AnyView::new(
                     TabList::builder()

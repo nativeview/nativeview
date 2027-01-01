@@ -6,7 +6,7 @@
 //! `nativeview_lottie_skia` (`CpuSkiaSurface`) into `/tmp/signature_sheets/`.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};

@@ -14,6 +14,7 @@ use nativeview_reactive::{
 };
 use nativeview_style_live::Code;
 
+use crate::control::mounted::MountedView;
 use crate::context::{ChildTarget, MountCx};
 use crate::origins::{ComponentOrigin, Place};
 use crate::region::RegionId;
@@ -216,7 +217,7 @@ struct LiveViewSlotInner {
     comp_scope: Option<ScopeId>,
     slot_place: Place,
     initial: Option<AnyView>,
-    mounted: Option<(ScopeId, RegionId)>,
+    mounted: Option<(ScopeId, MountedView)>,
     reattached: bool,
     suspended: bool,
     non_hoisted: bool,
@@ -264,13 +265,13 @@ impl LiveViewSlot {
                 let palette = target.token_palette();
                 let existing = {
                     let guard = inner.borrow();
-                    guard.mounted.map(|(s, r)| (s, r, guard.suspended))
+                    guard.mounted.map(|(s, view)| (s, view, guard.suspended))
                 };
-                if let Some((slot_scope, region, was_suspended)) = existing {
+                if let Some((slot_scope, view, was_suspended)) = existing {
                     if was_suspended {
                         set_scope_activity(slot_scope, ScopeActivity::Active);
                     }
-                    let _ = cx.regions.reparent_group_to_end(region, target_region);
+                    view.show_in(cx, target_region, None);
                     let mut guard = inner.borrow_mut();
                     guard.suspended = false;
                     guard.reattached = true;
@@ -301,13 +302,9 @@ impl LiveViewSlot {
                 let slot_scope = ChildPlace::reserve_at(parent_scope, slot_place)
                     .create_scope()
                     .unwrap_or(parent_scope);
-                let region = cx.regions.create_child_group(target_region);
-                in_scope(slot_scope, || {
-                    let mut sub = ChildTarget::region(region, palette);
-                    view.mount(cx, &mut sub);
-                });
+                let view = MountedView::new(cx, slot_scope, target_region, palette, view);
                 let mut guard = inner.borrow_mut();
-                guard.mounted = Some((slot_scope, region));
+                guard.mounted = Some((slot_scope, view));
                 guard.reattached = true;
                 guard.suspended = false;
             },
@@ -319,8 +316,8 @@ impl LiveViewSlot {
     pub(crate) fn detach(&self, cx: &mut MountCx<'_>) {
         let mut guard = self.inner.borrow_mut();
         guard.reattached = false;
-        if let Some((_, region)) = guard.mounted {
-            let _ = cx.regions.detach_group(region);
+        if let Some((_, view)) = guard.mounted {
+            view.take_out(cx);
         }
     }
 
@@ -329,10 +326,10 @@ impl LiveViewSlot {
     /// firing and zero `RegionSlot`s leak.
     pub(crate) fn park_if_unattached(&self, cx: &mut MountCx<'_>, parking_region: RegionId) {
         let mut guard = self.inner.borrow_mut();
-        if let Some((slot_scope, region)) = guard.mounted
+        if let Some((slot_scope, view)) = guard.mounted
             && !guard.reattached
         {
-            let _ = cx.regions.reparent_group_to_end(region, parking_region);
+            view.show_in(cx, parking_region, None);
             if !guard.suspended {
                 set_scope_activity(slot_scope, ScopeActivity::Suspended);
                 guard.suspended = true;
@@ -370,6 +367,10 @@ impl<T> LiveSlotWrap<T> {
     }
 }
 
+/// The value of a prop for the first render, and how to make it again for a later one. `None` when
+/// the prop cannot be made again.
+pub type LiveSlotProp<T> = (T, Option<Rc<dyn Fn() -> T>>);
+
 /// High-priority autoref level for `AnyView` and `Option<AnyView>` props.
 #[doc(hidden)]
 pub trait LiveSlotL2View {
@@ -379,7 +380,7 @@ pub trait LiveSlotL2View {
         parent_scope: ScopeId,
         slot_place: Place,
         slots: &mut Vec<LiveViewSlot>,
-    ) -> (Self::Inner, Option<Rc<dyn Fn() -> Self::Inner>>);
+    ) -> LiveSlotProp<Self::Inner>;
 }
 
 impl LiveSlotL2View for &LiveSlotWrap<AnyView> {
@@ -390,7 +391,7 @@ impl LiveSlotL2View for &LiveSlotWrap<AnyView> {
         parent_scope: ScopeId,
         slot_place: Place,
         slots: &mut Vec<LiveViewSlot>,
-    ) -> (AnyView, Option<Rc<dyn Fn() -> AnyView>>) {
+    ) -> LiveSlotProp<AnyView> {
         let orig = self.take();
         if orig.is_empty() {
             return (orig, Some(Rc::new(AnyView::empty)));
@@ -411,7 +412,7 @@ impl LiveSlotL2View for &LiveSlotWrap<Option<AnyView>> {
         parent_scope: ScopeId,
         slot_place: Place,
         slots: &mut Vec<LiveViewSlot>,
-    ) -> (Option<AnyView>, Option<Rc<dyn Fn() -> Option<AnyView>>>) {
+    ) -> LiveSlotProp<Option<AnyView>> {
         let orig = self.take();
         match orig {
             None => (None, Some(Rc::new(|| None))),
@@ -436,7 +437,7 @@ pub trait LiveSlotL1Fallback {
         parent_scope: ScopeId,
         slot_place: Place,
         slots: &mut Vec<LiveViewSlot>,
-    ) -> (Self::Inner, Option<Rc<dyn Fn() -> Self::Inner>>);
+    ) -> LiveSlotProp<Self::Inner>;
 }
 
 impl<T> LiveSlotL1Fallback for LiveSlotWrap<T> {
@@ -447,7 +448,7 @@ impl<T> LiveSlotL1Fallback for LiveSlotWrap<T> {
         _parent_scope: ScopeId,
         _slot_place: Place,
         _slots: &mut Vec<LiveViewSlot>,
-    ) -> (T, Option<Rc<dyn Fn() -> T>>) {
+    ) -> LiveSlotProp<T> {
         (self.take(), None)
     }
 }

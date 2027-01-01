@@ -1,5 +1,6 @@
 //! The `rounded-borders` demo and the border snippets of `docs/content/guides/styling.mdx`: they
 //! mount, hydrate without a mismatch, react to every control and paint the edges they promise.
+#![cfg(test)]
 
 #[path = "../snippets/styling.rs"]
 #[allow(dead_code, reason = "`tests/snippets.rs` mounts the other regions")]

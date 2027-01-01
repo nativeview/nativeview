@@ -1,6 +1,7 @@
 //! Theme contract of the official docs site on every host path: OS-following appearance (headless,
 //! browser, native module), the user's mode shared with the host across rebuilds, appearance-correct
 //! static SSR, and rendered text contrast on real pages in all four polarities.
+#![cfg(test)]
 
 use nativeview_tables::TestIdExt;
 use nativeview_abi::{

@@ -1,4 +1,5 @@
 //! Tests of `nativeview-collection-view` through its public API.
+#![cfg(test)]
 
 #![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::unwrap_used, clippy::panic, reason = "a failure here is a failed test")]

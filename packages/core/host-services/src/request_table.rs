@@ -8,11 +8,13 @@ use nativeview_abi::NvHostStatus;
 use crate::error::ServiceError;
 use crate::provider::ResponseBuf;
 
+type OnceWithSlice = Box<dyn FnOnce(Result<&[u8], ServiceError>) + Send + 'static>;
+
 /// Async completion callback invoked at most once when a pending `NV_IFACE_HOST = 5`
 /// request settles or cancels.
 pub(crate) enum AsyncCallback {
     Owned(Box<dyn FnOnce(Result<Vec<u8>, ServiceError>) + Send + 'static>),
-    Borrowed(Box<dyn FnOnce(Result<&[u8], ServiceError>) + Send + 'static>),
+    Borrowed(OnceWithSlice),
 }
 
 impl AsyncCallback {
@@ -20,10 +22,7 @@ impl AsyncCallback {
     pub(crate) fn invoke_vec(self, res: Result<Vec<u8>, ServiceError>) {
         match self {
             Self::Owned(cb) => cb(res),
-            Self::Borrowed(cb) => match res {
-                Ok(v) => cb(Ok(v.as_slice())),
-                Err(e) => cb(Err(e)),
-            },
+            Self::Borrowed(cb) => cb(res.as_deref().map_err(Clone::clone)),
         }
     }
 

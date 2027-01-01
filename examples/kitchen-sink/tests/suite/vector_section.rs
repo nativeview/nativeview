@@ -1,7 +1,6 @@
 //! The Kitchen Sink's Vector Graphics section end to end: every `nv.svg` node realizes a parsed
 //! picture at its intended size, theme tones drive the icon tint, fill rules / `meet` letterboxing
 //! show in real Skia pixels, and the web backend emits the matching inline `<svg>` markup.
-#![expect(clippy::panic, reason = "shared test helpers name the failing node in their message")]
 
 use super::common;
 

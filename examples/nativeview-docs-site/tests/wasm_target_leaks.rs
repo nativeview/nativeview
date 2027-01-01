@@ -2,6 +2,7 @@
 //! `serde_json`, `flate2` direct dep, and `compile`/`highlight-*` features of `nativeview-mdx`,
 //! `nativeview-markdown`, and `nativeview-docs`) never silently leak into the `wasm32` hydration
 //! bundle of `nativeview-docs-site`.
+#![cfg(test)]
 
 use std::fs;
 use std::path::PathBuf;

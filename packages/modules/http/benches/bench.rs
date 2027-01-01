@@ -121,7 +121,7 @@ mod native {
         c.bench_function("http_ndjson_parse_2_lines", |b| {
             b.iter(|| {
                 let mut p = NdjsonParser::new(4096);
-                p.push_bytes(black_box(ndjson_sample)).unwrap();
+                p.push_bytes(black_box(ndjson_sample)).expect("benchmark setup");
                 let mut count = 0usize;
                 while p.next_line().is_some() {
                     count += 1;
@@ -142,8 +142,8 @@ mod native {
         };
         c.bench_function("http_resume_token_cbor_roundtrip", |b| {
             b.iter(|| {
-                let enc = black_box(&token).encode_cbor().unwrap();
-                let dec = ResumeToken::decode_cbor(black_box(&enc)).unwrap();
+                let enc = black_box(&token).encode_cbor().expect("benchmark setup");
+                let dec = ResumeToken::decode_cbor(black_box(&enc)).expect("benchmark setup");
                 black_box(dec.bytes_written)
             });
         });

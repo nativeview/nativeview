@@ -58,7 +58,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             raw_text: Some("#ff0055".into()),
         },
         DevToolsRequest::ResetOverrides { node_id: None },
-        DevToolsRequest::Source(SourceRequest::Preview(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::preview(SourceEdit {
             place: place(3, None),
             change: SourceChange::Classes {
                 remove: vec!["p-4".into()],
@@ -66,7 +66,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             },
             component: Some(place(1, Some("fn card()"))),
         })),
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(3, None),
             change: SourceChange::Argument {
                 index: 0,
@@ -86,7 +86,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
                 component: Some(place(1, None)),
             },
         ])),
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(3, None),
             change: SourceChange::Type {
                 input: Some("title".into()),
@@ -94,7 +94,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             },
             component: None,
         })),
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(9, None),
             change: SourceChange::AddVariant {
                 name: "Compact".into(),
@@ -107,7 +107,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             "Card".into(),
         ))),
         DevToolsRequest::Source(SourceRequest::ListComponents),
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(5, None),
             change: SourceChange::Insert {
                 placement: SourcePlacement::Before,
@@ -117,7 +117,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             },
             component: None,
         })),
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(5, None),
             change: SourceChange::Insert {
                 placement: SourcePlacement::InsideAt(2),
@@ -127,12 +127,12 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             },
             component: None,
         })),
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(6, None),
             change: SourceChange::Remove,
             component: None,
         })),
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(6, None),
             change: SourceChange::Move {
                 target: place(10, None),
@@ -140,7 +140,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             },
             component: None,
         })),
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(7, None),
             change: SourceChange::Wrap {
                 tag: "Card".into(),
@@ -148,12 +148,12 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             },
             component: None,
         })),
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(7, None),
             change: SourceChange::Unwrap { force: true },
             component: None,
         })),
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(8, None),
             change: SourceChange::ExtractComponent {
                 name: "HeroHeader".into(),
@@ -403,7 +403,7 @@ fn devtools_wire_version_8_roundtrips_all_placements_and_rejects_v7() {
         SourcePlacement::InsideAt(0),
         SourcePlacement::InsideAt(7),
     ] {
-        let req = DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+        let req = DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
             place: place(4, None),
             change: SourceChange::Move {
                 target: place(9, None),
@@ -426,7 +426,7 @@ fn devtools_wire_version_8_roundtrips_all_placements_and_rejects_v7() {
     let list_bytes = list_req.to_bytes().unwrap();
     assert_eq!(DevToolsRequest::from_bytes(&list_bytes).unwrap(), list_req);
 
-    let unwrap_req = DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+    let unwrap_req = DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
         place: place(3, None),
         change: SourceChange::Unwrap { force: false },
         component: None,

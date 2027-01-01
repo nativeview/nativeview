@@ -285,7 +285,7 @@ fn on_system_resize_or_dpr(system_id: u64, force_all: bool) {
     let now_ms = performance_now_ms();
     let dpr = current_clamped_dpr();
     let store = ParamOverrideStore::global();
-    let live: Vec<(NodeId, HtmlCanvasElement, Option<f64>, Option<f64>, Option<(f64, f64, f64)>)> =
+    let live =
         RUNTIME.with(|cell| {
             let mut rt = cell.borrow_mut();
             let mut stale = Vec::new();

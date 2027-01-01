@@ -21,7 +21,7 @@ use crate::table_system::shadow::DomShadow;
 use crate::wasm::anchors::reconcile_anchor_targets_inner;
 use crate::wasm::box_shape::{BoxShapeOverlayManager, ConcentricShapeSink};
 use crate::wasm::concentric::ConcentricManager;
-use crate::wasm::layout_observer::LayoutObserver;
+use crate::wasm::layout_observer::{LayoutObserver, ShownWhen};
 use crate::wasm::scroll_dom::MaintainScrollState;
 use crate::wasm::theme_color::DocumentColorScheme;
 
@@ -123,10 +123,10 @@ impl AnchorFallbackHook for AnchorFallbackState {
                                 .try_row::<Responsive>(anc)
                                 .is_some_and(|r| r.has_anchor_target()))
                     {
-                        if let Some(ael) = live_elements.get(&anc) {
-                            if self.manager.sync_node(store, anc, ael) == FallbackSyncState::Exited {
-                                dom_shadow.invalidate_attr(anc, "style");
-                            }
+                        if let Some(ael) = live_elements.get(&anc)
+                            && self.manager.sync_node(store, anc, ael) == FallbackSyncState::Exited
+                        {
+                            dom_shadow.invalidate_attr(anc, "style");
                         }
                         break;
                     }
@@ -470,15 +470,13 @@ pub(crate) trait LayoutObserverHook {
         state: &WebEventState,
         live_elements: &HashMap<NodeId, web_sys::Element>,
         retagged: &[NodeId],
-        media: &nativeview_tables::media::MediaEnv,
-        interaction: Option<&nativeview_engine::InteractionTracker>,
+        when: ShownWhen<'_>,
     );
     fn refresh_style_visibility(
         &mut self,
         store: &NodeStore,
         state: &WebEventState,
-        media: &nativeview_tables::media::MediaEnv,
-        interaction: Option<&nativeview_engine::InteractionTracker>,
+        when: ShownWhen<'_>,
     );
     /// Emits any pending style-driven visibility transitions after caller `RefCell` borrows drop.
     fn flush_visibility_transitions(&mut self);
@@ -499,19 +497,17 @@ impl LayoutObserverHook for LayoutObserver {
         state: &WebEventState,
         live_elements: &HashMap<NodeId, web_sys::Element>,
         retagged: &[NodeId],
-        media: &nativeview_tables::media::MediaEnv,
-        interaction: Option<&nativeview_engine::InteractionTracker>,
+        when: ShownWhen<'_>,
     ) {
-        LayoutObserver::sync(self, store, changes, state, live_elements, retagged, media, interaction);
+        LayoutObserver::sync(self, store, changes, state, live_elements, retagged, when);
     }
     fn refresh_style_visibility(
         &mut self,
         store: &NodeStore,
         state: &WebEventState,
-        media: &nativeview_tables::media::MediaEnv,
-        interaction: Option<&nativeview_engine::InteractionTracker>,
+        when: ShownWhen<'_>,
     ) {
-        LayoutObserver::refresh_style_visibility(self, store, state, media, interaction);
+        LayoutObserver::refresh_style_visibility(self, store, state, when);
     }
     fn flush_visibility_transitions(&mut self) {
         LayoutObserver::flush_visibility_transitions(self);

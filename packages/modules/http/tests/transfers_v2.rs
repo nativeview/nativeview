@@ -1,4 +1,5 @@
 //! Integration tests for resumable disk downloads/uploads, `send_beacon`, and session/capability lifecycle.
+#![cfg(test)]
 
 #![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::disallowed_methods)]

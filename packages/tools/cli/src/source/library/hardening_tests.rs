@@ -77,7 +77,7 @@ pub fn App() -> impl View {
 
     // 2. Preview on that library place must refuse cleanly and NOT touch disk.
     let preview_resp = sources.serve(
-        SourceRequest::Preview(SourceEdit {
+        SourceRequest::preview(SourceEdit {
             place: read_ans.places[0].clone(),
             component: None,
             change: SourceChange::Classes {
@@ -98,7 +98,7 @@ pub fn App() -> impl View {
 
     // 3. Edit using the exact place returned by Read -> triggers Level 2 copy!
     let edit_resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: read_ans.places[0].clone(),
             component: None,
             change: SourceChange::Classes {
@@ -167,7 +167,7 @@ pub fn Footer() -> impl View {
 
     let watch = mock_watch_loop();
     let resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_path.display().to_string(),
                 line,
@@ -231,7 +231,7 @@ pub fn Footer() -> impl View {
     let (btn_line, btn_col) = line_col(&current_lib, "Button(label: \"Save\")");
     let (tx, rx) = unbounded::<WatchTrigger>();
     let started = sources.start(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: lib_canon.display().to_string(),
                 line: btn_line,
@@ -339,7 +339,7 @@ pub fn ToolbarDemo() -> impl View {
 
     let (line, col) = line_col(lib_src, "Button(label: \"Hero\"");
     let resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: lib_canon.display().to_string(),
                 line,
@@ -444,7 +444,7 @@ fn main() {}
     // 1. AddVariant targeting main.rs beside lib.rs must refuse cleanly without touching main.rs.
     let (mline, mcol) = line_col(main_src, "Button(label: \"Cli\"");
     let bad = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: main_canon.display().to_string(),
                 line: mline,
@@ -470,7 +470,7 @@ fn main() {}
     let badge_src = fs::read_to_string(&badge_src_path).unwrap();
     let (bline, bcol) = line_col(&badge_src, "\"badge-root\"");
     let badge_ok = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: badge_src_path.display().to_string(),
                 line: bline,
@@ -497,7 +497,7 @@ fn main() {}
     //    leaves main.rs untouched, and compiles BOTH lib and bin targets cleanly.
     let (lline, lcol) = line_col(lib_src, "Button(label: \"Save\"");
     let ok = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: lib_canon.display().to_string(),
                 line: lline,
@@ -545,7 +545,7 @@ fn main() {}
     let controls_src = fs::read_to_string(&controls_rs).unwrap();
     let (rline, rcol) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let rok = sources2.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_rs.display().to_string(),
                 line: rline,

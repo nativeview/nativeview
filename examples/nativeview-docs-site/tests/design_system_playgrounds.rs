@@ -2,6 +2,7 @@
 //! - `theme-studio` on `/docs/guides/styling`
 //! - `module-context-menu` on `/docs/modules/context-menu`
 //! - `headless-forms` on `/docs/guides/primitives`
+#![cfg(test)]
 
 mod support;
 

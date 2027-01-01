@@ -93,9 +93,9 @@ impl Style {
         self
     }
 
-    pub fn generic<T: Into<u32> + Clone, const N: usize>(mut self, values: [T; N]) -> Self
+    pub fn generic<T, const N: usize>(mut self, values: [T; N]) -> Self
     where
-        T: Copy,
+        T: Into<u32> + Copy,
     {
         for v in values {
             let v: u32 = v.into();
@@ -195,7 +195,7 @@ macro_rules! builders {
             }
 
             #[allow(improper_ctypes_definitions, reason = "only the calling convention matters")]
-            pub extern "C" fn from_c(self) -> Self {
+            pub extern "C" fn through_c(self) -> Self {
                 self
             }
 

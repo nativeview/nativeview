@@ -111,10 +111,7 @@ pub fn scan_duplicate_enums_and_converters(
     files: &[(String, &str, &syn::File)],
     out: &mut Vec<Violation>,
 ) {
-    let mut by_name: BTreeMap<String, Vec<EnumDefInfo>> = BTreeMap::new();
-    let mut by_variants: BTreeMap<Vec<String>, Vec<EnumDefInfo>> = BTreeMap::new();
-    let mut internal_enum_names = BTreeSet::new();
-    let mut embedded_variant_types: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut enums = EnumIndex::default();
 
     for (rel, _, ast) in files {
         if is_cfg_test_attr(&ast.attrs) {
@@ -122,20 +119,11 @@ pub fn scan_duplicate_enums_and_converters(
         }
         let mut scope = ImportScope::default();
         scope.ingest_items(&ast.items);
-        collect_pub_enums(
-            rel,
-            &ast.items,
-            &scope,
-            false,
-            &mut by_name,
-            &mut by_variants,
-            &mut internal_enum_names,
-            &mut embedded_variant_types,
-        );
+        enums.collect(rel, &ast.items, &scope, false);
     }
 
     let mut reported_enum_locs = BTreeSet::new();
-    for (name, defs) in &by_name {
+    for (name, defs) in &enums.by_name {
         if name.ends_with("Error") {
             continue;
         }
@@ -153,7 +141,7 @@ pub fn scan_duplicate_enums_and_converters(
         }
     }
 
-    for (variants, defs) in &by_variants {
+    for (variants, defs) in &enums.by_variants {
         if variants.len() < MIN_DUPLICATE_ARMS {
             continue;
         }
@@ -184,91 +172,92 @@ pub fn scan_duplicate_enums_and_converters(
             raw,
             &ast.items,
             &scope,
-            &internal_enum_names,
-            &embedded_variant_types,
+            &enums,
             out,
         );
     }
 }
 
-fn collect_pub_enums(
-    rel: &str,
-    items: &[Item],
-    scope: &ImportScope,
-    in_hybrid_spec: bool,
-    by_name: &mut BTreeMap<String, Vec<EnumDefInfo>>,
-    by_variants: &mut BTreeMap<Vec<String>, Vec<EnumDefInfo>>,
-    internal_names: &mut BTreeSet<String>,
-    embedded_variant_types: &mut BTreeMap<String, BTreeSet<String>>,
-) {
-    for item in items {
-        match item {
-            Item::Enum(en)
-                if !is_cfg_test_attr(&en.attrs) && matches!(en.vis, Visibility::Public(_)) =>
-            {
-                let name = en.ident.to_string();
-                let line = en.ident.span().start().line;
-                let is_hybrid_tagged = has_attr_ident(&en.attrs, "nv_hybrid_tagged_enum");
-                let is_hybrid_enum =
-                    !is_hybrid_tagged && (in_hybrid_spec || has_attr_ident(&en.attrs, "nv_hybrid_enum"));
-                let all_unit = en
-                    .variants
-                    .iter()
-                    .all(|v| matches!(v.fields, syn::Fields::Unit));
-                let unit_variants: BTreeSet<String> = if all_unit {
-                    en.variants.iter().map(|v| v.ident.to_string()).collect()
-                } else {
-                    BTreeSet::new()
-                };
-                if !is_hybrid_tagged {
-                    let info = EnumDefInfo {
-                        file: rel.to_string(),
-                        crate_root: crate_root_of(rel),
-                        line,
-                        name: name.clone(),
-                        is_hybrid_enum,
+/// The public enums of the workspace.
+#[derive(Default)]
+struct EnumIndex {
+    by_name: BTreeMap<String, Vec<EnumDefInfo>>,
+    /// By the names of their variants, for enums whose variants carry nothing.
+    by_variants: BTreeMap<Vec<String>, Vec<EnumDefInfo>>,
+    internal_names: BTreeSet<String>,
+    /// The types that the variants of an enum carry.
+    embedded_variant_types: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl EnumIndex {
+    fn collect(&mut self, rel: &str, items: &[Item], scope: &ImportScope, in_hybrid_spec: bool) {
+        for item in items {
+            match item {
+                Item::Enum(en)
+                    if !is_cfg_test_attr(&en.attrs) && matches!(en.vis, Visibility::Public(_)) =>
+                {
+                    let name = en.ident.to_string();
+                    let line = en.ident.span().start().line;
+                    let is_hybrid_tagged = has_attr_ident(&en.attrs, "nv_hybrid_tagged_enum");
+                    let is_hybrid_enum =
+                        !is_hybrid_tagged && (in_hybrid_spec || has_attr_ident(&en.attrs, "nv_hybrid_enum"));
+                    let all_unit = en
+                        .variants
+                        .iter()
+                        .all(|v| matches!(v.fields, syn::Fields::Unit));
+                    let unit_variants: BTreeSet<String> = if all_unit {
+                        en.variants.iter().map(|v| v.ident.to_string()).collect()
+                    } else {
+                        BTreeSet::new()
                     };
-                    by_name.entry(name.clone()).or_default().push(info.clone());
-                    if unit_variants.len() >= MIN_DUPLICATE_ARMS && !name.ends_with("Error") {
-                        let key: Vec<String> = unit_variants.into_iter().collect();
-                        by_variants.entry(key).or_default().push(info);
+                    if !is_hybrid_tagged {
+                        let info = EnumDefInfo {
+                            file: rel.to_string(),
+                            crate_root: crate_root_of(rel),
+                            line,
+                            name: name.clone(),
+                            is_hybrid_enum,
+                        };
+                        self.by_name.entry(name.clone()).or_default().push(info.clone());
+                        if unit_variants.len() >= MIN_DUPLICATE_ARMS && !name.ends_with("Error") {
+                            let key: Vec<String> = unit_variants.into_iter().collect();
+                            self.by_variants.entry(key).or_default().push(info);
+                        }
                     }
-                }
-                if !all_unit {
-                    let entry = embedded_variant_types.entry(name.clone()).or_default();
-                    for v in &en.variants {
-                        for field in &v.fields {
-                            if let Some(id) = resolve_type_canonical_name(&field.ty, scope)
-                                .or_else(|| last_type_ident(&field.ty))
-                            {
-                                entry.insert(id);
+                    if !all_unit {
+                        let entry = self.embedded_variant_types.entry(name.clone()).or_default();
+                        for v in &en.variants {
+                            for field in &v.fields {
+                                if let Some(id) = resolve_type_canonical_name(&field.ty, scope)
+                                    .or_else(|| last_type_ident(&field.ty))
+                                {
+                                    entry.insert(id);
+                                }
                             }
                         }
                     }
+                    if !name.ends_with("Error") {
+                        self.internal_names.insert(name);
+                    }
                 }
-                if !name.ends_with("Error") {
-                    internal_names.insert(name);
+                Item::Mod(m) if !is_cfg_test_attr(&m.attrs) => {
+                    if let Some((_, sub)) = &m.content {
+                        let child = ImportScope::child_for_inline_mod(scope, sub);
+                        let child_hybrid =
+                            in_hybrid_spec || has_attr_ident(&m.attrs, "nativeview_hybrid_spec");
+                        self.collect(rel, sub, &child, child_hybrid);
+                    }
                 }
+                _ => {}
             }
-            Item::Mod(m) if !is_cfg_test_attr(&m.attrs) => {
-                if let Some((_, sub)) = &m.content {
-                    let child = ImportScope::child_for_inline_mod(scope, sub);
-                    let child_hybrid =
-                        in_hybrid_spec || has_attr_ident(&m.attrs, "nativeview_hybrid_spec");
-                    collect_pub_enums(
-                        rel,
-                        sub,
-                        &child,
-                        child_hybrid,
-                        by_name,
-                        by_variants,
-                        internal_names,
-                        embedded_variant_types,
-                    );
-                }
-            }
-            _ => {}
         }
+    }
+
+    /// Whether a variant of `outer` holds an `inner`.
+    fn carries(&self, outer: &str, inner: &str) -> bool {
+        self.embedded_variant_types
+            .get(outer)
+            .is_some_and(|payloads| payloads.contains(inner))
     }
 }
 
@@ -277,8 +266,7 @@ fn scan_converters_in_items(
     raw: &str,
     items: &[Item],
     scope: &ImportScope,
-    internal_enums: &BTreeSet<String>,
-    embedded_variant_types: &BTreeMap<String, BTreeSet<String>>,
+    enums: &EnumIndex,
     out: &mut Vec<Violation>,
 ) {
     for item in items {
@@ -291,8 +279,7 @@ fn scan_converters_in_items(
                         raw,
                         sub,
                         &child,
-                        internal_enums,
-                        embedded_variant_types,
+                        enums,
                         out,
                     );
                 }
@@ -313,9 +300,9 @@ fn scan_converters_in_items(
                         impl_ty.clone(),
                     )
                     && s != d
-                    && internal_enums.contains(&s)
-                    && internal_enums.contains(&d)
-                    && !carries(embedded_variant_types, &d, &s)
+                    && enums.internal_names.contains(&s)
+                    && enums.internal_names.contains(&d)
+                    && !enums.carries(&d, &s)
                 {
                     flagged_from_impl = true;
                     let ln = imp.impl_token.span.start().line;
@@ -344,8 +331,7 @@ fn scan_converters_in_items(
                             &f.block,
                             impl_ty.as_deref(),
                             scope,
-                            internal_enums,
-                            embedded_variant_types,
+                            enums,
                             out,
                         );
                     }
@@ -358,8 +344,7 @@ fn scan_converters_in_items(
                     &f.block,
                     None,
                     scope,
-                    internal_enums,
-                    embedded_variant_types,
+                    enums,
                     out,
                 );
             }
@@ -368,25 +353,13 @@ fn scan_converters_in_items(
     }
 }
 
-/// Whether a variant of `outer` holds an `inner`.
-fn carries(
-    embedded_variant_types: &BTreeMap<String, BTreeSet<String>>,
-    outer: &str,
-    inner: &str,
-) -> bool {
-    embedded_variant_types
-        .get(outer)
-        .is_some_and(|payloads| payloads.contains(inner))
-}
-
 fn check_converter_fn(
     (rel, raw): (&str, &str),
     sig: &syn::Signature,
     block: &syn::Block,
     self_ty: Option<&str>,
     scope: &ImportScope,
-    internal_enums: &BTreeSet<String>,
-    embedded_variant_types: &BTreeMap<String, BTreeSet<String>>,
+    enums: &EnumIndex,
     out: &mut Vec<Violation>,
 ) {
     let name = sig.ident.to_string();
@@ -422,17 +395,17 @@ fn check_converter_fn(
     let mut param_enums = BTreeSet::new();
     if takes_self
         && let Some(st) = self_ty
-        && internal_enums.contains(st)
+        && enums.internal_names.contains(st)
     {
         param_enums.insert(st.to_string());
     }
     for ty in &param_tys {
-        if let Some(en) = direct_internal_enum(ty, self_ty, scope, internal_enums) {
+        if let Some(en) = direct_internal_enum(ty, self_ty, scope, &enums.internal_names) {
             param_enums.insert(en);
         }
     }
     let mut ret_enums = BTreeSet::new();
-    if let Some(en) = direct_internal_enum(ok_ret, self_ty, scope, internal_enums) {
+    if let Some(en) = direct_internal_enum(ok_ret, self_ty, scope, &enums.internal_names) {
         ret_enums.insert(en);
     }
 
@@ -466,7 +439,7 @@ fn check_converter_fn(
 
     // `-> Self` only names an enum converter when `Self` is an internal enum: a struct's
     // `from_u32` (`ColorRgba`, packed word newtypes) unpacks bits, it decodes no discriminant.
-    let self_is_internal_enum = self_ty.is_some_and(|st| internal_enums.contains(st));
+    let self_is_internal_enum = self_ty.is_some_and(|st| enums.internal_names.contains(st));
     let delegates_derived = delegates_to_derived_decoder(block);
     let is_redundant_disc = !takes_self
         && !delegates_derived
@@ -481,14 +454,15 @@ fn check_converter_fn(
     // collapsed into a single enum.
     let crosses_payload_unit = param_enums.len() == 1
         && ret_enums.len() == 1
-        && (embedded_variant_types.contains_key(param_enums.iter().next().unwrap())
-            != embedded_variant_types.contains_key(ret_enums.iter().next().unwrap()));
+        && param_enums.iter().zip(&ret_enums).any(|(param, ret)| {
+            enums.embedded_variant_types.contains_key(param) != enums.embedded_variant_types.contains_key(ret)
+        });
 
     // An enum that carries the other one as a payload has more to say than it, so reading one from the other
     // (`Formula::Value(EntityValue)`, stored as an `EntityValue`) is a codec and not a copy to collapse.
     let one_carries_other = param_enums.iter().any(|param| {
         ret_enums.iter().any(|ret| {
-            carries(embedded_variant_types, param, ret) || carries(embedded_variant_types, ret, param)
+            enums.carries(param, ret) || enums.carries(ret, param)
         })
     });
 

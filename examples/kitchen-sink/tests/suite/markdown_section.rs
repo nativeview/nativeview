@@ -1,7 +1,6 @@
 //! The Kitchen Sink's Markdown section end to end: the GFM sample renders its table, titled code
 //! block, and task list; the recipe-theme toggle restyles code blocks; and the `MarkdownInput`
 //! split editor completes `@mentions`, updates its preview and stats, and submits on Cmd+Enter.
-#![expect(clippy::panic, reason = "test helpers name the failing node in their message")]
 
 use super::common;
 

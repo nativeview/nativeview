@@ -79,6 +79,9 @@ pub fn root_active_element(root: &web_sys::Element) -> Option<web_sys::Element> 
     }
 }
 
+/// An element with its node and everything around it that has one, innermost first.
+pub type AncestorChain = Vec<(NodeId, web_sys::Element)>;
+
 /// `data-nv-id` chain from `start` up to the surface mount `root`, innermost first. Empty when
 /// `start` lies inside a nested surface (the walk meets another mount root first) or outside
 /// `root`: every root listener resolves targets through here, so a surface never attributes a
@@ -86,7 +89,7 @@ pub fn root_active_element(root: &web_sys::Element) -> Option<web_sys::Element> 
 pub fn collect_ancestors(
     start: &web_sys::Element,
     root: &web_sys::Element,
-) -> Vec<(NodeId, web_sys::Element)> {
+) -> AncestorChain {
     let mut out = Vec::with_capacity(8);
     collect_ancestors_into(start, root, &mut out);
     out
@@ -96,7 +99,7 @@ pub fn collect_ancestors(
 pub fn collect_ancestors_into(
     start: &web_sys::Element,
     root: &web_sys::Element,
-    out: &mut Vec<(NodeId, web_sys::Element)>,
+    out: &mut AncestorChain,
 ) {
     out.clear();
     if !for_each_owned_ancestor(start, root, |id, el| out.push((id, el.clone()))) {
@@ -111,7 +114,7 @@ pub fn collect_ancestors_into(
 pub fn node_element_target<E: JsCast>(
     ev: &web_sys::Event,
     root: &web_sys::Element,
-) -> Option<(E, Vec<(NodeId, web_sys::Element)>)> {
+) -> Option<(E, AncestorChain)> {
     let el = target_to_element(ev.target())?.dyn_into::<E>().ok()?;
     let el_ref: &web_sys::Element = el.unchecked_ref();
     let chain = collect_ancestors(el_ref, root);

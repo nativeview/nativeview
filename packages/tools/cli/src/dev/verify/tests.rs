@@ -224,7 +224,7 @@ fn tier1_structural_edit_replies_fast_and_bg_verify_pass_avoids_swap() {
 
     let t0 = Instant::now();
     let resp = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -307,7 +307,7 @@ fn tier1_structural_edit_bg_verify_failure_rolls_back_and_rebroadcasts() {
     wait_watch_ready(&h.triggers);
 
     let resp = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -384,7 +384,7 @@ fn stale_inflight_verify_failure_is_ignored_when_newer_fix_lands() {
     wait_watch_ready(&h.triggers);
 
     let DevToolsResponse::Source(ans1) = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -405,7 +405,7 @@ fn stale_inflight_verify_failure_is_ignored_when_newer_fix_lands() {
         .expect("check #1 entered");
 
     let resp2 = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: focus1,
             change: SourceChange::Text("Fixed".into()),
             component: None,
@@ -463,7 +463,7 @@ fn host_needs_build_fallback_tier2_failure_rolls_back_pending_step() {
     wait_watch_ready(&h.triggers);
 
     let resp = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -542,7 +542,7 @@ fn tier1_bg_fallback_to_tier2_replies_immediately_and_rolls_back_on_build_failur
 
     let t0 = Instant::now();
     let resp = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -621,7 +621,7 @@ fn force_rebuild_drains_pending_bg_steps_and_rolls_back_on_failure() {
     wait_watch_ready(&h.triggers);
 
     let resp = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -692,7 +692,7 @@ fn failed_external_tier2_rebuild_rearms_pending_bg_steps() {
     wait_watch_ready(&h.triggers);
 
     let resp = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -862,7 +862,7 @@ fn rollback_clears_active_preview_and_syncs_standalone_web() {
     wait_watch_ready(&h.triggers);
 
     let resp = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -880,7 +880,7 @@ fn rollback_clears_active_preview_and_syncs_standalone_web() {
         .expect("bg verify entered");
 
     let prev_resp = h.coord.sources().serve(
-        SourceRequest::Preview(SourceEdit {
+        SourceRequest::preview(SourceEdit {
             place: place_of_needle("\"p-4\""),
             change: SourceChange::Classes {
                 remove: vec!["p-4".into()],
@@ -1102,7 +1102,7 @@ fn undo_then_redo_of_structural_edit_re_verifies_and_rolls_back() {
     wait_watch_ready(&h.triggers);
 
     let ins = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -1166,7 +1166,7 @@ fn non_structural_followup_edit_joins_pending_batch_for_atomic_rollback() {
     wait_watch_ready(&h.triggers);
 
     let r1 = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -1181,7 +1181,7 @@ fn non_structural_followup_edit_joins_pending_batch_for_atomic_rollback() {
     assert!(matches!(r1, DevToolsResponse::Source(ref a) if a.needs_build.is_none()));
 
     let r2 = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_needle("\"p-4\""),
             change: SourceChange::Classes {
                 remove: vec!["p-4".into()],
@@ -1240,7 +1240,7 @@ fn stale_tier2_failure_does_not_falsely_roll_back_later_fsevents_tier1_edit() {
     // 1. Failing `ExtractComponent` (`Tier2Sync`) rolls back cleanly, leaving `last_build_outcome`
     //    failed while clearing `last_tier2_fingerprint`.
     let extract_resp = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::ExtractComponent {
                 name: "BadExtract".into(),
@@ -1262,7 +1262,7 @@ fn stale_tier2_failure_does_not_falsely_roll_back_later_fsevents_tier1_edit() {
     //    (`ForceScan`) applies the file at Tier-1 first.
     let (held_tx, held_rx) = unbounded();
     let started = h.coord.sources().start(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_alpha(),
             change: SourceChange::Insert {
                 placement: SourcePlacement::After,
@@ -1431,7 +1431,7 @@ fn standalone_non_structural_tier2_fallback_is_not_rolled_back() {
     // Edit `class` on `Node(class: "p-4")` to a non-literal expression `dyn_expr` -> `AttachIfPending`
     // with NO pending structural batch -> Tier-2 build fails, user's edit stays on disk!
     let resp = h.coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place_of_needle("Node("),
             change: SourceChange::Input {
                 name: "class".into(),

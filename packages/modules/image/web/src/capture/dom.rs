@@ -299,10 +299,12 @@ pub fn prepare_dom_capture(
     })
 }
 
+type OnCaptured = Box<dyn FnOnce(Result<CaptureResult, CaptureError>)>;
+
 struct DomCaptureHooks {
     _onload: wasm_bindgen::closure::Closure<dyn FnMut()>,
     _onerror: wasm_bindgen::closure::Closure<dyn FnMut()>,
-    on_complete: Option<Box<dyn FnOnce(Result<CaptureResult, CaptureError>)>>,
+    on_complete: Option<OnCaptured>,
 }
 
 /// Executes an end-to-end async browser DOM capture using an origin-clean

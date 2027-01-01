@@ -1,6 +1,7 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
+use std::hint::black_box;
 use nativeview_abi::{ColorRgba, SurfaceId};
-use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, SkiaBackend};
+use nativeview_backend_skia::{CpuSkiaSurface, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_glass::GlassSpec;
 use nativeview_glass_skia::GlassSkiaSystem;
@@ -38,20 +39,20 @@ fn bench_glass_skia(c: &mut Criterion) {
     tx.set_children(NodeId::ROOT, &[g]);
     let mut cs = ChangeSet::default();
     tx.commit_into(&mut cs);
-    backend.commit(&store, &cs).unwrap();
+    backend.commit(&store, &cs).expect("benchmark setup");
 
-    let mut surface = CpuSkiaSurface::new_with_scale(240, 140, 1.0).unwrap();
+    let mut surface = CpuSkiaSurface::new_with_scale(240, 140, 1.0).expect("benchmark setup");
     let (scene, reg) = backend.scene_paint_parts();
     surface
         .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
-        .unwrap();
+        .expect("benchmark setup");
 
     c.bench_function("glass_skia_warm_frame", |b| {
         b.iter(|| {
             let (scene, reg) = backend.scene_paint_parts();
             surface
                 .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
-                .unwrap();
+                .expect("benchmark setup");
             black_box(());
         });
     });

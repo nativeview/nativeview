@@ -32,7 +32,7 @@ mod native {
         tx.commit_into(&mut changes);
 
         let mut web = WebBackend::new();
-        web.table_registry_mut().register(VideoWebSystem::default());
+        web.table_registry_mut().register(VideoWebSystem);
 
         c.bench_function("video_web_ssr_render_16_players", |b| {
             b.iter(|| {

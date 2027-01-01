@@ -73,7 +73,7 @@ mod tests {
     use nativeview_view::{LeafNode, Node, ReactiveSurface};
 
     use super::*;
-    use crate::{ShaderFlags, ShaderUniformValue, ShaderUniforms};
+    use crate::{ShaderUniformValue, ShaderUniforms};
 
     #[test]
     fn node_and_leaf_shader_modifiers_mount_react_and_cleanup() {

@@ -1,5 +1,6 @@
 //! Compiles and mounts documentation snippet sources so published code blocks cannot drift from
 //! the live API.
+#![cfg(test)]
 
 #[path = "../snippets/animated_icons.rs"]
 mod animated_icons;
@@ -276,9 +277,9 @@ fn shader_motion_snippets_compile_and_mount() {
     use nativeview_shader::Shader;
 
     let values = MotionValues::new();
-    let values_for_surface = values.clone();
+    let values_for_surface = values;
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        provide_motion_values(values_for_surface.clone());
+        provide_motion_values(values_for_surface);
         view! {
             shader_motion::FocusGlowCard()
         }

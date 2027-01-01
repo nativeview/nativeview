@@ -4,6 +4,7 @@
 //! - Lazy disk `Multipart` & `File` streaming (binary + UTF-8, offsets, custom/auto boundary)
 //! - Pure-Rust WHATWG `SseParser` / `SseStream` / `ReconnectingSseStream` (BOM, split UTF-8, CR/LF/CRLF, `Last-Event-ID`)
 //! - Pure-Rust `NdjsonParser` / `NdjsonStream` (split chunks, no trailing newline, blank lines, oversized line error)
+#![cfg(test)]
 
 #![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::disallowed_methods)]

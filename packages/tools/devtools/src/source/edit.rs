@@ -267,7 +267,7 @@ impl DevToolsState {
             change: SourceChange::AddVariant { name },
             component: Some(defined),
         };
-        self.ask_source(SourceRequest::Edit(edit), |state, answer| {
+        self.ask_source(SourceRequest::edit(edit), |state, answer| {
             state.source.variant_submitting.set(false);
             match answer {
                 Ok(answer) => {
@@ -371,7 +371,7 @@ impl DevToolsState {
         self.source
             .draft
             .set(Some((value.clone(), text.to_owned())));
-        self.ask_source(SourceRequest::Preview(value.with(text)), |state, answer| {
+        self.ask_source(SourceRequest::preview(value.with(text)), |state, answer| {
             // Half a word is no class, and no reason to complain yet.
             let why = answer.map_or_else(Some, |answer| answer.needs_build);
             state
@@ -385,7 +385,7 @@ impl DevToolsState {
         if text == value.text {
             self.cancel_source();
         } else {
-            self.change_source(SourceRequest::Edit(value.with(text)));
+            self.change_source(SourceRequest::edit(value.with(text)));
         }
     }
 

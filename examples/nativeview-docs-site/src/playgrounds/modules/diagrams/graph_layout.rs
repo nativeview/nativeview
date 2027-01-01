@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn callers_are_left_callees_right_and_nothing_overlaps_or_leaves_the_map() {
-        for service in 0..SERVICES.len() {
+        for (service, name) in SERVICES.iter().enumerate() {
             let layout = neighbors(service);
             let at = |index: usize| {
                 let i = layout.nodes.iter().position(|node| node.index() == index).expect("a neighbor");
@@ -147,8 +147,8 @@ mod tests {
                 }
             }
             for (i, a) in layout.pos.iter().enumerate() {
-                assert!(a.x >= SERVICE.0 / 2.0 && a.x <= MAP.0 - SERVICE.0 / 2.0, "{}: {a:?}", SERVICES[service]);
-                assert!(a.y >= SERVICE.1 / 2.0 && a.y <= MAP.1 - SERVICE.1 / 2.0, "{}: {a:?}", SERVICES[service]);
+                assert!(a.x >= SERVICE.0 / 2.0 && a.x <= MAP.0 - SERVICE.0 / 2.0, "{name}: {a:?}");
+                assert!(a.y >= SERVICE.1 / 2.0 && a.y <= MAP.1 - SERVICE.1 / 2.0, "{name}: {a:?}");
                 for b in &layout.pos[i + 1..] {
                     assert!((a.x - b.x).abs() >= SERVICE.0 || (a.y - b.y).abs() >= SERVICE.1, "{a:?} {b:?}");
                 }

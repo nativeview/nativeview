@@ -37,6 +37,9 @@ pub(crate) fn clear_now(mount_root: Option<&web_sys::Element>, epoch_cell: &Cell
 ///
 /// Uses the per-surface `epoch_cell` so independent mounted surfaces never interfere with each
 /// other and back-to-back switches or `detach_dom` never clear early or get stuck.
+/// Keeps a callback of the browser until it has run.
+type CallbackSlot = Rc<Cell<Option<Closure<dyn FnMut()>>>>;
+
 pub(crate) fn schedule_clear(
     mount_root: &web_sys::Element,
     epoch_cell: &Rc<Cell<u64>>,
@@ -48,14 +51,14 @@ pub(crate) fn schedule_clear(
     };
     let root = mount_root.clone();
     let epoch_ref = Rc::clone(epoch_cell);
-    let outer_slot: Rc<Cell<Option<Closure<dyn FnMut()>>>> = Rc::new(Cell::new(None));
+    let outer_slot: CallbackSlot = Rc::new(Cell::new(None));
     let outer_drop = Rc::clone(&outer_slot);
     let outer_cb = Closure::once(move || {
         if epoch_ref.get() == epoch {
             if let Some(win2) = web_sys::window() {
                 let root2 = root.clone();
                 let epoch_ref2 = Rc::clone(&epoch_ref);
-                let inner_slot: Rc<Cell<Option<Closure<dyn FnMut()>>>> = Rc::new(Cell::new(None));
+                let inner_slot: CallbackSlot = Rc::new(Cell::new(None));
                 let inner_drop = Rc::clone(&inner_slot);
                 let inner_cb = Closure::once(move || {
                     if epoch_ref2.get() == epoch {

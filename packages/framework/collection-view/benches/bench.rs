@@ -43,7 +43,7 @@ fn schema() -> Schema {
         Field::new("due", FieldType::Date),
         Field::new("company", FieldType::Text),
     ])
-    .unwrap()
+    .expect("benchmark setup")
 }
 
 /// The deals by stage, the largest first, with what each stage is worth.
@@ -69,7 +69,7 @@ struct Screen {
 impl Screen {
     fn new(store: &EntityStore) -> Self {
         let runtime = ReactiveRuntime::new();
-        let component = runtime.run(|| create_child_scope(ScopeId::ROOT).unwrap());
+        let component = runtime.run(|| create_child_scope(ScopeId::ROOT).expect("benchmark setup"));
         let drawn = Rc::new(Cell::new(0));
         let count = Rc::clone(&drawn);
         let table = runtime.run(|| in_scope(component, || {

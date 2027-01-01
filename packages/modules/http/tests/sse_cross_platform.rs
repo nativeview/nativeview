@@ -2,6 +2,7 @@
 //! (`SseParser`, `SseReconnectConfig`, `SseConnectionState`, `SseStreamError`) and native
 //! `ReconnectingSseStream` parity (state observation, custom headers, 401/403 non-retry vs
 //! 503/EOF exponential backoff with `Last-Event-ID`, and cooperative close handles).
+#![cfg(test)]
 
 #![allow(clippy::disallowed_methods)]
 

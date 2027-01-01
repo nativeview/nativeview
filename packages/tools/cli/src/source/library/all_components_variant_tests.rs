@@ -48,7 +48,7 @@ fn adding_a_variant_to_an_installed_range_slider_uses_its_own_definition() {
     sources.lock().adopt_build([(&file.canonicalize().unwrap(), &original)]);
     let watch = mock_watch_loop();
     let response = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: place.clone(),
             component: Some(place),
             change: SourceChange::AddVariant { name: "Spotlight".into() },
@@ -161,7 +161,7 @@ nativeview-view = {{ path = "{view}" }}
         let col = col + "pub fn ".len() as u32;
 
         let resp = sources.serve(
-            SourceRequest::Edit(SourceEdit {
+            SourceRequest::edit(SourceEdit {
                 place: SourcePlace {
                     file: lib_file_path.display().to_string(),
                     line,
@@ -270,7 +270,7 @@ pub fn SignalSkinApp(skin: LocalSignal<Skin>) -> impl View {
 
     let (l1, c1) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let r1 = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_path.display().to_string(),
                 line: l1,
@@ -292,7 +292,7 @@ pub fn SignalSkinApp(skin: LocalSignal<Skin>) -> impl View {
 
     let (l2, c2) = variant_root(&controls_src, "BadgeRecipe", "Accent");
     let r2 = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_path.display().to_string(),
                 line: l2,
@@ -332,7 +332,7 @@ fn h8_m4_m5_m6_and_recipe_slots_parity() {
     let ws = workspace_root();
 
     // M6: workspace-relative `packages/framework/ui/...` paths trigger Tier-2 build timeout.
-    let rel_req = DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
+    let rel_req = DevToolsRequest::Source(SourceRequest::edit(SourceEdit {
         place: SourcePlace {
             file: "packages/framework/ui/src/recipes/controls.rs".into(),
             line: 10,
@@ -427,7 +427,7 @@ fn h8_m4_m5_m6_and_recipe_slots_parity() {
     let (l, c) = variant_root(&controls_real, "ButtonRecipe", "Primary");
     let watch = mock_watch_loop();
     let skew_resp = skew_sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: fake_controls.display().to_string(),
                 line: l,

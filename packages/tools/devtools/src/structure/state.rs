@@ -235,7 +235,7 @@ impl DevToolsState {
         self.source.structure.rollback_banner.set(None);
         self.status_error.set(None);
         self.ask_source(
-            SourceRequest::Edit(edit),
+            SourceRequest::edit(edit),
             move |state, answer| match answer {
                 Ok(ans) => {
                     if is_extract {

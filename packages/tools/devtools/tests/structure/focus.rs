@@ -307,10 +307,7 @@ fn root_shortcuts_orphaned_drag_catalog_error_retry_and_extract_catalog_refresh(
     assert!(!h.has("nv-dt-drag-ghost"));
     assert!(h.take_requests().iter().any(|r| matches!(
         r,
-        SourceRequest::Edit(SourceEdit {
-            change: SourceChange::Move { .. },
-            ..
-        })
+        SourceRequest::Edit(edit) if matches!(edit.change, SourceChange::Move { .. })
     )));
 
     // 6. Successful ExtractComponent refreshes component catalog automatically.
@@ -324,10 +321,7 @@ fn root_shortcuts_orphaned_drag_catalog_error_retry_and_extract_catalog_refresh(
     let reqs = h.take_requests();
     assert!(reqs.iter().any(|r| matches!(
         r,
-        SourceRequest::Edit(SourceEdit {
-            change: SourceChange::ExtractComponent { name },
-            ..
-        }) if name == "Summary_Card"
+        SourceRequest::Edit(edit) if matches!(&edit.change, SourceChange::ExtractComponent { name } if name == "Summary_Card")
     )));
     assert!(
         reqs.iter()

@@ -248,17 +248,26 @@ pub(crate) fn validate_incoming_templates(
     Ok(())
 }
 
+/// Mounts what one slot of a compiled `view!` holds.
+pub type SlotMount<'a> = &'a mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>);
+
+/// Mounts the element of a slot that has children of its own, and returns it.
+pub type OpenSlotMount<'a> = &'a mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>) -> NodeId;
+
+/// File, line and column of a [`Place`].
+type PlaceKey = (&'static str, u32, u32);
+
 /// Per-surface registry of live mounted `view!` template instances keyed by anchor `Place`.
 #[derive(Default)]
 pub(crate) struct SurfaceTemplates {
     /// Mounted live instances grouped by their anchor `Place` (`(file, line, col)` key).
-    by_place: FxHashMap<(&'static str, u32, u32), Vec<Rc<RefCell<LiveTemplateInstance>>>>,
+    by_place: FxHashMap<PlaceKey, Vec<Rc<RefCell<LiveTemplateInstance>>>>,
     /// O(1) secondary index by `(line, col)` so matching incoming template places never scans all
     /// distinct `view!` sites on a 10,000-node surface.
-    by_line_col: FxHashMap<(u32, u32), Vec<(&'static str, u32, u32)>>,
+    by_line_col: FxHashMap<(u32, u32), Vec<PlaceKey>>,
     /// Active places that currently have a non-zero `applied_revision` (so reverts find them in
     /// O(active edited places) instead of scanning all mounted sites on a 10k-node surface!).
-    edited_places: Vec<(&'static str, u32, u32)>,
+    edited_places: Vec<PlaceKey>,
     /// Last delayed refusal observed on this surface when mounting or applying a live template.
     last_refusal: Option<String>,
 }
@@ -272,7 +281,7 @@ impl core::fmt::Debug for SurfaceTemplates {
 }
 
 #[inline]
-fn place_key(place: Place) -> (&'static str, u32, u32) {
+fn place_key(place: Place) -> PlaceKey {
     (place.file(), place.line(), place.column())
 }
 
@@ -340,8 +349,8 @@ pub fn mount_live_template(
     target: &mut ChildTarget<'_>,
     site_place: Place,
     built: &'static BuiltTemplate,
-    slots: &mut [&mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>)],
-    open_slots: &mut [&mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>) -> NodeId],
+    slots: &mut [SlotMount<'_>],
+    open_slots: &mut [OpenSlotMount<'_>],
 ) {
     let owner_scope = current_scope_id();
     let MountOutcome::Mounted {
@@ -398,14 +407,14 @@ pub(crate) fn follow_template_edits(cx: &mut MountCx<'_>) {
     //    surface that previously had an edited template (to detect reverts in O(1)!).
     let active_snapshot_places = crate::origins::edits::current_template_places();
 
-    let affected_keys: Vec<(&'static str, u32, u32)> = {
+    let affected_keys: Vec<PlaceKey> = {
         let Some(trace) = cx.component_trace.as_deref() else {
             return;
         };
         if trace.live_templates.by_place.is_empty() {
             return;
         }
-        let mut keys: Vec<(&'static str, u32, u32)> = Vec::new();
+        let mut keys: Vec<PlaceKey> = Vec::new();
         // Check all previously edited sites on this surface (handles reverts & updates).
         for &k in &trace.live_templates.edited_places {
             if trace.live_templates.by_place.contains_key(&k) && !keys.contains(&k) {

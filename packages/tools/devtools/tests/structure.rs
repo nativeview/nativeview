@@ -15,7 +15,7 @@ use nativeview_devtools::{
 };
 use nativeview_engine::devtools::{
     ComponentCatalogEntry, ComponentCatalogProp, ComponentUse, DevToolsRequest, DevToolsResponse,
-    NodeDetailInfo, OverlayFlags, SourceAnswer, SourceChange, SourceEdit, SourcePlace,
+    NodeDetailInfo, OverlayFlags, SourceAnswer, SourceChange, SourcePlace,
     SourcePlacement, SourceRequest, TreeNodeInfo, TreeSnapshot,
 };
 use nativeview_tables::TestIdExt;
@@ -505,10 +505,7 @@ impl Harness {
         let source_fn = Rc::new(move |req: SourceRequest, reply: SourceReply| {
             let hold = matches!(
                 &req,
-                SourceRequest::Edit(SourceEdit {
-                    change: SourceChange::ExtractComponent { .. },
-                    ..
-                })
+                SourceRequest::Edit(edit) if matches!(edit.change, SourceChange::ExtractComponent { .. })
             ) && env_s.borrow().hold_extract;
             if hold {
                 env_s.borrow_mut().requests.push(req);

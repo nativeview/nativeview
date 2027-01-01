@@ -77,7 +77,7 @@ pub fn App() -> impl View {
     let controls_src = fs::read_to_string(&controls_path).unwrap();
     let (l, c) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let l2_resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_path.display().to_string(),
                 line: l,
@@ -118,7 +118,7 @@ pub fn App() -> impl View {
     // 2. Level 3 `AddVariant` on `Badge` + `Button` in the pure umbrella scaffold!
     let (badge_l, badge_c) = line_col_of(lib_src, "Badge(\"Live\")");
     let badge_resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/lib.rs".into(),
                 line: badge_l,
@@ -139,7 +139,7 @@ pub fn App() -> impl View {
 
     let (btn_l, btn_c) = line_col_of(lib_src, "Button(variant:");
     let btn_resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/lib.rs".into(),
                 line: btn_l,
@@ -219,7 +219,7 @@ pub fn Toolbar(on: Signal<bool>, sig_var: LocalSignal<ButtonVariant>) -> impl Vi
 
     let (l, c) = line_col_of(lib_src, "Button(variant: ButtonVariant::Primary");
     let resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/lib.rs".into(),
                 line: l,
@@ -304,7 +304,7 @@ pub fn NonCopyClosureSkin() -> impl View {
 
     let (l1, c1) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let r1 = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_path.display().to_string(),
                 line: l1,
@@ -326,7 +326,7 @@ pub fn NonCopyClosureSkin() -> impl View {
 
     let (l2, c2) = variant_root(&controls_src, "BadgeRecipe", "Accent");
     let r2 = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_path.display().to_string(),
                 line: l2,
@@ -477,7 +477,7 @@ pub fn App() -> impl View {
     let sep_src = fs::read_to_string(&sep_lib).unwrap();
     let (sl, sc) = line_col_of(&sep_src, "pub fn Separator(");
     let dead_resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: sep_lib.display().to_string(),
                 line: sl,
@@ -507,7 +507,7 @@ pub fn App() -> impl View {
     let badge_src = fs::read_to_string(&badge_lib).unwrap();
     let (bl, bc) = line_col_of(&badge_src, "\"badge-root\"");
     let r_badge = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: badge_lib.display().to_string(),
                 line: bl,
@@ -537,7 +537,7 @@ pub fn App() -> impl View {
 
     let (btn_l, btn_c) = line_col_of(lib_src, "Button(label: \"Go\")");
     let r_btn = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/lib.rs".into(),
                 line: btn_l,

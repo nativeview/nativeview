@@ -1,4 +1,5 @@
 //! Tests of `nativeview-collection` through its public API.
+#![cfg(test)]
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "a failure here is a failed test")]
 

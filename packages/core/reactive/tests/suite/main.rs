@@ -1,4 +1,5 @@
 //! Consolidated integration test suite for `nativeview-reactive`.
+#![cfg(test)]
 
 nativeview_test_support::install_counting_allocator!();
 

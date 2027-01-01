@@ -124,7 +124,7 @@ fn c1_new_edit_during_build_keeps_newer_edit_when_variant_rolls_back() {
     let trig_v = triggers.clone();
     let variant_handle = std::thread::spawn(move || {
         coord_v.sources().serve(
-            SourceRequest::Edit(SourceEdit {
+            SourceRequest::edit(SourceEdit {
                 place: SourcePlace {
                     file: "app/src/page.rs".into(),
                     line: 0,
@@ -259,7 +259,7 @@ fn c1_user_undo_during_build_does_not_undo_earlier_unrelated_step() {
     let trig_v = triggers.clone();
     let variant_handle = std::thread::spawn(move || {
         coord_v.sources().serve(
-            SourceRequest::Edit(SourceEdit {
+            SourceRequest::edit(SourceEdit {
                 place: SourcePlace {
                     file: "app/src/page.rs".into(),
                     line: 0,
@@ -385,7 +385,7 @@ fn c1_two_coalesced_variants_in_one_failed_build_both_roll_back() {
     // Queue TWO consecutive `AddVariant` steps while build #0 is running so both sit in
     // `trigger_rx` and coalesce into ONE failed build #1!
     let s1 = coord.sources().start(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "app/src/page.rs".into(),
                 line: 0,
@@ -401,7 +401,7 @@ fn c1_two_coalesced_variants_in_one_failed_build_both_roll_back() {
         &triggers,
     );
     let s2 = coord.sources().start(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "app/src/card.rs".into(),
                 line: 5,
@@ -526,7 +526,7 @@ fn h1_valid_save_before_failed_variant_still_triggers_follow_up_build() {
     std::fs::write(src.join("other.rs"), valid_other).unwrap();
 
     let resp = coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "app/src/page.rs".into(),
                 line: 0,
@@ -627,7 +627,7 @@ fn h8_web_build_failure_rolls_back_variant_even_when_native_succeeds() {
         .unwrap();
 
     let resp = coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "app/src/page.rs".into(),
                 line: 0,

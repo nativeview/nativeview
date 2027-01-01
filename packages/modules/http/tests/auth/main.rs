@@ -1,4 +1,5 @@
 //! End-to-end challenges on the embedded HTTP/1.1 transport.
+#![cfg(test)]
 #![cfg(not(target_arch = "wasm32"))]
 #[path = "../support/mod.rs"]
 mod support;

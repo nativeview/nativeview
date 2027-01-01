@@ -290,7 +290,7 @@ fn a_branch_that_runs_later_leads_to_its_own_place() {
                 if on.get() {
                     TypedStyle::new().padding(5.0) // @on-equal
                 } else {
-                    TypedStyle::new().padding(5.0) // @off-equal
+                    TypedStyle::new().padding_xy(5.0, 5.0) // @off-equal
                 }
             }))
             .child(Node::new().test_id("prop").opacity(move || if on.get() { 0.5 } else { 0.25 })) // @prop

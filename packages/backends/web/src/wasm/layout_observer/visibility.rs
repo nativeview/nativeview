@@ -55,6 +55,13 @@ struct ObservedVisNode {
     last_visible: Option<bool>,
 }
 
+/// What decides next to the store whether a style shows a node.
+#[derive(Clone, Copy)]
+pub(crate) struct ShownWhen<'a> {
+    pub(crate) media: &'a MediaEnv,
+    pub(crate) interaction: Option<&'a InteractionTracker>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct EnvSig {
     w: u32, h: u32, dark: bool, rm: bool, coarse: bool, tier: u8, print: bool,
@@ -64,7 +71,7 @@ struct EnvSig {
 
 impl EnvSig {
     #[inline]
-    fn from_env(media: &MediaEnv, interaction: Option<&InteractionTracker>) -> Self {
+    fn from_env(ShownWhen { media, interaction }: ShownWhen<'_>) -> Self {
         Self {
             w: media.width_pt.to_bits(), h: media.height_pt.to_bits(),
             dark: media.dark_mode, rm: media.reduced_motion, coarse: media.coarse_pointer,
@@ -85,13 +92,12 @@ impl EnvSig {
 fn is_style_visually_hidden(
     store: &NodeStore,
     id: NodeId,
-    media: &MediaEnv,
-    interaction: Option<&InteractionTracker>,
+    when: ShownWhen<'_>,
 ) -> bool {
     let mut env = DisplayEnv::default();
-    env.media = Some(media);
-    env.interaction = interaction;
-    let cascade = StyleCascade { responsive: &env, interaction, inert: None };
+    env.media = Some(when.media);
+    env.interaction = when.interaction;
+    let cascade = StyleCascade { responsive: &env, interaction: when.interaction, inert: None };
     let mut resolved_vis = Visibility::Inherit;
     let mut cur = Some(id);
     let mut slow = cur;
@@ -171,11 +177,10 @@ impl VisibilityDomObserver {
         state: &WebEventState,
         live_elements: &HashMap<NodeId, web_sys::Element>,
         retagged: &[NodeId],
-        media: &MediaEnv,
-        interaction: Option<&InteractionTracker>,
+        when: ShownWhen<'_>,
     ) {
         let want = state.want_visibility_observer();
-        let env_sig = EnvSig::from_env(media, interaction);
+        let env_sig = EnvSig::from_env(when);
         let env_changed = self.last_env_sig != Some(env_sig);
         self.last_env_sig = Some(env_sig);
         self.style_transitions.clear();
@@ -209,7 +214,7 @@ impl VisibilityDomObserver {
                         unobserve_locked(&mut shared, id, dead);
                     }
                     for &id in &tc.nodes {
-                        sync_node_locked(&mut shared, self.sinks.as_ref(), &self.shared, store, state, id, live_elements, media, interaction, dead);
+                        sync_node_locked(&mut shared, self.sinks.as_ref(), &self.shared, store, state, id, live_elements, when, dead);
                     }
                 }
                 if !changes.visibility_observer_dirty.is_empty() {
@@ -218,21 +223,21 @@ impl VisibilityDomObserver {
                     for &id in &changes.visibility_observer_dirty {
                         shared.completed_once.remove(&id);
                         unobserve_locked(&mut shared, id, dead);
-                        sync_node_locked(&mut shared, self.sinks.as_ref(), &self.shared, store, state, id, live_elements, media, interaction, dead);
+                        sync_node_locked(&mut shared, self.sinks.as_ref(), &self.shared, store, state, id, live_elements, when, dead);
                     }
                 }
                 for &id in &changes.created {
-                    sync_node_locked(&mut shared, self.sinks.as_ref(), &self.shared, store, state, id, live_elements, media, interaction, dead);
+                    sync_node_locked(&mut shared, self.sinks.as_ref(), &self.shared, store, state, id, live_elements, when, dead);
                 }
                 for &id in retagged {
-                    sync_node_locked(&mut shared, self.sinks.as_ref(), &self.shared, store, state, id, live_elements, media, interaction, dead);
+                    sync_node_locked(&mut shared, self.sinks.as_ref(), &self.shared, store, state, id, live_elements, when, dead);
                 }
                 let active_vis = state.tracker.active_count_of::<Layout>(LayoutEvent::Visibility) as usize;
                 let tracked_total = shared.entries.len() + shared.completed_once.len();
                 if was_empty && tracked_total < active_vis {
                     for &id in live_elements.keys() {
                         if store.is_live(id) && state.listens::<Layout>(id, LayoutEvent::Visibility) {
-                            sync_node_locked(&mut shared, self.sinks.as_ref(), &self.shared, store, state, id, live_elements, media, interaction, dead);
+                            sync_node_locked(&mut shared, self.sinks.as_ref(), &self.shared, store, state, id, live_elements, when, dead);
                         }
                     }
                 }
@@ -249,7 +254,7 @@ impl VisibilityDomObserver {
                     || changes.table(Overlay::slot()).is_some();
                 if style_dirty && !shared.entries.is_empty() {
                     reevaluate_style_visibility_locked(
-                        &mut shared, store, media, interaction, style_transitions, once_done, dead,
+                        &mut shared, store, when, style_transitions, once_done, dead,
                     );
                 }
                 if shared.entries.is_empty() {
@@ -267,13 +272,12 @@ impl VisibilityDomObserver {
         &mut self,
         store: &NodeStore,
         state: &WebEventState,
-        media: &MediaEnv,
-        interaction: Option<&InteractionTracker>,
+        when: ShownWhen<'_>,
     ) {
         if !state.want_visibility_observer() {
             return;
         }
-        let env_sig = EnvSig::from_env(media, interaction);
+        let env_sig = EnvSig::from_env(when);
         if self.last_env_sig == Some(env_sig) {
             return;
         }
@@ -291,8 +295,7 @@ impl VisibilityDomObserver {
             reevaluate_style_visibility_locked(
                 &mut shared,
                 store,
-                media,
-                interaction,
+                when,
                 &mut self.style_transitions,
                 &mut self.once_done_scratch,
                 &mut self.dead_scratch,
@@ -340,14 +343,13 @@ impl VisibilityDomObserver {
 fn reevaluate_style_visibility_locked(
     shared: &mut SharedVisibilityState,
     store: &NodeStore,
-    media: &MediaEnv,
-    interaction: Option<&InteractionTracker>,
+    when: ShownWhen<'_>,
     style_transitions: &mut Vec<VisibilityEventInput>,
     once_done: &mut Vec<(NodeId, BucketKey)>,
     dead: &mut Vec<ActiveIntersectionObserver>,
 ) {
     for (&id, obs) in shared.entries.iter_mut() {
-        let hidden = is_style_visually_hidden(store, id, media, interaction);
+        let hidden = is_style_visually_hidden(store, id, when);
         if hidden == obs.style_hidden {
             continue;
         }
@@ -428,8 +430,7 @@ fn sync_node_locked(
     state: &WebEventState,
     id: NodeId,
     live_elements: &HashMap<NodeId, web_sys::Element>,
-    media: &MediaEnv,
-    interaction: Option<&InteractionTracker>,
+    when: ShownWhen<'_>,
     dead: &mut Vec<ActiveIntersectionObserver>,
 ) {
     if !store.is_live(id) || !state.listens::<Layout>(id, LayoutEvent::Visibility) {
@@ -482,7 +483,7 @@ fn sync_node_locked(
         b.count += 1;
         shared.entries.insert(id, ObservedVisNode {
             el, bucket, bucket_gen, once, fired_once: false,
-            style_hidden: is_style_visually_hidden(store, id, media, interaction),
+            style_hidden: is_style_visually_hidden(store, id, when),
             last_geom: None, last_visible: None,
         });
     }

@@ -129,7 +129,7 @@ fn h1_editor_save_during_build_is_preserved_while_variant_rolls_back() {
     let trig_clone = triggers.clone();
     let variant_thread = std::thread::spawn(move || {
         sources.serve(
-            SourceRequest::Edit(SourceEdit {
+            SourceRequest::edit(SourceEdit {
                 place: SourcePlace {
                     file: "app/src/page.rs".into(),
                     line: 0,
@@ -239,7 +239,7 @@ fn h2_rollback_preserves_live_tier1_edits_in_same_file() {
 
     // 1. Apply a live Tier-1 class edit in `card.rs` (`p-4 bg-card` -> `p-6 bg-card`).
     let tier1_resp = coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "app/src/card.rs".into(),
                 line: 6,
@@ -258,7 +258,7 @@ fn h2_rollback_preserves_live_tier1_edits_in_same_file() {
 
     // 2. Attempt an `AddVariant` on `Card` in `card.rs` whose Tier-2 build fails and rolls back.
     let rb_resp = coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "app/src/card.rs".into(),
                 line: 0,
@@ -299,7 +299,7 @@ fn h2_rollback_preserves_live_tier1_edits_in_same_file() {
 
     // Trigger Preview -> EndPreview to force a fresh `SourceEdits` broadcast of `live.saved`.
     let _ = coord.sources().serve(
-        SourceRequest::Preview(SourceEdit {
+        SourceRequest::preview(SourceEdit {
             place: SourcePlace {
                 file: "app/src/card.rs".into(),
                 line: 6,
@@ -387,7 +387,7 @@ fn m5_preexisting_web_failure_does_not_block_desktop_variant() {
     wait_watch_ready(&triggers);
 
     let resp = coord.sources().serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "app/src/card.rs".into(),
                 line: 0,
@@ -474,7 +474,7 @@ fn low_queued_force_rebuild_with_web_failure_still_rolls_back_variant() {
     // 1. `AddVariant` writes `card.rs` to disk and queues `Show::Saved` into `held_rx`.
     let (held_tx, held_rx) = unbounded();
     let started = coord.sources().start(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "app/src/card.rs".into(),
                 line: 0,
@@ -605,7 +605,7 @@ fn footer() -> impl View {
     let trig_clone = triggers.clone();
     let variant_thread = std::thread::spawn(move || {
         sources.serve(
-            SourceRequest::Edit(SourceEdit {
+            SourceRequest::edit(SourceEdit {
                 place: SourcePlace {
                     file: "app/src/page.rs".into(),
                     line: 0,

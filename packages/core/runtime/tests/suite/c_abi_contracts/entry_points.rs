@@ -545,13 +545,8 @@ struct PanickingHook;
 
 impl FrameTickHook for PanickingHook {
     fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
-        #[expect(
-            clippy::panic,
-            reason = "intentional panic to verify C ABI catch_unwind + last_error + poisoning"
-        )]
-        {
-            panic!("intentional hook explosion");
-        }
+        // Intentional panic to verify C ABI catch_unwind + last_error + poisoning.
+        panic!("intentional hook explosion");
     }
 }
 

@@ -1,4 +1,5 @@
 //! Integration test suite for `nativeview-markdown`.
+#![cfg(test)]
 
 mod cards;
 mod editor;

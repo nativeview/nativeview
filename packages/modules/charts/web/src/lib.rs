@@ -405,10 +405,11 @@ impl WebTableSystem for ChartWebSystem {
                         needs_full = true;
                     }
                 }
-                if !needs_full && (dirty_words & HOVERED_WORD_MASK) != 0 {
-                    if !sync_live_hover(el, chart_hover_of(row)) {
-                        needs_full = true;
-                    }
+                if !needs_full
+                    && (dirty_words & HOVERED_WORD_MASK) != 0
+                    && !sync_live_hover(el, chart_hover_of(row))
+                {
+                    needs_full = true;
                 }
                 if !needs_full {
                     return;

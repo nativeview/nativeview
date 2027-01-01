@@ -16,11 +16,11 @@ pub enum SourceRequest {
     /// Asks what stands at places, and where it is now.
     Read(Vec<SourceQuestion>),
     /// Shows a change on screen without saving it, as while a pointer drags a value.
-    Preview(SourceEdit),
+    Preview(Box<SourceEdit>),
     /// Shows what is saved again.
     EndPreview,
     /// Saves a change.
-    Edit(SourceEdit),
+    Edit(Box<SourceEdit>),
     /// Takes the last saved change back.
     Undo,
     /// Makes the change again that was taken back last.
@@ -31,6 +31,20 @@ pub enum SourceRequest {
     Component(ComponentQuery),
     /// Lists all insertable primitives, project `#[component]`s, and `nativeview-ui` components.
     ListComponents,
+}
+
+impl SourceRequest {
+    /// Shows `edit` on screen without saving it.
+    #[must_use]
+    pub fn preview(edit: SourceEdit) -> Self {
+        Self::Preview(Box::new(edit))
+    }
+
+    /// Saves `edit`.
+    #[must_use]
+    pub fn edit(edit: SourceEdit) -> Self {
+        Self::Edit(Box::new(edit))
+    }
 }
 
 /// Where to place an inserted or moved `view!` element relative to a target node.

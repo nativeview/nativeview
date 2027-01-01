@@ -35,7 +35,7 @@ fn configured_panel(
                 };
             }
             if let SourceRequest::Edit(edit) = request {
-                edits.borrow_mut().push(edit.clone());
+                edits.borrow_mut().push((**edit).clone());
             }
             if let SourceRequest::Open(place) = request {
                 opened.borrow_mut().push(place.clone());

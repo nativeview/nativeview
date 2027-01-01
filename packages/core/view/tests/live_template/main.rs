@@ -1,6 +1,7 @@
 //! Integration test suite for Studio Slice 4B (live templates runtime, slot parking,
 //! `OpenSlotNode`, control flow, atomic validation, Layer-B component literal prop remount,
 //! 10k-node O(affected subtree) latency, and non-`origins` zero-overhead guard).
+#![cfg(test)]
 
 #[cfg(all(feature = "origins", feature = "macros"))]
 mod advanced;

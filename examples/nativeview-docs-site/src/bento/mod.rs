@@ -451,6 +451,7 @@ define_split_view!(
 pub fn register_bento_playgrounds(reg: &mut PlaygroundRegistry) {
     // Only the overview mosaic is embedded in a page (`/docs/modules`); the camera bento is a
     // PNG / OpenGraph export.
+    #[expect(clippy::expect_used, reason = "`MODULE_BENTOS` above has it")]
     let spec = find_module_bento(overview::OVERVIEW_BENTO_ID).expect("overview bento spec");
     reg.register_split(
         PlaygroundMeta::new(

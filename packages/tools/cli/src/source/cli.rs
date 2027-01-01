@@ -140,9 +140,9 @@ impl SourceAction {
                     component: None,
                 };
                 if *preview {
-                    SourceRequest::Preview(edit)
+                    SourceRequest::preview(edit)
                 } else {
-                    SourceRequest::Edit(edit)
+                    SourceRequest::edit(edit)
                 }
             }
             Self::EndPreview => SourceRequest::EndPreview,
@@ -156,7 +156,7 @@ impl SourceAction {
                 at,
                 prop,
                 text,
-            } => SourceRequest::Edit(SourceEdit {
+            } => SourceRequest::edit(SourceEdit {
                 place: parse_place(place)?,
                 change: SourceChange::Insert {
                     placement: parse_placement(at)?,
@@ -166,12 +166,12 @@ impl SourceAction {
                 },
                 component: None,
             }),
-            Self::Remove { place } => SourceRequest::Edit(SourceEdit {
+            Self::Remove { place } => SourceRequest::edit(SourceEdit {
                 place: parse_place(place)?,
                 change: SourceChange::Remove,
                 component: None,
             }),
-            Self::Move { place, to, at } => SourceRequest::Edit(SourceEdit {
+            Self::Move { place, to, at } => SourceRequest::edit(SourceEdit {
                 place: parse_place(place)?,
                 change: SourceChange::Move {
                     target: parse_place(to)?,
@@ -179,7 +179,7 @@ impl SourceAction {
                 },
                 component: None,
             }),
-            Self::Wrap { place, tag, prop } => SourceRequest::Edit(SourceEdit {
+            Self::Wrap { place, tag, prop } => SourceRequest::edit(SourceEdit {
                 place: parse_place(place)?,
                 change: SourceChange::Wrap {
                     tag: tag.clone(),
@@ -187,12 +187,12 @@ impl SourceAction {
                 },
                 component: None,
             }),
-            Self::Unwrap { place, force } => SourceRequest::Edit(SourceEdit {
+            Self::Unwrap { place, force } => SourceRequest::edit(SourceEdit {
                 place: parse_place(place)?,
                 change: SourceChange::Unwrap { force: *force },
                 component: None,
             }),
-            Self::Extract { place, name } => SourceRequest::Edit(SourceEdit {
+            Self::Extract { place, name } => SourceRequest::edit(SourceEdit {
                 place: parse_place(place)?,
                 change: SourceChange::ExtractComponent { name: name.clone() },
                 component: None,
@@ -555,7 +555,7 @@ mod tests {
             request(
                 "insert src/app.rs:5:9 --tag Text --at before --prop class=\"p-4\" --text Hello"
             ),
-            Ok(SourceRequest::Edit(SourceEdit {
+            Ok(SourceRequest::edit(SourceEdit {
                 place: parse_place("src/app.rs:5:9").unwrap(),
                 change: SourceChange::Insert {
                     placement: SourcePlacement::Before,
@@ -568,7 +568,7 @@ mod tests {
         );
         assert_eq!(
             request("insert src/app.rs:5:9 --tag Node --at 2"),
-            Ok(SourceRequest::Edit(SourceEdit {
+            Ok(SourceRequest::edit(SourceEdit {
                 place: parse_place("src/app.rs:5:9").unwrap(),
                 change: SourceChange::Insert {
                     placement: SourcePlacement::InsideAt(2),
@@ -581,7 +581,7 @@ mod tests {
         );
         assert_eq!(
             request("remove src/app.rs:5:9"),
-            Ok(SourceRequest::Edit(SourceEdit {
+            Ok(SourceRequest::edit(SourceEdit {
                 place: parse_place("src/app.rs:5:9").unwrap(),
                 change: SourceChange::Remove,
                 component: None,
@@ -589,7 +589,7 @@ mod tests {
         );
         assert_eq!(
             request("move src/app.rs:5:9 --to src/app.rs:9:9 --at first"),
-            Ok(SourceRequest::Edit(SourceEdit {
+            Ok(SourceRequest::edit(SourceEdit {
                 place: parse_place("src/app.rs:5:9").unwrap(),
                 change: SourceChange::Move {
                     target: parse_place("src/app.rs:9:9").unwrap(),
@@ -600,7 +600,7 @@ mod tests {
         );
         assert_eq!(
             request("wrap src/app.rs:5:9 --tag Card --prop compact=true"),
-            Ok(SourceRequest::Edit(SourceEdit {
+            Ok(SourceRequest::edit(SourceEdit {
                 place: parse_place("src/app.rs:5:9").unwrap(),
                 change: SourceChange::Wrap {
                     tag: "Card".into(),
@@ -611,7 +611,7 @@ mod tests {
         );
         assert_eq!(
             request("unwrap src/app.rs:5:9 --force"),
-            Ok(SourceRequest::Edit(SourceEdit {
+            Ok(SourceRequest::edit(SourceEdit {
                 place: parse_place("src/app.rs:5:9").unwrap(),
                 change: SourceChange::Unwrap { force: true },
                 component: None,
@@ -619,7 +619,7 @@ mod tests {
         );
         assert_eq!(
             request("unwrap src/app.rs:5:9"),
-            Ok(SourceRequest::Edit(SourceEdit {
+            Ok(SourceRequest::edit(SourceEdit {
                 place: parse_place("src/app.rs:5:9").unwrap(),
                 change: SourceChange::Unwrap { force: false },
                 component: None,
@@ -627,7 +627,7 @@ mod tests {
         );
         assert_eq!(
             request("extract src/app.rs:5:9 --name HeroCard"),
-            Ok(SourceRequest::Edit(SourceEdit {
+            Ok(SourceRequest::edit(SourceEdit {
                 place: parse_place("src/app.rs:5:9").unwrap(),
                 change: SourceChange::ExtractComponent {
                     name: "HeroCard".into(),

@@ -75,7 +75,7 @@ fn segment_target(
     committed: &SharedNodeSlotTable<CommittedSegmentedState>,
     ev: &web_sys::Event,
     root: &web_sys::Element,
-) -> Option<(Vec<(NodeId, web_sys::Element)>, CommittedSegmentedState, Option<usize>)> {
+) -> Option<(nativeview_backend_web::AncestorChain, CommittedSegmentedState, Option<usize>)> {
     let el = nativeview_backend_web::target_to_element(ev.target())?;
     let chain = nativeview_backend_web::collect_ancestors(&el, root);
     let (id, group) = chain.first()?;

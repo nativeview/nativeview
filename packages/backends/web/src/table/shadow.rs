@@ -379,10 +379,10 @@ impl DomShadow {
     /// Drops any unconsumed adopted SSR attribute `name` for `id` (e.g. when a plugin removes it).
     #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
     pub(crate) fn clear_ssr_attr(&mut self, id: NodeId, name: &str) {
-        if let Some(attrs) = self.ssr_attrs.get_mut(&id) {
-            if let Some(pos) = attrs.iter().position(|(k, _)| k == name) {
-                attrs.swap_remove(pos);
-            }
+        if let Some(attrs) = self.ssr_attrs.get_mut(&id)
+            && let Some(pos) = attrs.iter().position(|(k, _)| k == name)
+        {
+            attrs.swap_remove(pos);
         }
     }
 

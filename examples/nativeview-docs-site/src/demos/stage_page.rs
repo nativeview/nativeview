@@ -199,8 +199,9 @@ pub fn DemoStagePage(slug: &'static str) -> impl View {
                     .test_id(format!(
                         "demo-primitive-{}",
                         pref.label
-                            .to_ascii_lowercase()
-                            .replace([' ', ':', '&'], "-")
+                            .chars()
+                            .map(|c| if matches!(c, ' ' | ':' | '&') { '-' } else { c.to_ascii_lowercase() })
+                            .collect::<String>()
                     ))
                     .aria(AriaProps::new().role(AriaRole::Link).label(aria))
                     .with(focusable_mod())

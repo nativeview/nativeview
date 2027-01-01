@@ -30,10 +30,8 @@ impl Drop for PanicOnDrop {
     fn drop(&mut self) {
         self.drops.set(self.drops.get() + 1);
         if self.should_panic {
-            #[expect(clippy::panic, reason = "intentional panic-safety test")]
-            {
-                panic!("intentional PanicOnDrop");
-            }
+            // Intentional panic-safety test.
+            panic!("intentional PanicOnDrop");
         }
     }
 }

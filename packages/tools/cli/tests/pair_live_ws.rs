@@ -2,6 +2,7 @@
 //! machine-parseable `NV_PAIR_READY` stdout readiness output with 13-day ECDSA P-256 `cert_hash`,
 //! and live QUIC + WSS `NvWireFrame` v2 frame streaming + `EventBatch` round-trips against
 //! `nativeview-example-kitchen-sink`.
+#![cfg(test)]
 
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
@@ -134,14 +135,11 @@ fn spawn_pair_and_wait_ready(extra_args: &[&str]) -> (ChildGuard, Vec<String>, R
     }
 
     let stderr_lines: Vec<String> = err_rx.try_iter().collect();
-    #[expect(clippy::panic, reason = "integration test timeout diagnostic")]
-    {
-        panic!(
-            "nv pair did not emit NV_PAIR_READY within timeout.\nstdout:\n{}\nstderr:\n{}",
-            lines.join("\n"),
-            stderr_lines.join("\n")
-        );
-    }
+    panic!(
+        "nv pair did not emit NV_PAIR_READY within timeout.\nstdout:\n{}\nstderr:\n{}",
+        lines.join("\n"),
+        stderr_lines.join("\n")
+    );
 }
 
 fn find_pressable_with_label(store: &NodeStore, label: &str) -> Option<NodeId> {

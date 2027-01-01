@@ -115,7 +115,7 @@ pub(crate) struct ProseStyles {
 fn resolve_prose(rt: &MarkdownRecipeTheme, ov: Option<&MarkdownProseRecipeSlots>) -> ProseStyles {
     let props = MarkdownProseRecipeProps::default();
     let mut slots = (rt.prose)(&props);
-    let mut major_heading = (rt.prose)(&props.clone().major_heading(true)).heading;
+    let mut major_heading = (rt.prose)(&props.major_heading(true)).heading;
     let mut themed_image = (rt.prose)(&props.themed_image(true)).image;
     if let Some(ov) = ov {
         merge_slots!(slots, ov; root, heading, paragraph, blockquote, blockquote_accent, list,
@@ -215,7 +215,7 @@ pub(crate) fn code_block_styles(ov: CodeBlockRecipeSlots) -> Resolved<CodeStyles
     Resolved::new(try_use_markdown_recipe_theme(), move |rt| {
         let props = CodeBlockRecipeProps::default();
         let mut slots = (rt.code_block)(&props);
-        let copied = (rt.code_block)(&props.clone().copied(true));
+        let copied = (rt.code_block)(&props.copied(true));
         let highlighted = (rt.code_block)(&props.highlighted(true));
         merge_slots!(slots, ov; root, header, title, lang_badge, copy_button, copy_label, body,
             line, line_marker, line_number);

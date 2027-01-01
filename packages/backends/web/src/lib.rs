@@ -172,7 +172,7 @@ pub use events::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use events::{
-    collect_ancestors, derived_click, drag_owner, find_owned_by_id, node_element_target, now_us, owned_child_index,
+    AncestorChain, collect_ancestors, derived_click, drag_owner, find_owned_by_id, node_element_target, now_us, owned_child_index,
     owned_target, project_active, root_active_element, target_to_element, DomListenerGuard,
 };
 #[cfg(target_arch = "wasm32")]

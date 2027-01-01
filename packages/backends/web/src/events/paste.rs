@@ -311,8 +311,8 @@ pub(crate) fn attach_paste(root: &web_sys::Element, sinks: EventSinks) -> DomLis
         let all = js_sys::Promise::all(&promises);
         let shared_text = Rc::new(RefCell::new(Some(PendingPasteText { text, html })));
         let shared_text_err = Rc::clone(&shared_text);
-        let holder: Rc<RefCell<Option<(Closure<dyn FnMut(JsValue)>, Closure<dyn FnMut(JsValue)>)>>> =
-            Rc::new(RefCell::new(None));
+        type OnSettled = Closure<dyn FnMut(JsValue)>;
+        let holder = Rc::new(RefCell::new(None::<(OnSettled, OnSettled)>));
         let holder_ok = Rc::clone(&holder);
         let holder_err = Rc::clone(&holder);
         let sinks_ok = sinks.clone();

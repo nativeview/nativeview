@@ -11,7 +11,7 @@ use nativeview_reactive::ReadSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, Overflow};
 
-use super::super::capture::{CapturedAxis, CapturedComponentUse};
+use super::super::capture::{CapturedAxis, CapturedComponentUse, RepeatableComponentFactory};
 use super::cells::{ForcedPseudoCell, GuardedMount};
 use super::theme::PageChrome;
 use super::ui::MONO_FONT;
@@ -44,7 +44,7 @@ pub(super) fn choose_primary_axis_index(axes: &[CapturedAxis]) -> Option<usize> 
 
 pub(super) fn build_variants_section<P: Fn() -> PageChrome + Copy + 'static>(
     captured: &CapturedComponentUse,
-    factory: &Rc<dyn Fn(&[(usize, usize)]) -> AnyView>,
+    factory: &RepeatableComponentFactory,
     primary_idx: Option<usize>,
     surr: ReadSignal<ComponentPageSurroundings>,
     pal: P,
@@ -91,7 +91,7 @@ pub(super) fn build_variants_section<P: Fn() -> PageChrome + Copy + 'static>(
 
 pub(super) fn build_secondary_axis_row<P: Fn() -> PageChrome + Copy + 'static>(
     axis: &CapturedAxis,
-    factory: &Rc<dyn Fn(&[(usize, usize)]) -> AnyView>,
+    factory: &RepeatableComponentFactory,
     surr: ReadSignal<ComponentPageSurroundings>,
     pal: P,
 ) -> AnyView {
@@ -125,7 +125,7 @@ pub(super) fn build_secondary_axis_row<P: Fn() -> PageChrome + Copy + 'static>(
 }
 
 pub(super) fn build_pseudo_states_section<P: Fn() -> PageChrome + Copy + 'static>(
-    factory: &Rc<dyn Fn(&[(usize, usize)]) -> AnyView>,
+    factory: &RepeatableComponentFactory,
     surr: ReadSignal<ComponentPageSurroundings>,
     pal: P,
 ) -> AnyView {

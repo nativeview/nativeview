@@ -1,4 +1,5 @@
 //! `GenAiProvider` constructors, locality classification, availability, and request mapping.
+#![cfg(test)]
 
 use std::future::Future;
 use std::pin::pin;

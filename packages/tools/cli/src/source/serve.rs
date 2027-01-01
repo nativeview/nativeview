@@ -8,7 +8,7 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use nativeview_edit::StepId;
 use nativeview_engine::devtools::{
-    DevToolsRequest, DevToolsResponse, SourceAnswer, SourceChange, SourceEdit, SourcePlace,
+    DevToolsRequest, DevToolsResponse, SourceAnswer, SourceChange, SourcePlace,
     SourceRequest,
 };
 
@@ -29,23 +29,20 @@ pub(crate) const BUILD_VERIFY_CLIENT_TIMEOUT_MS: u64 = 135_000;
 
 /// Returns `true` when `request` waits for a Tier-2 rebuild on the dev daemon.
 pub(crate) fn request_awaits_build_verify(request: &DevToolsRequest) -> bool {
-    match request {
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
-            change: SourceChange::AddVariant { .. } | SourceChange::ExtractComponent { .. },
-            ..
-        })) => true,
-        DevToolsRequest::Source(SourceRequest::Edit(SourceEdit { place, change, .. })) => {
-            if super::structure::is_structural_change(change) {
-                return false;
-            }
-            let f = place.file.replace('\\', "/");
-            f.contains("/nativeview-ui")
-                || f.starts_with("nativeview-ui")
-                || f.contains("/packages/framework/ui/")
-                || f.starts_with("packages/framework/ui/")
-        }
-        _ => false,
+    let DevToolsRequest::Source(SourceRequest::Edit(edit)) = request else {
+        return false;
+    };
+    if matches!(edit.change, SourceChange::AddVariant { .. } | SourceChange::ExtractComponent { .. }) {
+        return true;
     }
+    if super::structure::is_structural_change(&edit.change) {
+        return false;
+    }
+    let file = edit.place.file.replace('\\', "/");
+    file.contains("/nativeview-ui")
+        || file.starts_with("nativeview-ui")
+        || file.contains("/packages/framework/ui/")
+        || file.starts_with("packages/framework/ui/")
 }
 
 /// Computes the effective client-side timeout for `request`, raising short interactive defaults

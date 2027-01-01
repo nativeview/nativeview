@@ -1,5 +1,6 @@
 //! The surface's frame-job queue (`FrameJob`, `create_deferred_effect`): budget, order, deferral,
 //! scope lifetime, panics, and steady-state allocations, on a manual work clock.
+#![cfg(test)]
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

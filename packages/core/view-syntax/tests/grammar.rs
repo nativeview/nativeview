@@ -122,7 +122,7 @@ fn parses_elements_args_text_expr_and_all_control_flow_constructs() {
         "got {:?}",
         if_node.branches[1].cond
     );
-    let else_body = if_node.else_branch.as_ref().expect("else branch");
+    assert!(!if_node.else_branch.as_ref().expect("else branch").children.is_empty());
 
     // 5: match with single-node arms, guarded braced arm, and wildcard
     let ViewNode::Match(m) = &kids[5] else {
@@ -143,9 +143,7 @@ fn parses_elements_args_text_expr_and_all_control_flow_constructs() {
     assert_eq!(f_keyed.pat.raw, "item");
     assert_eq!(f_keyed.iter.raw, "items.get()");
     assert_eq!(f_keyed.key.as_ref().expect("key").raw, "|x| x.id");
-    let ViewNode::Element(item_row) = &f_keyed.body.children[0] else {
-        panic!("expected item Row");
-    };
+    assert!(matches!(&f_keyed.body.children[0], ViewNode::Element(_)), "expected item Row");
 
     // 7: unkeyed static `for`
     let ViewNode::For(f_static) = &kids[7] else {

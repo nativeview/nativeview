@@ -105,7 +105,7 @@ impl ScrollMetrics {
 struct ToldScrolls {
     /// Events that the app gets next. `true` for one that answers a request.
     queued: Vec<(NodeId, (f32, f32), bool)>,
-    /// What the app got last. An answer is not in it, so no answer leads to another one.
+    /// What the app got last. A batch of answers only is not in it, so they lead to no other answer.
     heard: Vec<(NodeId, (f32, f32))>,
 }
 
@@ -121,9 +121,10 @@ impl ToldScrolls {
         queued.or_else(|| self.heard.iter().find(|told| told.0 == node).map(|told| told.1))
     }
 
-    fn deliver(&mut self) {
+    fn deliver(&mut self, events: usize) {
+        let has_others = events > self.queued.iter().filter(|told| told.2).count();
         self.heard.clear();
-        self.heard.extend(self.queued.drain(..).filter(|told| !told.2).map(|(node, at, _)| (node, at)));
+        self.heard.extend(self.queued.drain(..).filter(|told| has_others || !told.2).map(|(node, at, _)| (node, at)));
     }
 }
 
@@ -135,9 +136,9 @@ pub(crate) struct SharedScrolls {
 }
 
 impl SharedScrolls {
-    /// The app gets what is queued for it.
-    pub(crate) fn deliver(&self) {
-        self.told.borrow_mut().deliver();
+    /// The app gets what is queued for it, in a batch of so many `events`.
+    pub(crate) fn deliver(&self, events: usize) {
+        self.told.borrow_mut().deliver(events);
     }
 }
 

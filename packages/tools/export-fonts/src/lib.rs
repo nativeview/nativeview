@@ -58,7 +58,7 @@ pub fn bundled_export_text_engine() -> Arc<CosmicTextEngine> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_text::{ShapedRuns, TextAlign, TextLayoutParams};
+    use nativeview_text::{GlyphId, ShapedRuns, TextAlign, TextLayoutParams};
 
     #[test]
     fn bundled_fonts_register_expected_families_and_include_ofl_licenses() {
@@ -106,7 +106,7 @@ mod tests {
             ));
             assert!(!runs.glyphs.is_empty());
             for g in &runs.glyphs {
-                assert_ne!(g.glyph_id, 0, "unexpected .notdef glyph at weight {weight}");
+                assert_ne!(g.glyph_id, GlyphId::NOTDEF, "unexpected .notdef glyph at weight {weight}");
                 assert_eq!(
                     engine.face_family_name(g.font_id).as_deref(),
                     Some(INTER_FONT_FAMILY),
@@ -116,7 +116,7 @@ mod tests {
             sans_widths.push(runs.max_line_width);
             let g0 = runs.glyphs[0];
             let outline = engine
-                .glyph_outline(g0.font_id, g0.glyph_id, weight, &[])
+                .glyph_outline(g0.font_id, g0.glyph_id.raw(), weight, &[])
                 .expect("Inter glyph outline");
             assert!(!outline.commands.is_empty());
             sans_outline_keys.push(outline.key);
@@ -147,7 +147,7 @@ mod tests {
             ));
             assert!(!runs.glyphs.is_empty());
             for g in &runs.glyphs {
-                assert_ne!(g.glyph_id, 0);
+                assert_ne!(g.glyph_id, GlyphId::NOTDEF);
                 assert_eq!(
                     engine.face_family_name(g.font_id).as_deref(),
                     Some(JETBRAINS_MONO_FONT_FAMILY)
@@ -155,7 +155,7 @@ mod tests {
             }
             let g0 = runs.glyphs[0];
             let outline = engine
-                .glyph_outline(g0.font_id, g0.glyph_id, weight, &[])
+                .glyph_outline(g0.font_id, g0.glyph_id.raw(), weight, &[])
                 .expect("JetBrains Mono glyph outline");
             assert!(!outline.commands.is_empty());
             mono_cmds.push(outline.commands.clone());
@@ -186,7 +186,7 @@ mod tests {
             let params = TextLayoutParams::new(16.0, 400, TextAlign::Left, None, 0.0);
             assert!(isolated.shape_runs_with_family(bento_symbols, params, stack, &mut runs));
             assert!(
-                !runs.glyphs.is_empty() && runs.glyphs.iter().all(|g| g.glyph_id != 0),
+                !runs.glyphs.is_empty() && runs.glyphs.iter().all(|g| g.glyph_id != GlyphId::NOTDEF),
                 "isolated bundled fonts had .notdef for bento symbols under stack={stack:?}"
             );
         }
@@ -203,10 +203,10 @@ mod tests {
             assert!(isolated.shape_runs_with_family(text, params, stack, &mut r_iso));
             assert!(with_os.shape_runs_with_family(text, params, stack, &mut r_os));
             assert!(
-                r_iso.glyphs.iter().all(|g| g.glyph_id != 0),
+                r_iso.glyphs.iter().all(|g| g.glyph_id != GlyphId::NOTDEF),
                 "isolated bundled fonts had .notdef glyph for {text:?}"
             );
-            let sig = |r: &ShapedRuns| -> Vec<(u16, i32, i32)> {
+            let sig = |r: &ShapedRuns| -> Vec<(GlyphId, i32, i32)> {
                 r.glyphs
                     .iter()
                     .map(|g| (g.glyph_id, (g.x * 100.0).round() as i32, (g.y * 100.0).round() as i32))

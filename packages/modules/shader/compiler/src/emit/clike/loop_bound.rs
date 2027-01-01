@@ -104,11 +104,10 @@ fn extract_leading_guard(
     let (var_h, load_h, mut norm_op, limit) = if let Some(v) = load_local_var(func, left) {
         let lim = eval_const_int(module, &func.expressions, right, 0)?;
         (v, left, op, lim)
-    } else if let Some(v) = load_local_var(func, right) {
+    } else {
+        let v = load_local_var(func, right)?;
         let lim = eval_const_int(module, &func.expressions, left, 0)?;
         (v, right, swap_cmp(op)?, lim)
-    } else {
-        return None;
     };
     // Require the induction-variable `Load` to be emitted inside this loop iteration before the
     // guard `If`; a `Load` hoisted outside the loop would read a stale snapshot every iteration.

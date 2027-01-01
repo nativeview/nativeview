@@ -1,6 +1,7 @@
 //! The docs app's controls follow what the host reports through the runtime: the language menu is
 //! the host's native select only when the host's toolkit is native and it realizes `nv.select`,
 //! whether the host reports before or after the app attaches and across re-attaches.
+#![cfg(test)]
 
 use nativeview_abi::{
     encode_host_environment, HostServiceId, Key64, SurfaceId, NV_EVENT_WINDOW_HOST_ENVIRONMENT,

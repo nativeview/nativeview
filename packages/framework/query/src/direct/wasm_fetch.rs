@@ -79,10 +79,10 @@ pub(super) fn start_rpc(
     };
     // SAFETY: Imported JS `nv_query_fetch.start_fetch` synchronously copies `ptr..bytes.len()`.
     let rc = unsafe { start_fetch(request_id, ptr, bytes.len()) };
-    if rc != NvModStatus::Ok.as_i32() {
-        if let Some(cb) = INFLIGHT.with(|slot| slot.borrow_mut().remove(&request_id)) {
-            cb(Err(NvModStatus::from_i32(rc)));
-        }
+    if rc != NvModStatus::Ok.as_i32()
+        && let Some(cb) = INFLIGHT.with(|slot| slot.borrow_mut().remove(&request_id))
+    {
+        cb(Err(NvModStatus::from_i32(rc)));
     }
 }
 

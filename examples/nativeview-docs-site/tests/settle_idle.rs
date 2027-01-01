@@ -1,6 +1,7 @@
 //! Every docs page settles: after navigation, window insets and keyboard focus, the surface stops
 //! asking for frames once nothing on it moves, so an open page costs no CPU (the Companion runs the
 //! same app under the same `SurfaceRuntime`).
+#![cfg(test)]
 
 use nativeview_abi::{
     EventBatchBuf, EventFlags, HostServiceId, KeyEventInput, NV_EVENT_WINDOW_KEYBOARD_INSETS,

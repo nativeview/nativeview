@@ -160,9 +160,9 @@ fn encode_pixels(
     let (w, h) = (image.width(), image.height());
     let mut bytes = image.into_rgba();
     if let Some(tint) = tint {
-        for px in bytes.chunks_exact_mut(4) {
+        for px in bytes.as_chunks_mut::<4>().0 {
             let alpha = ((u16::from(px[3]) * u16::from(tint.a()) + 127) / 255) as u8;
-            px.copy_from_slice(&[tint.r(), tint.g(), tint.b(), alpha]);
+            *px = [tint.r(), tint.g(), tint.b(), alpha];
         }
     }
     let png = encode_rgba_png(w, h, &bytes).ok()?;

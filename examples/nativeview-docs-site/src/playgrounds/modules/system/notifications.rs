@@ -187,7 +187,7 @@ pub fn TeaReminder() -> impl View {
                         label: "Cancel",
                         test_id: "tea-cancel",
                         variant: ButtonVariant::Secondary,
-                        on_press: cancel.clone(),
+                        on_press: cancel,
                     )
                 }
             }

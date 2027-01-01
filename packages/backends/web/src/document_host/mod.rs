@@ -95,6 +95,7 @@ mod portaled_toasts {
 
     /// Thread-local set of live, connected DOM elements tracked entirely in Rust state
     /// (`[INV:web-no-dom-readback]`), pruning disconnected entries on mutation.
+    #[derive(Default)]
     pub struct ConnectedElementSet(RefCell<Vec<web_sys::Element>>);
 
     impl ConnectedElementSet {

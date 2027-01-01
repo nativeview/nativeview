@@ -90,7 +90,6 @@ fn a_field_leads_to_the_caller_that_wrote_it() {
     let (mut store, node) = store_with_node();
     let mut tx = store.tx();
     let at = here(); tx.edit::<Box2>(node).width(4.0);
-    drop(tx);
     let found = place(&store, node, "width").unwrap();
     assert_eq!((found.file(), found.line()), (at.file(), at.line()));
 }
@@ -248,7 +247,6 @@ fn a_detached_table_is_forgotten() {
     tx.edit::<Box2>(node).width(4.0);
     tx.detach::<Box2>(node);
     tx.attach::<Box2>(node);
-    drop(tx);
     assert_eq!(origin(&store, node, "width"), None);
 }
 
@@ -265,7 +263,6 @@ fn a_tool_override_keeps_the_place_in_the_source() {
     ledger
         .apply_by_name(&mut tx, node, Box2::DESC.name, "width", &OverrideValue::F32(9.0))
         .unwrap();
-    drop(tx);
     assert_eq!(store.row::<Box2>(node).width(), 9.0);
     assert_eq!(place(&store, node, "width"), Some(at));
     assert!(ledger.reset_node(&mut store.tx(), node));
@@ -322,7 +319,6 @@ fn a_write_whose_value_is_not_shown_does_not_take_the_place() {
         let _style = enter(Writer::Style);
         tx.edit::<Box2>(node).width(1.0);
     }
-    drop(tx);
     let found = origin(&store, node, "width").unwrap();
     assert_eq!((found.place, found.others), (shown.place, vec![hidden.place]));
 }
@@ -340,7 +336,6 @@ fn a_style_that_is_gone_leaves_no_place() {
         let _style = enter(Writer::Style);
         tx.edit::<Box2>(node).height(0.0);
     }
-    drop(tx);
     assert_eq!(origin(&store, node, "height"), None);
     assert_eq!(place(&store, node, "width"), Some(base.place), "the other style stays");
 }
@@ -367,12 +362,10 @@ fn a_write_that_needs_another_table_is_found() {
     let mut tx = store.tx();
     tx.edit::<Box2>(node).width(1.0);
     show(&mut tx, node, std::slice::from_ref(&bar));
-    drop(tx);
     assert_eq!(resolver.value(&store, node, ScrollBox::DESC.key, "bar"), None);
     let mut tx = store.tx();
     tx.attach::<ScrollBox>(node);
     show(&mut tx, node, std::slice::from_ref(&bar));
-    drop(tx);
     let found = resolver.value(&store, node, ScrollBox::DESC.key, "bar");
     assert_eq!(found.map(|o| o.place), Some(bar.place), "the resolver does not keep the old answer");
 }
@@ -393,7 +386,6 @@ fn a_theme_color_is_compared_in_the_theme_that_is_active() {
     let mut tx = store.tx();
     let palette = tx.set_root_token_palette(theme(9));
     show(&mut tx, node, &[literal.clone(), token.clone()]);
-    drop(tx);
     let mut resolver = OriginResolver::default();
     // The row keeps the color of the first theme, which is also that of the literal.
     for rgb in [9, 200, 9] {
@@ -429,7 +421,6 @@ fn bits_that_are_written_again_leave_nothing_behind() {
         tx.edit::<Box2>(node).clip(i % 3 == 0);
         tx.edit::<Box2>(node).round(i % 2 == 1).clip(i % 3 == 1);
     }
-    drop(tx);
     let fields = &store.origins.get(node).unwrap().fields;
     assert!(fields.len() <= 2, "{fields:?}");
     assert!(fields.iter().enumerate().all(|(i, a)| {
@@ -446,7 +437,6 @@ fn code_of_a_component_writes_for_its_caller() {
         let _component = enter(Writer::Component(component));
         tx.edit::<Box2>(node).width(2.0);
     }
-    drop(tx);
     let width = place(&store, node, "width").unwrap();
-    assert_eq!((width.file(), width.line()), (file!(), line!() - 4));
+    assert_eq!((width.file(), width.line()), (file!(), line!() - 3));
 }

@@ -313,9 +313,9 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             DevToolsRequest::Source(if preview {
-                SourceRequest::Preview(edit)
+                SourceRequest::preview(edit)
             } else {
-                SourceRequest::Edit(edit)
+                SourceRequest::edit(edit)
             })
         }
         "nv_end_preview" => DevToolsRequest::Source(SourceRequest::EndPreview),

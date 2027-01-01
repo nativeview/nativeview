@@ -93,13 +93,9 @@ pub(super) fn apply_motion_command(
             Some(format!("Applied {} spring", preset.label()))
         }
         "motion.focus" => {
-            let (chip, name) = match val.to_ascii_lowercase().as_str() {
-                "spring" => (Some(0), "Spring"),
-                "decay" => (Some(1), "Decay"),
-                "flip" => (Some(2), "FLIP"),
-                "group" => (Some(3), "Group"),
-                _ => (None, "All"),
-            };
+            let chips = ["Spring", "Decay", "FLIP", "Group"];
+            let chip = chips.iter().position(|name| name.eq_ignore_ascii_case(val));
+            let name = chip.map_or("All", |chip| chips[chip]);
             expanded_chip.set(chip);
             Some(format!("Focused {name}"))
         }

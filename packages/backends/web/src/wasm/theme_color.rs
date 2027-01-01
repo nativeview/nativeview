@@ -60,10 +60,10 @@ impl DocumentColorScheme {
 
 impl Drop for DocumentColorScheme {
     fn drop(&mut self) {
-        if let Some(doc) = self.doc.take() {
-            if self.applied.take().is_some_and(|s| s.is_some()) {
-                apply(&doc, None);
-            }
+        if let Some(doc) = self.doc.take()
+            && self.applied.take().is_some_and(|s| s.is_some())
+        {
+            apply(&doc, None);
         }
     }
 }

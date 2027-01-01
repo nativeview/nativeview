@@ -2,6 +2,7 @@
 //! (kache, `docs/UPSTREAM.md`) replays them in other worktrees, so an absolute path in a generated
 //! source breaks compilation there once the recording worktree is gone, and an absolute
 //! `rerun-if-changed` path makes older kache replay a run recorded against another checkout.
+#![cfg(test)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

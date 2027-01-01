@@ -379,7 +379,7 @@ impl WebBackend {
             let tok = inter.focus_request();
             let blur_tok = inter.blur_request();
             let raw = (tok as u8) | ((blur_tok as u8) << 2);
-            let idx = id.index() as usize;
+            let idx = id.index();
             let prev = self
                 .last_focus_request
                 .get(idx)
@@ -395,7 +395,7 @@ impl WebBackend {
                 blur_requested = blur_tok.is_some() && blur_tok as u8 != ((prev >> 2) & 0x03);
             }
         } else {
-            let idx = id.index() as usize;
+            let idx = id.index();
             if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == id) {
                 self.last_focus_request[idx] = (NodeId::NULL, 0);
             }
@@ -589,7 +589,7 @@ impl WebBackend {
         if self.pending_blur_request.is_empty() {
             return false;
         }
-        let targets: Vec<NodeId> = self.pending_blur_request.drain(..).collect();
+        let targets: Vec<NodeId> = std::mem::take(&mut self.pending_blur_request);
         if focus_moved {
             return false;
         }

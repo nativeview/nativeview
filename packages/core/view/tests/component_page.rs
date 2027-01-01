@@ -7,6 +7,7 @@
 //! - Zero-remount surroundings updates (`dark`, `high_contrast`, `text_scale`, `preview_width`)
 //! - Live Tier-1 `SourceEdits` propagation updating every instance of an edited variant arm simultaneously
 //! - Release-build (`not(feature = "origins")`) zero-overhead guarantee
+#![cfg(test)]
 
 #[cfg(feature = "origins")]
 mod with_origins {

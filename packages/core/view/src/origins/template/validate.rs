@@ -265,29 +265,18 @@ pub(super) fn validate_template_for_meta(
 ) -> Result<(), String> {
     tpl.check_against_built(built_hash, slot_count, static_count)
         .map_err(|e| e.to_string())?;
+    let is_open = |slot: u16| open_slot_mask.get(usize::from(slot)).copied().unwrap_or(false);
     for (op_idx, op) in tpl.ops.iter().enumerate() {
         match *op {
-            TemplateOp::OpenSlotNode(slot) => {
-                if !open_slot_mask
-                    .get(usize::from(slot))
-                    .copied()
-                    .unwrap_or(false)
-                {
-                    return Err(format!(
-                        "op[{op_idx}]: OpenSlotNode({slot}) targets non-container compiled slot"
-                    ));
-                }
+            TemplateOp::OpenSlotNode(slot) if !is_open(slot) => {
+                return Err(format!(
+                    "op[{op_idx}]: OpenSlotNode({slot}) targets non-container compiled slot"
+                ));
             }
-            TemplateOp::Slot(slot) => {
-                if open_slot_mask
-                    .get(usize::from(slot))
-                    .copied()
-                    .unwrap_or(false)
-                {
-                    return Err(format!(
-                        "op[{op_idx}]: Slot({slot}) targets compiled OpenSlotNode container slot"
-                    ));
-                }
+            TemplateOp::Slot(slot) if is_open(slot) => {
+                return Err(format!(
+                    "op[{op_idx}]: Slot({slot}) targets compiled OpenSlotNode container slot"
+                ));
             }
             _ => {}
         }
@@ -321,21 +310,15 @@ pub(super) fn collect_active_slots(tpl: &LiveTemplate, built: &BuiltTemplate) ->
     let mut explicit_open_slots = vec![false; slot_count];
     for op in &tpl.ops {
         match *op {
-            TemplateOp::Slot(s) => {
-                if usize::from(s) < slot_count {
-                    active_slots[usize::from(s)] = true;
-                }
+            TemplateOp::Slot(s) if usize::from(s) < slot_count => {
+                active_slots[usize::from(s)] = true;
             }
-            TemplateOp::OpenSlotNode(s) => {
-                if usize::from(s) < slot_count {
-                    active_slots[usize::from(s)] = true;
-                    explicit_open_slots[usize::from(s)] = true;
-                }
+            TemplateOp::OpenSlotNode(s) if usize::from(s) < slot_count => {
+                active_slots[usize::from(s)] = true;
+                explicit_open_slots[usize::from(s)] = true;
             }
-            TemplateOp::Keep(k) => {
-                if usize::from(k) < static_count {
-                    explicit_keeps[usize::from(k)] = true;
-                }
+            TemplateOp::Keep(k) if usize::from(k) < static_count => {
+                explicit_keeps[usize::from(k)] = true;
             }
             _ => {}
         }

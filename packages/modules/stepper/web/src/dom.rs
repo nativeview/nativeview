@@ -80,7 +80,7 @@ fn stepper_target(
     committed: &SharedNodeSlotTable<CommittedStepperState>,
     ev: &web_sys::Event,
     root: &web_sys::Element,
-) -> Option<(Vec<(NodeId, web_sys::Element)>, CommittedStepperState, i32)> {
+) -> Option<(nativeview_backend_web::AncestorChain, CommittedStepperState, i32)> {
     let el = nativeview_backend_web::target_to_element(ev.target())?;
     let chain = nativeview_backend_web::collect_ancestors(&el, root);
     let (id, group) = chain.first()?;

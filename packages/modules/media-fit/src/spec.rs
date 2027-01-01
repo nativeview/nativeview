@@ -4,6 +4,7 @@
 //! Rust, C++20, Swift 6, Kotlin, Dart, and TypeScript via a single Rust implementation.
 
 #![allow(missing_docs)]
+#![allow(clippy::too_many_arguments, reason = "numbers cross a language boundary one by one")]
 
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "media_fit")]
 pub mod ffi {

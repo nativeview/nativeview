@@ -182,7 +182,7 @@ pub fn App() -> impl View {
         },
         component: None,
     };
-    let DevToolsResponse::Source(ans) = sources.serve(SourceRequest::Edit(edit), &triggers) else {
+    let DevToolsResponse::Source(ans) = sources.serve(SourceRequest::edit(edit), &triggers) else {
         panic!("expected Source answer from Level 2 recipe copy");
     };
     assert!(ans.can_undo);
@@ -333,7 +333,7 @@ pub fn App() -> impl View {
         },
         component: None,
     };
-    let DevToolsResponse::Source(ans) = sources.serve(SourceRequest::Edit(edit), &triggers) else {
+    let DevToolsResponse::Source(ans) = sources.serve(SourceRequest::edit(edit), &triggers) else {
         panic!("expected Source answer from Level 3 Button copy + AddVariant");
     };
     assert!(ans.can_undo);
@@ -402,7 +402,7 @@ pub fn App() -> impl View {
         component: None,
     };
     let DevToolsResponse::Source(badge_ans) =
-        sources.serve(SourceRequest::Edit(badge_edit), &triggers)
+        sources.serve(SourceRequest::edit(badge_edit), &triggers)
     else {
         panic!("expected Source answer from Level 3 Badge copy + AddVariant");
     };
@@ -447,7 +447,7 @@ pub fn App() -> impl View {
         change: SourceChange::Text("custom-badge-root".into()),
         component: None,
     };
-    let DevToolsResponse::Source(_) = sources.serve(SourceRequest::Edit(body_edit), &triggers)
+    let DevToolsResponse::Source(_) = sources.serve(SourceRequest::edit(body_edit), &triggers)
     else {
         panic!("expected Source answer from Level 3 body edit");
     };
@@ -502,7 +502,7 @@ pub fn App() -> impl View {
     // 1. Refusal for `Sheet`
     let (sheet_l, sheet_c) = line_col_of(lib_src, "Sheet(open:");
     let sheet_resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/lib.rs".into(),
                 now: Some((sheet_l, sheet_c)),
@@ -528,7 +528,7 @@ pub fn App() -> impl View {
     // 2. Refusal for `Slider`
     let (slider_l, slider_c) = line_col_of(lib_src, "Slider(value:");
     let slider_resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/lib.rs".into(),
                 now: Some((slider_l, slider_c)),
@@ -556,7 +556,7 @@ pub fn App() -> impl View {
     let controls_src = fs::read_to_string(&controls_path).unwrap();
     let (btn_rec_l, btn_rec_c) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let btn_rec_resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_path.display().to_string(),
                 line: btn_rec_l,
@@ -584,7 +584,7 @@ pub fn App() -> impl View {
     // 4. Refusal for Level-2 BadgeRecipe edit when `.extend_badge(...)` exists (line 8)
     let (badge_rec_l, badge_rec_c) = variant_root(&controls_src, "BadgeRecipe", "Neutral");
     let badge_rec_resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: controls_path.display().to_string(),
                 line: badge_rec_l,
@@ -612,7 +612,7 @@ pub fn App() -> impl View {
     // 5. Refusal for Level-3 Button copy when `.with_button_recipe(...)` exists (line 7)
     let (btn_call_l, btn_call_c) = line_col_of(lib_src, "Button(\"Save\")");
     let btn_copy_resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
+        SourceRequest::edit(SourceEdit {
             place: SourcePlace {
                 file: "src/lib.rs".into(),
                 now: Some((btn_call_l, btn_call_c)),

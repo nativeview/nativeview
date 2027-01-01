@@ -69,7 +69,7 @@ fn collection(table: &Table) -> Collection {
             Field::new("above", FieldType::reference("work")),
         ],
     )
-    .unwrap();
+    .expect("benchmark setup");
     let mut collection = Collection::new(schema, Environment::default());
     collection.apply(table.iter().map(|(id, fields)| (id, Some(fields))));
     collection
@@ -135,10 +135,10 @@ fn views(c: &mut Criterion) {
 
         // Nothing has to be read again to group by something else if the columns are there.
         let mut warm = collection(&table);
-        warm.open(board(), &table).unwrap();
+        warm.open(board(), &table).expect("benchmark setup");
         group.bench_function(format!("open_second_view/{records}"), |b| {
             b.iter(|| {
-                let view = warm.open(board(), &table).unwrap();
+                let view = warm.open(board(), &table).expect("benchmark setup");
                 warm.close(view);
             })
         });
@@ -166,7 +166,7 @@ fn nested(c: &mut Criterion) {
     });
 
     let mut warm = collection(&table);
-    let view = warm.open(spec, &table).unwrap();
+    let view = warm.open(spec, &table).expect("benchmark setup");
     let lowest = versions(records, 9, edited);
     group.bench_function("edit_lowest", |b| edit_each(b, &mut warm, &lowest));
     // Ten records move, because the one above the others sorts elsewhere.
@@ -181,7 +181,7 @@ fn nested(c: &mut Criterion) {
     });
     group.bench_function("move", |b| edit_each(b, &mut warm, &moved));
 
-    let shown = warm.view(view).unwrap();
+    let shown = warm.view(view).expect("benchmark setup");
     let mut outline = Outline::default();
     group.bench_function("lines", |b| b.iter(|| outline.update(black_box(shown))));
     for at in (0..records).step_by(100) {

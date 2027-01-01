@@ -172,6 +172,14 @@ pub(crate) fn ensure_scroll_events(
     Some(&mut **slot.get_or_insert_with(|| Box::new(ScrollEventsState::default())))
 }
 
+/// Who takes keys next to the listeners of the app.
+#[derive(Clone, Copy)]
+pub(crate) struct KeyTakers<'a> {
+    pub(crate) any_control_active: bool,
+    pub(crate) control_systems: &'a Rc<RefCell<Vec<Arc<dyn WebTableEntry>>>>,
+    pub(crate) hooks: &'a Rc<WebKeyHooks>,
+}
+
 /// Lazy hook slot for surface-scoped `keydown` (including WAI-ARIA arrow ownership & key hooks)
 /// and `keyup` delegation.
 pub(crate) trait KeyEventsHook {
@@ -181,9 +189,7 @@ pub(crate) trait KeyEventsHook {
         sinks: &EventSinks,
         st: &WebEventState,
         suspended: bool,
-        any_control_active: bool,
-        control_systems: &Rc<RefCell<Vec<Arc<dyn WebTableEntry>>>>,
-        key_hooks: &Rc<WebKeyHooks>,
+        takers: KeyTakers<'_>,
     );
 }
 
@@ -200,22 +206,20 @@ impl KeyEventsHook for KeyEventsState {
         sinks: &EventSinks,
         st: &WebEventState,
         suspended: bool,
-        any_control_active: bool,
-        control_systems: &Rc<RefCell<Vec<Arc<dyn WebTableEntry>>>>,
-        key_hooks: &Rc<WebKeyHooks>,
+        takers: KeyTakers<'_>,
     ) {
         let want_keydown = !suspended
             && (st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyDown)
                 || st.global_key_target_count > 0
-                || any_control_active
-                || key_hooks.has_active_interceptors());
+                || takers.any_control_active
+                || takers.hooks.has_active_interceptors());
         let want_keyup = !suspended
             && (st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyUp)
                 || st.global_key_target_count > 0);
         if !want_keydown {
             self.keydown = None;
         } else if self.keydown.is_none() {
-            self.keydown = crate::key_events::attach_keydown(root, sinks, control_systems, key_hooks);
+            self.keydown = crate::key_events::attach_keydown(root, sinks, takers.control_systems, takers.hooks);
         }
         sync_slot!(self.keyup, want_keyup, attach_keyup(root, sinks));
     }

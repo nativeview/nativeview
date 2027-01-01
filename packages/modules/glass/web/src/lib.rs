@@ -2,7 +2,7 @@
 //!
 //! - **Chromium (live DOM)**: attaches an invisible `<svg data-nv-decoration>` `<filter>` carrying
 //!   an optical lens normal map (`feImage` + `feDisplacementMap`) computed from core
-//!   [`nativeview_glass::sdf::encode_lens_displacement_png`], combined with `backdrop-filter:
+//!   [`nativeview_glass::sdf::Lens::displacement_png`], combined with `backdrop-filter:
 //!   blur(...) url(#nv-glass-...) saturate(...) brightness(...)`, luminous tint wash, and dual
 //!   opposing specular rim highlights.
 //! - **Safari, Firefox, & SSR**: emits crisp `backdrop-filter: blur(...) saturate(...)
@@ -137,15 +137,14 @@ impl GlassWebSystem {
         let continuous = visual_cont || (flags & GLASS_FLAG_CONTINUOUS_CORNERS) != 0;
 
         let dim = GLASS_DISPLACEMENT_MAP_DIM;
-        let png = sdf::encode_lens_displacement_png(
-            dim,
-            dim,
-            128.0,
-            128.0,
-            radius.min(64.0),
+        let png = sdf::Lens {
+            width: 128.0,
+            height: 128.0,
+            radius: radius.min(64.0),
             continuous,
-            optics.refraction,
-        );
+            refraction: optics.refraction,
+        }
+        .displacement_png(dim, dim);
         let b64 = encode_base64(&png);
         let mut svg = String::with_capacity(b64.len() + 256);
         let _ = write!(

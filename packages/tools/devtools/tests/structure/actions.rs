@@ -30,13 +30,7 @@ fn action_strip_wrap_unwrap_move_remove_and_extract_form_lifecycle() {
     let reqs = h.take_requests();
     assert!(reqs.iter().any(|r| matches!(
         r,
-        SourceRequest::Edit(SourceEdit {
-            change: SourceChange::Move {
-                placement: SourcePlacement::After,
-                ..
-            },
-            ..
-        })
+        SourceRequest::Edit(edit) if matches!(edit.change, SourceChange::Move { placement: SourcePlacement::After, .. })
     )));
 
     // Wrap & Unwrap on container #2 vs leaf #4.
@@ -46,10 +40,7 @@ fn action_strip_wrap_unwrap_move_remove_and_extract_form_lifecycle() {
     h.press("nv-dt-act-wrap");
     assert!(h.take_requests().iter().any(|r| matches!(
         r,
-        SourceRequest::Edit(SourceEdit {
-            change: SourceChange::Wrap { tag, .. },
-            ..
-        }) if tag == "Node"
+        SourceRequest::Edit(edit) if matches!(&edit.change, SourceChange::Wrap { tag, .. } if tag == "Node")
     )));
 
     h.app.surface().run_in_runtime(|| h.state.select_node(4));
@@ -67,10 +58,7 @@ fn action_strip_wrap_unwrap_move_remove_and_extract_form_lifecycle() {
     h.press("nv-dt-act-unwrap");
     assert!(h.take_requests().iter().any(|r| matches!(
         r,
-        SourceRequest::Edit(SourceEdit {
-            change: SourceChange::Unwrap { force: false },
-            ..
-        })
+        SourceRequest::Edit(edit) if matches!(edit.change, SourceChange::Unwrap { force: false })
     )));
 
     // Extract form: live PascalCase validation, in-flight lock, error preserving draft, and success.
@@ -123,10 +111,7 @@ fn action_strip_wrap_unwrap_move_remove_and_extract_form_lifecycle() {
     h.press("nv-dt-act-delete");
     assert!(h.take_requests().iter().any(|r| matches!(
         r,
-        SourceRequest::Edit(SourceEdit {
-            change: SourceChange::Remove,
-            ..
-        })
+        SourceRequest::Edit(edit) if matches!(edit.change, SourceChange::Remove)
     )));
 }
 
@@ -143,10 +128,7 @@ fn toolbar_undo_redo_scoped_shortcuts_context_menu_and_input_guards() {
     h.key("nv-devtools-tree-list", "g", EventFlags::MOD_META);
     assert!(h.take_requests().iter().any(|r| matches!(
         r,
-        SourceRequest::Edit(SourceEdit {
-            change: SourceChange::Wrap { .. },
-            ..
-        })
+        SourceRequest::Edit(edit) if matches!(edit.change, SourceChange::Wrap { .. })
     )));
 
     // Toolbar Undo & Redo chips work.
@@ -200,10 +182,7 @@ fn toolbar_undo_redo_scoped_shortcuts_context_menu_and_input_guards() {
     h.key("nv-devtools-tree-list", "ArrowDown", EventFlags::MOD_ALT);
     assert!(h.take_requests().iter().any(|r| matches!(
         r,
-        SourceRequest::Edit(SourceEdit {
-            change: SourceChange::Move { .. },
-            ..
-        })
+        SourceRequest::Edit(edit) if matches!(edit.change, SourceChange::Move { .. })
     )));
     h.app.surface().run_in_runtime(|| h.state.select_node(2));
     h.draw();
@@ -215,10 +194,7 @@ fn toolbar_undo_redo_scoped_shortcuts_context_menu_and_input_guards() {
     );
     assert!(h.take_requests().iter().any(|r| matches!(
         r,
-        SourceRequest::Edit(SourceEdit {
-            change: SourceChange::Unwrap { .. },
-            ..
-        })
+        SourceRequest::Edit(edit) if matches!(edit.change, SourceChange::Unwrap { .. })
     )));
 
     // Shortcuts MUST NOT fire when in_text_input or composing or while an inline edit is active!

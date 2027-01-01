@@ -1,6 +1,7 @@
 //! Consolidated integration test binary for `nativeview-ui`.
 //!
 //! `spatial_focus.rs` (explicitly targeted by CI / `check-suites.sh`) stays standalone.
+#![cfg(test)]
 
 nativeview_test_support::install_counting_allocator!();
 

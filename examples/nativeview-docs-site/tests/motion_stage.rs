@@ -1,6 +1,7 @@
 //! Headless behavioral tests for the Motion interactive stage (`module-motion`) on
 //! `/docs/modules/motion`: preset switching, `LayoutProjection` spring updates, FLIP chip
 //! reordering and expansion, shared-element `layout_id` handoffs, and reduced-motion parity.
+#![cfg(test)]
 
 mod support;
 

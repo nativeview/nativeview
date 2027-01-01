@@ -2,6 +2,7 @@
 //! - Verifies all 40 embedded routes render cleanly via `WebBackend::render_ssr`
 //! - Verifies all 7 interactive playgrounds mount and respond to real press/input events
 //! - Verifies lossless zero-mismatch `WebBackend::hydrate_from_ssr` DOM identity preservation
+#![cfg(test)]
 
 use nativeview_tables::TestIdExt;
 use nativeview_abi::{FrameId, SurfaceId};

@@ -1,4 +1,5 @@
 //! Consolidated integration test suite for `nativeview-layout-yoga`.
+#![cfg(test)]
 
 nativeview_test_support::install_counting_allocator!();
 

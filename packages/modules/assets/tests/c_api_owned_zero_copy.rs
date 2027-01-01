@@ -50,6 +50,7 @@ fn hybrid_load_owned_transfers_payload_without_extra_copy() {
         token: std::ptr::null_mut(),
     };
     let mut size_out = 0u64;
+    // SAFETY: `handle` is live, `uri` has `uri.len()` bytes, and both outputs are writable.
     let (rc, allocs) = count_allocs(|| unsafe {
         nv_assets_hybrid_load_owned(
             handle,
@@ -72,6 +73,7 @@ fn hybrid_load_owned_transfers_payload_without_extra_copy() {
     assert_eq!(received, payload.as_slice());
 
     // Release must perform 0 allocations.
+    // SAFETY: `out.token` came from the call above and is released once.
     let (_, release_allocs) = count_allocs(|| unsafe {
         nv_assets_owned_bytes_release(out.token);
     });

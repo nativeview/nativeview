@@ -74,126 +74,98 @@ pub fn smin_poly_factor(a: f32, b: f32, k: f32) -> (f32, f32) {
     (mixed - k * h * (1.0 - h), h)
 }
 
-/// Normalized lens refraction displacement `(dx, dy)` in `[-1.0, 1.0]` at local pixel coordinate
-/// `(x, y)` inside a glass surface of size `(width, height)`, corner radius `radius`, corner
-/// continuity `continuous`, and `refraction` strength (`0.0..=1.0`).
-///
-/// The flat center of the glass has zero displacement; within [`GLASS_LENS_BEVEL_HEIGHT`] of the
-/// SDF boundary the surface curves smoothly (with [`GLASS_LENS_CURVATURE`]), bending refracted
-/// rays inward along the outward SDF normal to produce Liquid Glass edge lensing.
-#[inline]
-pub fn lens_displacement_at(
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    radius: f32,
-    continuous: bool,
-    refraction: f32,
-) -> (f32, f32) {
-    if !(width > 0.0 && height > 0.0 && refraction > 0.0) {
-        return (0.0, 0.0);
-    }
-    let hw = width * 0.5;
-    let hh = height * 0.5;
-    let px = x - hw;
-    let py = y - hh;
-    let exp = if continuous { 3.6 } else { 2.0 };
-    let d = if continuous {
-        sd_superellipse_box(px, py, hw, hh, radius, exp)
-    } else {
-        sd_rounded_box(px, py, hw, hh, radius)
-    };
-    if d >= 0.0 {
-        return (0.0, 0.0);
-    }
-    let bevel = GLASS_LENS_BEVEL_HEIGHT.min(hw.min(hh) * 0.48).max(1.0);
-    let edge_t = (1.0 - (-d / bevel)).clamp(0.0, 1.0);
-    if edge_t <= 0.0 {
-        return (0.0, 0.0);
-    }
-    // Finite-difference analytical gradient of the SDF (unit outward normal).
-    let eps = 0.75;
-    let (dx_s, dy_s) = if continuous {
-        (
-            sd_superellipse_box(px + eps, py, hw, hh, radius, exp)
-                - sd_superellipse_box(px - eps, py, hw, hh, radius, exp),
-            sd_superellipse_box(px, py + eps, hw, hh, radius, exp)
-                - sd_superellipse_box(px, py - eps, hw, hh, radius, exp),
-        )
-    } else {
-        (
-            sd_rounded_box(px + eps, py, hw, hh, radius)
-                - sd_rounded_box(px - eps, py, hw, hh, radius),
-            sd_rounded_box(px, py + eps, hw, hh, radius)
-                - sd_rounded_box(px, py - eps, hw, hh, radius),
-        )
-    };
-    let len = (dx_s * dx_s + dy_s * dy_s).sqrt();
-    if len <= 1e-5 {
-        return (0.0, 0.0);
-    }
-    let nx = dx_s / len;
-    let ny = dy_s / len;
-    // Convex dome profile: smooth cubic curve controlled by `GLASS_LENS_CURVATURE`.
-    let dome = edge_t * edge_t * (3.0 - 2.0 * edge_t);
-    let mag = (dome * (0.45 + 0.55 * GLASS_LENS_CURVATURE) * refraction).clamp(0.0, 1.0);
-    (-nx * mag, -ny * mag)
+/// A piece of glass that refracts what is behind it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lens {
+    /// Width in logical px.
+    pub width: f32,
+    /// Height in logical px.
+    pub height: f32,
+    /// Corner radius in logical px.
+    pub radius: f32,
+    /// Whether the corners are continuous curves instead of quarter circles.
+    pub continuous: bool,
+    /// Strength of the refraction (`0.0..=1.0`).
+    pub refraction: f32,
 }
 
-/// Fills an `RGBA8` displacement map buffer (`width * height * 4` bytes) encoding lens
-/// displacement `(dx, dy)` in `R` and `G` (`128` = zero displacement, `0..255` spans `-1..+1`).
-///
-/// Consumed directly by Web's SVG `feDisplacementMap` PNG encoder and Direct2D's
-/// `CLSID_D2D1DisplacementMap` bitmap upload.
-pub fn fill_lens_displacement_rgba(
-    map_w: u32,
-    map_h: u32,
-    box_w: f32,
-    box_h: f32,
-    radius: f32,
-    continuous: bool,
-    refraction: f32,
-    out: &mut [u8],
-) {
-    let needed = (map_w as usize).saturating_mul(map_h as usize).saturating_mul(4);
-    if out.len() < needed || map_w == 0 || map_h == 0 {
-        return;
-    }
-    let sx = box_w / map_w as f32;
-    let sy = box_h / map_h as f32;
-    for y in 0..map_h {
-        let fy = (y as f32 + 0.5) * sy;
-        for x in 0..map_w {
-            let fx = (x as f32 + 0.5) * sx;
-            let (dx, dy) = lens_displacement_at(fx, fy, box_w, box_h, radius, continuous, refraction);
-            let idx = ((y * map_w + x) * 4) as usize;
-            out[idx] = (128.0 + dx * 127.0).round().clamp(0.0, 255.0) as u8;
-            out[idx + 1] = (128.0 + dy * 127.0).round().clamp(0.0, 255.0) as u8;
-            out[idx + 2] = 128;
-            out[idx + 3] = 255;
+impl Lens {
+    /// Displacement `(dx, dy)` in `[-1.0, 1.0]` at the local coordinate `(x, y)`.
+    ///
+    /// The flat center of the glass has zero displacement; within [`GLASS_LENS_BEVEL_HEIGHT`] of the
+    /// SDF boundary the surface curves smoothly (with [`GLASS_LENS_CURVATURE`]), bending refracted
+    /// rays inward along the outward SDF normal to produce Liquid Glass edge lensing.
+    #[inline]
+    #[must_use]
+    pub fn displacement_at(&self, x: f32, y: f32) -> (f32, f32) {
+        let Self { width, height, radius, continuous, refraction } = *self;
+        if !(width > 0.0 && height > 0.0 && refraction > 0.0) {
+            return (0.0, 0.0);
         }
+        let hw = width * 0.5;
+        let hh = height * 0.5;
+        let px = x - hw;
+        let py = y - hh;
+        let exp = if continuous { 3.6 } else { 2.0 };
+        let d = if continuous {
+            sd_superellipse_box(px, py, hw, hh, radius, exp)
+        } else {
+            sd_rounded_box(px, py, hw, hh, radius)
+        };
+        if d >= 0.0 {
+            return (0.0, 0.0);
+        }
+        let bevel = GLASS_LENS_BEVEL_HEIGHT.min(hw.min(hh) * 0.48).max(1.0);
+        let edge_t = (1.0 - (-d / bevel)).clamp(0.0, 1.0);
+        if edge_t <= 0.0 {
+            return (0.0, 0.0);
+        }
+        // Finite-difference analytical gradient of the SDF (unit outward normal).
+        let eps = 0.75;
+        let (dx_s, dy_s) = if continuous {
+            (
+                sd_superellipse_box(px + eps, py, hw, hh, radius, exp)
+                    - sd_superellipse_box(px - eps, py, hw, hh, radius, exp),
+                sd_superellipse_box(px, py + eps, hw, hh, radius, exp)
+                    - sd_superellipse_box(px, py - eps, hw, hh, radius, exp),
+            )
+        } else {
+            (
+                sd_rounded_box(px + eps, py, hw, hh, radius)
+                    - sd_rounded_box(px - eps, py, hw, hh, radius),
+                sd_rounded_box(px, py + eps, hw, hh, radius)
+                    - sd_rounded_box(px, py - eps, hw, hh, radius),
+            )
+        };
+        let len = (dx_s * dx_s + dy_s * dy_s).sqrt();
+        if len <= 1e-5 {
+            return (0.0, 0.0);
+        }
+        let nx = dx_s / len;
+        let ny = dy_s / len;
+        // Convex dome profile: smooth cubic curve controlled by `GLASS_LENS_CURVATURE`.
+        let dome = edge_t * edge_t * (3.0 - 2.0 * edge_t);
+        let mag = (dome * (0.45 + 0.55 * GLASS_LENS_CURVATURE) * refraction).clamp(0.0, 1.0);
+        (-nx * mag, -ny * mag)
     }
-}
 
-/// Minimal dependency-free RGBA8 PNG encoder using uncompressed zlib stored blocks (`IHDR`,
-/// `IDAT`, `IEND`), used to embed optical lens displacement maps inside inline SVG
-/// `<feImage href="data:image/png;base64,...">` filters on Chromium.
-#[must_use]
-pub fn encode_lens_displacement_png(
-    map_w: u32,
-    map_h: u32,
-    box_w: f32,
-    box_h: f32,
-    radius: f32,
-    continuous: bool,
-    refraction: f32,
-) -> Vec<u8> {
-    let w = map_w.clamp(1, 256);
-    let h = map_h.clamp(1, 256);
-    let mut rgba = vec![128u8; (w as usize) * (h as usize) * 4];
-    fill_lens_displacement_rgba(w, h, box_w, box_h, radius, continuous, refraction, &mut rgba);
-    encode_rgba_png(w, h, &rgba)
+    /// The displacement of the whole lens as an RGBA8 PNG of at most 256 × 256 pixels, with `dx` in
+    /// red and `dy` in green (`128` is no displacement, `0..=255` is `-1.0..=1.0`). Chromium reads it
+    /// from an `<feImage>` inside an SVG filter.
+    #[must_use]
+    pub fn displacement_png(&self, map_w: u32, map_h: u32) -> Vec<u8> {
+        let (map_w, map_h) = (map_w.clamp(1, 256), map_h.clamp(1, 256));
+        let (sx, sy) = (self.width / map_w as f32, self.height / map_h as f32);
+        let channel = |d: f32| (128.0 + d * 127.0).round().clamp(0.0, 255.0) as u8;
+        let mut rgba = Vec::with_capacity(map_w as usize * map_h as usize * 4);
+        for y in 0..map_h {
+            for x in 0..map_w {
+                let (dx, dy) = self.displacement_at((x as f32 + 0.5) * sx, (y as f32 + 0.5) * sy);
+                rgba.extend_from_slice(&[channel(dx), channel(dy), 128, 255]);
+            }
+        }
+        encode_rgba_png(map_w, map_h, &rgba)
+    }
 }
 
 use nativeview_abi::codec::crc32_ieee as crc32;

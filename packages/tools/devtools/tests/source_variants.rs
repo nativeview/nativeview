@@ -12,8 +12,7 @@ use nativeview_devtools::{
     build_devtools_app,
 };
 use nativeview_engine::devtools::{
-    ComponentUse, DevToolsRequest, DevToolsResponse, NodeDetailInfo, SourceAnswer, SourceChange,
-    SourceEdit, SourcePlace, SourceRequest, SourceValue, TreeNodeInfo, TreeSnapshot,
+    ComponentUse, DevToolsRequest, DevToolsResponse, NodeDetailInfo, SourceAnswer, SourceChange, SourcePlace, SourceRequest, SourceValue, TreeNodeInfo, TreeSnapshot,
     WireFieldSnapshot, WireTableSnapshot, WireValue,
 };
 use nativeview_tables::TestIdExt;
@@ -337,10 +336,7 @@ fn h3_async_source_callback_keeps_detached_ui_nonblocking_during_variant_build()
             customized: Some("Customized \u{00b7} nativeview-ui v0.1.0".into()),
             ..SourceAnswer::default()
         }),
-        SourceRequest::Edit(SourceEdit {
-            change: SourceChange::AddVariant { .. },
-            ..
-        }) => {
+        SourceRequest::Edit(edit) if matches!(edit.change, SourceChange::AddVariant { .. }) => {
             let _ = started_tx.send(());
             let _ = release_rx.recv_timeout(Duration::from_secs(5));
             DevToolsResponse::Source(SourceAnswer {

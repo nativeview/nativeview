@@ -560,7 +560,7 @@ fn a_request_is_carried_out_and_shown() {
     };
     let after = CARD.replace("p-4", "p-6");
 
-    let answer = serve(SourceRequest::Preview(edit(class("p-4", "p-6"))));
+    let answer = serve(SourceRequest::preview(edit(class("p-4", "p-6"))));
     assert_eq!(
         answer,
         SourceAnswer::default(),
@@ -572,7 +572,7 @@ fn a_request_is_carried_out_and_shown() {
     serve(SourceRequest::EndPreview);
     assert_eq!(shown.recv().unwrap(), (None, Vec::new()));
 
-    let answer = serve(SourceRequest::Edit(edit(class("p-4", "p-6"))));
+    let answer = serve(SourceRequest::edit(edit(class("p-4", "p-6"))));
     assert!(
         answer.saved.len() == 1
             && answer.saved[0].ends_with("card.rs")
@@ -600,13 +600,13 @@ fn a_request_that_cannot_be_carried_out_says_why() {
     };
     let wrong = app
         .sources
-        .serve(SourceRequest::Edit(edit(class("p-5", "p-6"))), &triggers);
+        .serve(SourceRequest::edit(edit(class("p-5", "p-6"))), &triggers);
     let message = "there is no class `p-5` at this place".to_owned();
     assert_eq!(wrong, DevToolsResponse::Error { code: 400, message });
     assert!(shown.is_empty());
     let DevToolsResponse::Source(answer) = app
         .sources
-        .serve(SourceRequest::Edit(edit(class("p-4", "p-6"))), &triggers)
+        .serve(SourceRequest::edit(edit(class("p-4", "p-6"))), &triggers)
     else {
         panic!("it is saved");
     };
@@ -624,7 +624,7 @@ fn an_edit_during_a_build_is_saved_at_once() {
         change: class("p-4", "p-6"),
         component: None,
     };
-    let DevToolsResponse::Source(answer) = app.sources.serve(SourceRequest::Edit(edit), &triggers)
+    let DevToolsResponse::Source(answer) = app.sources.serve(SourceRequest::edit(edit), &triggers)
     else {
         panic!("it is saved");
     };

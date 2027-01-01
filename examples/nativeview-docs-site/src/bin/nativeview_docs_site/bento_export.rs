@@ -288,6 +288,22 @@ fn measure_content_height(
     }
 }
 
+fn encode_pixel_buffer_png(buf: &PixelBuffer) -> Result<Vec<u8>, String> {
+    let w = buf.width();
+    let h = buf.height();
+    let pixels = buf.pixels();
+    let mut rgba = Vec::with_capacity(pixels.len() * 4);
+    for &px in pixels {
+        rgba.push(((px >> 16) & 0xff) as u8);
+        rgba.push(((px >> 8) & 0xff) as u8);
+        rgba.push((px & 0xff) as u8);
+        rgba.push(255);
+    }
+    let view = RgbaView::tight(w, h, &rgba)
+        .map_err(|e| format!("rgba view {w}x{h}: {e}"))?;
+    encode_png(view).map_err(|e| format!("encode png {w}x{h}: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,20 +357,4 @@ mod tests {
             );
         }
     }
-}
-
-fn encode_pixel_buffer_png(buf: &PixelBuffer) -> Result<Vec<u8>, String> {
-    let w = buf.width();
-    let h = buf.height();
-    let pixels = buf.pixels();
-    let mut rgba = Vec::with_capacity(pixels.len() * 4);
-    for &px in pixels {
-        rgba.push(((px >> 16) & 0xff) as u8);
-        rgba.push(((px >> 8) & 0xff) as u8);
-        rgba.push((px & 0xff) as u8);
-        rgba.push(255);
-    }
-    let view = RgbaView::tight(w, h, &rgba)
-        .map_err(|e| format!("rgba view {w}x{h}: {e}"))?;
-    encode_png(view).map_err(|e| format!("encode png {w}x{h}: {e}"))
 }

@@ -29,15 +29,19 @@ use crate::events::{EventSinks, WebEventState};
 use crate::wasm::held_scroll::ScrollMetrics;
 
 use origins::ContentOrigins;
+pub(crate) use visibility::ShownWhen;
 use visibility::VisibilityDomObserver;
+
+/// A node with its position and its size.
+type PlacedNode = (NodeId, (f32, f32), (f32, f32));
 
 #[derive(Default)]
 struct ResizeBatchScratch {
     resized: HashMap<NodeId, (f32, f32, bool, bool)>,
     scroll_metrics: Vec<(NodeId, ScrollMetrics)>,
     positioned: Vec<(NodeId, web_sys::Element, (f32, f32))>,
-    measured: Vec<(NodeId, (f32, f32), (f32, f32))>,
-    batch: Vec<(NodeId, (f32, f32), (f32, f32))>,
+    measured: Vec<PlacedNode>,
+    batch: Vec<PlacedNode>,
 }
 
 impl ResizeBatchScratch {
@@ -50,20 +54,11 @@ impl ResizeBatchScratch {
     }
 }
 
+#[derive(Default)]
 struct SharedObserverState {
     map: LayoutObservationMap<web_sys::Element>,
     element_to_id: Option<js_sys::WeakMap>,
     scratch: ResizeBatchScratch,
-}
-
-impl Default for SharedObserverState {
-    fn default() -> Self {
-        Self {
-            map: LayoutObservationMap::default(),
-            element_to_id: None,
-            scratch: ResizeBatchScratch::default(),
-        }
-    }
 }
 
 /// Atomically cancels any pending coalesced layout flush macrotask and resets `flush_scheduled`.
@@ -125,7 +120,7 @@ impl LayoutObserver {
         self.shared.borrow().map.len()
     }
 
-    /// Reconciles observed elements against `store`, `changes`, `state`, `retagged`, `media`, and `interaction`.
+    /// Reconciles observed elements against `store`, `changes`, `state`, `retagged`, and `when`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync(
         &mut self,
@@ -134,10 +129,9 @@ impl LayoutObserver {
         state: &WebEventState,
         live_elements: &HashMap<NodeId, web_sys::Element>,
         retagged: &[NodeId],
-        media: &nativeview_tables::media::MediaEnv,
-        interaction: Option<&nativeview_engine::InteractionTracker>,
+        when: ShownWhen<'_>,
     ) {
-        self.visibility.sync(store, changes, state, live_elements, retagged, media, interaction);
+        self.visibility.sync(store, changes, state, live_elements, retagged, when);
         if !state.want_layout_observer() && self.active.is_none() {
             return;
         }
@@ -162,10 +156,9 @@ impl LayoutObserver {
         &mut self,
         store: &NodeStore,
         state: &WebEventState,
-        media: &nativeview_tables::media::MediaEnv,
-        interaction: Option<&nativeview_engine::InteractionTracker>,
+        when: ShownWhen<'_>,
     ) {
-        self.visibility.refresh_style_visibility(store, state, media, interaction);
+        self.visibility.refresh_style_visibility(store, state, when);
     }
 
     /// Emits queued style-driven visibility transitions once all caller `RefCell` borrows drop.

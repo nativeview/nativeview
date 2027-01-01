@@ -1,6 +1,7 @@
 //! `/docs/modules`: overview bento tiles and the module directory — SSR links for every module,
 //! category tabs with the shared sliding pill, search filtering, and tile / card navigation whose
 //! title, crate, and artwork parts fly into the module page's title, crate pill, and stage.
+#![cfg(test)]
 
 mod support;
 

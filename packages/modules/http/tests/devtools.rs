@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![cfg(feature = "devtools")]
 #![allow(clippy::unwrap_used, clippy::panic)]
 

@@ -15,7 +15,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::events::hooks::{
-    DragEventsHook, KeyEventsHook, PointerEventsHook, ScrollEventsHook, ensure_drag_events,
+    DragEventsHook, KeyEventsHook, KeyTakers, PointerEventsHook, ScrollEventsHook, ensure_drag_events,
     ensure_key_events, ensure_pointer_events, ensure_scroll_events,
 };
 use crate::events::{
@@ -381,9 +381,11 @@ impl RootEventDelegator {
                 &self.sinks,
                 st,
                 self.suspended,
-                any_control_active,
-                &self.control_systems,
-                &self.key_hooks,
+                KeyTakers {
+                    any_control_active,
+                    control_systems: &self.control_systems,
+                    hooks: &self.key_hooks,
+                },
             );
         }
         if let Some(pointer) = ensure_pointer_events(&mut self.pointer_events) {

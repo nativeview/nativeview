@@ -134,7 +134,7 @@ pub fn AnimatedTabsPill(
     let fb_root = fallback_value.clone();
     let effective_active = move |vals: &[String], fallback: &str| -> String {
         let cur = active.get();
-        if vals.iter().any(|v| *v == cur) {
+        if vals.contains(&cur) {
             cur
         } else {
             fallback.to_owned()

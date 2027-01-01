@@ -1,6 +1,7 @@
 //! Consolidated integration test binary for `nativeview-router`.
 //!
 //! `tests/wasm_browser.rs` stays standalone because it uses `wasm_bindgen_test`.
+#![cfg(test)]
 
 nativeview_test_support::install_counting_allocator!();
 

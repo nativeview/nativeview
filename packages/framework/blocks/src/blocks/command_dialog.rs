@@ -1,6 +1,7 @@
 //! Starter block: Keyboard command dialog (`command-dialog`).
 //! Composes `nativeview_ui::{Dialog, Input, Badge, Button}` with a `Cmd+K` / `Ctrl+K` shortcut.
 
+use nativeview_abi::contains_ignore_ascii_case;
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_style::tw;
 use nativeview_ui::{
@@ -21,17 +22,13 @@ pub struct CommandEntry {
 }
 
 fn filter_entries(entries: Vec<CommandEntry>, query: &str) -> Vec<CommandEntry> {
-    let q = query.trim().to_ascii_lowercase();
-    if q.is_empty() {
+    let query = query.trim();
+    if query.is_empty() {
         return entries;
     }
     entries
         .into_iter()
-        .filter(|e| {
-            e.label.to_ascii_lowercase().contains(&q)
-                || e.id.to_ascii_lowercase().contains(&q)
-                || e.shortcut.to_ascii_lowercase().contains(&q)
-        })
+        .filter(|e| [&e.label, &e.id, &e.shortcut].into_iter().any(|text| contains_ignore_ascii_case(text, query)))
         .collect()
 }
 

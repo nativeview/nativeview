@@ -65,7 +65,7 @@ enum Filter {
     LowPlatforms,
 }
 
-const FILTERS: [(Filter, &'static str, &'static str); 3] = [
+const FILTERS: [(Filter, &str, &str); 3] = [
     (Filter::All, "all", "All"),
     (Filter::Soon, "soon", "Under 10 min"),
     (Filter::LowPlatforms, "low", "Platforms 1–5"),

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_abi::{
-    HostRequestId, HostServiceId, NvBufferSlice, NvHostCallbacks, NvHostStatus, NvOwnedBuf,
+    HostRequestId, HostServiceId, NvBufferSlice, NvHostInvokeCompleteFn, NvHostCallbacks, NvHostStatus, NvOwnedBuf,
     NvSharedBytes, NV_EVENT_WINDOW_KEYBOARD_INSETS, SERVICE_WINDOW,
 };
 use nativeview_host_services::{
@@ -57,18 +57,22 @@ unsafe extern "C" fn cb_echo_invoke(
 ) -> i32 {
     if method_id == 2 {
         if !out_len.is_null() {
+            // SAFETY: the caller passes a place to write to or null, which is ruled out above.
             unsafe { *out_len = 0 };
         }
         return NvHostStatus::Pending.as_i32();
     }
+    // SAFETY: the request lives for the whole call.
     let slice = unsafe { request.try_as_slice() }.unwrap_or(&[]);
     if !out_len.is_null() {
+        // SAFETY: as above.
         unsafe { *out_len = slice.len() };
     }
     if slice.len() > out_cap {
         return NvHostStatus::BufferTooSmall.as_i32();
     }
     if !slice.is_empty() && !out_buf.is_null() {
+        // SAFETY: `out_buf` has room for `out_cap` bytes, which is not less than `slice.len()`.
         unsafe { std::ptr::copy_nonoverlapping(slice.as_ptr(), out_buf, slice.len()) };
     }
     NvHostStatus::Ok.as_i32()
@@ -80,7 +84,9 @@ unsafe extern "C" fn noop_complete(
     _status: i32,
     payload: NvOwnedBuf,
 ) {
+    // SAFETY: the callback owns the payload and does not use it again.
     unsafe { payload.release_now() };
+    // SAFETY: both callbacks are registered with a pointer to a counter that outlives them.
     let counter = unsafe { &*(ctx.cast::<AtomicUsize>()) };
     counter.fetch_add(1, Ordering::Relaxed);
 }
@@ -92,16 +98,59 @@ unsafe extern "C" fn noop_event(
     _flags: u32,
     payload: NvOwnedBuf,
 ) {
+    // SAFETY: the callback owns the payload and does not use it again.
     unsafe { payload.release_now() };
+    // SAFETY: both callbacks are registered with a pointer to a counter that outlives them.
     let counter = unsafe { &*(ctx.cast::<AtomicUsize>()) };
     counter.fetch_add(1, Ordering::Relaxed);
+}
+
+/// What an invocation writes to, kept between the calls so that they allocate nothing.
+struct Reply {
+    bytes: [u8; 64],
+    len: usize,
+    request: HostRequestId,
+}
+
+impl Default for Reply {
+    fn default() -> Self {
+        Self { bytes: [0; 64], len: 0, request: HostRequestId(0) }
+    }
+}
+
+impl Reply {
+    fn ask(
+        &mut self,
+        runtime: &nv_runtime::SurfaceRuntime,
+        service: HostServiceId,
+        method: u32,
+        request: &[u8],
+        on_done: Option<(NvHostInvokeCompleteFn, *mut c_void)>,
+    ) -> i32 {
+        let (on_done, done_ctx) = on_done.unzip();
+        // SAFETY: the three places to write to are fields of `self`. Every caller passes a context that
+        // lives until its request is completed, in the type that its callback reads.
+        unsafe {
+            runtime.invoke_host_service(
+                1,
+                service,
+                method,
+                NvBufferSlice::from_slice(request),
+                self.bytes.as_mut_ptr(),
+                self.bytes.len(),
+                &mut self.len,
+                &mut self.request,
+                on_done,
+                done_ctx.unwrap_or(std::ptr::null_mut()),
+            )
+        }
+    }
 }
 
 fn bench_host_invoke(c: &mut Criterion) {
     let mut group = c.benchmark_group("host_invoke");
     let req = b"clipboard-hello";
-    let mut out = [0u8; 64];
-    let mut out_len = 0usize;
+    let mut reply = Reply::default();
 
     // 1. C-callback sync path
     let mut rt_cb = RuntimeBuilder::new().headless(true).build();
@@ -115,38 +164,12 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     // Warm & verify 0 allocs
     for _ in 0..16 {
-        let rc = unsafe {
-            rt_cb.invoke_host_service(
-                1,
-                HostServiceId(SVC_BENCH),
-                1,
-                NvBufferSlice::from_slice(req),
-                out.as_mut_ptr(),
-                out.len(),
-                &mut out_len,
-                std::ptr::null_mut(),
-                None,
-                std::ptr::null_mut(),
-            )
-        };
+        let rc = reply.ask(&rt_cb, HostServiceId(SVC_BENCH), 1, req, None);
         assert_eq!(rc, 0);
     }
     let (_, allocs) = count_allocs(|| {
         for _ in 0..1000 {
-            let rc = unsafe {
-                rt_cb.invoke_host_service(
-                    1,
-                    HostServiceId(SVC_BENCH),
-                    1,
-                    NvBufferSlice::from_slice(req),
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut out_len,
-                    std::ptr::null_mut(),
-                    None,
-                    std::ptr::null_mut(),
-                )
-            };
+            let rc = reply.ask(&rt_cb, HostServiceId(SVC_BENCH), 1, req, None);
             black_box(rc);
         }
     });
@@ -154,21 +177,8 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     group.bench_function("sync_callbacks_15b", |b| {
         b.iter(|| {
-            let rc = unsafe {
-                rt_cb.invoke_host_service(
-                    1,
-                    HostServiceId(SVC_BENCH),
-                    1,
-                    NvBufferSlice::from_slice(black_box(req)),
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut out_len,
-                    std::ptr::null_mut(),
-                    None,
-                    std::ptr::null_mut(),
-                )
-            };
-            black_box((rc, out_len))
+            let rc = reply.ask(&rt_cb, HostServiceId(SVC_BENCH), 1, black_box(req), None);
+            black_box((rc, reply.len))
         });
     });
 
@@ -179,20 +189,7 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     let (_, allocs) = count_allocs(|| {
         for _ in 0..1000 {
-            let rc = unsafe {
-                rt_reg.invoke_host_service(
-                    1,
-                    HostServiceId(SVC_BENCH),
-                    1,
-                    NvBufferSlice::from_slice(req),
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut out_len,
-                    std::ptr::null_mut(),
-                    None,
-                    std::ptr::null_mut(),
-                )
-            };
+            let rc = reply.ask(&rt_reg, HostServiceId(SVC_BENCH), 1, req, None);
             black_box(rc);
         }
     });
@@ -200,47 +197,20 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     group.bench_function("sync_registry_15b", |b| {
         b.iter(|| {
-            let rc = unsafe {
-                rt_reg.invoke_host_service(
-                    1,
-                    HostServiceId(SVC_BENCH),
-                    1,
-                    NvBufferSlice::from_slice(black_box(req)),
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut out_len,
-                    std::ptr::null_mut(),
-                    None,
-                    std::ptr::null_mut(),
-                )
-            };
-            black_box((rc, out_len))
+            let rc = reply.ask(&rt_reg, HostServiceId(SVC_BENCH), 1, black_box(req), None);
+            black_box((rc, reply.len))
         });
     });
 
     // 3. Async Pending + complete_host_request round-trip (inline slot table)
     let done_count = AtomicUsize::new(0);
     let done_ptr = (&done_count as *const AtomicUsize).cast_mut().cast::<c_void>();
-    let mut req_id = HostRequestId(0);
     let (_, allocs) = count_allocs(|| {
         for _ in 0..1000 {
-            let rc = unsafe {
-                rt_cb.invoke_host_service(
-                    1,
-                    HostServiceId(SVC_BENCH),
-                    2,
-                    NvBufferSlice::EMPTY,
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut out_len,
-                    &mut req_id,
-                    Some(noop_complete),
-                    done_ptr,
-                )
-            };
+            let rc = reply.ask(&rt_cb, HostServiceId(SVC_BENCH), 2, &[], Some((noop_complete, done_ptr)));
             debug_assert_eq!(rc, NvHostStatus::Pending.as_i32());
             let resolved = rt_cb
-                .complete_host_request(req_id, NvHostStatus::Ok, req)
+                .complete_host_request(reply.request, NvHostStatus::Ok, req)
                 .expect("complete");
             black_box(resolved);
         }
@@ -249,22 +219,9 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     group.bench_function("async_pending_and_complete_15b", |b| {
         b.iter(|| {
-            let rc = unsafe {
-                rt_cb.invoke_host_service(
-                    1,
-                    HostServiceId(SVC_BENCH),
-                    2,
-                    NvBufferSlice::EMPTY,
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut out_len,
-                    &mut req_id,
-                    Some(noop_complete),
-                    done_ptr,
-                )
-            };
+            let rc = reply.ask(&rt_cb, HostServiceId(SVC_BENCH), 2, &[], Some((noop_complete, done_ptr)));
             let resolved = rt_cb
-                .complete_host_request(req_id, NvHostStatus::Ok, black_box(req))
+                .complete_host_request(reply.request, NvHostStatus::Ok, black_box(req))
                 .expect("complete");
             black_box((rc, resolved))
         });
@@ -329,6 +286,7 @@ fn bench_host_invoke(c: &mut Criterion) {
         on_done: nativeview_abi::NvAsyncBytesDone,
         done_ctx: *mut c_void,
     ) -> i32 {
+        // SAFETY: the caller passes its own callback and context, and the request lives for the call.
         unsafe {
             on_done(
                 done_ctx,
@@ -341,6 +299,7 @@ fn bench_host_invoke(c: &mut Criterion) {
         nativeview_abi::NvModStatus::Ok.as_i32()
     }
     let bench_iface = nativeview_abi::InterfaceId(SVC_BENCH_DIRECT);
+    // SAFETY: the table and the bridge are static and have the layout that the ids stand for.
     unsafe {
         let _ = nativeview_abi::DirectHostRegistry::global().register(
             bench_iface,
@@ -355,57 +314,18 @@ fn bench_host_invoke(c: &mut Criterion) {
         );
     }
     let rt_bridge = RuntimeBuilder::new().build();
-    let _ = unsafe {
-        rt_bridge.invoke_host_service(
-            1,
-            HostServiceId(SVC_BENCH_DIRECT),
-            1,
-            NvBufferSlice::from_slice(req),
-            out.as_mut_ptr(),
-            out.len(),
-            &mut out_len,
-            &mut req_id,
-            None,
-            std::ptr::null_mut(),
-        )
-    };
+    let _ = reply.ask(&rt_bridge, HostServiceId(SVC_BENCH_DIRECT), 1, req, None);
     let (_, bridge_allocs) = count_allocs(|| {
         for _ in 0..1000 {
-            let rc = unsafe {
-                rt_bridge.invoke_host_service(
-                    1,
-                    HostServiceId(SVC_BENCH_DIRECT),
-                    1,
-                    NvBufferSlice::from_slice(req),
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut out_len,
-                    &mut req_id,
-                    None,
-                    std::ptr::null_mut(),
-                )
-            };
+            let rc = reply.ask(&rt_bridge, HostServiceId(SVC_BENCH_DIRECT), 1, req, None);
             debug_assert_eq!(rc, NvHostStatus::Ok.as_i32());
         }
     });
     assert_eq!(bridge_allocs, 0, "DirectWireBridge sync must allocate 0 bytes");
     group.bench_function("direct_wire_bridge_sync_15b", |b| {
         b.iter(|| {
-            let rc = unsafe {
-                rt_bridge.invoke_host_service(
-                    1,
-                    HostServiceId(SVC_BENCH_DIRECT),
-                    1,
-                    NvBufferSlice::from_slice(black_box(req)),
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut out_len,
-                    &mut req_id,
-                    None,
-                    std::ptr::null_mut(),
-                )
-            };
-            black_box((rc, out_len))
+            let rc = reply.ask(&rt_bridge, HostServiceId(SVC_BENCH_DIRECT), 1, black_box(req), None);
+            black_box((rc, reply.len))
         });
     });
     let _ = nativeview_abi::DirectHostRegistry::global().unregister_and_wait(
@@ -464,23 +384,10 @@ fn bench_host_invoke(c: &mut Criterion) {
         .expect("set owned event cb");
     let (_, owned_allocs) = count_allocs(|| {
         for _ in 0..1000 {
-            let rc = unsafe {
-                rt_cb.invoke_host_service(
-                    1,
-                    HostServiceId(SVC_BENCH),
-                    2,
-                    NvBufferSlice::EMPTY,
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut out_len,
-                    &mut req_id,
-                    Some(nv_runtime::c_api::nv_runtime_owned_complete_trampoline),
-                    (&mut owned_done_ctx as *mut nv_runtime::c_api::NvOwnedCompleteCtx).cast(),
-                )
-            };
+            let rc = reply.ask(&rt_cb, HostServiceId(SVC_BENCH), 2, &[], Some((nv_runtime::c_api::nv_runtime_owned_complete_trampoline, (&mut owned_done_ctx as *mut nv_runtime::c_api::NvOwnedCompleteCtx).cast())));
             debug_assert_eq!(rc, NvHostStatus::Pending.as_i32());
             let resolved = rt_cb
-                .complete_host_request_owned(req_id, NvHostStatus::Ok, shared_1k.to_owned_buf())
+                .complete_host_request_owned(reply.request, NvHostStatus::Ok, shared_1k.to_owned_buf())
                 .expect("complete owned");
             black_box(resolved);
             let _ = nv_runtime::DirectEventHub::global().emit_shared(
@@ -496,23 +403,10 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     group.bench_function("async_owned_transfer_1k", |b| {
         b.iter(|| {
-            let rc = unsafe {
-                rt_cb.invoke_host_service(
-                    1,
-                    HostServiceId(SVC_BENCH),
-                    2,
-                    NvBufferSlice::EMPTY,
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut out_len,
-                    &mut req_id,
-                    Some(nv_runtime::c_api::nv_runtime_owned_complete_trampoline),
-                    (&mut owned_done_ctx as *mut nv_runtime::c_api::NvOwnedCompleteCtx).cast(),
-                )
-            };
+            let rc = reply.ask(&rt_cb, HostServiceId(SVC_BENCH), 2, &[], Some((nv_runtime::c_api::nv_runtime_owned_complete_trampoline, (&mut owned_done_ctx as *mut nv_runtime::c_api::NvOwnedCompleteCtx).cast())));
             let resolved = rt_cb
                 .complete_host_request_owned(
-                    req_id,
+                    reply.request,
                     NvHostStatus::Ok,
                     black_box(&shared_1k).to_owned_buf(),
                 )

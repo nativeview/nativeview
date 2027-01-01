@@ -60,15 +60,16 @@ fn sdf_rounded_box_and_smooth_union() {
 
 #[test]
 fn lens_displacement_and_png_encoding() {
+    let lens = sdf::Lens { width: 120.0, height: 60.0, radius: 20.0, continuous: true, refraction: 0.8 };
     // Center is flat (zero displacement); near left edge bends inward (+x).
-    let (cx, cy) = sdf::lens_displacement_at(60.0, 30.0, 120.0, 60.0, 20.0, true, 0.8);
+    let (cx, cy) = lens.displacement_at(60.0, 30.0);
     assert_eq!((cx, cy), (0.0, 0.0));
-    let (lx, _ly) = sdf::lens_displacement_at(3.0, 30.0, 120.0, 60.0, 20.0, true, 0.8);
+    let (lx, _ly) = lens.displacement_at(3.0, 30.0);
     assert!(lx > 0.1, "left bevel must refract inward (+x), got {lx}");
-    let (rx, _ry) = sdf::lens_displacement_at(117.0, 30.0, 120.0, 60.0, 20.0, true, 0.8);
+    let (rx, _ry) = lens.displacement_at(117.0, 30.0);
     assert!(rx < -0.1, "right bevel must refract inward (-x), got {rx}");
 
-    let png = sdf::encode_lens_displacement_png(32, 16, 120.0, 60.0, 20.0, true, 0.8);
+    let png = lens.displacement_png(32, 16);
     assert_eq!(&png[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
     assert_eq!(&png[12..16], b"IHDR");
     assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");

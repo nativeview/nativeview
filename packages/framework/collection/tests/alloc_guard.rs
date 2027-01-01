@@ -1,4 +1,5 @@
 //! Keeping views up to date needs no memory once it has run.
+#![cfg(test)]
 
 #![allow(clippy::unwrap_used, reason = "a failure here is a failed test")]
 
