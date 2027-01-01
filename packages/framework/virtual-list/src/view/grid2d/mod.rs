@@ -35,8 +35,9 @@ use crate::view::recycled::RecycledCell;
 use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::{pos_finite, sized};
 use crate::view::rows::key_to_nav_direction;
+use crate::view::scroller::port::Scrollport;
 use crate::view::slot::on_scroll_settled;
-use crate::view::touch::held_by_touch;
+use crate::view::scroller::touch::held_by_touch;
 
 /// Headless dual-axis X×Y virtualized 2D grid component backed by [`crate::Grid2DLayout`].
 ///
@@ -216,13 +217,13 @@ pub fn VirtualGrid2D(
             let c = cc.unwrap_or_else(|| signals.col_count.get());
             ctrl.set_dimensions(r, c);
         }
-        let w = pos_finite(vp_w_ov.get()).unwrap_or(0.0);
-        let h = pos_finite(vp_h_ov.get()).unwrap_or(0.0);
-        if (w > 0.0 || h > 0.0)
-            && let Some(dim) = ctrl.on_viewport_layout(w, h)
+    });
+    let said = move || [vp_w_ov.get(), vp_h_ov.get()];
+    let port = Scrollport::new(said, move |width, height, now_ms| {
+        if let Some(size) = ctrl.on_viewport_layout(width, height, now_ms)
             && let Some(cb) = on_viewport_change
         {
-            let _ = cb.try_call(dim);
+            let _ = cb.try_call(size);
         }
     });
 
@@ -233,16 +234,6 @@ pub fn VirtualGrid2D(
             let r = rc.unwrap_or_else(|| untrack(|| signals.row_count.get()));
             let c = cc.unwrap_or_else(|| untrack(|| signals.col_count.get()));
             ctrl.set_dimensions(r, c);
-        }
-    });
-    create_effect(move || {
-        let w = pos_finite(vp_w_ov.get()).unwrap_or(0.0);
-        let h = pos_finite(vp_h_ov.get()).unwrap_or(0.0);
-        if (w > 0.0 || h > 0.0)
-            && let Some(dim) = ctrl.on_viewport_layout(w, h)
-            && let Some(cb) = on_viewport_change
-        {
-            let _ = cb.try_call(dim);
         }
     });
 
@@ -272,7 +263,7 @@ pub fn VirtualGrid2D(
         auto_measure_rows,
         auto_measure_from_row: auto_measure_from_row.unwrap_or(0),
         auto_measure_cols,
-        measure: (auto_measure_rows || auto_measure_cols).then(LayoutMark::new),
+        measure: (auto_measure_rows || auto_measure_cols).then(|| LayoutMark::new(None)),
         selected_read,
         local_selected,
         on_select_cell,
@@ -377,7 +368,7 @@ pub fn VirtualGrid2D(
         .with(with)
         .style(move || {
             let style = TypedStyle::new().min_width_px(0.0).min_height_px(0.0).overflow_anchor(OverflowAnchor::None);
-            let style = sized(style, pos_finite(vp_w_ov.get()), pos_finite(vp_h_ov.get()));
+            let style = sized(style, said().map(pos_finite));
             let style = if eff_dir == InlineDirection::Rtl { style.direction(LayoutDirection::Rtl) } else { style };
             nv_style.with(|extra| style.merge_opt(extra.as_ref()))
         })
@@ -385,17 +376,6 @@ pub fn VirtualGrid2D(
             move |id| ctrl.set_post_dispatch_hook(id),
             move || ctrl.flush_pending_measurements(),
         ))
-        .on_resize(move |cx| {
-            let ev = cx.event();
-            let now_ms = ev.timestamp().0 / 1_000;
-            let w = pos_finite(untrack(|| vp_w_ov.get())).unwrap_or(ev.width());
-            let h = pos_finite(untrack(|| vp_h_ov.get())).unwrap_or(ev.height());
-            if let Some(dim) = ctrl.on_viewport_layout_at(w, h, now_ms)
-                && let Some(cb) = on_viewport_change
-            {
-                let _ = cb.try_call(dim);
-            }
-        })
         .on_scroll(move |cx| {
             let ev = cx.event();
             let now_ms = ev.timestamp().0 / 1_000;
@@ -420,7 +400,7 @@ pub fn VirtualGrid2D(
             let now_ms = ev.timestamp().0 / 1_000;
             ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
         });
-    scroll_node = held_by_touch(scroll_node, move |is_down| {
+    scroll_node = held_by_touch(port.of(scroll_node), move |is_down| {
         ctrl.set_user_scroll_state(if is_down { UserScrollState::Dragging } else { UserScrollState::Idle });
     });
     if keyboard_navigation {
@@ -447,5 +427,5 @@ pub fn VirtualGrid2D(
         });
     }
     let rows = base_id.filter(|_| has_rows).map(|base| rows::rows(ctrl, base, row_semantics));
-    scroll_node.child((canvas, rows, ctx.measure.map(LayoutMark::node))).into_any_view()
+    scroll_node.child((canvas, rows, port.node(), ctx.measure.map(LayoutMark::node))).into_any_view()
 }

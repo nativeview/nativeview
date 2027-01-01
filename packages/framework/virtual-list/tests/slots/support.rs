@@ -78,6 +78,19 @@ impl Host {
         found.expect("verified node present")
     }
 
+    /// Reports the laid out sizes of `node` and of what is right in it, as a host does.
+    pub fn report_sizes(&mut self, node: NodeId) {
+        let store = self.surface.store();
+        self.buf.clear();
+        for &id in std::iter::once(&node).chain(store.children(node)) {
+            if let Some(rect) = self.backend.scene().visual_rect_of(store, id) {
+                self.buf.push_resize(SurfaceId::ROOT, id, TimestampUs(self.frame * 16_000), rect.width, rect.height);
+            }
+        }
+        let _ = self.surface.dispatch_events(self.buf.as_validated());
+        self.commit();
+    }
+
     /// One frame: the scroll event, then a commit.
     pub fn scroll(&mut self, node: NodeId, x: f32, y: f32) {
         self.scroll_after(16_000, node, x, y);

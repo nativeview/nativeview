@@ -148,6 +148,7 @@ mod back_scroll_restore;
 mod built_again;
 mod modes_and_runtime;
 mod scroll_and_anchor;
+mod widths;
 
 fn check_prepare_at_fling_settle(y: f32, delay_ms: u64) {
     let handle = Rc::new(Cell::new(None));

@@ -17,7 +17,7 @@ use crate::px::Px16Sum;
 use crate::recycle::AssignedSlot;
 use crate::size_model::ItemLoadState;
 use crate::view::hold::PlacedSpan;
-use crate::view::scroll_place::ListPlace;
+use crate::view::scroller::place::ListPlace;
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::engine::ops::ControllerEngine;
 use crate::view::engine::types::{

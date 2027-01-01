@@ -20,13 +20,12 @@ pub(crate) mod multi_column;
 pub mod recycled;
 pub mod rendering;
 pub(crate) mod rows;
-mod scroll_place;
+mod scroller;
 pub mod sliver;
 pub(crate) mod hold;
 pub(crate) mod measure;
 pub(crate) mod slot;
 pub mod sticky;
-mod touch;
 
 pub use aria::AriaConfig;
 pub use config::VirtualListControllerConfig;
@@ -50,7 +49,7 @@ pub use sticky::sticky_specs_from_indices;
 
 use nativeview_reactive::{LocalSignal, StoredValue, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::Isolation;
+use nativeview_tables::tables::{Isolation, Position};
 
 /// Engine hook for dispatching `ScrollEvent::Prepare` speculative overscan rects.
 pub(crate) trait PrepareRectEngine<S> {
@@ -67,8 +66,9 @@ pub(crate) fn dispatch_prepare_rect<E: PrepareRectEngine<S> + 'static, S: Copy>(
     engine.with_mut(|eng| eng.prepare_rect(signals, rect[0], rect[1], rect[2], rect[3], now_ms));
 }
 
-/// Gives a scroller the size that the app says, or that of its parent.
-pub(crate) fn sized(style: TypedStyle, width: Option<f32>, height: Option<f32>) -> TypedStyle {
+/// Gives a scroller the size that the app says, or that of its parent. Its scrollport fills it from the inside.
+pub(crate) fn sized(style: TypedStyle, [width, height]: [Option<f32>; 2]) -> TypedStyle {
+    let style = style.position(Position::Relative);
     let style = match width {
         Some(width) => style.width_px(width),
         None => style.width_pct(100.0),

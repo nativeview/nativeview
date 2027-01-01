@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::ValidatedEvent;
-use nativeview_reactive::{LocalSignal, StoredValue, create_effect, on_cleanup, untrack};
+use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, create_effect, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{PointerEvents, Position};
 use nativeview_view::{
@@ -94,20 +94,28 @@ impl FrameJob for AdvanceJob {
 pub(crate) struct LayoutMark {
     commit: LocalSignal<u32>,
     state: StoredValue<Rc<MarkState>>,
+    /// The length of the viewport across the rows. Sizes that were measured for another one are void.
+    across: Option<ReadSignal<f32>>,
     settle: StoredValue<Option<FrameJobHandle>>,
     advance: StoredValue<Option<FrameJobHandle>>,
 }
 
 impl LayoutMark {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(across: Option<ReadSignal<f32>>) -> Self {
         let state = Rc::<MarkState>::default();
         let commit = LocalSignal::new(0);
         Self {
             commit,
+            across,
             settle: StoredValue::new(register_frame_job(SettleJob(Rc::clone(&state)))),
             advance: StoredValue::new(register_frame_job(AdvanceJob(commit))),
             state: StoredValue::new(state),
         }
+    }
+
+    /// The length that the sizes are measured for. It counts as it is where it makes no difference.
+    fn across(self) -> f32 {
+        self.across.map_or(0.0, ReadSignal::get)
     }
 
     /// The commit in the making. Everything bound before it shares it.
@@ -155,8 +163,13 @@ struct Measured<T: 'static, S, R> {
     /// What the slot showed in the last commit.
     committed: RefCell<Option<T>>,
     last: Cell<Option<(f32, f32)>>,
+    /// What was measured last, and across which length.
+    measured: RefCell<Option<(T, f32)>>,
+    mark: LayoutMark,
     owed: Cell<bool>,
     since: Cell<u32>,
+    /// The length across at the last look.
+    across: Cell<f32>,
 }
 
 impl<T, S, R> Measured<T, S, R>
@@ -167,6 +180,15 @@ where
     /// The subject whose layout the last reported size is.
     fn laid_out(&self) -> Option<T> {
         untrack(|| (self.subject)()).filter(|now| self.committed.borrow().as_ref() == Some(now))
+    }
+
+    fn measure(&self, subject: &T, size: Size<'_, '_, '_>)
+    where
+        R: Fn(&T, Size<'_, '_, '_>),
+    {
+        self.owed.set(false);
+        *self.measured.borrow_mut() = Some((subject.clone(), untrack(|| self.mark.across())));
+        (self.report)(subject, size);
     }
 }
 
@@ -185,7 +207,7 @@ where
             && let Some(subject) = self.laid_out()
             && let Some((width, height)) = self.last.get()
         {
-            (self.report)(&subject, Size { width, height, cx: None });
+            self.measure(&subject, Size { width, height, cx: None });
         }
     }
 }
@@ -219,14 +241,21 @@ pub(crate) fn measured<T: Clone + PartialEq + 'static>(
     let measured = Rc::new(Measured {
         committed: RefCell::new(None),
         last: Cell::new(None),
+        measured: RefCell::new(None),
+        mark,
         owed: Cell::new(false),
         since: Cell::new(0),
+        across: Cell::new(untrack(|| mark.across())),
         subject: subject.clone(),
         report,
     });
     let (bound, commits) = (Rc::clone(&measured), subject.clone());
     create_effect(move || {
-        if subject().is_none() {
+        let across = mark.across();
+        let Some(now) = subject() else { return };
+        // A node that keeps its size in another width reports nothing by itself. The others just did.
+        let is_resize = bound.across.replace(across) != across;
+        if is_resize && *bound.measured.borrow() == Some((now, across)) {
             return;
         }
         bound.since.set(mark.next_commit());
@@ -255,8 +284,7 @@ pub(crate) fn measured<T: Clone + PartialEq + 'static>(
         let (width, height) = (cx.event().width(), cx.event().height());
         measured.last.set(Some((width, height)));
         if let Some(subject) = measured.laid_out() {
-            measured.owed.set(false);
-            (measured.report)(&subject, Size { width, height, cx: Some(cx) });
+            measured.measure(&subject, Size { width, height, cx: Some(cx) });
         }
     })
 }

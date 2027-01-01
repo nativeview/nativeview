@@ -30,8 +30,9 @@ use crate::view::rows::{
 };
 use crate::view::slot::on_scroll_settled;
 use crate::view::sticky::pinned_headers;
+use crate::view::scroller::port::{Scrollport, size_along};
 use crate::view::{pos_finite, sized};
-use crate::view::touch::held_by_touch;
+use crate::view::scroller::touch::held_by_touch;
 
 /// Arguments passed to [`mount_virtual_scroll_view`] by `VirtualList`, `VirtualGrid`, and
 /// `VirtualMasonry`.
@@ -55,23 +56,6 @@ pub(crate) struct VirtualScrollMountArgs {
     pub test_id: OptTextProp,
     pub nv_style: OptProp<TypedStyle>,
     pub with: ModifierList,
-}
-
-#[inline]
-fn apply_viewport_overrides(
-    ctrl: VirtualListController,
-    axis: Axis,
-    main_ov: Option<f32>,
-    cross_ov: Option<f32>,
-) {
-    let main = pos_finite(main_ov).unwrap_or(0.0);
-    let cross = pos_finite(cross_ov).unwrap_or(0.0);
-    if main > 0.0 || cross > 0.0 {
-        match axis {
-            Axis::Vertical => ctrl.on_viewport_layout(cross, main, 0),
-            Axis::Horizontal => ctrl.on_viewport_layout(main, cross, 0),
-        }
-    }
 }
 
 /// Mounts the shared headless virtualized scroll container wired to `args.controller`.
@@ -108,13 +92,9 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         if let Some(specs) = sticky_headers.get() {
             ctrl.set_sticky_specs(&specs);
         }
-        apply_viewport_overrides(
-            ctrl,
-            eff_axis,
-            viewport_override.get(),
-            viewport_cross_override.get(),
-        );
     });
+    let said = move || size_along(eff_axis, viewport_override.get(), viewport_cross_override.get());
+    let port = Scrollport::new(said, move |width, height, now_ms| ctrl.on_viewport_layout(width, height, now_ms));
 
     create_effect(move || {
         if let Some(n) = item_count.get() {
@@ -126,14 +106,6 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         if fx.is_some() {
             ctrl.set_fixed_item_size(fx);
         }
-    });
-    create_effect(move || {
-        apply_viewport_overrides(
-            ctrl,
-            eff_axis,
-            viewport_override.get(),
-            viewport_cross_override.get(),
-        );
     });
     create_effect(move || {
         if let Some(specs) = sticky_headers.get() {
@@ -165,7 +137,7 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         selection_enabled.then(|| local_selected.read_only());
 
     let use_lazy_show = get_load_state.is_some() || args.render_placeholder.is_some();
-    let measure = (!ctrl.has_fixed_item_size() && !has_get_item_size).then(LayoutMark::new);
+    let measure = (!ctrl.has_fixed_item_size() && !has_get_item_size).then(|| LayoutMark::new(Some(signals.viewport_cross.read_only())));
 
     let rows_view = build_rows(
         ctrl,
@@ -287,13 +259,12 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         ))
         .with(args.with)
         .style(move || {
-            let main = pos_finite(viewport_override.get());
-            let cross = pos_finite(viewport_cross_override.get());
             let reveal = signals.reveal_phase.get();
-            let mut base = match eff_axis {
-                Axis::Vertical => sized(TypedStyle::new().flex_col(), cross, main),
-                Axis::Horizontal => sized(TypedStyle::new().flex_row(), main, cross),
+            let flow = match eff_axis {
+                Axis::Vertical => TypedStyle::new().flex_col(),
+                Axis::Horizontal => TypedStyle::new().flex_row(),
             };
+            let mut base = sized(flow, said().map(pos_finite));
             if eff_direction == InlineDirection::Rtl {
                 base = base.direction(LayoutDirection::Rtl);
             }
@@ -311,24 +282,6 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             move |id| ctrl.set_post_dispatch_hook(id),
             move || ctrl.flush_pending_measurements(),
         ))
-        .on_resize(move |cx| {
-            let ev = cx.event();
-            let now_ms = ev.timestamp().0 / 1_000;
-            let (mut w, mut h) = (ev.width(), ev.height());
-            if let Some(vp) = pos_finite(untrack(|| viewport_override.get())) {
-                match eff_axis {
-                    Axis::Vertical => h = vp,
-                    Axis::Horizontal => w = vp,
-                }
-            }
-            if let Some(cp) = pos_finite(untrack(|| viewport_cross_override.get())) {
-                match eff_axis {
-                    Axis::Vertical => w = cp,
-                    Axis::Horizontal => h = cp,
-                }
-            }
-            ctrl.on_viewport_layout(w, h, now_ms);
-        })
         .on_scroll(move |cx| {
             let ev = cx.event();
             let now_ms = ev.timestamp().0 / 1_000;
@@ -351,7 +304,7 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             let now_ms = ev.timestamp().0 / 1_000;
             ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
         });
-    scroll_node = held_by_touch(scroll_node, move |is_down| {
+    scroll_node = held_by_touch(port.of(scroll_node), move |is_down| {
         if is_down {
             ctrl.on_pointer_down();
         } else {
@@ -381,5 +334,5 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         });
     }
     let pinned = args.render_sticky_header.map(|render| pinned_headers(ctrl, render, base_id.as_deref()));
-    scroll_node.child((pinned, body_view, measure.map(LayoutMark::node))).into_any_view()
+    scroll_node.child((pinned, body_view, port.node(), measure.map(LayoutMark::node))).into_any_view()
 }

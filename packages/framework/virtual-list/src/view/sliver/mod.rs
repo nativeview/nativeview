@@ -17,7 +17,7 @@ pub use descriptors::Sliver;
 
 use std::sync::Arc;
 
-use nativeview_reactive::{create_effect, untrack};
+use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{OverflowAnchor, Position, Scroll, ScrollAxes};
@@ -35,23 +35,12 @@ use crate::view::hold::{HoldAxis, hold};
 use crate::view::measure::LayoutMark;
 use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::{below_pinned, pos_finite, sized};
+use crate::view::scroller::port::{Scrollport, size_along};
 use crate::view::slot::on_scroll_settled;
-use crate::view::touch::held_by_touch;
+use crate::view::scroller::touch::held_by_touch;
 use crate::view::sliver::render::{
     build_sliver_boxes, build_sliver_items, pinned_headers,
 };
-
-#[inline]
-fn apply_overrides(ctrl: SliverController, axis: Axis, main: Option<f32>, cross: Option<f32>) {
-    let m = pos_finite(main).unwrap_or(0.0);
-    let c = pos_finite(cross).unwrap_or(0.0);
-    if m > 0.0 || c > 0.0 {
-        match axis {
-            Axis::Vertical => ctrl.on_viewport_layout(c, m, 0),
-            Axis::Horizontal => ctrl.on_viewport_layout(m, c, 0),
-        }
-    }
-}
 
 /// Composable Flutter-style unified scroll container backed by [`crate::SliverCoordinator`].
 ///
@@ -147,11 +136,11 @@ pub fn SliverScrollView(
 
     ctrl.install_slivers(slivers);
 
-    untrack(|| apply_overrides(ctrl, eff_axis, vp_ov.get(), vp_cross_ov.get()));
-    create_effect(move || apply_overrides(ctrl, eff_axis, vp_ov.get(), vp_cross_ov.get()));
+    let said = move || size_along(eff_axis, vp_ov.get(), vp_cross_ov.get());
+    let port = Scrollport::new(said, move |width, height, now_ms| ctrl.on_viewport_layout(width, height, now_ms));
 
     let boxes_view = build_sliver_boxes(ctrl, eff_axis, base_id.clone());
-    let mark = LayoutMark::new();
+    let mark = LayoutMark::new(Some(signals.viewport_cross.read_only()));
     let items_view = build_sliver_items(ctrl, eff_axis, mark, base_id.clone());
 
     let scrolled = on_scroll_settled(move || {
@@ -236,12 +225,11 @@ pub fn SliverScrollView(
         ))
         .with(with)
         .style(move || {
-            let (main, cross) = (pos_finite(vp_ov.get()), pos_finite(vp_cross_ov.get()));
-            let (width, height, style) = match eff_axis {
-                Axis::Vertical => (cross, main, TypedStyle::new().flex_col()),
-                Axis::Horizontal => (main, cross, TypedStyle::new().flex_row()),
+            let flow = match eff_axis {
+                Axis::Vertical => TypedStyle::new().flex_col(),
+                Axis::Horizontal => TypedStyle::new().flex_row(),
             };
-            let style = sized(style, width, height).overflow_anchor(OverflowAnchor::None);
+            let style = sized(flow, said().map(pos_finite)).overflow_anchor(OverflowAnchor::None);
             let style = if eff_dir == InlineDirection::Rtl { style.direction(LayoutDirection::Rtl) } else { style };
             nv_style.with(|extra| style.merge_opt(extra.as_ref()))
         })
@@ -249,24 +237,6 @@ pub fn SliverScrollView(
             move |id| ctrl.set_post_dispatch_hook(id),
             move || ctrl.flush_pending_measurements(),
         ))
-        .on_resize(move |cx| {
-            let ev = cx.event();
-            let (mut w, mut h) = (ev.width(), ev.height());
-            if let Some(m) = pos_finite(untrack(|| vp_ov.get())) {
-                match eff_axis {
-                    Axis::Vertical => h = m,
-                    Axis::Horizontal => w = m,
-                }
-            }
-            if let Some(c) = pos_finite(untrack(|| vp_cross_ov.get())) {
-                match eff_axis {
-                    Axis::Vertical => w = c,
-                    Axis::Horizontal => h = c,
-                }
-            }
-            let now_ms = ev.timestamp().0 / 1_000;
-            ctrl.on_viewport_layout(w, h, now_ms);
-        })
         .on_scroll(move |cx| {
             let ev = cx.event();
             let now_ms = ev.timestamp().0 / 1_000;
@@ -290,9 +260,9 @@ pub fn SliverScrollView(
             let now_ms = ev.timestamp().0 / 1_000;
             ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
         });
-    held_by_touch(scroll_node, move |is_down| {
+    held_by_touch(port.of(scroll_node), move |is_down| {
         ctrl.set_user_scroll_state(if is_down { UserScrollState::Dragging } else { UserScrollState::Idle });
     })
-    .child((pinned_headers(ctrl, base_id.clone()), canvas, mark.node()))
+    .child((pinned_headers(ctrl, base_id.clone()), canvas, port.node(), mark.node()))
     .into_any_view()
 }

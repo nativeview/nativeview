@@ -5,7 +5,7 @@ use nativeview_view::ScrollPlace;
 use crate::anchor::{AnchorSnapshot, RevealPhase, UserScrollState};
 use crate::layout::Axis;
 
-use super::{SliverController, VirtualGrid2DController, VirtualListController};
+use crate::view::{SliverController, VirtualGrid2DController, VirtualListController};
 
 type Offsets = ((f64, f64), (f64, f64));
 
@@ -26,7 +26,7 @@ fn part(axis: Axis, x: f64, y: f64) -> f64 {
 }
 
 /// A list that goes back to the item that people saw there.
-pub(super) struct ListPlace {
+pub(crate) struct ListPlace {
     pub list: VirtualListController,
     pub axis: Axis,
     pub seen: Option<AnchorSnapshot>,
@@ -72,7 +72,7 @@ impl ScrollPlace for VirtualGrid2DController {
 }
 
 /// Lists and other parts below each other.
-pub(super) struct SliverPlace {
+pub(crate) struct SliverPlace {
     pub list: SliverController,
     pub axis: Axis,
 }

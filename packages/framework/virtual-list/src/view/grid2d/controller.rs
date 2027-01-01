@@ -277,7 +277,7 @@ impl VirtualGrid2DController {
     /// Updates the logical viewport `(width, height)` in pixels and resyncs visible slices.
     #[inline]
     pub fn set_viewport(self, width: f32, height: f32) {
-        let _ = self.on_viewport_layout(width, height);
+        let _ = self.on_viewport_layout(width, height, 0);
     }
 
     /// Updates count-based overscan `(overscan_rows, overscan_cols)` beyond the viewport.
@@ -486,11 +486,7 @@ impl VirtualGrid2DController {
             .with(|eng| eng.layout.config().padding_left_px16.to_f32())
     }
 
-    pub(crate) fn on_viewport_layout(self, width: f32, height: f32) -> Option<(f32, f32)> {
-        self.on_viewport_layout_at(width, height, 0)
-    }
-
-    pub(crate) fn on_viewport_layout_at(
+    pub(crate) fn on_viewport_layout(
         self,
         width: f32,
         height: f32,

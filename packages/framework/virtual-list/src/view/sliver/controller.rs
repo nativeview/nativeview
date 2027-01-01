@@ -18,7 +18,7 @@ use crate::sticky::StickyMode;
 use crate::view::hold::PlacedSpan;
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
 use crate::view::rendering::{RowContent, ScrollEdge};
-use crate::view::scroll_place::SliverPlace;
+use crate::view::scroller::place::SliverPlace;
 use crate::view::sliver::descriptors::{Sliver, SliverRenderSpec};
 use crate::view::sliver::engine::{
     BoxSliverSignals, SliverEngine, SliverItemKey, SliverItemSignals, SliverSignals,
