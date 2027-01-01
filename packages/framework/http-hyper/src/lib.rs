@@ -79,6 +79,8 @@ pub const DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(10);
 pub mod body;
 #[cfg(feature = "client")]
 pub mod client;
+#[cfg(feature = "server")]
+mod linger;
 pub mod local_pool;
 #[cfg(feature = "server")]
 pub mod server;

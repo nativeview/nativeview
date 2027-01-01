@@ -19,9 +19,10 @@ use hyper_util::server::graceful::GracefulShutdown;
 use nativeview_rpc::{CborCodec, CodecFormat, RpcStatus};
 use nativeview_server::{AuthResolver, Server};
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 
 use crate::body::{BodyReadError, collect_body_limited_timeout};
+use crate::linger::Lingering;
 use crate::{DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL, DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT};
 
 /// Default HTTP/1.1 header read timeout protecting against slowloris connections.
@@ -371,6 +372,9 @@ where
 ///
 /// Behind a reverse proxy that is the address of the proxy. A forwarded address in a header can be
 /// written by any client: believe it only on a connection that comes from the proxy itself.
+///
+/// A service may answer before it has read the body. The connection then drops the rest of the body
+/// for up to 30 seconds (5 without a byte), so that the answer arrives and not a reset.
 pub async fn serve_connections_with_config<M, Svc, ResBody, F>(
     listener: TcpListener,
     mut service_for: M,
@@ -393,6 +397,7 @@ where
 {
     let permits = Arc::new(Semaphore::new(config.max_connections.max(1)));
     let graceful = GracefulShutdown::new();
+    let (stop, stopping) = watch::channel(false);
     tokio::pin!(shutdown);
 
     loop {
@@ -427,7 +432,7 @@ where
         };
 
         let _ = stream.set_nodelay(true);
-        let io = TokioIo::new(stream);
+        let io = TokioIo::new(Lingering::new(stream, stopping.clone()));
         let svc = service_for(peer);
         let watcher = graceful.watcher();
 
@@ -450,6 +455,7 @@ where
         });
     }
 
+    let _ = stop.send(true);
     let _ = tokio::time::timeout(config.graceful_shutdown_timeout, graceful.shutdown()).await;
     Ok(())
 }

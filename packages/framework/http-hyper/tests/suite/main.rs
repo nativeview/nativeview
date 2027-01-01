@@ -5,6 +5,8 @@ nativeview_test_support::install_counting_allocator!();
 
 #[cfg(all(feature = "server", feature = "client"))]
 mod axum_adapter;
+#[cfg(feature = "server")]
+mod early_answer;
 #[cfg(all(feature = "server", feature = "client"))]
 mod get_query;
 #[cfg(all(feature = "server", feature = "client"))]
