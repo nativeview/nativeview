@@ -33,8 +33,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **`SplitPane`, Alt or Option**: the divider stays where it is let go. `Delete` or `Backspace` on it restores the initial ratio, as does a double click with `collapsible` off.
 - **`SplitPane`, collapsed**: a collapsed pane has no height either. In a split that is as tall as its content, the text of the pane, wrapped at zero width, made it thousands of pixels tall. The controls in the pane no longer take the focus.
 - **`SplitPaneState`**: `snap_to_nearest_point` takes logical pixels. `snap_ratio` is gone.
-- **`RouterProvider::on_history_arrival`** and **`Tabs::on_history_arrival`** (`nativeview-router`): one call when Back, Forward or an address typed by hand led somewhere, with both entries, the direction and the distance, also over several entries and after a reload. `handle_popstate_arrival` returns the same.
+- **`RouterProvider::on_history_arrival`** and **`Tabs::on_history_arrival`** (`nativeview-router`): one call when Back, Forward or an address typed by hand led somewhere, with both entries, the direction and the distance, also over several entries and after a reload. `handle_popstate_arrival` returns the same. Steps of the app are left out, also when only the browser knows the entry after a reload.
+- **`TabHistoryMode::PerTabStack`**: `proceed()` after a held Back goes to the entry. It wrote the route over the current one.
 - **Web, `on_layout` of an open overlay**: an overlay in a scrolled pane or page, and what is in it, report where they are shown, as on native hosts. They were off by what the pane was scrolled.
+- **Web, gradients**: a gradient covers the box also under its border, as on native hosts. It began inside the border and repeated there, so a translucent border at the top showed the color of the bottom.
 
 ## A Table and a List Scroll From Every Place
 
