@@ -55,100 +55,44 @@ fn sanitize_non_neg(v: f32) -> f32 {
 /// Resolves non-overlapping vertical positions for `items` into `out` and returns the total
 /// required margin content height in dp.
 ///
-/// - Unanchored entries (`!anchor_y.is_finite()`) are never dropped: they flow sequentially
-///   immediately below the previous entry (`prev_bottom + min_gap_px`, or `0.0` when first).
-/// - When an anchored entry is marked `active`, it pins at its `anchor_y.max(0.0)`, packing
-///   earlier entries upward above it when room exists and pushing later entries downward with
-///   `min_gap_px`. If upward packing would cross `0.0`, entries clamp to `0.0` and cascade
-///   downward so nothing ever clips or overlaps.
+/// - Every entry stands at its anchor, or directly below the previous entry where that one reaches
+///   further down. Entries without an anchor (`!anchor_y.is_finite()`) always stand below the
+///   previous entry, or at the top when they are the first.
+/// - The first anchored entry marked `active` stands exactly at its anchor whenever the entries
+///   before it fit above. Those move up for it, each only as far as it has to. When they do not
+///   fit, they stand close together from the top and the active entry follows them.
+/// - Nothing overlaps, and nothing stands above `0.0`.
 pub fn resolve_margin_positions(
     items: &[MarginAnchorItem],
     min_gap_px: f32,
     out: &mut Vec<ResolvedMarginItem>,
 ) -> f32 {
     out.clear();
-    if items.is_empty() {
-        return 0.0;
-    }
-    let gap = sanitize_non_neg(min_gap_px);
     out.reserve(items.len());
+    let gap = sanitize_non_neg(min_gap_px);
+    let active = items.iter().position(|it| it.active && it.anchor_y.is_finite());
 
-    let active_idx = items
-        .iter()
-        .position(|it| it.active && it.anchor_y.is_finite());
-
-    if let Some(k) = active_idx {
-        for it in items {
-            out.push(ResolvedMarginItem {
-                top: 0.0,
-                height: sanitize_non_neg(it.height),
-            });
-        }
-        out[k].top = sanitize_non_neg(items[k].anchor_y);
-
-        // Pack entries above the active item upward so the active item stays aligned to its block.
-        for i in (0..k).rev() {
-            let max_top = out[i + 1].top - gap - out[i].height;
-            let desired = if items[i].anchor_y.is_finite() {
-                sanitize_non_neg(items[i].anchor_y)
-            } else {
-                max_top
-            };
-            out[i].top = desired.min(max_top);
-        }
-
-        // If packing pushed the leading entry above 0.0, clamp at 0.0 and cascade downward.
-        if out[0].top < 0.0 {
-            out[0].top = 0.0;
-            for i in 1..items.len() {
-                let min_top = out[i - 1].top + out[i - 1].height + gap;
-                let desired = if items[i].anchor_y.is_finite() {
-                    sanitize_non_neg(items[i].anchor_y)
-                } else {
-                    min_top
-                };
-                out[i].top = desired.max(min_top);
+    // `free` is where the next entry may begin, `packed` where it would if all stood close together.
+    let (mut free, mut packed) = (0.0f32, 0.0f32);
+    for (i, it) in items.iter().enumerate() {
+        let height = sanitize_non_neg(it.height);
+        let anchor = sanitize_non_neg(it.anchor_y);
+        let top = if active == Some(i) { anchor.max(packed) } else { anchor.max(free) };
+        out.push(ResolvedMarginItem { top, height });
+        free = top + height + gap;
+        packed += height + gap;
+    }
+    if let Some(active) = active {
+        // No entry ends up above 0: the active one has room for all of them above it.
+        let mut limit = out[active].top;
+        for item in out[..active].iter_mut().rev() {
+            limit = (limit - gap - item.height).max(0.0);
+            if item.top <= limit {
+                break;
             }
-        } else {
-            // Ensure earlier items don't overlap each other if an intermediate desired was small,
-            // and cascade entries after the active item downward.
-            for i in 1..k {
-                let min_top = out[i - 1].top + out[i - 1].height + gap;
-                if out[i].top < min_top {
-                    out[i].top = min_top;
-                }
-            }
-            if k > 0 {
-                let min_active = out[k - 1].top + out[k - 1].height + gap;
-                if out[k].top < min_active {
-                    out[k].top = min_active;
-                }
-            }
-            for i in (k + 1)..items.len() {
-                let min_top = out[i - 1].top + out[i - 1].height + gap;
-                let desired = if items[i].anchor_y.is_finite() {
-                    sanitize_non_neg(items[i].anchor_y)
-                } else {
-                    min_top
-                };
-                out[i].top = desired.max(min_top);
-            }
-        }
-    } else {
-        let mut cursor = 0.0f32;
-        for (i, it) in items.iter().enumerate() {
-            let h = sanitize_non_neg(it.height);
-            let min_top = if i == 0 { 0.0 } else { cursor + gap };
-            let top = if it.anchor_y.is_finite() {
-                sanitize_non_neg(it.anchor_y).max(min_top)
-            } else {
-                min_top
-            };
-            out.push(ResolvedMarginItem { top, height: h });
-            cursor = top + h;
+            item.top = limit;
         }
     }
-
     out.last().map_or(0.0, |last| last.top + last.height)
 }
 
@@ -608,5 +552,83 @@ mod tests {
         assert_eq!(out[1].top, 148.0);
         assert_eq!(out[2].top, 300.0);
         assert_eq!(total, 350.0);
+    }
+
+    fn margin(rows: &[(f32, f32)], active: Option<usize>) -> Vec<MarginAnchorItem> {
+        let row = |(i, &(anchor_y, height))| MarginAnchorItem { anchor_y, height, active: active == Some(i) };
+        rows.iter().enumerate().map(row).collect()
+    }
+
+    fn tops(rows: &[(f32, f32)], active: Option<usize>) -> Vec<f32> {
+        let mut out = Vec::new();
+        resolve_margin_positions(&margin(rows, active), 8.0, &mut out);
+        out.iter().map(|item| item.top).collect()
+    }
+
+    #[test]
+    fn the_active_entry_keeps_its_place_and_the_ones_before_it_move_no_further_than_needed() {
+        let rows = [(74.0, 76.0), (143.0, 103.0), (148.0, 45.0), (256.0, 8.0)];
+        assert_eq!(tops(&rows, None), [74.0, 158.0, 269.0, 322.0]);
+        assert_eq!(tops(&rows, Some(3)), [8.0, 92.0, 203.0, 256.0]);
+    }
+
+    #[test]
+    fn an_entry_without_an_anchor_stays_below_the_one_before_it_when_a_later_one_is_active() {
+        let rows = [(100.0, 40.0), (f32::NAN, 30.0), (1_000.0, 50.0)];
+        assert_eq!(tops(&rows, Some(2)), tops(&rows, None));
+    }
+
+    #[test]
+    fn random_margins_never_overlap_and_the_active_entry_keeps_its_place_when_it_can() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |end: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u32 % end
+        };
+        for round in 0..50_000 {
+            let count = 1 + below(12) as usize;
+            let room = 1 + below(1_500);
+            // Whole pixels, so that sums are exact. Anchors are not always in order.
+            let mut rows: Vec<(f32, f32)> = (0..count).map(|_| (below(room) as f32, below(140) as f32)).collect();
+            if below(4) != 0 {
+                rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+            for row in &mut rows {
+                match below(12) {
+                    0 => row.0 = f32::NAN,
+                    1 => row.0 = -row.0,
+                    _ => {}
+                }
+            }
+            let gap = below(20) as f32;
+            let active = Some(below(count as u32) as usize);
+            let solve = |active| {
+                let mut out = Vec::new();
+                let total = resolve_margin_positions(&margin(&rows, active), gap, &mut out);
+                assert_eq!(total, out[count - 1].top + out[count - 1].height);
+                out
+            };
+            let (rest, got) = (solve(None), solve(active));
+            let case = format!("round {round}, gap {gap}, active {active:?}: {rows:?} -> {got:?}");
+            for out in [&rest, &got] {
+                assert!(out[0].top >= 0.0, "{case}");
+                assert!(out.windows(2).all(|w| w[1].top >= w[0].top + w[0].height + gap), "{case}");
+            }
+            let active = active.expect("one is active");
+            if !rows[active].0.is_finite() {
+                assert_eq!(rest, got, "{case}");
+                continue;
+            }
+            let needed: f32 = rows[..active].iter().map(|row| row.1 + gap).sum();
+            let anchor = rows[active].0.max(0.0);
+            assert_eq!(got[active].top, anchor.max(needed), "{case}");
+            // Before it: only up, and only an entry that the next one pushes.
+            for i in 0..active {
+                let pushed = got[i + 1].top - gap - got[i].height;
+                assert_eq!(got[i].top, rest[i].top.min(pushed), "{case}");
+            }
+        }
     }
 }
