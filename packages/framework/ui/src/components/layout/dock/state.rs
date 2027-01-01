@@ -11,11 +11,12 @@
 use std::hash::Hash;
 
 use nativeview_abi::hash::HashSet;
+use nativeview_primitives::SplitSide;
 
 use crate::focus::Orientation;
 
 use super::config::DockSizeConstraints;
-use super::node::{DockGroup, DockGroupId, DockNode, DockPanel, DockSide, DockSplit, DockSplitId, DockZone, MAX_DOCK_DEPTH, clamp_ratio};
+use super::node::{DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, DockZone, MAX_DOCK_DEPTH, clamp_ratio};
 use super::ops::Taken;
 
 /// Complete binary docking tree state with auto-collapsing invariants and binary persistence.
@@ -240,6 +241,18 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
         folded
     }
 
+    /// The titles of the panels beside `split_id` that are folded with their whole side, or `None` if no side is.
+    pub(super) fn folded_titles(&self, split_id: DockSplitId) -> Option<String> {
+        let split = self.split_at(split_id)?;
+        let mut panels = Vec::new();
+        for side in [&split.first, &split.second] {
+            if side.is_collapsed() {
+                side.each_group(&mut |group| panels.extend(&group.panels));
+            }
+        }
+        (!panels.is_empty()).then(|| titles(panels))
+    }
+
     /// Folds `group_id` to its spine. The ratio of its split stays for when it opens again. Returns `true` if it was
     /// open.
     pub fn collapse_group(&mut self, group_id: DockGroupId) -> bool {
@@ -256,7 +269,7 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
     }
 
     /// Whether every group on `side` of `split_id` is folded.
-    pub fn is_side_collapsed(&self, split_id: DockSplitId, side: DockSide) -> bool {
+    pub fn is_side_collapsed(&self, split_id: DockSplitId, side: SplitSide) -> bool {
         self.split_at(split_id).is_some_and(|split| split.side(side).is_collapsed())
     }
 
@@ -264,14 +277,14 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
     pub fn set_side_collapsed(
         &mut self,
         split_id: DockSplitId,
-        side: DockSide,
+        side: SplitSide,
         collapsed: bool,
         mut changed: impl FnMut(DockGroupId),
     ) {
         let split = self.root.as_mut().and_then(|root| root.split_mut(split_id));
         let node = split.map(|split| match side {
-            DockSide::First => &mut split.first,
-            DockSide::Second => &mut split.second,
+            SplitSide::First => &mut split.first,
+            SplitSide::Second => &mut split.second,
         });
         if let Some(node) = node {
             node.each_group_mut(&mut |group| {
@@ -454,6 +467,18 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
         self.maximized_group = Some(group_id);
         true
     }
+}
+
+/// The titles of `panels` in one line, as they are on a spine.
+pub(super) fn titles<'a, K: 'a>(panels: impl IntoIterator<Item = &'a DockPanel<K>>) -> String {
+    let mut all = String::new();
+    for panel in panels {
+        if !all.is_empty() {
+            all.push_str(" · ");
+        }
+        all.push_str(&panel.title);
+    }
+    all
 }
 
 /// Puts `next` into `slot`, and says whether that is new.

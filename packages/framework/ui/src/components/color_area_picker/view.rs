@@ -24,7 +24,7 @@ use crate::components::color_area_picker::sliders::{
 };
 use crate::components::color_area_picker::state::{ColorAreaHandle, use_color_area};
 use crate::components::interactive::InteractionProps;
-use crate::components::pan::{PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanNodeExt, PanPhase};
 use crate::parts::use_is_rtl;
 use crate::theme::use_theme;
 

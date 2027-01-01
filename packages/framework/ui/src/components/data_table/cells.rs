@@ -20,7 +20,7 @@ use crate::components::data_table::editor::{can_mount_inline_editor, render_inli
 use crate::components::data_table::handle::{DataTableAction, DataTableHandle};
 pub use crate::components::data_table::selection::render_row_select_cell;
 use crate::components::interactive::InteractionProps;
-use crate::components::pan::{PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanNodeExt, PanPhase};
 use crate::theme::use_theme;
 
 /// Context passed to [`crate::components::data_table::DataTable`]'s `render_cell` callback.

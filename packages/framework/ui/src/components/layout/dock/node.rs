@@ -1,5 +1,7 @@
 //! What the tree of a [`super::DockLayout`] is made of: panels, groups and splits, and the zones where a panel can go.
 
+use nativeview_primitives::SplitSide;
+
 use crate::focus::Orientation;
 
 use super::config::DockSizeConstraints;
@@ -164,15 +166,6 @@ pub enum DockNode<K> {
     Split(DockSplit<K>),
 }
 
-/// One of the two sides of a [`DockSplit`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DockSide {
-    /// The leading or upper child.
-    First,
-    /// The trailing or lower child.
-    Second,
-}
-
 /// Action emitted by [`super::DockLayout`] when the user mutates dock state.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DockAction<K> {
@@ -274,10 +267,10 @@ pub(super) fn clamp_ratio(ratio: f32) -> f32 {
 impl<K> DockSplit<K> {
     /// The child on `side`.
     #[must_use]
-    pub const fn side(&self, side: DockSide) -> &DockNode<K> {
+    pub const fn side(&self, side: SplitSide) -> &DockNode<K> {
         match side {
-            DockSide::First => &self.first,
-            DockSide::Second => &self.second,
+            SplitSide::First => &self.first,
+            SplitSide::Second => &self.second,
         }
     }
 }

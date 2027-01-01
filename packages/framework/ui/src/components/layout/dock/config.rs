@@ -124,6 +124,8 @@ pub struct DockLabels {
     pub collapse_aria_label: Cow<'static, str>,
     /// `aria-label` for expanding a collapsed spine (default `"Expand dock group"`).
     pub expand_aria_label: Cow<'static, str>,
+    /// What a divider says instead of its percentage while a side is folded, before the titles (default `"Collapsed"`).
+    pub collapsed_value_prefix: Cow<'static, str>,
     /// `aria-label` for horizontal split dividers (default `"Resize horizontal dock split"`).
     pub resize_horizontal_label: Cow<'static, str>,
     /// `aria-label` for vertical split dividers (default `"Resize vertical dock split"`).
@@ -150,6 +152,7 @@ impl Default for DockLabels {
             restore_aria_label: Cow::Borrowed("Restore dock group"),
             collapse_aria_label: Cow::Borrowed("Collapse dock group"),
             expand_aria_label: Cow::Borrowed("Expand dock group"),
+            collapsed_value_prefix: Cow::Borrowed("Collapsed"),
             resize_horizontal_label: Cow::Borrowed("Resize horizontal dock split"),
             resize_vertical_label: Cow::Borrowed("Resize vertical dock split"),
             drop_left_label: Cow::Borrowed("Dock left"),
@@ -185,6 +188,12 @@ impl DockLabels {
     #[must_use]
     pub fn expand_label(&self, titles: &str) -> String {
         format!("{}: {titles}", self.expand_aria_label)
+    }
+
+    /// Formats the value of a divider beside the folded panels `titles`.
+    #[must_use]
+    pub fn collapsed_value(&self, titles: &str) -> String {
+        format!("{}: {titles}", self.collapsed_value_prefix)
     }
 
     /// Returns the accessible label for a split divider of `orientation`.

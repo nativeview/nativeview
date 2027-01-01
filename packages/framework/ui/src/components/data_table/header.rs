@@ -16,7 +16,7 @@ use crate::components::data_table::handle::{
     DataTableAction, DataTableHandle, is_table_activation_key,
 };
 use crate::components::interactive::{InteractionProps, with_pressable_states};
-use crate::components::pan::{PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanNodeExt, PanPhase};
 use crate::theme::use_theme;
 
 const KEYBOARD_RESIZE_STEP_PX: u32 = 12;

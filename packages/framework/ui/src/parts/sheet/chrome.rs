@@ -33,7 +33,7 @@ use crate::components::layout::safe_area::SafeAreaEdges;
 use super::dock::SheetDockHandle;
 use crate::components::overlays::sheet::dock::morph::eval_sheet_morph;
 use crate::components::overlays::sheet::parts::resolve_layout_dir;
-use crate::components::pan::{PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanNodeExt, PanPhase};
 use crate::recipes::SheetSlots;
 use crate::theme::use_theme;
 

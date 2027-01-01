@@ -65,6 +65,7 @@ pub struct Options {
     pub header_mode: DockHeaderMode,
     pub labels: DockLabels,
     pub detents: Option<Vec<f32>>,
+    pub steps: ResizeSteps,
 }
 
 /// A dock of `WIDTH` × `HEIGHT` on the screen.
@@ -104,6 +105,7 @@ impl Dock {
                 .header_mode(options.header_mode)
                 .labels(options.labels)
                 .snap_detents(options.detents)
+                .keyboard_steps(options.steps)
                 .render_panel(move |panel: String| {
                     *counts.borrow_mut().entry(panel.clone()).or_insert(0) += 1;
                     let draft = LocalSignal::new(0u32);

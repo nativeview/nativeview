@@ -42,7 +42,7 @@ use super::footer::footer_of_table;
 use super::parts::nothing;
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::interactive::InteractionProps;
-use crate::components::pan::PanNodeExt;
+use nativeview_primitives::pan::PanNodeExt;
 use crate::theme::use_theme;
 
 /// Rows of the grid above the first line: the header.

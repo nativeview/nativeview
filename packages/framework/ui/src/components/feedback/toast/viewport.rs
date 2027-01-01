@@ -20,7 +20,7 @@ use nativeview_view::{
     TypedEventModifier, View, component,
 };
 
-use crate::components::pan::{PanPhase, sideways_pan_modifier};
+use nativeview_primitives::pan::{PanPhase, sideways_pan_modifier};
 use crate::components::toast::{ToastItem, ToastVariant, use_toast};
 use crate::parts::{now_ms, sleep_ms, use_is_rtl};
 use crate::recipes::{

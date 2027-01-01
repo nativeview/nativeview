@@ -33,7 +33,7 @@ use nativeview_view::{
 };
 
 use crate::components::layout::safe_area::{use_display_cutout, use_window_safe_area_insets};
-use crate::components::pan::{PanEvent, PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanEvent, PanNodeExt, PanPhase};
 use crate::components::toast::{ToastItem, ToastSurface, use_toast};
 use crate::theme::{Layer, Theme, use_theme};
 

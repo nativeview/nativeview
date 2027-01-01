@@ -25,7 +25,7 @@ use nativeview_view::{
 };
 
 use crate::components::interactive::{InteractionProps, use_instance_id};
-use crate::components::pan::{PanPhase, pan_modifier};
+use nativeview_primitives::pan::{PanPhase, pan_modifier};
 use crate::focus::{
     FocusTrap, FocusTrapAction, current_focused_id, notify_focus_scope, use_focus_scope,
 };

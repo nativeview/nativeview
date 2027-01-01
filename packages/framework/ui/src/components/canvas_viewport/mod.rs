@@ -30,7 +30,7 @@ use nativeview_view::{
 };
 
 use crate::components::interactive::{use_instance_id, InteractionProps};
-use crate::components::pan::{PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanNodeExt, PanPhase};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 

@@ -28,7 +28,7 @@ use crate::presentation::PresentationPolicy;
 use crate::components::form_view::use_form_value;
 use crate::components::interactive::{InteractionProps, custom_event_f64};
 use crate::components::layout::ScaledRow;
-use crate::components::pan::{PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanNodeExt, PanPhase};
 use crate::components::tooltip::{TooltipTriggerContext, use_tooltip_trigger};
 use crate::focus::Orientation;
 use crate::parts::{FieldText, field_base_id, field_root, hidden_input_view};

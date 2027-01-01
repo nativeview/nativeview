@@ -213,7 +213,7 @@ pub fn build_dock_drag_pan(
     use nativeview_reactive::untrack;
 
     use super::dock::DockDragEvent;
-    use crate::components::pan::{PanPhase, pan_modifier};
+    use nativeview_primitives::pan::{PanPhase, pan_modifier};
 
     pan_modifier(move |pan| {
         if !untrack(|| draggable_copy.get()) {

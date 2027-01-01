@@ -21,6 +21,7 @@ use crate::theme::{Theme, use_theme};
 
 use super::config::DockHeaderMode;
 use super::node::{DockAction, DockGroupId, DockPanel};
+use super::state::titles;
 use super::{DockCx, Grab, with_inner_ring};
 
 /// A group and its tabs.
@@ -40,18 +41,6 @@ struct Tab<K> {
 enum Chrome {
     Header(DockHeaderMode),
     Spine(Orientation),
-}
-
-/// The titles of all panels, as they are on a spine.
-fn titles<K>(panels: &[DockPanel<K>]) -> String {
-    let mut all = String::new();
-    for panel in panels {
-        if !all.is_empty() {
-            all.push_str(" · ");
-        }
-        all.push_str(&panel.title);
-    }
-    all
 }
 
 impl<K: Clone + Eq + 'static> DockCx<K> {

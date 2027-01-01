@@ -4,11 +4,12 @@
 //! and the keyboard know nothing of right-to-left. [`DockRect::mirrored`] is the one step from there to the screen.
 
 use nativeview_abi::num::finite_non_neg_f32;
+use nativeview_primitives::{SplitMetrics, SplitPlace};
 
 use crate::focus::Orientation;
 
 use super::config::DockSizeConstraints;
-use super::node::{DockGroup, DockGroupId, DockNode, DockSide, DockSplit, DockSplitId, DockZone, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, clamp_ratio, hit_test_drop_zone};
+use super::node::{DockGroup, DockGroupId, DockNode, DockSplit, DockSplitId, DockZone, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, clamp_ratio, hit_test_drop_zone};
 use super::state::DockTreeState;
 
 /// Rectangle in logical pixels relative to the [`super::DockLayout`], `x` from where lines of text begin.
@@ -129,9 +130,9 @@ pub struct DockSplitLayout {
     pub divider_rect: DockRect,
     /// The part of the space without the divider that `first` has.
     pub effective_ratio: f32,
-    /// Least ratio that the pixel minimums allow.
+    /// Least ratio that the pixel minimums allow while both sides are open.
     pub min_ratio: f32,
-    /// Greatest ratio that the pixel minimums allow.
+    /// Greatest ratio that the pixel minimums allow while both sides are open.
     pub max_ratio: f32,
     /// Extent of `first` along the axis.
     pub first_px: f32,
@@ -340,6 +341,8 @@ impl DockLayoutGeometry {
 struct Needs {
     /// Least size.
     min: [f32; 2],
+    /// Least size once the side is open, if it is folded as a whole.
+    open_min: [f32; 2],
     /// Size below which a drag folds the side.
     collapse: [f32; 2],
     /// Whether only spines are left of it.
@@ -359,19 +362,22 @@ impl Needs {
             DockNode::Group(group) => {
                 let DockSizeConstraints { min_width_px, min_height_px, collapse_threshold_px } =
                     group.effective_constraints();
-                let min = if group.collapsed { [viewport.spine; 2] } else { [min_width_px, min_height_px] };
-                return Self { min, collapse: [collapse_threshold_px; 2], collapsed: group.collapsed };
+                let open_min = [min_width_px, min_height_px];
+                let min = if group.collapsed { [viewport.spine; 2] } else { open_min };
+                return Self { min, open_min, collapse: [collapse_threshold_px; 2], collapsed: group.collapsed };
             }
             DockNode::Split(split) => split,
         };
         let (first, second) = (Self::of(&split.first, viewport), Self::of(&split.second, viewport));
         let along = at(split.orientation);
-        let mut all = Self {
-            min: [first.min[0].max(second.min[0]), first.min[1].max(second.min[1])],
-            collapse: [0.0; 2],
-            collapsed: first.collapsed && second.collapsed,
+        let both = |a: [f32; 2], b: [f32; 2]| {
+            let mut min = [a[0].max(b[0]), a[1].max(b[1])];
+            min[along] = a[along] + viewport.divider + b[along];
+            min
         };
-        all.min[along] = first.min[along] + viewport.divider + second.min[along];
+        let (min, collapsed) = (both(first.min, second.min), first.collapsed && second.collapsed);
+        let open_min = if collapsed { both(first.open_min, second.open_min) } else { min };
+        let mut all = Self { min, open_min, collapse: [0.0; 2], collapsed };
         for axis in 0..2 {
             let (a, b) = (first.collapse[axis], second.collapse[axis]);
             // A drag folds a side as a whole, or not at all.
@@ -412,27 +418,7 @@ impl Extents {
     }
 
     fn of(ratio: f32, usable: f32, first: &Needs, second: &Needs, axis: Orientation) -> Self {
-        let (first_min, second_min) = (first.min_px(axis), second.min_px(axis));
-        let fixed = |first_px: f32, second_px: f32| {
-            let ratio = if usable > 0.0 { first_px / usable } else { 0.5 };
-            Self { first_px, second_px, min_ratio: ratio, max_ratio: ratio }
-        };
-        match (first.collapsed, second.collapsed) {
-            // What is left over stays empty: a spine is never wider than a spine.
-            (true, true) => {
-                let first_px = first_min.min(usable);
-                return fixed(first_px, second_min.min(usable - first_px));
-            }
-            (true, false) => {
-                let first_px = first_min.min(usable);
-                return fixed(first_px, usable - first_px);
-            }
-            (false, true) => {
-                let second_px = second_min.min(usable);
-                return fixed(usable - second_px, second_px);
-            }
-            (false, false) => {}
-        }
+        let (first_min, second_min) = (first.open_min[at(axis)], second.open_min[at(axis)]);
         let floor = usable * MIN_SPLIT_RATIO;
         let (mut from, mut to) = (first_min.max(floor), usable - second_min.max(floor));
         if from > to {
@@ -441,32 +427,38 @@ impl Extents {
         }
         if from > to {
             // Not enough space for both: each gives up the same part.
-            let first_px = usable * clamp_ratio(first_min / (first_min + second_min));
-            return fixed(first_px, usable - first_px);
+            from = usable * clamp_ratio(first_min / (first_min + second_min));
+            to = from;
         }
-        let first_px = (usable * clamp_ratio(ratio)).clamp(from, to);
+        let (first_spine, second_spine) = (first.min_px(axis).min(usable), second.min_px(axis).min(usable));
+        let (first_px, second_px) = match (first.collapsed, second.collapsed) {
+            // What is left over stays empty: a spine is never wider than a spine.
+            (true, true) => (first_spine, second_spine.min(usable - first_spine)),
+            (true, false) => (first_spine, usable - first_spine),
+            (false, true) => (usable - second_spine, second_spine),
+            (false, false) => {
+                let first_px = (usable * clamp_ratio(ratio)).clamp(from, to);
+                (first_px, usable - first_px)
+            }
+        };
         let (min_ratio, max_ratio) =
             if usable > 0.0 { (from / usable, to / usable) } else { (MIN_SPLIT_RATIO, MAX_SPLIT_RATIO) };
-        Self { first_px, second_px: usable - first_px, min_ratio, max_ratio }
+        Self { first_px, second_px, min_ratio, max_ratio }
     }
 }
 
 impl DockSplitLayout {
-    /// The extent of `side` along the axis.
-    #[must_use]
-    pub const fn side_px(&self, side: DockSide) -> f32 {
-        match side {
-            DockSide::First => self.first_px,
-            DockSide::Second => self.second_px,
-        }
-    }
-
-    /// The extent of `side` at which a drag folds or opens it. 0 when it never does.
-    #[must_use]
-    pub const fn collapse_px(&self, side: DockSide) -> f32 {
-        match side {
-            DockSide::First => self.first_collapse_px,
-            DockSide::Second => self.second_collapse_px,
+    /// What the divider of `split` needs to know.
+    pub(super) fn metrics<K>(&self, split: &DockSplit<K>) -> SplitMetrics {
+        SplitMetrics {
+            place: SplitPlace { ratio: split.ratio, folded: [split.first.is_collapsed(), split.second.is_collapsed()] },
+            default_ratio: split.default_ratio,
+            min_ratio: self.min_ratio,
+            max_ratio: self.max_ratio,
+            usable_px: self.usable_px,
+            side_px: [self.first_px, self.second_px],
+            foldable: [true; 2],
+            fold_below_px: [self.first_collapse_px, self.second_collapse_px],
         }
     }
 }

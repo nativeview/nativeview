@@ -554,22 +554,18 @@ fn split_pane_measures_dynamically_without_800px_default_and_supports_snap_point
 
     assert!((h.backend.layout_of(root).expect("root").width - 500.0).abs() < 1.0);
     assert!((h.backend.layout_of(primary).expect("primary").width - 247.0).abs() < 1.5);
-    assert_eq!(h.raw_str(divider, "ariaValueMin"), Some("0"));
+    assert_eq!(h.raw_str(divider, "ariaValueMin"), Some("12.1")); // 60 / 494
     assert_eq!(h.surface.store().row::<nativeview_tables::tables::Typography>(divider).user_select(), UserSelect::None);
     assert_eq!(h.surface.store().row::<Interaction>(divider).touch_action(), TouchAction::NONE);
     assert!(h.surface.store().try_row::<Scroll>(root).is_none());
 
     h.keydown("dyn-sp-divider", "ArrowRight", true);
-    assert_eq!(h.raw_str(h.find("dyn-sp-divider"), "ariaValueNow"), Some("75"));
+    assert_eq!(h.raw_str(h.find("dyn-sp-divider"), "ariaValueNow"), Some("63")); // (247 + 64) / 494
     h.keydown("dyn-sp-divider", "ArrowLeft", true);
     assert_eq!(h.raw_str(h.find("dyn-sp-divider"), "ariaValueNow"), Some("50"));
     h.keydown("dyn-sp-divider", "ArrowLeft", true);
-    assert_eq!(h.raw_str(h.find("dyn-sp-divider"), "ariaValueNow"), Some("25"));
+    assert_eq!(h.raw_str(h.find("dyn-sp-divider"), "ariaValueNow"), Some("37"));
 
-    let mut st = SplitPaneState::new(Orientation::Horizontal, 500.0, 0.515);
-    assert!(st.snap_to_nearest_point(8.0));
-    assert!((st.primary_ratio() - 0.50).abs() < 1e-3);
-    assert!(!st.snap_to_nearest_point(8.0));
     let _ = LayoutDirection::Rtl;
 }
 

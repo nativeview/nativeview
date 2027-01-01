@@ -131,6 +131,7 @@ fn header_modes_and_labels_of_the_app() {
         restore_aria_label: Cow::Borrowed("Bereich verkleinern"),
         collapse_aria_label: Cow::Borrowed("Bereich einklappen"),
         expand_aria_label: Cow::Borrowed("Bereich ausklappen"),
+        collapsed_value_prefix: Cow::Borrowed("Eingeklappt"),
         resize_horizontal_label: Cow::Borrowed("Breite ändern"),
         resize_vertical_label: Cow::Borrowed("Höhe ändern"),
         drop_left_label: Cow::Borrowed("Links"),
@@ -156,7 +157,7 @@ fn header_modes_and_labels_of_the_app() {
     }
     for word in [
         "\"Bereich 2\"", "Schließen: B", "Bereich vergrößern", "Bereich verkleinern", "Bereich einklappen",
-        "Bereich ausklappen: A", "Breite ändern", "Höhe ändern", "Links", "Rechts", "Oben", "Unten",
+        "Bereich ausklappen: A", "Eingeklappt: A", "Breite ändern", "Höhe ändern", "Links", "Rechts", "Oben", "Unten",
     ] {
         assert!(page.contains(word), "{word} is missing");
     }

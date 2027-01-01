@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Dividers in Logical Pixels, and a Click That Does Nothing (`SplitPane`, `DockLayout`)
+
+- **Keys**: an arrow moves a divider by 16 logical pixels, with `Shift` by 64, on a split of any size. `keyboard_steps: ResizeSteps` sets both distances. `Home` and `End` go to the limits, `Delete` brings the first ratio back. A key that makes a folded side larger opens it.
+- **Folding from the keyboard**: `Enter` or `Space` on a divider of `DockLayout` folds the smaller side, or opens what is folded.
+- **Clicks on `SplitPane`**: a single click does nothing, and a double click brings `initial_ratio` back. Each click used to fold or open the pane, so a double click had no effect. Dragging the divider below `collapse_threshold_px` folds the primary pane, and the same drag can open it again. The prop means the same as in `DockLayout`, and is half of the least size of the pane by default.
+- **Screen readers** hear the position with a tenth of a percent, so that a step on a wide split is not silent, and the titles of folded panels from a divider of the dock (`DockLabels::collapsed_value_prefix`).
+- **One divider** (`nativeview_primitives::split_divider`): `SplitPane` and `DockLayout` share one headless divider: keys, detents, threshold, double click, right-to-left and what screen readers hear. Your own split can use it through `SplitHost`. So `Escape` now also puts the divider of a `SplitPane` back during a drag. `on_pan` moved to `nativeview_primitives::pan`, and `nativeview-ui` still exports it.
+- **Changed**: `keyboard_step_px` and `keyboard_step_ratio` are now `keyboard_steps`. `Shift` with an arrow no longer goes to the next detent, and detents hold for the pointer only. `SplitPaneState` keeps the sizes alone: `metrics()` and `put()` replace its methods for keys, drags, detents and ARIA values. `DockSide` is now `SplitSide`.
+
 ## On the Web, a Rule Changes Every Style That a Node Has
 
 - **Line height in rules** (`nativeview-backend-web`): a line height in a `@media`, `@container` or state rule arrives, as the font size beside it did. On native hosts it always did.

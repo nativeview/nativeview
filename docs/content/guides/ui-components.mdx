@@ -326,6 +326,8 @@ A toast reports the result of an action without interrupting the user. Add a `To
 
 Screen readers announce toasts automatically.
 
+The timer of a toast stands still while the pointer is over a toast or up to 8 logical pixels beside it, while a button in it has the focus, and during a swipe. Afterwards a toast stays for at least one more second. A mouse click on those 8 pixels does not reach the page behind them. Touches do.
+
 ## Compose popovers, menus, and non-modal sheets
 
 Pass a custom `trigger` view to `Popover` or a dropdown menu while keeping its label as the accessible name. Use `PopoverAnchor` and `PopoverArrow` to anchor panels to an external wrapper with a directional arrow. Build menus with headings, separators, checkboxes, radios, and shortcut hints through `MenuItem`. Set `modal` to `false` on a side sheet to keep nearby lists and boards interactive.
@@ -512,7 +514,14 @@ Use `Skeleton` and `Spinner` for loading states that pause under reduced motion.
 
 Use `ScrollArea` for scrollable regions with thin overlay pill thumbs drawn over a transparent track outside fading edge masks. Thumbs expand on pointer hover or drag, fade while idle, flip to the left edge in right-to-left layouts, and contain horizontal overscroll to avoid browser back-swipe gestures. Set `scrollable` on `TabList` for a single-line overflowing tab bar with fading edges. Enable the same prop on `Breadcrumb`, or pass `fading_edge_length` to wide tables. Pair `ScrollArea` with `SplitPane` to build master-detail layouts that measure container size dynamically and snap a divider to 25%, 50%, or 75% when it is let go near one of them.
 
-On `SplitPane`, `snap_detents` replaces these positions. Pass `vec![1.0 / 3.0, 2.0 / 3.0]` to snap at thirds. `snap_tolerance_px` sets how near counts (8 logical pixels by default). Holding Alt or Option while letting go keeps the divider where it is. Delete or Backspace on the focused divider restores `initial_ratio`. A click on the divider collapses the primary pane; with `collapsible(false)`, a double click restores `initial_ratio`.
+On `SplitPane`, `snap_detents` replaces these positions. Pass `vec![1.0 / 3.0, 2.0 / 3.0]` to snap at thirds. `snap_tolerance_px` sets how near counts (8 logical pixels by default). Holding Alt or Option while letting go keeps the divider where it is. A double click on the divider restores `initial_ratio`. Dragging the divider until the primary pane is smaller than `collapse_threshold_px` collapses the pane, and dragging it back opens it. By default that is half of its least size. `0` turns it off for drags, and `collapsible(false)` for the keyboard too.
+
+| Keys on the divider of a `SplitPane` | What they do |
+|---|---|
+| Arrows | Resize by 16 logical pixels. With Shift, by 64. `keyboard_steps` sets both distances |
+| Home, End | Go to the least and the greatest size of the primary pane |
+| Enter or Space | Collapse the primary pane, or open it |
+| Delete or Backspace | Restore `initial_ratio` |
 
 <LiveDemo id="fading-scroll-edges" hydrate="interaction" height={420} />
 
@@ -536,7 +545,7 @@ On `SplitPane`, `snap_detents` replaces these positions. Pass `vec![1.0 / 3.0, 2
 
 </LangOnly>
 
-Set the least size of a panel in logical pixels with `min_width_px` and `min_height_px`. With `collapse_threshold_px`, dragging a divider below that size folds the group to a spine, and pressing the spine opens it with the size it had before. A divider snaps to `snap_detents` like the one of `SplitPane`, and a double click brings back the ratio that the split began with.
+Set the least size of a panel in logical pixels with `min_width_px` and `min_height_px`. With `collapse_threshold_px`, dragging a divider below that size folds the group to a spine, and pressing the spine opens it with the size it had before. A divider snaps to `snap_detents` like the one of `SplitPane`, and a double click brings back the ratio that the split began with. `keyboard_steps` works as on `SplitPane`.
 
 | Keys | What they do |
 |---|---|
@@ -544,7 +553,9 @@ Set the least size of a panel in logical pixels with `min_width_px` and `min_hei
 | Shift with Left or Right on a tab | Move the tab within its row |
 | Delete on a tab | Close the panel |
 | Space on a tab | Lift the panel. Arrows and Tab choose a place, Enter drops it there, and Escape leaves it where it was |
-| Arrows on a divider | Resize. With Shift, go to the next detent |
+| Arrows on a divider | Resize by 16 logical pixels. With Shift, by 64 |
+| Home, End on a divider | Go to the limits |
+| Enter or Space on a divider | Fold the smaller side, or open what is folded |
 | Delete on a divider | Bring back the ratio that the split began with |
 
 `header_mode` replaces the tabs with the title of the panel in front, or removes the headers. `labels` translates every text of the dock. The layout has a binary form that includes sizes, folded groups, and the maximized group:

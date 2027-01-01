@@ -24,7 +24,7 @@ use nativeview_view::{AriaProps, ChildrenFn, Modifier, Node, Prop, table_effect}
 
 use super::super::parts::{live_viewport_extent, resolve_detents, resolve_layout_dir};
 use super::{DockDragEvent, SheetDockHandle};
-use crate::components::pan::PanPhase;
+use nativeview_primitives::pan::PanPhase;
 use crate::parts::sheet::floating::resolve_floating_geometry;
 
 /// Writes `SharedTransition { tag, mode: Native, role: SheetDestination }` onto the sheet root

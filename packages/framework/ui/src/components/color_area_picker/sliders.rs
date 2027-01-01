@@ -19,7 +19,7 @@ use crate::components::color_area_picker::model::{
 };
 use crate::components::color_area_picker::state::ColorAreaHandle;
 use crate::components::interactive::InteractionProps;
-use crate::components::pan::{PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanNodeExt, PanPhase};
 use crate::theme::use_theme;
 
 /// Shared `KeyDown` handler for the SV surface, Hue, and Alpha controls: ignores IME composition

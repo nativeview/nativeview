@@ -1,13 +1,13 @@
 //! Reactive controller of a dock ([`DockHandle`], [`use_dock_state`]).
 
 use nativeview_codec::CodecError;
+use nativeview_primitives::{SplitMetrics, SplitSide};
 use nativeview_reactive::{LocalSignal, Signal, StoredValue, batch};
 
 use super::config::DockSizeConstraints;
-use super::divider::DividerDrag;
 use super::drag::{DockDragSession, DockDropTarget};
 use super::layout::{DockLayoutGeometry, DockRect, DockViewport};
-use super::node::{DockAction, DockGroupId, DockPanel, DockSide, DockSplitId, DockZone};
+use super::node::{DockAction, DockGroupId, DockPanel, DockSplitId, DockZone};
 use super::state::DockTreeState;
 
 /// Copyable reactive handle owning a [`DockTreeState<K>`] with one revision signal per kind of change, for one
@@ -23,8 +23,8 @@ pub struct DockHandle<K: Clone + Eq + 'static> {
     /// Where the pointer is that drags a panel, in the coordinates of the geometry. Beside `drag`, because nobody has to
     /// hear of a move within a zone.
     pointer: StoredValue<(f32, f32)>,
-    /// The divider that a pointer holds.
-    pub(super) divider: StoredValue<Option<DividerDrag>>,
+    /// The divider that a pointer holds, as it was when the pointer went down.
+    pub(super) divider: StoredValue<Option<(DockSplitId, SplitMetrics)>>,
     /// The panel that is to have the focus after the next commit.
     focus_wish: StoredValue<Option<K>>,
     /// How many wishes there were.
@@ -103,7 +103,7 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
             });
             self.drag.set(carried);
         }
-        if self.divider.get().is_some_and(|held| self.with_state(|state| state.split_at(held.split).is_none())) {
+        if self.divider.get().is_some_and(|(id, _)| self.with_state(|state| state.split_at(id).is_none())) {
             self.divider.set(None);
         }
     }
@@ -298,7 +298,7 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
     pub(super) fn set_side_collapsed(
         &self,
         split_id: DockSplitId,
-        side: DockSide,
+        side: SplitSide,
         collapsed: bool,
         mut changed: impl FnMut(DockGroupId),
     ) -> bool {

@@ -17,7 +17,7 @@ use super::pointer::{Drag, Grip};
 use super::{Sheet, counted, size};
 use crate::components::collection::{Phrase, cell};
 use crate::components::collection::parts as shared;
-use crate::components::pan::{PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanNodeExt, PanPhase};
 use crate::theme::use_theme;
 
 /// How wide the edge of a column is for a pointer.

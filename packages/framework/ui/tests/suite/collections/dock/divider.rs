@@ -56,8 +56,6 @@ fn detents_of_the_app_replace_the_quarters_and_an_empty_list_has_none() {
     let mut d = Dock::with(two(), Options { detents: Some(vec![0.6, f32::NAN, 0.3]), ..Options::default() });
     d.drag(&[500.0, 595.0], EventFlags::EMPTY);
     d.assert_ratio(0.6);
-    assert!(d.key_with("d-divider-1", "ArrowLeft", SHIFT));
-    d.assert_ratio(0.3);
     let mut free = Dock::with(two(), Options { detents: Some(Vec::new()), ..Options::default() });
     free.drag(&[500.0, 747.0], EventFlags::EMPTY);
     free.assert_ratio(0.747);
@@ -78,7 +76,7 @@ fn a_double_click_and_delete_bring_back_the_first_ratio_but_not_after_a_drag() {
     d.assert_ratio(0.3);
     for key in ["Delete", "Backspace"] {
         assert!(d.key("d-divider-1", "ArrowRight"));
-        d.assert_ratio(0.35);
+        d.assert_ratio(0.316);
         assert!(d.key("d-divider-1", key));
         d.assert_ratio(0.3);
     }
@@ -150,20 +148,122 @@ fn a_drag_opens_a_folded_side_and_keys_do_too() {
 }
 
 #[test]
-fn keys_step_and_stop_at_the_minimums() {
+fn keys_step_by_pixels_and_stop_at_the_limits() {
     let mut d = folding();
     assert!(d.key("d-divider-1", "ArrowRight"));
-    d.assert_ratio(0.55);
+    d.assert_ratio(0.516);
     assert!(d.key_with("d-divider-1", "ArrowRight", SHIFT));
-    d.assert_ratio(0.75);
+    d.assert_ratio(0.58);
+    assert!(d.key_with("d-divider-1", "ArrowLeft", SHIFT));
+    d.assert_ratio(0.516);
     assert!(d.key("d-divider-1", "Home"));
     d.assert_ratio(0.2);
     assert!(d.key("d-divider-1", "ArrowLeft"));
     d.assert_ratio(0.2);
+    assert!(!d.run(|dock| dock.is_group_collapsed(DockGroupId(1))), "an arrow does not fold");
     assert!(d.key("d-divider-1", "End"));
+    d.assert_ratio(0.9);
+    assert!(d.key_with("d-divider-1", "ArrowRight", SHIFT));
     d.assert_ratio(0.9);
     assert!(!d.key_with("d-divider-1", "ArrowLeft", ALT));
     assert!(!d.key("d-divider-1", "ArrowUp"), "the other axis");
+
+    let mut column = Dock::new(split(DOWN, 0.5, group(&["a"]), group(&["b"])));
+    assert!(column.key("d-divider-1", "ArrowDown"));
+    column.assert_ratio(316.0 / 600.0);
+    assert!(column.key_with("d-divider-1", "ArrowUp", SHIFT));
+    column.assert_ratio(252.0 / 600.0);
+    assert!(!column.key("d-divider-1", "ArrowLeft"));
+}
+
+#[test]
+fn a_step_is_the_same_distance_at_every_size_and_the_app_can_choose_it() {
+    for width in [406.0, 4006.0] {
+        let mut d = Dock::new(two());
+        d.resize(width, HEIGHT);
+        assert!(d.key("d-divider-1", "ArrowRight"));
+        d.assert_rect("d-divider-1", [(width - 6.0) / 2.0 + 16.0, 0.0, 6.0, HEIGHT]);
+    }
+    let steps = ResizeSteps { arrow_px: 1.0, shift_px: 100.0 };
+    let mut d = Dock::with(two(), Options { steps, ..Options::default() });
+    assert!(d.key("d-divider-1", "ArrowRight"));
+    d.assert_ratio(0.501);
+    assert!(d.key_with("d-divider-1", "ArrowRight", SHIFT));
+    d.assert_ratio(0.601);
+}
+
+#[test]
+fn enter_and_space_fold_the_smaller_side_and_open_it_again() {
+    let folds = |d: &mut Dock| d.run(|dock| [1, 2].map(|group| dock.is_group_collapsed(DockGroupId(group))));
+    for (ratio, folded) in [(0.3, [true, false]), (0.5, [true, false]), (0.7, [false, true])] {
+        for key in ["Enter", " "] {
+            let mut d = Dock::new(split(LEFT, ratio, group(&["a"]), group(&["b"])));
+            assert!(d.key("d-divider-1", key));
+            assert_eq!(folds(&mut d), folded, "{ratio}");
+            assert!(d.key_with("d-divider-1", key, EventFlags::from_modifiers(false, false, false, false, true)));
+            assert_eq!(folds(&mut d), folded, "a key that is held down does not flicker");
+            assert!(d.key("d-divider-1", key));
+            assert_eq!(folds(&mut d), [false, false]);
+            d.assert_ratio(ratio);
+            let group = DockGroupId(if folded[0] { 1 } else { 2 });
+            let fold = |collapsed| DockAction::Collapsed { group, collapsed };
+            assert_eq!(d.take_actions(), [fold(true), fold(false)]);
+            assert!(d.mounts.borrow().values().all(|&mounts| mounts == 1));
+        }
+    }
+    // A side of several groups folds as a whole. What somebody folded on the other side opens first.
+    let mut d = Dock::new(split(LEFT, 0.7, group(&["a"]), split(DOWN, 0.5, group(&["b"]), group(&["c"]))));
+    assert!(d.key("d-divider-1", "Enter"));
+    assert!(d.run(|dock| dock.is_group_collapsed(DockGroupId(2)) && dock.is_group_collapsed(DockGroupId(3))));
+    assert!(d.key("d-divider-1", "Enter"));
+    assert!(d.run(|dock| dock.collapse_group(DockGroupId(1))));
+    assert!(d.key("d-divider-1", "Enter"));
+    assert!(!d.run(|dock| dock.is_group_collapsed(DockGroupId(1))));
+}
+
+#[test]
+fn home_and_end_open_a_folded_side_only_to_make_it_larger() {
+    let mut d = Dock::new(split(LEFT, 0.4, group(&["a"]), group(&["b"])));
+    let is_folded = |d: &mut Dock, group| d.run(|dock| dock.is_group_collapsed(DockGroupId(group)));
+    assert!(d.run(|dock| dock.collapse_group(DockGroupId(1))));
+    assert!(d.key("d-divider-1", "Home"));
+    assert!(is_folded(&mut d, 1), "it is smaller already");
+    assert!(d.key("d-divider-1", "End"));
+    assert!(!is_folded(&mut d, 1));
+    d.assert_ratio(0.9);
+
+    // From two spines, the key opens one, and the other one keeps the size it had.
+    assert!(d.run(|dock| dock.set_split_ratio(DockSplitId(1), 0.4)));
+    d.run(|dock| (dock.collapse_group(DockGroupId(1)), dock.collapse_group(DockGroupId(2))));
+    assert!(d.key("d-divider-1", "Home"));
+    assert!(is_folded(&mut d, 1) && !is_folded(&mut d, 2));
+    d.assert_ratio(0.4);
+}
+
+#[test]
+fn a_folded_side_opens_within_the_limits_that_it_has_open() {
+    // Two groups with a minimum of 200 each, folded together.
+    let mut tree = split(LEFT, 0.5, split(LEFT, 0.5, group(&["a"]), group(&["b"])), group(&["c"]));
+    for group in [1, 2] {
+        tree.set_group_constraints(DockGroupId(group), DockSizeConstraints::min_size(200.0, 0.0));
+        assert!(tree.collapse_group(DockGroupId(group)));
+    }
+    let mut d = Dock::new(tree);
+    let limits = d.run(|dock| dock.geometry().split(DockSplitId(1)).map(|s| (s.min_ratio, s.max_ratio))).expect("split");
+    assert!((limits.0 - 0.406).abs() < 1e-3 && (limits.1 - 0.9).abs() < 1e-3, "{limits:?}");
+    assert!(d.key("d-divider-1", "End"));
+    d.assert_ratio(0.9);
+}
+
+#[test]
+fn a_divider_says_where_it_is_and_what_is_folded() {
+    let mut d = Dock::new(two());
+    assert!(d.key("d-divider-1", "ArrowRight"));
+    let page = super::chrome::html(&d);
+    assert!(page.contains("aria-valuenow=\"51.6\"") && page.contains("aria-valuetext=\"51.6%\""), "{page}");
+    assert!(d.key("d-divider-1", "Enter"));
+    let page = super::chrome::html(&d);
+    assert!(page.contains("aria-valuetext=\"Collapsed: B · C\""), "{page}");
 }
 
 #[test]
@@ -175,7 +275,7 @@ fn from_right_to_left_the_first_side_is_on_the_right_and_grows_to_the_left() {
     d.drag(&[700.0, 600.0], EventFlags::EMPTY);
     d.assert_ratio(0.4);
     assert!(d.key("d-divider-1", "ArrowRight"));
-    d.assert_ratio(0.35);
+    d.assert_ratio(0.384);
     assert!(d.run(|dock| dock.collapse_group(DockGroupId(1))));
     d.assert_rect("d-group-1", [WIDTH - SPINE, 0.0, SPINE, HEIGHT]);
 }

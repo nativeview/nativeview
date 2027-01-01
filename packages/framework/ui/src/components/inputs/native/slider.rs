@@ -24,7 +24,7 @@ use nativeview_view::{
     TypedEventModifier, View, component, table_value,
 };
 
-use crate::components::pan::{PanPhase, pan_modifier};
+use nativeview_primitives::pan::{PanPhase, pan_modifier};
 use crate::focus::Orientation;
 use crate::parts::{
     InteractionProps, TooltipTriggerContext, apply_tooltip_disabled_pointer_events,

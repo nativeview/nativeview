@@ -27,7 +27,7 @@ use nativeview_view::{
 use super::dock::morph::apply_morph_style;
 use crate::components::layout::keyboard::avoiding::{effective_bottom_inset, use_keyboard_insets};
 use crate::components::layout::safe_area::SafeAreaEdges;
-use crate::components::pan::{PanPhase, pan_modifier};
+use nativeview_primitives::pan::{PanPhase, pan_modifier};
 use crate::parts::sheet::floating::{
     apply_floating_sheet_style, effective_display_corners, effective_sheet_extent_px,
     floating_available_extent_px, keyboard_lift_for_sheet, resolve_floating_geometry,

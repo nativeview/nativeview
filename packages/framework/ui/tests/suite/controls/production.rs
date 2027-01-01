@@ -367,7 +367,7 @@ fn combobox_syncs_external_selected_prop_and_real_option_ids() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn split_pane_state_clamping_collapse_drag_and_keyboard() {
+fn split_pane_state_clamping_and_collapse() {
     let mut sp = SplitPaneState::new(Orientation::Horizontal, 1006.0, 0.5)
         .with_divider_size(6.0)
         .with_min_primary(SplitBound::Pixels(200.0))
@@ -376,24 +376,14 @@ fn split_pane_state_clamping_collapse_drag_and_keyboard() {
 
     assert_eq!(sp.usable_size(), 1000.0);
     assert_eq!(sp.effective_bounds_px(), (200.0, 700.0));
-    assert_eq!(sp.aria_value_min(), 0);
-    assert_eq!(sp.clone().with_collapsible(false).aria_value_min(), 20);
     assert_eq!(sp.primary_px(), 500.0);
     assert_eq!(sp.secondary_px(), 500.0);
 
-    assert_eq!(sp.apply_drag_delta(400.0), 700.0);
+    assert_eq!(sp.set_primary_px(900.0), 700.0);
     assert_eq!(sp.secondary_px(), 300.0);
-    assert_eq!(sp.apply_drag_delta(-900.0), 200.0);
+    assert_eq!(sp.set_primary_px(-200.0), 200.0);
     assert_eq!(sp.secondary_px(), 800.0);
-
-    assert!(sp.handle_key("End", 50.0));
-    assert_eq!(sp.primary_px(), 700.0);
-    assert!(sp.handle_key("Home", 50.0));
-    assert_eq!(sp.primary_px(), 200.0);
-    assert!(sp.handle_key("ArrowRight", 50.0));
-    assert_eq!(sp.primary_px(), 250.0);
-    assert!(sp.handle_key("ArrowLeft", 25.0));
-    assert_eq!(sp.primary_px(), 225.0);
+    assert_eq!(sp.set_primary_px(225.0), 225.0);
 
     assert!(sp.collapse());
     assert!(sp.is_collapsed());
@@ -403,15 +393,10 @@ fn split_pane_state_clamping_collapse_drag_and_keyboard() {
     assert!(!sp.is_collapsed());
     assert!((sp.primary_px() - 225.0).abs() < 1e-2);
 
-    let mut vert = SplitPaneState::new(Orientation::Vertical, 506.0, 0.4)
+    let vert = SplitPaneState::new(Orientation::Vertical, 506.0, 0.1)
         .with_divider_size(6.0)
-        .with_min_primary(SplitBound::Ratio(0.2))
-        .with_min_secondary(SplitBound::Ratio(0.2));
-    assert!(!vert.handle_key("ArrowRight", 20.0));
-    assert!(vert.handle_key("ArrowDown", 50.0));
-    assert!((vert.primary_px() - 250.0).abs() < 1e-2);
-    assert!(vert.handle_key("ArrowUp", 100.0));
-    assert!((vert.primary_px() - 150.0).abs() < 1e-2);
+        .with_min_primary(SplitBound::Ratio(0.2));
+    assert!((vert.primary_px() - 100.0).abs() < 1e-2);
 }
 
 #[component]
@@ -428,7 +413,7 @@ fn SplitPaneApp() -> impl View {
                 min_primary: SplitBound::Pixels(160.0),
                 max_primary: SplitBound::Pixels(600.0),
                 min_secondary: SplitBound::Pixels(160.0),
-                keyboard_step_px: 40.0,
+                keyboard_steps: ResizeSteps { arrow_px: 40.0, shift_px: 80.0 },
                 on_change: move |r: f32| last_ratio.set(r),
                 primary: AnyView::new(Text(move || format!("Left {:.2}", last_ratio.get())).test_id("left-pane")),
                 secondary: AnyView::new(Text("Right").test_id("right-pane")),
@@ -445,7 +430,7 @@ fn split_pane_headless_e2e_separator_aria_and_keyboard_resize() {
     assert_eq!(h.raw_str(div, "accessibilityRole"), Some("separator"));
     assert_eq!(h.raw_str(div, "ariaOrientation"), Some("vertical"));
     assert_eq!(h.raw_str(div, "ariaValueNow"), Some("50"));
-    assert_eq!(h.raw_str(div, "ariaValueMin"), Some("0"));
+    assert_eq!(h.raw_str(div, "ariaValueMin"), Some("20"));
     assert_eq!(h.raw_str(div, "ariaValueMax"), Some("75"));
 
     let primary_w0 = h.backend.layout_of(h.find("sp-primary")).unwrap().width;

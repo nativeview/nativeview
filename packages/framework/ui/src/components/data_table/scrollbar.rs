@@ -16,7 +16,7 @@ use nativeview_view::{
 
 use crate::components::data_table::handle::DataTableHandle;
 use crate::components::interactive::InteractionProps;
-use crate::components::pan::{PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanNodeExt, PanPhase};
 use crate::parts::use_is_rtl;
 use crate::theme::use_theme;
 

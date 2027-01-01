@@ -12,7 +12,7 @@ use nativeview_view::{AriaProps, ModifierList, Node, Prop, Show, Text, table_eff
 use crate::components::image_cropper::geometry::{CropHandle, CropRegion};
 use crate::components::image_cropper::state::ImageCropperHandle;
 use crate::components::interactive::InteractionProps;
-use crate::components::pan::{PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanNodeExt, PanPhase};
 use crate::components::primitives::Image;
 use crate::theme::use_theme;
 

@@ -15,7 +15,7 @@ use nativeview_view::{EventCx, Modifier, Node, Show, TypedEventModifier, View, u
 use nativeview_virtual_list::RecycledCell;
 
 use super::{HEADER_ROWS, Sheet};
-use crate::components::pan::{PanEvent, PanPhase};
+use nativeview_primitives::pan::{PanEvent, PanPhase};
 use crate::theme::use_theme;
 
 /// What the pointer went down on.

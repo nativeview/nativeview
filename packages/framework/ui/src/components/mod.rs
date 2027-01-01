@@ -28,7 +28,6 @@ pub mod navigation;
 #[cfg(feature = "overlays")]
 pub mod overlays;
 pub mod pagination;
-pub mod pan;
 pub mod passage_links;
 pub mod primitives;
 pub mod qr_code;
@@ -59,7 +58,7 @@ pub use date::{
 };
 pub use date::{grid as date_picker_grid, input as date_picker_input};
 pub use dock::{
-    DockAction, DockDragSession, DockDropTarget, DockGroup, DockGroupId, DockGroupLayout, DockHandle, DockHeaderMode, DockLabels, DockLayout, DockLayoutGeometry, DockNode, DockPanel, DockPanelRenderer, DockRect, DockSide, DockSizeConstraints, DockSplit, DockSplitId, DockSplitLayout, DockTreeState, DockViewport, DockZone, MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
+    DockAction, DockDragSession, DockDropTarget, DockGroup, DockGroupId, DockGroupLayout, DockHandle, DockHeaderMode, DockLabels, DockLayout, DockLayoutGeometry, DockNode, DockPanel, DockPanelRenderer, DockRect, DockSizeConstraints, DockSplit, DockSplitId, DockSplitLayout, DockTreeState, DockViewport, DockZone, MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
     hit_test_drop_zone, use_dock_state,
 };
 pub use document::{
@@ -418,7 +417,7 @@ pub use pagination::{
     ActiveFilterChip, FacetGroup, FacetOption, FacetRail, FacetRailHandle, FacetRailState,
     PageSlot, Pagination, PaginationHandle, PaginationState, use_facet_rail, use_pagination,
 };
-pub use pan::{PanEvent, PanNodeExt, PanPhase};
+pub use nativeview_primitives::pan::{PanEvent, PanNodeExt, PanPhase};
 #[cfg(all(feature = "animated-icons", not(feature = "icons")))]
 pub use primitives::IconSize;
 pub use primitives::LinkifiedText;
@@ -530,6 +529,7 @@ pub use sliding_panes::{
     SlidingPanes, SlidingPanesLayout, SpineAccent, SpineDescriptor, use_sliding_panes,
 };
 pub use slider::Slider;
+pub use nativeview_primitives::{ResizeSteps, SplitSide};
 pub use split_pane::{SplitBound, SplitPane, SplitPaneState};
 pub use status_strip::{
     Sparkline, SparklineTone, StatusBucket, StatusLevel, StatusStrip, StatusStripSummary,

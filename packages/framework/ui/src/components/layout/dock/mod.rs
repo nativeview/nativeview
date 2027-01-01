@@ -24,7 +24,7 @@ pub use layout::{
     DockGroupLayout, DockLayoutGeometry, DockRect, DockSplitLayout, DockViewport,
 };
 pub use node::{
-    DockAction, DockGroup, DockGroupId, DockNode, DockPanel, DockSide, DockSplit, DockSplitId, DockZone,
+    DockAction, DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, DockZone,
     MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, hit_test_drop_zone,
 };
 pub use state::DockTreeState;
@@ -34,6 +34,7 @@ use std::hash::Hash;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{ContainerSize, use_trait};
+use nativeview_primitives::{DEFAULT_SNAP_TOLERANCE_PX, ResizeSteps, SplitDividerOptions};
 use nativeview_reactive::{
     Callback, CopyProp, Memo, ReadSignal, StoredValue, create_effect, on_cleanup, untrack,
 };
@@ -46,11 +47,8 @@ use nativeview_view::{
 };
 
 use crate::components::interactive::{InteractionProps, use_instance_id};
-use crate::components::pan::{PanEvent, PanNodeExt, PanPhase};
+use nativeview_primitives::pan::{PanEvent, PanNodeExt, PanPhase};
 use crate::components::sliding_panes::DEFAULT_SPINE_WIDTH_PX;
-use crate::components::split_pane_state::{
-    DEFAULT_SNAP_TOLERANCE_PX, SplitPaneState, sanitize_snap_detents,
-};
 use crate::focus::Orientation;
 use crate::parts::use_reading_direction;
 use crate::theme::{Theme, use_theme};
@@ -78,9 +76,7 @@ struct DockCx<K: Clone + Eq + 'static> {
     rtl: Memo<bool>,
     header_mode: CopyProp<DockHeaderMode>,
     labels: CopyProp<DockLabels>,
-    keyboard_step_ratio: CopyProp<f32>,
-    detents: Memo<Vec<f32>>,
-    snap_tolerance_px: CopyProp<f32>,
+    divider: SplitDividerOptions,
     on_action: Option<Callback<DockAction<K>>>,
     /// The panel of the tab under a pointer that goes down, until the dock has heard of it. Only the first pointer gets
     /// to `grab`: another one meanwhile changes nothing.
@@ -211,9 +207,13 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
 /// its row.
 ///
 /// A divider snaps to `snap_detents` (25%, 50% and 75% by default, none with an empty list) within `snap_tolerance_px`
-/// when it is let go, unless Alt or Option is held. Arrows move it, with `Shift` from detent to detent. `Delete` or a
-/// double click brings back the ratio that the split began with. Dragged below the
-/// [`collapse_threshold_px`](DockSizeConstraints::collapse_threshold_px) of a group, it folds the group to a spine.
+/// when it is let go, unless Alt or Option is held. A double click brings back the ratio that the split began with.
+/// Dragged below the [`collapse_threshold_px`](DockSizeConstraints::collapse_threshold_px) of a group, it folds the group
+/// to a spine.
+///
+/// The focused divider moves by `keyboard_steps`: 16 logical pixels for an arrow key, 64 with `Shift`. `Home` and `End`
+/// go to the limits, `Enter` or `Space` folds the smaller side and opens it again, and `Delete` does what a double click
+/// does.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
@@ -223,7 +223,7 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
     #[prop(default)] labels: Prop<DockLabels>,
     #[prop(default = 6.0f32)] divider_size: Prop<f32>,
     #[prop(default = DEFAULT_SPINE_WIDTH_PX)] spine_size: Prop<f32>,
-    #[prop(default = 0.05f32)] keyboard_step_ratio: Prop<f32>,
+    #[prop(default = ResizeSteps::default())] keyboard_steps: Prop<ResizeSteps>,
     #[prop(default)] snap_detents: OptProp<Vec<f32>>,
     #[prop(default = DEFAULT_SNAP_TOLERANCE_PX)] snap_tolerance_px: Prop<f32>,
     #[prop(default)] direction: OptProp<LayoutDirection>,
@@ -235,7 +235,6 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
     let header_mode = header_mode.into_copy();
     let divider_size = divider_size.into_copy();
     let spine_size = spine_size.into_copy();
-    let snap_detents = snap_detents.into_copy();
     let direction = direction.into_copy();
     let nv_style = nv_style.into_copy();
     let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
@@ -247,11 +246,7 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
         rtl: Memo::new(move || use_reading_direction(direction.get()).is_rtl()),
         header_mode,
         labels: labels.into_copy(),
-        keyboard_step_ratio: keyboard_step_ratio.into_copy(),
-        detents: Memo::new(move || {
-            snap_detents.get().map_or_else(|| SplitPaneState::SNAP_POINTS.to_vec(), sanitize_snap_detents)
-        }),
-        snap_tolerance_px: snap_tolerance_px.into_copy(),
+        divider: SplitDividerOptions::new(keyboard_steps.into_copy(), snap_detents, snap_tolerance_px.into_copy()),
         on_action,
         pressed: StoredValue::new(None),
         grab: StoredValue::new(Grab::None),

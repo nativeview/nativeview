@@ -26,11 +26,13 @@ pub mod into_view;
 pub mod overlay;
 #[cfg(feature = "overlays")]
 pub mod overlay_motion;
+pub mod pan;
 #[cfg(feature = "overlays")]
 pub mod positioning;
 pub mod presentation;
 pub mod pressable;
 pub mod scroll_affordance;
+pub mod split_divider;
 pub mod typeahead;
 pub mod visually_hidden;
 pub mod widgets;
@@ -141,6 +143,7 @@ pub use presentation::{
     use_leaf_presentation_mode, use_overlay_presentation, use_presentation_mode,
     use_presentation_policy,
 };
+pub use pan::{PanEvent, PanNodeExt, PanPhase};
 #[cfg(feature = "button")]
 pub use pressable::Pressable;
 pub use pressable::{
@@ -151,6 +154,10 @@ pub use pressable::{
     use_control_cursor_policy,
 };
 pub use scroll_affordance::{DEFAULT_SCROLL_DRAG_SLOP_PX, ScrollAffordance};
+pub use split_divider::{
+    DEFAULT_SNAP_TOLERANCE_PX, DEFAULT_SPLIT_DETENTS, ResizeSteps, SplitDividerOptions, SplitHost, SplitKey,
+    SplitMetrics, SplitPlace, SplitSide, cancel_split_drag, split_detents, split_divider, split_divider_style,
+};
 pub use typeahead::{DEFAULT_TYPEAHEAD_TIMEOUT_MS, TypeaheadBuffer};
 pub use visually_hidden::{VisuallyHidden, live_region, visually_hidden_style};
 #[cfg(feature = "checkbox")]

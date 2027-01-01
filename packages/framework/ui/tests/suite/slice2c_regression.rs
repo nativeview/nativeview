@@ -429,7 +429,7 @@ fn split_pane_and_bottom_sheet_are_drift_free_and_sync_props() {
         1,
         true,
     );
-    assert_eq!(h.raw_str(h.find("drift-sp-divider"), "ariaValueNow"), Some("63")); // 500/800 = 62.5 -> 63
+    assert_eq!(h.raw_str(h.find("drift-sp-divider"), "ariaValueNow"), Some("62.5")); // 500 / 800
     h.pointer_event(
         "drift-sp-divider",
         InteractionEvent::PointerMove,
@@ -440,7 +440,7 @@ fn split_pane_and_bottom_sheet_are_drift_free_and_sync_props() {
     );
     assert_eq!(
         h.raw_str(h.find("drift-sp-divider"), "ariaValueNow"),
-        Some("63"),
+        Some("62.5"),
         "dragging back while still past max_primary must remain clamped without drift"
     );
     h.pointer_event(
@@ -745,8 +745,8 @@ fn round2_header_escape_collapsed_jitter_chorded_up_tooltip_batch_and_empty_id()
         "same-batch Tooltip PointerEnter + Escape must stop propagation and keep outer Dialog open"
     );
 
-    // P1-2: Collapsed SplitPane click with <= 2px rightward jitter restores saved 50% ratio.
-    h.press("r2-sp-divider");
+    // P1-2: a click on a collapsed SplitPane with <= 2px of jitter opens nothing and loses no ratio.
+    h.keydown("r2-sp-divider", "Enter", false);
     assert_eq!(
         h.raw_str(h.find("r2-sp-primary"), "data-collapsed"),
         Some("true")
@@ -778,12 +778,13 @@ fn round2_header_escape_collapsed_jitter_chorded_up_tooltip_batch_and_empty_id()
     h.press("r2-sp-divider");
     assert_eq!(
         h.raw_str(h.find("r2-sp-primary"), "data-collapsed"),
-        Some("false")
+        Some("true")
     );
+    h.keydown("r2-sp-divider", "Enter", false);
     assert_eq!(
         h.raw_str(h.find("r2-sp-divider"), "ariaValueNow"),
         Some("50"),
-        "1px jitter click on collapsed SplitPane must restore saved 50% ratio"
+        "Enter must restore the saved 50% ratio after a click with 1px of jitter"
     );
 
     // P2-1: Chorded right-button PointerUp mid-drag must not abort active SplitPane primary drag.
@@ -814,7 +815,7 @@ fn round2_header_escape_collapsed_jitter_chorded_up_tooltip_batch_and_empty_id()
     );
     assert_eq!(
         h.raw_str(h.find("r2-sp-divider"), "ariaValueNow"),
-        Some("60"),
+        Some("60.1"),
         "chorded non-primary PointerUp must not abort primary SplitPane drag"
     );
     h.pointer_event(

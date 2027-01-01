@@ -89,6 +89,26 @@ export async function runLayoutAndDndSection({
     throw new Error(`SplitPane off-strip drag failed or collapsed on release: before=${spInfo.w0} after=${JSON.stringify(spAfter)}`);
   }
 
+  // A single click leaves the split alone, and a double click brings the first ratio back.
+  const spWidth = () => evalJs(cdp, `document.querySelector('[data-testid="ks-split-pane-primary"]').getBoundingClientRect().width`);
+  const spClick = async (clickCount) => {
+    const at = await evalJs(
+      cdp,
+      `(() => { const r = document.querySelector('[data-testid="ks-split-pane-divider"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`
+    );
+    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", buttons: 1, clickCount });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", buttons: 0, clickCount });
+    await new Promise((r) => setTimeout(r, 80));
+  };
+  await new Promise((r) => setTimeout(r, 600));
+  await spClick(1);
+  const spSingle = await spWidth();
+  await spClick(2);
+  const spDouble = await spWidth();
+  if (Math.abs(spSingle - spAfter.w1) > 1 || Math.abs(spDouble - spInfo.w0) > 1) {
+    throw new Error(`SplitPane clicks: dragged=${spAfter.w1} single=${spSingle} double=${spDouble} first=${spInfo.w0}`);
+  }
+
   await runContainerQuerySuite({ cdp, evalJs, waitForCondition, capturePng, qaDir });
 
   // VirtualList controlled scroll: Jump #500 -> wheel -> Jump #0 -> wheel -> repeat Jump #0!

@@ -1,5 +1,5 @@
-//! `SplitPane`: snap detents of the app, the free position with Alt/Option, and the way back to the
-//! initial ratio by double click and by key.
+//! `SplitPane` with real events: snap detents of the app, the free position with Alt/Option, keys in logical pixels, collapsing by a
+//! drag and by key, and the way back to the initial ratio by double click and by key.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -13,11 +13,7 @@ use nativeview_view::{AnyView, Text};
 use crate::common::UiHarness;
 
 const THIRDS: [f32; 2] = [1.0 / 3.0, 2.0 / 3.0];
-
-/// 900 px for both panes.
-fn state() -> SplitPaneState {
-    SplitPaneState::new(Orientation::Horizontal, 906.0, 0.5).with_divider_size(6.0)
-}
+const SHIFT: EventFlags = EventFlags::from_modifiers(false, false, true, false, false);
 
 struct Fixture {
     h: UiHarness,
@@ -28,6 +24,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(collapsible: bool, rtl: bool) -> Self {
+        Self::with(collapsible, rtl, Orientation::Horizontal, ResizeSteps::default())
+    }
+
+    fn with(collapsible: bool, rtl: bool, orientation: Orientation, steps: ResizeSteps) -> Self {
         let (ratio, reports) = (Rc::new(Cell::new(0.5)), Rc::new(Cell::new(0)));
         let slot = Rc::new(Cell::new(None));
         let (r, n, out) = (Rc::clone(&ratio), Rc::clone(&reports), Rc::clone(&slot));
@@ -37,6 +37,8 @@ impl Fixture {
             let (r, n) = (Rc::clone(&r), Rc::clone(&n));
             let split = SplitPane::builder()
                 .test_id("sp")
+                .orientation(orientation)
+                .keyboard_steps(steps)
                 .container_size(906.0)
                 .snap_detents(move || detents.get())
                 .snap_tolerance_px(10.0)
@@ -87,74 +89,21 @@ impl Fixture {
         self.h.dispatch(&batch);
     }
 
+    fn key(&mut self, key: &str, flags: EventFlags) {
+        self.h.keydown_with("sp-divider", key, flags);
+    }
+
+    fn now(&self) -> Option<&str> {
+        self.h.raw_str(self.h.find("sp-divider"), "ariaValueNow")
+    }
+
+    fn is_collapsed(&self) -> bool {
+        self.h.raw_str(self.h.find("sp-primary"), "data-collapsed") == Some("true")
+    }
+
     #[track_caller]
     fn assert_px(&self, px: f32) {
         assert!((self.ratio.get() * 900.0 - px).abs() < 0.5, "{} is not {px}", self.ratio.get() * 900.0);
-    }
-}
-
-#[test]
-fn the_nearest_detent_wins_and_the_tolerance_is_in_pixels() {
-    let mut st = state();
-    st.set_snap_detents(Some(THIRDS.to_vec()));
-    st.set_primary_px(311.0);
-    assert!(!st.snap_to_nearest_point(10.0), "11 px away");
-    st.set_primary_px(309.0);
-    assert!(st.snap_to_nearest_point(10.0));
-    assert!((st.primary_px() - 300.0).abs() < 0.1);
-    assert!(st.step_snap_point(true));
-    assert!((st.primary_px() - 600.0).abs() < 0.1);
-    assert!(!st.step_snap_point(true), "no detent beyond the last");
-    assert!(st.step_snap_point(false));
-    assert!((st.primary_px() - 300.0).abs() < 0.1);
-
-    st.set_snap_detents(Some(vec![0.48, 0.5]));
-    st.set_primary_px(448.0);
-    assert!(st.snap_to_nearest_point(40.0));
-    assert!((st.primary_px() - 450.0).abs() < 0.1, "0.5 is nearer than 0.48");
-}
-
-#[test]
-fn the_tolerance_is_the_same_distance_at_every_size() {
-    for usable in [240.0, 900.0, 4000.0] {
-        let mut st = SplitPaneState::new(Orientation::Horizontal, usable + 6.0, 0.4).with_divider_size(6.0);
-        st.set_primary_px(usable / 2.0 + 9.0);
-        assert!(!st.snap_to_nearest_point(8.0), "9 px away on {usable}");
-        st.set_primary_px(usable / 2.0 - 7.0);
-        assert!(st.snap_to_nearest_point(8.0), "7 px away on {usable}");
-        assert!((st.primary_px() - usable / 2.0).abs() < 0.1);
-    }
-}
-
-#[test]
-fn unusable_detents_and_tolerances_do_nothing() {
-    let mut st = state();
-    st.set_snap_detents(Some(vec![0.75, f32::NAN, 0.25, -0.1, 1.5, 0.25, f32::INFINITY]));
-    assert_eq!(st.snap_detents(), [0.25, 0.75]);
-    st.set_primary_px(230.0);
-    for tolerance in [0.0, -8.0, f32::NAN, f32::INFINITY] {
-        assert!(!st.snap_to_nearest_point(tolerance), "{tolerance}");
-    }
-    st.set_snap_detents(Some(Vec::new()));
-    assert!(!st.snap_to_nearest_point(1000.0) && !st.step_snap_point(true));
-    st.set_snap_detents(None);
-    assert_eq!(st.snap_detents(), SplitPaneState::SNAP_POINTS);
-
-    let mut unmeasured = SplitPaneState::new(Orientation::Horizontal, 0.0, 0.5);
-    assert!(!unmeasured.snap_to_nearest_point(8.0));
-}
-
-#[test]
-fn a_key_brings_the_initial_ratio_back() {
-    for key in ["Delete", "Backspace"] {
-        let mut st = state();
-        assert!(!st.handle_key(key, 24.0), "it is there already");
-        st.set_primary_px(700.0);
-        assert!(st.handle_key(key, 24.0));
-        assert!((st.primary_px() - 450.0).abs() < 0.1);
-        assert!(st.collapse());
-        assert!(st.handle_key(key, 24.0) && !st.is_collapsed(), "{key} opens a collapsed pane");
-        assert!((st.primary_px() - 450.0).abs() < 0.1);
     }
 }
 
@@ -192,30 +141,263 @@ fn detents_can_change_while_the_app_runs() {
 }
 
 #[test]
-fn a_double_click_resets_a_divider_that_does_not_collapse() {
-    let mut f = Fixture::new(false, false);
+fn a_single_click_does_nothing_and_a_double_click_resets() {
+    for collapsible in [true, false] {
+        let mut f = Fixture::new(collapsible, false);
+        f.drag(&[450.0, 520.0], EventFlags::EMPTY);
+        f.click(2); // The click that ends the drag, soon after another one.
+        f.assert_px(520.0);
+        f.click(1);
+        f.assert_px(520.0);
+        assert!(!f.is_collapsed());
+        f.click(2);
+        f.assert_px(450.0);
+        let reports = f.reports.get();
+        f.click(3);
+        f.click(2);
+        assert_eq!(f.reports.get(), reports, "nothing changes any more");
+    }
+    let mut f = Fixture::new(true, false);
     f.drag(&[450.0, 520.0], EventFlags::EMPTY);
-    f.click(1); // The click that ends the drag.
-    f.assert_px(520.0);
     f.click(1);
-    f.assert_px(520.0);
+    f.key("Enter", EventFlags::EMPTY);
+    f.click(1);
+    assert!(f.is_collapsed(), "a click opens nothing");
     f.click(2);
+    assert!(!f.is_collapsed());
     f.assert_px(450.0);
-    let reports = f.reports.get();
-    f.click(3);
-    f.click(2);
-    assert_eq!(f.reports.get(), reports, "nothing changes any more");
 }
 
 #[test]
-fn a_click_collapses_at_once_and_the_next_one_opens_where_it_was() {
+fn keys_move_the_divider_by_pixels() {
+    let mut f = Fixture::new(false, false);
+    f.key("ArrowRight", EventFlags::EMPTY);
+    f.assert_px(466.0);
+    assert_eq!(f.now(), Some("51.8"), "a step of a few pixels is heard");
+    f.key("ArrowLeft", SHIFT);
+    f.assert_px(402.0);
+    f.key("ArrowRight", SHIFT);
+    f.assert_px(466.0);
+    f.key("Home", EventFlags::EMPTY);
+    f.assert_px(80.0);
+    let reports = f.reports.get();
+    f.key("ArrowLeft", EventFlags::EMPTY);
+    f.key("ArrowUp", EventFlags::EMPTY);
+    f.key("Enter", EventFlags::EMPTY);
+    f.key("ArrowRight", EventFlags::from_modifiers(false, true, false, false, false));
+    f.assert_px(80.0);
+    assert_eq!(f.reports.get(), reports);
+    f.key("End", EventFlags::EMPTY);
+    f.assert_px(820.0);
+    f.key("ArrowRight", SHIFT);
+    f.assert_px(820.0);
+    f.key("Delete", EventFlags::EMPTY);
+    f.assert_px(450.0);
+}
+
+#[test]
+fn keys_mean_what_people_see_from_right_to_left_and_from_top_to_bottom() {
+    let mut f = Fixture::new(true, true);
+    f.key("ArrowLeft", EventFlags::EMPTY);
+    f.assert_px(466.0);
+    f.key("ArrowRight", SHIFT);
+    f.assert_px(402.0);
+    f.key("Home", EventFlags::EMPTY);
+    f.assert_px(80.0);
+
+    for rtl in [false, true] {
+        let mut f = Fixture::with(true, rtl, Orientation::Vertical, ResizeSteps::default());
+        f.key("ArrowDown", EventFlags::EMPTY);
+        f.assert_px(466.0);
+        f.key("ArrowUp", SHIFT);
+        f.assert_px(402.0);
+        f.key("ArrowRight", EventFlags::EMPTY);
+        f.assert_px(402.0);
+    }
+}
+
+#[test]
+fn steps_of_the_app_replace_the_default_and_one_that_is_no_distance_does_not() {
+    let steps = ResizeSteps { arrow_px: 5.0, shift_px: f32::NAN };
+    let mut f = Fixture::with(true, false, Orientation::Horizontal, steps);
+    f.key("ArrowRight", EventFlags::EMPTY);
+    f.assert_px(455.0);
+    f.key("ArrowRight", SHIFT);
+    f.assert_px(519.0);
+}
+
+#[test]
+fn a_collapsed_pane_opens_for_keys_that_make_it_larger() {
+    let held = EventFlags::from_modifiers(false, false, false, false, true);
     let mut f = Fixture::new(true, false);
     f.drag(&[450.0, 520.0], EventFlags::EMPTY);
-    f.click(1); // The click that ends the drag.
     f.click(1);
-    assert_eq!(f.h.raw_str(f.h.find("sp-divider"), "ariaValueNow"), Some("0"));
-    f.click(2);
-    f.assert_px(520.0);
+    for key in ["Enter", " "] {
+        f.key(key, EventFlags::EMPTY);
+        assert!(f.is_collapsed());
+        assert_eq!(f.now(), Some("0"));
+        f.key(key, held);
+        assert!(f.is_collapsed(), "a key that is held down does not flicker");
+        for smaller in ["ArrowLeft", "Home"] {
+            f.key(smaller, EventFlags::EMPTY);
+            assert!(f.is_collapsed(), "{smaller}");
+        }
+        f.key("ArrowRight", EventFlags::EMPTY);
+        assert!(!f.is_collapsed());
+        f.assert_px(520.0);
+    }
+    f.key("Enter", EventFlags::EMPTY);
+    f.key("End", EventFlags::EMPTY);
+    f.assert_px(820.0);
+}
+
+#[test]
+fn below_half_of_its_least_size_a_drag_collapses_the_pane_and_opens_it_on_the_way_back() {
+    let mut f = Fixture::new(true, false);
+    f.pointer(InteractionEvent::PointerDown, 450.0, EventFlags::EMPTY);
+    f.pointer(InteractionEvent::PointerMove, 41.0, EventFlags::EMPTY);
+    f.assert_px(80.0);
+    f.pointer(InteractionEvent::PointerMove, 39.0, EventFlags::EMPTY);
+    assert!(f.is_collapsed());
+    f.assert_px(0.0);
+    let reports = f.reports.get();
+    f.pointer(InteractionEvent::PointerMove, 10.0, EventFlags::EMPTY);
+    assert_eq!(f.reports.get(), reports);
+    f.pointer(InteractionEvent::PointerMove, 200.0, EventFlags::EMPTY);
+    assert!(!f.is_collapsed());
+    f.assert_px(200.0);
+    f.pointer(InteractionEvent::PointerMove, -30.0, EventFlags::EMPTY);
+    f.pointer(InteractionEvent::PointerUp, -30.0, EventFlags::EMPTY);
+    f.click(1);
+    assert!(f.is_collapsed());
+    f.key("Enter", EventFlags::EMPTY);
+    f.assert_px(450.0);
+
+    // From the edge, a touch of the divider opens nothing, and a drag that goes back keeps the old size.
+    f.key("Enter", EventFlags::EMPTY);
+    f.drag(&[3.0, 30.0], EventFlags::EMPTY);
+    f.click(1);
+    assert!(f.is_collapsed());
+    f.drag(&[3.0, 223.0, 3.0], EventFlags::EMPTY);
+    f.click(1);
+    assert!(f.is_collapsed());
+    f.key("Enter", EventFlags::EMPTY);
+    f.assert_px(450.0);
+
+    let mut fixed = Fixture::new(false, false);
+    fixed.drag(&[450.0, -50.0], EventFlags::EMPTY);
+    assert!(!fixed.is_collapsed());
+    fixed.assert_px(80.0);
+}
+
+#[test]
+fn a_drag_collapses_the_pane_on_the_right_where_people_read_from_right_to_left() {
+    let mut f = Fixture::new(true, true);
+    f.drag(&[450.0, 870.0], EventFlags::EMPTY);
+    assert!(f.is_collapsed());
+}
+
+#[test]
+fn the_app_sets_how_far_a_drag_goes_until_the_pane_collapses() {
+    // 1000 px for both panes, at least 200 for the first one.
+    let with = |threshold| {
+        let mut st = SplitPaneState::new(Orientation::Horizontal, 1006.0, 0.5)
+            .with_divider_size(6.0)
+            .with_min_primary(SplitBound::Pixels(200.0));
+        st.set_collapse_threshold_px(threshold);
+        st
+    };
+    let drag_to = |st: &mut SplitPaneState, px: f32| {
+        let held = st.metrics();
+        st.put(held.dragged(&held, px - st.primary_px()));
+    };
+    // Also above the least size, as in `DockLayout`.
+    for (threshold, folds_below) in [(None, 100.0), (Some(30.0), 30.0), (Some(200.0), 200.0), (Some(260.0), 260.0)] {
+        let mut st = with(threshold);
+        assert_eq!(st.collapse_threshold_px(), folds_below);
+        drag_to(&mut st, folds_below);
+        assert!(!st.is_collapsed(), "{threshold:?}");
+        drag_to(&mut st, folds_below - 1.0);
+        assert!(st.is_collapsed(), "{threshold:?}");
+        drag_to(&mut st, 300.0);
+        assert!(!st.is_collapsed() && (st.primary_px() - 300.0).abs() < 0.1);
+    }
+    // 0 and what is no distance turn it off. A pane that a key collapsed still opens by a drag.
+    for threshold in [0.0, -5.0, f32::NAN, f32::INFINITY] {
+        let mut st = with(Some(threshold));
+        drag_to(&mut st, -300.0);
+        assert!(!st.is_collapsed() && (st.primary_px() - 200.0).abs() < 0.1, "{threshold}");
+        st.collapse();
+        for (px, collapsed) in [(-10.0, true), (99.0, true), (100.0, false)] {
+            drag_to(&mut st, px);
+            assert_eq!(st.is_collapsed(), collapsed, "{threshold}, {px}");
+        }
+    }
+    let mut fixed = with(Some(150.0)).with_collapsible(false);
+    drag_to(&mut fixed, 0.0);
+    assert!(!fixed.is_collapsed());
+    assert_eq!(fixed.collapse_threshold_px(), 0.0);
+}
+
+#[test]
+fn the_threshold_can_change_while_the_app_runs() {
+    let slot = Rc::new(Cell::new(None));
+    let out = Rc::clone(&slot);
+    let mut h = UiHarness::new(move || {
+        let threshold = Signal::new(Some(0.0f32));
+        out.set(Some(threshold));
+        let split = SplitPane::builder()
+            .test_id("sp")
+            .container_size(906.0)
+            .collapse_threshold_px(move || threshold.get())
+            .primary(AnyView::new(Text("Left")))
+            .secondary(AnyView::new(Text("Right")))
+            .build();
+        ThemeProvider::builder().children(split).build()
+    });
+    let threshold = slot.get().expect("threshold");
+    for (px, collapsed) in [(Some(0.0), "false"), (Some(60.0), "true"), (None, "false")] {
+        h.surface.runtime().run(|| threshold.set(px));
+        h.render();
+        for (kind, x) in [
+            (InteractionEvent::PointerDown, 450.0),
+            (InteractionEvent::PointerMove, 50.0),
+            (InteractionEvent::PointerUp, 50.0),
+        ] {
+            h.pointer_event("sp-divider", kind, x, 20.0, u16::from(kind != InteractionEvent::PointerUp), true);
+        }
+        assert_eq!(h.raw_str(h.find("sp-primary"), "data-collapsed"), Some(collapsed), "{px:?}");
+        h.keydown("sp-divider", "Delete", false);
+    }
+}
+
+#[test]
+fn a_split_without_a_size_keeps_its_ratio_in_a_drag() {
+    let mut st = SplitPaneState::new(Orientation::Horizontal, 0.0, 0.4);
+    let held = st.metrics();
+    assert!(!st.put(held.dragged(&held, -20.0)) && !st.is_collapsed());
+    st.set_container_size(1006.0);
+    assert!((st.primary_px() - 400.0).abs() < 0.1);
+}
+
+#[test]
+fn escape_and_a_lost_pointer_put_the_divider_back() {
+    let mut f = Fixture::new(true, false);
+    for to in [700.0, 5.0] {
+        f.pointer(InteractionEvent::PointerDown, 450.0, EventFlags::EMPTY);
+        f.pointer(InteractionEvent::PointerMove, to, EventFlags::EMPTY);
+        f.key("Escape", EventFlags::EMPTY);
+        f.assert_px(450.0);
+        f.pointer(InteractionEvent::PointerMove, 600.0, EventFlags::EMPTY);
+        f.pointer(InteractionEvent::PointerUp, 600.0, EventFlags::EMPTY);
+        f.click(1);
+        f.assert_px(450.0);
+        f.pointer(InteractionEvent::PointerDown, 450.0, EventFlags::EMPTY);
+        f.pointer(InteractionEvent::PointerMove, to, EventFlags::EMPTY);
+        f.pointer(InteractionEvent::PointerCancel, to, EventFlags::EMPTY);
+        f.assert_px(450.0);
+        assert!(!f.is_collapsed());
+    }
 }
 
 #[test]

@@ -1,46 +1,10 @@
-//! Pure headless resizable split-pane state machine ([`SplitPaneState`] & [`SplitBound`])
-//! supporting pixel or ratio constraints, collapse/restore memory, pointer drag deltas, and
-//! accessible keyboard (`Arrow`/`Home`/`End`/`Enter`/`Space`) separator resizing.
+//! The sizes of a [`super::SplitPane`]: its bounds, its ratio, and whether the primary pane is collapsed. What people do to
+//! the divider is in [`nativeview_primitives::split_divider`].
 
-use std::borrow::Cow;
+use nativeview_abi::num::finite_non_neg_f32;
+use nativeview_primitives::{SplitMetrics, SplitPlace};
 
 use crate::focus::Orientation;
-
-/// Detents as the functions below need them: ascending, unique and within `0.0..=1.0`.
-pub fn sanitize_snap_detents(mut detents: Vec<f32>) -> Vec<f32> {
-    detents.retain(|d| (0.0..=1.0).contains(d));
-    detents.sort_by(f32::total_cmp);
-    detents.dedup();
-    detents
-}
-
-/// The detent after (`forward`) or before `ratio`.
-pub fn step_ratio_detents(ratio: f32, detents: &[f32], forward: bool) -> Option<f32> {
-    let mut detents = detents.iter().copied();
-    if forward {
-        detents.find(|&p| p > ratio + 0.01)
-    } else {
-        detents.rfind(|&p| p < ratio - 0.01)
-    }
-}
-
-/// How near to a detent a divider has to be let go to snap to it, in logical pixels.
-pub const DEFAULT_SNAP_TOLERANCE_PX: f32 = 8.0;
-
-/// The detent nearest to `ratio`, or `ratio` itself when none is within `tolerance_px` on a split
-/// of `usable_px`.
-pub fn snap_ratio_to_detents(ratio: f32, detents: &[f32], tolerance_px: f32, usable_px: f32) -> f32 {
-    if !tolerance_px.is_finite() || tolerance_px <= 0.0 {
-        return ratio;
-    }
-    let distance = |detent: f32| (ratio - detent).abs() * usable_px;
-    detents
-        .iter()
-        .copied()
-        .filter(|&detent| usable_px > 0.0 && distance(detent) <= tolerance_px)
-        .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
-        .unwrap_or(ratio)
-}
 
 /// Size constraint expressed either in logical pixels or as a fraction (`0.0..=1.0`) of the
 /// usable split axis.
@@ -80,22 +44,21 @@ impl SplitBound {
     }
 }
 
-/// Headless resizable split-pane state machine supporting pixel or ratio constraints,
-/// collapse/restore toggle, pointer drag delta updates, and keyboard resizing.
+/// Two panes along an axis: how large they may be and are, and whether the primary one is collapsed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SplitPaneState {
     orientation: Orientation,
     container_size: f32,
     divider_size: f32,
+    /// Also the one that a collapsed pane opens with.
     primary_ratio: f32,
     default_ratio: f32,
-    snap_detents: Cow<'static, [f32]>,
     min_primary: SplitBound,
     max_primary: Option<SplitBound>,
     min_secondary: SplitBound,
     collapsible: bool,
+    collapse_threshold_px: Option<f32>,
     collapsed: bool,
-    pre_collapse_ratio: f32,
 }
 
 impl SplitPaneState {
@@ -117,13 +80,12 @@ impl SplitPaneState {
             divider_size: 6.0,
             primary_ratio: ratio,
             default_ratio: ratio,
-            snap_detents: Cow::Borrowed(&Self::SNAP_POINTS),
             min_primary: SplitBound::Pixels(0.0),
             max_primary: None,
             min_secondary: SplitBound::Pixels(0.0),
             collapsible: true,
+            collapse_threshold_px: None,
             collapsed: false,
-            pre_collapse_ratio: ratio,
         }
     }
 
@@ -169,33 +131,47 @@ impl SplitPaneState {
         self
     }
 
-    /// Replaces the snap detents (e.g. thirds, `Some(vec![1.0 / 3.0, 2.0 / 3.0])`). Values outside
-    /// `0.0..=1.0` are left out; `None` brings back [`Self::SNAP_POINTS`].
-    pub fn set_snap_detents(&mut self, detents: Option<Vec<f32>>) {
-        self.snap_detents = detents.map_or(Cow::Borrowed(&Self::SNAP_POINTS), |custom| {
-            Cow::Owned(sanitize_snap_detents(custom))
-        });
+    /// Sets the size of the primary pane below which a drag collapses it, in logical pixels. `0` never does,
+    /// and `None` stands for half of its least size.
+    pub fn set_collapse_threshold_px(&mut self, threshold: Option<f32>) {
+        self.collapse_threshold_px = threshold.map(finite_non_neg_f32);
     }
 
-    /// Returns the currently configured proportional snap detents.
-    #[inline]
-    pub fn snap_detents(&self) -> &[f32] {
-        &self.snap_detents
+    /// The size of the primary pane below which a drag collapses it. 0 when a drag never does.
+    pub fn collapse_threshold_px(&self) -> f32 {
+        if self.collapsible { self.collapse_threshold_px.unwrap_or_else(|| self.half_least_px()) } else { 0.0 }
     }
 
-    /// Returns the initial/default ratio restored by [`Self::reset_to_default`].
-    #[inline]
-    pub fn default_ratio(&self) -> f32 {
-        self.default_ratio
+    fn half_least_px(&self) -> f32 {
+        self.effective_bounds_px().0 * 0.5
     }
 
-    /// Resets the split back to [`Self::default_ratio`] (uncollapsing if needed). Returns `true`
-    /// when the ratio or collapsed state changed.
-    pub fn reset_to_default(&mut self) -> bool {
-        let was_collapsed = self.collapsed;
-        let prev = self.primary_px();
-        let next = self.set_primary_ratio(self.default_ratio);
-        was_collapsed || (next - prev).abs() > 1e-4
+    /// What the divider needs to know.
+    pub fn metrics(&self) -> SplitMetrics {
+        let usable_px = self.usable_size();
+        let (min_px, max_px) = self.effective_bounds_px();
+        let ratio = |px: f32| if usable_px > 0.0 { px / usable_px } else { 0.0 };
+        let threshold = self.collapse_threshold_px();
+        // A collapsed pane also opens without a threshold, once the divider is clearly dragged away from the edge.
+        let fold_below_px = if self.collapsed { threshold.max(self.half_least_px()) } else { threshold };
+        SplitMetrics {
+            place: SplitPlace { ratio: self.primary_ratio, folded: [self.collapsed, false] },
+            default_ratio: self.default_ratio,
+            min_ratio: ratio(min_px),
+            max_ratio: ratio(max_px),
+            usable_px,
+            side_px: [self.primary_px(), self.secondary_px()],
+            foldable: [self.collapsible, false],
+            fold_below_px: [fold_below_px, 0.0],
+        }
+    }
+
+    /// Puts the divider at `place`. Returns `true` if the panes have other sizes then.
+    pub fn put(&mut self, place: SplitPlace) -> bool {
+        let before = (self.collapsed, self.primary_px());
+        self.primary_ratio = place.ratio.clamp(0.0, 1.0);
+        self.collapsed = place.folded[0] && self.collapsible;
+        self.collapsed != before.0 || (self.primary_px() - before.1).abs() > 1e-4
     }
 
     /// Synchronizes component configuration props (`orientation`, `container_size`, `divider_size`,
@@ -336,76 +312,17 @@ impl SplitPaneState {
         }
     }
 
-    /// Canonical proportional snap detents (`25%`, `50%`, `75%`).
-    pub const SNAP_POINTS: [f32; 3] = [0.25, 0.50, 0.75];
-
-    /// Snaps the divider to the nearest of [`Self::snap_detents`] within `tolerance_px` logical
-    /// pixels, inside the effective bounds. Returns `true` if it moved.
-    pub fn snap_to_nearest_point(&mut self, tolerance_px: f32) -> bool {
-        if self.collapsed {
-            return false;
-        }
-        let cur = self.primary_ratio();
-        let snapped = snap_ratio_to_detents(cur, &self.snap_detents, tolerance_px, self.usable_size());
-        if (snapped - cur).abs() <= 1e-4 {
-            return false;
-        }
-        let prev = self.primary_px();
-        let next = self.set_primary_ratio(snapped);
-        (next - prev).abs() > 1e-4
-    }
-
-    /// Steps to the next (`forward == true`) or previous (`forward == false`) configured
-    /// [`Self::snap_detents`] detent beyond the current ratio. Returns `true` if the ratio moved.
-    pub fn step_snap_point(&mut self, forward: bool) -> bool {
-        let cur = self.primary_ratio();
-        if let Some(pt) = step_ratio_detents(cur, &self.snap_detents, forward) {
-            let prev = self.primary_px();
-            let next = self.set_primary_ratio(pt);
-            (next - prev).abs() > 1e-4
-        } else {
-            false
-        }
-    }
-
     /// Sets primary pane size in logical pixels, uncollapsing if needed and clamping to bounds.
     pub fn set_primary_px(&mut self, px: f32) -> f32 {
         let usable = self.usable_size();
         if usable <= 0.0 {
-            self.primary_ratio = 0.0;
             return 0.0;
         }
         self.collapsed = false;
         let (min_p, max_p) = self.effective_bounds_px();
         let clamped = if px.is_finite() { px } else { min_p }.clamp(min_p, max_p);
         self.primary_ratio = (clamped / usable).clamp(0.0, 1.0);
-        self.pre_collapse_ratio = self.primary_ratio;
         clamped
-    }
-
-    /// Sets primary pane ratio (`0.0..=1.0`), uncollapsing if needed and clamping to bounds.
-    pub fn set_primary_ratio(&mut self, ratio: f32) -> f32 {
-        let r = if ratio.is_finite() {
-            ratio.clamp(0.0, 1.0)
-        } else {
-            0.5
-        };
-        self.set_primary_px(r * self.usable_size())
-    }
-
-    /// Applies an incremental pointer drag delta along the split axis (`+delta` grows primary).
-    pub fn apply_drag_delta(&mut self, delta_px: f32) -> f32 {
-        if !delta_px.is_finite() || delta_px == 0.0 {
-            return self.primary_px();
-        }
-        if self.collapsed {
-            if delta_px > 0.0 {
-                return self.set_primary_px(delta_px);
-            }
-            return 0.0;
-        }
-        let next = self.primary_px() + delta_px;
-        self.set_primary_px(next)
     }
 
     /// Collapses the primary pane to `0px`, remembering the previous ratio for [`Self::restore`].
@@ -413,7 +330,6 @@ impl SplitPaneState {
         if !self.collapsible || self.collapsed {
             return false;
         }
-        self.pre_collapse_ratio = self.primary_ratio;
         self.collapsed = true;
         true
     }
@@ -424,101 +340,13 @@ impl SplitPaneState {
             return false;
         }
         self.collapsed = false;
-        self.primary_ratio = self.pre_collapse_ratio;
         self.reclamp();
         true
     }
 
-    /// Toggles collapsed state; returns the new `is_collapsed()` value.
-    pub fn toggle_collapse(&mut self) -> bool {
-        if self.collapsed {
-            self.restore();
-        } else {
-            self.collapse();
-        }
-        self.collapsed
-    }
-
-    /// Handles keyboard separator resizing:
-    /// - Horizontal: `ArrowLeft` / `ArrowRight`
-    /// - Vertical: `ArrowUp` / `ArrowDown`
-    /// - `Home` -> jump to minimum primary size
-    /// - `End` -> jump to maximum primary size
-    /// - `Enter` / `Space` -> toggle collapse (when collapsible)
-    pub fn handle_key(&mut self, key: &str, step_px: f32) -> bool {
-        let step = if step_px.is_finite() && step_px > 0.0 {
-            step_px
-        } else {
-            16.0
-        };
-        match (self.orientation, key) {
-            (Orientation::Horizontal, "ArrowLeft") | (Orientation::Vertical, "ArrowUp") => {
-                let prev = self.primary_px();
-                let next = self.apply_drag_delta(-step);
-                (next - prev).abs() > 1e-4
-            }
-            (Orientation::Horizontal, "ArrowRight") | (Orientation::Vertical, "ArrowDown") => {
-                let prev = self.primary_px();
-                let next = self.apply_drag_delta(step);
-                (next - prev).abs() > 1e-4
-            }
-            (_, "Home") => {
-                let (min_p, _) = self.effective_bounds_px();
-                let prev = self.primary_px();
-                let was_collapsed = self.collapsed;
-                let next = self.set_primary_px(min_p);
-                was_collapsed || (next - prev).abs() > 1e-4
-            }
-            (_, "End") => {
-                let (_, max_p) = self.effective_bounds_px();
-                let prev = self.primary_px();
-                let was_collapsed = self.collapsed;
-                let next = self.set_primary_px(max_p);
-                was_collapsed || (next - prev).abs() > 1e-4
-            }
-            (_, "Enter" | " " | "Space") if self.collapsible => {
-                let prev = self.collapsed;
-                self.toggle_collapse() != prev
-            }
-            (_, "Delete" | "Backspace") => self.reset_to_default(),
-            _ => false,
-        }
-    }
-
-    /// Integer percentage (`0..=100`) for `aria-valuenow`.
-    pub fn aria_value_now(&self) -> i32 {
-        (self.primary_ratio() * 100.0).round() as i32
-    }
-
-    /// Integer percentage (`0..=100`) for `aria-valuemin`.
-    /// When collapse is enabled, `0` is reachable via collapse so `aria-valuemin` reports `0`.
-    pub fn aria_value_min(&self) -> i32 {
-        if self.collapsible {
-            return 0;
-        }
-        let usable = self.usable_size();
-        if usable <= 0.0 {
-            0
-        } else {
-            let (min_p, _) = self.effective_bounds_px();
-            ((min_p / usable).clamp(0.0, 1.0) * 100.0).round() as i32
-        }
-    }
-
-    /// Integer percentage (`0..=100`) for `aria-valuemax`.
-    pub fn aria_value_max(&self) -> i32 {
-        let usable = self.usable_size();
-        if usable <= 0.0 {
-            100
-        } else {
-            let (_, max_p) = self.effective_bounds_px();
-            ((max_p / usable).clamp(0.0, 1.0) * 100.0).round() as i32
-        }
-    }
-
     fn reclamp(&mut self) {
         let usable = self.usable_size();
-        if usable <= 0.0 {
+        if usable <= 0.0 || self.collapsed {
             return;
         }
         let (min_p, max_p) = self.effective_bounds_px();

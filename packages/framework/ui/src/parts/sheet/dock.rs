@@ -10,7 +10,7 @@ use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::HeroTransitionMode;
 use nativeview_view::{NodeRef, use_node_ref};
 
-use crate::components::pan::PanPhase;
+use nativeview_primitives::pan::PanPhase;
 
 /// Zero-allocation pan event forwarded from [`crate::SheetDock`] to its linked [`crate::Sheet`].
 #[doc(hidden)]

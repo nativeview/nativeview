@@ -256,7 +256,15 @@ export async function runDockSuite(ctx) {
   await js(`document.querySelector('[data-testid="ks-dock-divider-1"]').focus()`);
   const bar0 = await rect("-divider-1");
   await key("ArrowRight");
-  check("arrows move a divider", (await rect("-divider-1")).x > bar0.x + 10, null);
+  check("an arrow moves a divider by 16 pixels", near((await rect("-divider-1")).x, bar0.x + 16), { bar0, now: await rect("-divider-1") });
+  await key("ArrowRight", 8);
+  check("with Shift by 64", near((await rect("-divider-1")).x, bar0.x + 80), { bar0, now: await rect("-divider-1") });
+  await key("Enter");
+  check("Enter folds the smaller side", near((await rect("-group-1")).w, 44) && (await focused()) === "ks-dock-divider-1", await rect("-group-1"));
+  await key(" ");
+  check("Space opens it with the size it had", near((await rect("-divider-1")).x, bar0.x + 80), await rect("-divider-1"));
+  await key("End");
+  check("End goes to the limit", (await rect("-divider-1")).x > bar0.x + 200, await rect("-divider-1"));
   await shot("divider-focus");
   await key("Delete");
   check("Delete brings it back", near((await rect("-divider-1")).x, bar0.x), null);
