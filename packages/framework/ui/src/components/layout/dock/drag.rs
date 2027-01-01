@@ -6,7 +6,7 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_primitives::live_region;
 use nativeview_reactive::Memo;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaLive, PointerEvents, WhiteSpace};
+use nativeview_tables::tables::{AriaLive, PointerEvents, Side, WhiteSpace};
 use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::theme::{use_theme, with_alpha};
@@ -14,7 +14,7 @@ use crate::theme::{use_theme, with_alpha};
 use super::DockCx;
 use super::config::DockCenterDrop;
 use super::layout::{DockLayoutGeometry, DockRect, DockViewport};
-use super::node::{DockEdge, DockGroupId, DockZone};
+use super::node::{DockGroupId, DockZone};
 use super::state::DockTreeState;
 
 /// Where a dragged panel goes when it is let go.
@@ -32,14 +32,14 @@ pub enum DockDropTarget {
         /// That group.
         group: DockGroupId,
     },
-    /// To a whole side of the dock.
-    Edge(DockEdge),
+    /// To a whole side of the dock. [`Side::Left`] is the leading one.
+    Edge(Side),
 }
 
 /// The places of a group as they lie on the screen, whatever a drop does there.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
-    Side(DockEdge),
+    Side(Side),
     Middle,
     /// The place for a swap while the middle is for a tab.
     BelowMiddle,
@@ -47,15 +47,15 @@ enum Place {
 
 impl Place {
     /// The next place of the group in the direction of `toward`, or `None` at its end.
-    fn beyond(self, toward: DockEdge, center: DockCenterDrop) -> Option<Self> {
+    fn beyond(self, toward: Side, center: DockCenterDrop) -> Option<Self> {
         let has_below = center == DockCenterDrop::TabAndSwap;
         match self {
             Self::Side(edge) if edge == toward => None,
             Self::Side(edge) if edge == toward.opposite() => {
-                Some(if toward == DockEdge::Top && has_below { Self::BelowMiddle } else { Self::Middle })
+                Some(if toward == Side::Top && has_below { Self::BelowMiddle } else { Self::Middle })
             }
-            Self::Middle if toward == DockEdge::Bottom && has_below => Some(Self::BelowMiddle),
-            Self::BelowMiddle if toward == DockEdge::Top => Some(Self::Middle),
+            Self::Middle if toward == Side::Bottom && has_below => Some(Self::BelowMiddle),
+            Self::BelowMiddle if toward == Side::Top => Some(Self::Middle),
             _ => Some(Self::Side(toward)),
         }
     }
@@ -73,12 +73,13 @@ impl DockDropTarget {
 
     /// The same one as people see it where they read from right to left.
     fn mirrored(self) -> Self {
+        let mirrored = |edge: Side| if edge.is_vertical() { edge } else { edge.opposite() };
         match self {
             Self::Zone { group, zone } => {
-                Self::Zone { group, zone: zone.edge().map_or(zone, |edge| edge.mirrored().into()) }
+                Self::Zone { group, zone: zone.edge().map_or(zone, |edge| mirrored(edge).into()) }
             }
             Self::Swap { .. } => self,
-            Self::Edge(edge) => Self::Edge(edge.mirrored()),
+            Self::Edge(edge) => Self::Edge(mirrored(edge)),
         }
     }
 
@@ -156,7 +157,7 @@ impl DockDropTarget {
         let (source, _) = state.find_panel(panel)?;
         let seen = geometry.groups.iter().filter(|g| g.visible).map(|g| g.group_id);
         let others = seen.filter(|&id| id != source).map(|id| Self::at(id, Place::Middle, center));
-        let edges = [DockEdge::Right, DockEdge::Left, DockEdge::Bottom, DockEdge::Top];
+        let edges = [Side::Right, Side::Left, Side::Bottom, Side::Top];
         let own = edges.into_iter().map(|edge| Self::at(source, Place::Side(edge), center));
         others.chain(own).chain(edges.into_iter().map(Self::Edge)).find_map(|target| target.offered(state, panel, center))
     }
@@ -185,10 +186,10 @@ impl DockDropTarget {
             });
         }
         let toward = match key {
-            "ArrowLeft" => DockEdge::Left,
-            "ArrowRight" => DockEdge::Right,
-            "ArrowUp" => DockEdge::Top,
-            "ArrowDown" => DockEdge::Bottom,
+            "ArrowLeft" => Side::Left,
+            "ArrowRight" => Side::Right,
+            "ArrowUp" => Side::Top,
+            "ArrowDown" => Side::Bottom,
             _ => return None,
         };
         let (mut group, mut place) = match self {
@@ -223,7 +224,7 @@ impl DockDropTarget {
 /// What is under a pointer, also when the dragged panel cannot go there.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Hit {
-    edge: Option<DockEdge>,
+    edge: Option<Side>,
     target: Option<DockDropTarget>,
 }
 
@@ -312,7 +313,7 @@ pub(super) fn drop_preview<K: Clone + Eq + 'static>(cx: DockCx<K>) -> (impl View
         let Some(target) = target() else {
             return Cow::Borrowed("");
         };
-        let title = cx.dock.with_state(|state| {
+        let title = cx.dock.with_panels(|state| {
             let group = state.group(target.group()?)?;
             group.panels.get(group.active).map(|panel| panel.title.clone())
         });

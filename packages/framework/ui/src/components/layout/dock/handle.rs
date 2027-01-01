@@ -3,11 +3,12 @@
 use nativeview_codec::CodecError;
 use nativeview_primitives::{SplitMetrics, SplitSide};
 use nativeview_reactive::{LocalSignal, Signal, StoredValue, batch};
+use nativeview_tables::tables::Side;
 
 use super::config::{DockCenterDrop, DockSizeConstraints};
 use super::drag::{DockDragSession, DockDropTarget, Hit};
 use super::layout::{DockLayoutGeometry, DockRect, DockViewport};
-use super::node::{DockAction, DockEdge, DockGroupId, DockPanel, DockSplitId, DockZone};
+use super::node::{DockAction, DockGroupId, DockPanel, DockSplitId, DockZone};
 use super::state::DockTreeState;
 
 /// Copyable reactive handle owning a [`DockTreeState<K>`] with one revision signal per kind of change, for one
@@ -74,6 +75,15 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
     #[inline]
     pub(super) fn with_state<Out>(&self, f: impl FnOnce(&DockTreeState<K>) -> Out) -> Out {
         self.state.with(f)
+    }
+
+    /// [`Self::with_state`] for what depends on which panels there are, which are in front and which are folded: tracks
+    /// that.
+    pub(super) fn with_panels<Out>(&self, f: impl FnOnce(&DockTreeState<K>) -> Out) -> Out {
+        for revision in [self.structure_rev, self.tab_rev, self.collapse_rev] {
+            revision.get();
+        }
+        self.with_state(f)
     }
 
     /// Changes the tree and tells of it: `f` says whether it did. A change of what is maximized or folded that comes
@@ -269,7 +279,7 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
     }
 
     /// Gives `panel_id` the whole side of the dock at `edge`. See [`DockTreeState::move_panel_to_edge`].
-    pub fn move_panel_to_edge(&self, panel_id: &K, edge: DockEdge) -> bool {
+    pub fn move_panel_to_edge(&self, panel_id: &K, edge: Side) -> bool {
         self.change(self.structure_rev, |s| s.move_panel_to_edge(panel_id, edge))
     }
 

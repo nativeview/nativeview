@@ -72,7 +72,10 @@ impl<K: Clone + Eq + 'static> SplitHost for Split<K> {
     }
 
     fn hold(self, held: Option<SplitMetrics>) {
-        self.cx.dock.divider.set(held.map(|held| (self.id, held)));
+        // One divider at a time: a second finger on another one takes nothing from the first.
+        if self.cx.dock.divider.get().is_none_or(|(id, _)| id == self.id) {
+            self.cx.dock.divider.set(held.map(|held| (self.id, held)));
+        }
     }
 
     fn takes_keys(self) -> bool {
@@ -80,7 +83,7 @@ impl<K: Clone + Eq + 'static> SplitHost for Split<K> {
     }
 
     fn value_text(self, percent: f32) -> String {
-        let folded = self.cx.dock.with_state(|state| state.folded_titles(self.id));
+        let folded = self.cx.dock.with_panels(|state| state.folded_titles(self.id));
         let text = folded.map(|titles| self.cx.labels.with(|labels| labels.collapsed_value(&titles)));
         text.unwrap_or_else(|| format!("{percent}%"))
     }

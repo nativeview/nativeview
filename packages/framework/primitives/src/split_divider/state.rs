@@ -174,7 +174,8 @@ impl SplitMetrics {
 
     /// The place in a drag that began at `held` and has made the first side `by_px` larger.
     ///
-    /// A side that the drag folds has its size from before the drag when it opens again. Only one side folds: the other
+    /// A side folds when the drag has made it smaller, also if the threshold is above its size from before the drag. A
+    /// side that the drag folds has its size from before the drag when it opens again. Only one side folds: the other
     /// one gets its space.
     #[must_use]
     pub fn dragged(&self, held: &Self, by_px: f32) -> SplitPlace {
@@ -183,11 +184,13 @@ impl SplitMetrics {
         }
         // The space may have got another size in the meantime.
         let scale = if held.usable_px > 0.0 { self.usable_px / held.usable_px } else { 1.0 };
-        let wanted = [held.side_px[0] * scale + by_px, held.side_px[1] * scale - by_px];
+        let before = held.side_px.map(|px| px * scale);
+        let wanted = [before[0] + by_px, before[1] - by_px];
         let mut folded = [false; 2];
         for side in 0..2 {
             let (was, edge) = (self.place.folded[side], self.fold_below_px[side]);
-            let is_below = (edge > 0.0 && wanted[side] < edge) || (was && wanted[side] <= 0.0);
+            let may_fold = held.place.folded[side] || wanted[side] < before[side];
+            let is_below = (edge > 0.0 && may_fold && wanted[side] < edge) || (was && wanted[side] <= 0.0);
             folded[side] = is_below && (was || !folded[0]);
         }
         if folded.contains(&true) {
@@ -225,7 +228,12 @@ impl SplitMetrics {
     }
 
     fn ratio_now(&self) -> f32 {
-        if self.usable_px > 0.0 { self.side_px[0] / self.usable_px } else { self.place.ratio }
+        match self.place.folded {
+            _ if self.usable_px > 0.0 => self.side_px[0] / self.usable_px,
+            [true, _] => 0.0,
+            [false, true] => 1.0,
+            [false, false] => self.place.ratio,
+        }
     }
 }
 

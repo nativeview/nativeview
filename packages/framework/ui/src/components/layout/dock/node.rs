@@ -1,6 +1,7 @@
 //! What the tree of a [`super::DockLayout`] is made of: panels, groups and splits, and the zones where a panel can go.
 
 use nativeview_primitives::SplitSide;
+use nativeview_tables::tables::Side;
 
 use crate::focus::Orientation;
 
@@ -40,74 +41,33 @@ pub enum DockZone {
 }
 
 impl DockZone {
-    /// The side of the group that the zone is at. `None` for the middle.
+    /// The side of the group that the zone is at, where [`Side::Left`] is the leading one. `None` for the middle.
     #[must_use]
-    pub fn edge(self) -> Option<DockEdge> {
-        DockEdge::ALL.into_iter().find(|&edge| Self::from(edge) == self)
+    pub fn edge(self) -> Option<Side> {
+        Side::ALL.iter().copied().find(|&edge| Self::from(edge) == self)
     }
 }
 
-/// One of the four sides of a group or of the whole dock.
-///
-/// [`Self::Left`] is the leading side and [`Self::Right`] the trailing one, as in [`DockZone`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DockEdge {
-    /// The leading side.
-    Left,
-    /// The trailing side.
-    Right,
-    /// The upper side.
-    Top,
-    /// The lower side.
-    Bottom,
+/// The axis of a split that has one of its two sides at `edge`.
+pub(super) const fn axis_of(edge: Side) -> Orientation {
+    if edge.is_vertical() { Orientation::Vertical } else { Orientation::Horizontal }
 }
 
-impl DockEdge {
-    const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Top, Self::Bottom];
-
-    /// The side on the other hand, from left to right. The others stay.
-    #[inline]
-    #[must_use]
-    pub const fn mirrored(self) -> Self {
-        match self {
-            Self::Left => Self::Right,
-            Self::Right => Self::Left,
-            edge => edge,
-        }
-    }
-
-    pub(super) const fn opposite(self) -> Self {
-        match self {
-            Self::Top => Self::Bottom,
-            Self::Bottom => Self::Top,
-            edge => edge.mirrored(),
-        }
-    }
-
-    /// The axis of a split that has a side here.
-    pub(super) const fn axis(self) -> Orientation {
-        match self {
-            Self::Left | Self::Right => Orientation::Horizontal,
-            Self::Top | Self::Bottom => Orientation::Vertical,
-        }
-    }
-
-    /// The side of such a split.
-    pub(super) const fn side(self) -> SplitSide {
-        match self {
-            Self::Left | Self::Top => SplitSide::First,
-            Self::Right | Self::Bottom => SplitSide::Second,
-        }
+/// Which side of such a split that is.
+pub(super) const fn split_side(edge: Side) -> SplitSide {
+    match edge {
+        Side::Left | Side::Top => SplitSide::First,
+        Side::Right | Side::Bottom => SplitSide::Second,
     }
 }
 
-impl From<DockEdge> for DockZone {
-    fn from(edge: DockEdge) -> Self {
+impl From<Side> for DockZone {
+    fn from(edge: Side) -> Self {
         match edge {
-            DockEdge::Left => Self::Left,
-            DockEdge::Right => Self::Right,
-            DockEdge::Top => Self::Top,
-            DockEdge::Bottom => Self::Bottom,
+            Side::Left => Self::Left,
+            Side::Right => Self::Right,
+            Side::Top => Self::Top,
+            Side::Bottom => Self::Bottom,
         }
     }
 }
@@ -171,9 +131,27 @@ pub struct DockGroup<K> {
     pub collapsed: bool,
     /// Constraints of the group itself, besides those of its panels.
     pub constraints: DockSizeConstraints,
+    /// The split that folded this group together with its side, when another group of that side was folded already. Only
+    /// such groups open again with the side. A saved layout does not have it.
+    pub(super) folded_by: Option<DockSplitId>,
 }
 
 impl<K> DockGroup<K> {
+    /// Folds the group, for the divider of a split or by itself. Returns `true` if it was open.
+    pub(super) fn fold(&mut self, by: Option<DockSplitId>) -> bool {
+        let is_new = !self.collapsed;
+        if is_new {
+            (self.collapsed, self.folded_by) = (true, by);
+        }
+        is_new
+    }
+
+    /// Opens the group. Returns `true` if it was folded.
+    pub(super) fn open(&mut self) -> bool {
+        self.folded_by = None;
+        std::mem::replace(&mut self.collapsed, false)
+    }
+
     /// An open group without constraints that shows the first of `panels`.
     pub(super) const fn new(id: DockGroupId, panels: Vec<DockPanel<K>>) -> Self {
         Self {
@@ -182,6 +160,7 @@ impl<K> DockGroup<K> {
             active: 0,
             collapsed: false,
             constraints: DockSizeConstraints::NONE,
+            folded_by: None,
         }
     }
 
@@ -253,8 +232,8 @@ pub enum DockAction<K> {
     MovedToEdge {
         /// Moved panel id.
         panel: K,
-        /// That side.
-        edge: DockEdge,
+        /// That side. [`Side::Left`] is the leading one.
+        edge: Side,
     },
     /// Tab within `group` was reordered from `from` to `to`.
     Reordered {

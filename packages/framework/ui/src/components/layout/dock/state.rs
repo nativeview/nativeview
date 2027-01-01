@@ -13,11 +13,12 @@ use std::mem;
 
 use nativeview_abi::hash::HashSet;
 use nativeview_primitives::SplitSide;
+use nativeview_tables::tables::Side;
 
 use crate::focus::Orientation;
 
 use super::config::DockSizeConstraints;
-use super::node::{DockEdge, DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, DockZone, MAX_DOCK_DEPTH, clamp_ratio};
+use super::node::{DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, DockZone, MAX_DOCK_DEPTH, axis_of, clamp_ratio, split_side};
 use super::ops::Taken;
 
 /// What a panel gets of the dock that takes a whole side of it.
@@ -260,7 +261,7 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
     /// Folds `group_id` to its spine. The ratio of its split stays for when it opens again. Returns `true` if it was
     /// open.
     pub fn collapse_group(&mut self, group_id: DockGroupId) -> bool {
-        let is_new = self.group_mut(group_id).is_some_and(|group| replace(&mut group.collapsed, true));
+        let is_new = self.group_mut(group_id).is_some_and(|group| group.fold(None));
         if is_new && self.maximized_group == Some(group_id) {
             self.maximized_group = None;
         }
@@ -269,7 +270,7 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
 
     /// Opens `group_id` where it was. Returns `true` if it was folded.
     pub fn uncollapse_group(&mut self, group_id: DockGroupId) -> bool {
-        self.group_mut(group_id).is_some_and(|group| replace(&mut group.collapsed, false))
+        self.group_mut(group_id).is_some_and(DockGroup::open)
     }
 
     /// Whether every group on `side` of `split_id` is folded.
@@ -277,7 +278,8 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
         self.split_at(split_id).is_some_and(|split| split.side(side).is_collapsed())
     }
 
-    /// Folds or opens every group on `side` of `split_id`, and calls `changed` for each one that was not like that.
+    /// Folds or opens `side` of `split_id`, and calls `changed` for each group that was not like that. Groups that were
+    /// folded before their side was stay folded when it opens.
     pub fn set_side_collapsed(
         &mut self,
         split_id: DockSplitId,
@@ -290,13 +292,24 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
             SplitSide::First => &mut split.first,
             SplitSide::Second => &mut split.second,
         });
-        if let Some(node) = node {
-            node.each_group_mut(&mut |group| {
-                if replace(&mut group.collapsed, collapsed) {
-                    changed(group.id);
-                }
-            });
-        }
+        let Some(node) = node else {
+            return;
+        };
+        let (mut is_partly_folded, mut has_folded) = (false, false);
+        node.each_group(&mut |group| {
+            is_partly_folded |= group.collapsed;
+            has_folded |= group.folded_by == Some(split_id);
+        });
+        node.each_group_mut(&mut |group| {
+            let is_new = if collapsed {
+                group.fold(is_partly_folded.then_some(split_id))
+            } else {
+                (!has_folded || group.folded_by == Some(split_id)) && group.open()
+            };
+            if is_new {
+                changed(group.id);
+            }
+        });
     }
 
     /// Selects tab `index` inside `group_id`. Returns `true` if active tab changed.
@@ -360,7 +373,7 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
             let group = self.group_mut(target_group)?;
             group.panels.push(panel);
             group.active = group.panels.len() - 1;
-            group.collapsed = false;
+            group.open();
             if self.maximized_group != Some(target_group) {
                 self.maximized_group = None;
             }
@@ -421,7 +434,8 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
             return false;
         };
         let other = mem::replace(&mut target.panels[to_at], panel);
-        (target.active, target.collapsed) = (to_at, false);
+        target.active = to_at;
+        target.open();
         if let Some(source) = self.group_mut(from) {
             source.panels[at] = other;
             source.active = at;
@@ -430,10 +444,11 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
         true
     }
 
-    /// Gives `panel_id` the whole side of the dock at `edge`: a quarter of it. Changes nothing and returns `false` for
+    /// Gives `panel_id` the whole side of the dock at `edge`, where [`Side::Left`] is the leading one: a quarter of the
+    /// dock. Changes nothing and returns `false` for
     /// the only panel, for one that has this side already, and where the tree would get deeper than
     /// [`MAX_DOCK_DEPTH`].
-    pub fn move_panel_to_edge(&mut self, panel_id: &K, edge: DockEdge) -> bool {
+    pub fn move_panel_to_edge(&mut self, panel_id: &K, edge: Side) -> bool {
         if self.has_edge(panel_id, edge) {
             return false;
         }
@@ -453,14 +468,14 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
     }
 
     /// Whether `panel_id` alone has the side of the dock at `edge`.
-    fn has_edge(&self, panel_id: &K, edge: DockEdge) -> bool {
+    fn has_edge(&self, panel_id: &K, edge: Side) -> bool {
         let Some(DockNode::Split(split)) = &self.root else {
             return false;
         };
-        let DockNode::Group(group) = split.side(edge.side()) else {
+        let DockNode::Group(group) = split.side(split_side(edge)) else {
             return false;
         };
-        split.orientation == edge.axis() && matches!(&*group.panels, [only] if only.id == *panel_id)
+        split.orientation == axis_of(edge) && matches!(&*group.panels, [only] if only.id == *panel_id)
     }
 
     /// Closes `panel_id` if it exists and `panel.closable == true`, removing a group that has no more

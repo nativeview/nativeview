@@ -145,32 +145,36 @@ fn a_header_or_a_spine_takes_a_tab_and_the_edges_of_a_panel_split_it() {
 }
 
 #[test]
-fn the_edge_of_the_dock_reaches_in_and_out_but_not_over_the_tabs() {
+fn the_edge_of_the_dock_reaches_in_and_out_but_not_over_a_header() {
     let geometry = solve(&two());
     let at = |x, y| geometry.edge_at(x, y);
     for (x, y, edge) in [
-        (15.0, 300.0, DockEdge::Left),
-        (-24.0, 300.0, DockEdge::Left),
-        (WIDTH - 15.0, 300.0, DockEdge::Right),
-        (WIDTH + 24.0, 300.0, DockEdge::Right),
-        (500.0, 7.0, DockEdge::Top),
-        (500.0, -24.0, DockEdge::Top),
-        (500.0, HEIGHT - 15.0, DockEdge::Bottom),
-        (500.0, HEIGHT + 24.0, DockEdge::Bottom),
+        (15.0, 300.0, Side::Left),
+        (-24.0, 300.0, Side::Left),
+        (WIDTH - 15.0, 300.0, Side::Right),
+        (WIDTH + 24.0, 300.0, Side::Right),
+        (500.0, -8.5, Side::Top),
+        (-8.5, 16.0, Side::Left),
+        (WIDTH + 8.5, 16.0, Side::Right),
+        (500.0, -24.0, Side::Top),
+        (500.0, HEIGHT - 15.0, Side::Bottom),
+        (500.0, HEIGHT + 24.0, Side::Bottom),
         // In a corner, the nearer one.
-        (3.0, HEIGHT - 9.0, DockEdge::Left),
-        (9.0, HEIGHT - 3.0, DockEdge::Bottom),
+        (3.0, HEIGHT - 9.0, Side::Left),
+        (9.0, HEIGHT - 3.0, Side::Bottom),
     ] {
         assert_eq!(at(x, y), Some(edge), "{x}, {y}");
     }
     for (x, y) in [
-        (16.0, 300.0), (500.0, 8.0), (500.0, 300.0), (-25.0, 300.0), (500.0, HEIGHT + 25.0), (-5.0, -30.0),
+        (16.0, 300.0), (500.0, 0.0), (500.0, -8.0), (1.0, 16.0), (-8.0, 16.0), (WIDTH - 1.0, 16.0), (WIDTH + 8.0, 16.0), (500.0, 300.0), (-25.0, 300.0), (500.0, HEIGHT + 25.0), (-5.0, -30.0),
         (f32::NAN, 300.0), (500.0, f32::INFINITY),
     ] {
         assert_eq!(at(x, y), None, "{x}, {y}");
     }
     let bare = DockLayoutGeometry::of(&two(), DockViewport { header: 0.0, ..viewport() });
-    assert_eq!(bare.edge_at(500.0, 15.0), Some(DockEdge::Top));
+    assert_eq!(bare.edge_at(500.0, 15.0), Some(Side::Top));
+    let folded = solve(&collapsed(two(), &[1]));
+    assert_eq!(folded.edge_at(5.0, 16.0), Some(Side::Left), "a spine has no header");
     let small = DockLayoutGeometry::of(&two(), DockViewport { width: 80.0, height: 80.0, ..viewport() });
     assert_eq!(small.edge_at(11.0, 40.0), None, "the edge leaves space for the groups");
 }

@@ -74,6 +74,12 @@ fn steps_stop_at_the_limits() {
 }
 
 #[test]
+fn a_step_begins_where_a_minimum_holds_the_divider() {
+    let held_off = SplitMetrics { place: open(0.1), ..at(0.2, [false; 2]) };
+    assert_place(held_off.after_key(STEP, 16.0), open(0.216));
+}
+
+#[test]
 fn a_step_that_is_no_distance_is_the_default() {
     for px in [0.0, -3.0, f32::NAN, f32::INFINITY] {
         let steps = ResizeSteps { arrow_px: px, shift_px: px };
@@ -147,7 +153,21 @@ fn a_drag_opens_the_folded_side_that_it_makes_larger() {
 #[test]
 fn only_one_side_folds_in_a_drag() {
     let held = SplitMetrics { fold_below_px: [600.0, 600.0], ..at(0.5, [false; 2]) };
-    assert_eq!(held.dragged(&held, 0.0).folded, [true, false]);
+    assert_eq!(held.dragged(&held, -1.0).folded, [true, false]);
+    assert_eq!(held.dragged(&held, 1.0).folded, [false, true]);
+}
+
+#[test]
+fn a_side_folds_only_when_it_gets_smaller_than_it_was() {
+    let held = SplitMetrics { fold_below_px: [600.0, 0.0], ..at(0.3, [false; 2]) };
+    assert_place(held.dragged(&held, 0.0), open(0.3));
+    assert_place(held.dragged(&held, 10.0), open(0.31));
+    let folded = SplitMetrics { fold_below_px: [600.0, 0.0], ..at(0.3, [true, false]) };
+    assert_eq!(held.dragged(&held, -10.0), folded.place);
+    assert_place(folded.dragged(&held, 10.0), open(0.31));
+    // One that was folded before the drag opens at the threshold.
+    assert_eq!(folded.dragged(&folded, 500.0), folded.place);
+    assert_place(folded.dragged(&folded, 560.0), open(0.604));
 }
 
 #[test]
@@ -200,4 +220,6 @@ fn screen_readers_hear_a_tenth_and_a_range_that_holds_the_value() {
     assert_eq!(values(at(0.516, [false; 2])), (20.0, 51.6, 90.0));
     assert_eq!(values(at(0.5, [true, false])), (4.4, 4.4, 90.0));
     assert_eq!(values(at(0.5, [false, true])), (20.0, 95.6, 95.6));
+    let no_space = |folded| values(SplitMetrics { usable_px: 0.0, side_px: [0.0; 2], ..at(0.5, folded) }).1;
+    assert_eq!([[false; 2], [true, false], [false, true]].map(no_space), [50.0, 0.0, 100.0]);
 }

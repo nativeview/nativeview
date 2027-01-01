@@ -307,11 +307,11 @@ fn at_each_edge_of_the_dock_a_panel_gets_the_whole_side() {
     let quarter = (WIDTH - 6.0) / 4.0;
     let low = (HEIGHT - 6.0) / 4.0;
     for ((x, y), edge, rect) in [
-        ((5.0, 300.0), DockEdge::Left, [0.0, 0.0, quarter, HEIGHT]),
-        ((-20.0, 300.0), DockEdge::Left, [0.0, 0.0, quarter, HEIGHT]),
-        ((WIDTH - 5.0, 300.0), DockEdge::Right, [WIDTH - quarter, 0.0, quarter, HEIGHT]),
-        ((300.0, 3.0), DockEdge::Top, [0.0, 0.0, WIDTH, low]),
-        ((300.0, HEIGHT - 5.0), DockEdge::Bottom, [0.0, HEIGHT - low, WIDTH, low]),
+        ((5.0, 300.0), Side::Left, [0.0, 0.0, quarter, HEIGHT]),
+        ((-20.0, 300.0), Side::Left, [0.0, 0.0, quarter, HEIGHT]),
+        ((WIDTH - 5.0, 300.0), Side::Right, [WIDTH - quarter, 0.0, quarter, HEIGHT]),
+        ((300.0, -12.0), Side::Top, [0.0, 0.0, WIDTH, low]),
+        ((300.0, HEIGHT - 5.0), Side::Bottom, [0.0, HEIGHT - low, WIDTH, low]),
     ] {
         // `c` leaves another tab behind, and with `e` a group goes.
         for (tab, panel) in [("d-tab-2-1", "c"), ("d-tab-3-0", "e")] {
@@ -366,7 +366,7 @@ fn where_the_edge_of_the_dock_is_no_place_the_group_there_is() {
     d.pointer("d-tab-1-0", PointerMove, 5.0, 300.0, NONE);
     assert_eq!(d.aim(), None, "it has this side");
     d.pointer("d-tab-1-0", PointerMove, 5.0, HEIGHT - 3.0, NONE);
-    assert_eq!(d.aim(), Some(DockDropTarget::Edge(DockEdge::Bottom)));
+    assert_eq!(d.aim(), Some(DockDropTarget::Edge(Side::Bottom)));
 
     let mut alone = Dock::new(group(&["a"]));
     alone.pointer("d-tab-1-0", PointerDown, 20.0, 10.0, NONE);
@@ -377,15 +377,15 @@ fn where_the_edge_of_the_dock_is_no_place_the_group_there_is() {
 #[test]
 fn the_tree_refuses_an_edge_that_changes_nothing_or_is_too_deep() {
     let mut alone = group(&["a"]);
-    assert!(!alone.move_panel_to_edge(&id("a"), DockEdge::Left));
-    assert!(!alone.move_panel_to_edge(&id("x"), DockEdge::Left));
+    assert!(!alone.move_panel_to_edge(&id("a"), Side::Left));
+    assert!(!alone.move_panel_to_edge(&id("x"), Side::Left));
     assert_eq!(alone, group(&["a"]));
     let mut tree = two();
-    assert!(!tree.move_panel_to_edge(&id("a"), DockEdge::Left));
+    assert!(!tree.move_panel_to_edge(&id("a"), Side::Left));
     assert_eq!(tree, two());
-    assert!(tree.move_panel_to_edge(&id("a"), DockEdge::Right));
+    assert!(tree.move_panel_to_edge(&id("a"), Side::Right));
     assert!(tree.toggle_maximize(DockGroupId(2)));
-    assert!(tree.move_panel_to_edge(&id("c"), DockEdge::Top));
+    assert!(tree.move_panel_to_edge(&id("c"), Side::Top));
     assert_eq!(tree.maximized_group(), None, "it can be seen");
 
     let mut deep = group(&["p0", "q"]);
@@ -394,10 +394,10 @@ fn the_tree_refuses_an_edge_that_changes_nothing_or_is_too_deep() {
         last = deep.add_panel(last, panel(&format!("p{at}")), DockZone::Right).expect("not too deep");
     }
     let before = deep.clone();
-    assert!(!deep.move_panel_to_edge(&id("q"), DockEdge::Left));
+    assert!(!deep.move_panel_to_edge(&id("q"), Side::Left));
     assert_eq!(deep, before, "nothing is lost");
     // The deepest panel makes room for itself.
-    assert!(deep.move_panel_to_edge(&id(&format!("p{MAX_DOCK_DEPTH}")), DockEdge::Left));
+    assert!(deep.move_panel_to_edge(&id(&format!("p{MAX_DOCK_DEPTH}")), Side::Left));
     assert_eq!(deep.depth(), MAX_DOCK_DEPTH);
     assert!(deep.encode_binary().is_ok());
 }
@@ -416,7 +416,7 @@ fn the_minimum_of_a_panel_holds_at_the_edge_of_the_dock() {
 fn from_right_to_left_the_edges_are_where_people_see_them() {
     let mut d = Dock::with(three(), Options { rtl: true, ..Options::default() });
     d.lift("d-tab-2-1", &[(5.0, 300.0)]);
-    assert_eq!(d.aim(), Some(DockDropTarget::Edge(DockEdge::Right)), "the trailing side is on the left");
+    assert_eq!(d.aim(), Some(DockDropTarget::Edge(Side::Right)), "the trailing side is on the left");
     assert!(d.visible_text().contains("Dock left, full height"), "{}", d.visible_text());
     d.assert_rect("d-drop-preview", [0.0, 0.0, 250.0, HEIGHT]);
     assert!(d.key("d-tab-2-1", "Escape"));
@@ -426,7 +426,7 @@ fn from_right_to_left_the_edges_are_where_people_see_them() {
     for _ in 0..8 {
         d.key("d-tab-3-0", "ArrowRight");
     }
-    assert_eq!(d.aim(), Some(DockDropTarget::Edge(DockEdge::Left)));
+    assert_eq!(d.aim(), Some(DockDropTarget::Edge(Side::Left)));
     d.assert_rect("d-drop-preview", [WIDTH - 250.0, 0.0, 250.0, HEIGHT]);
     assert!(d.visible_text().contains("Dock right, full height"), "{}", d.visible_text());
 
@@ -456,7 +456,7 @@ fn escape_and_a_lost_pointer_cancel_both() {
 
 #[test]
 fn a_finger_swaps_and_docks_at_the_edge() {
-    for (at, target) in [(BELOW, swap_in(1)), ((4.0, 300.0), DockDropTarget::Edge(DockEdge::Left))] {
+    for (at, target) in [(BELOW, swap_in(1)), ((4.0, 300.0), DockDropTarget::Edge(Side::Left))] {
         let mut d = Dock::new(three());
         let finger = |d: &mut Dock, kind, x, y| d.pointer_of("d-tab-2-1", kind, x, y, NONE, NV_POINTER_TYPE_TOUCH);
         finger(&mut d, PointerDown, 550.0, 10.0);
@@ -482,18 +482,18 @@ fn arrows_go_through_the_middle_and_on_to_the_edge_of_the_dock() {
     walk(&mut d, &[
         ("ArrowDown", swap_in(1)),
         ("ArrowDown", beside(1, DockZone::Bottom)),
-        ("ArrowDown", DockDropTarget::Edge(DockEdge::Bottom)),
-        ("ArrowDown", DockDropTarget::Edge(DockEdge::Bottom)),
+        ("ArrowDown", DockDropTarget::Edge(Side::Bottom)),
+        ("ArrowDown", DockDropTarget::Edge(Side::Bottom)),
         ("ArrowUp", beside(1, DockZone::Bottom)),
         ("ArrowUp", swap_in(1)),
         ("ArrowUp", tab_in(1)),
         ("ArrowUp", beside(1, DockZone::Top)),
-        ("ArrowUp", DockDropTarget::Edge(DockEdge::Top)),
-        ("ArrowLeft", DockDropTarget::Edge(DockEdge::Left)),
+        ("ArrowUp", DockDropTarget::Edge(Side::Top)),
+        ("ArrowLeft", DockDropTarget::Edge(Side::Left)),
         ("ArrowRight", beside(1, DockZone::Left)),
         ("ArrowDown", beside(1, DockZone::Bottom)),
         ("ArrowLeft", beside(1, DockZone::Left)),
-        ("ArrowLeft", DockDropTarget::Edge(DockEdge::Left)),
+        ("ArrowLeft", DockDropTarget::Edge(Side::Left)),
         ("Tab", tab_in(1)),
         ("ArrowDown", swap_in(1)),
         ("ArrowRight", beside(1, DockZone::Right)),
@@ -510,7 +510,7 @@ fn arrows_go_through_the_middle_and_on_to_the_edge_of_the_dock() {
     }
     assert!(d.visible_text().contains("Dock bottom, full width"));
     assert!(d.key(tab, " "));
-    assert_eq!(d.take_actions(), [DockAction::MovedToEdge { panel: id("c"), edge: DockEdge::Bottom }]);
+    assert_eq!(d.take_actions(), [DockAction::MovedToEdge { panel: id("c"), edge: Side::Bottom }]);
 }
 
 #[test]
@@ -529,4 +529,39 @@ fn a_lifted_panel_keeps_a_target_that_the_layout_still_has() {
         let now = d.aim().expect("another place");
         assert!(now.group().is_none_or(|group| d.run(|dock| dock.active_panel(group)).is_some()), "{now:?}");
     }
+}
+
+/// The first tab lies in the corner of the dock. Its group stays in place without it, so a drop there would change
+/// something.
+#[test]
+fn a_shaky_click_on_a_tab_at_the_edge_of_the_dock_moves_nothing() {
+    for rtl in [false, true] {
+        let tree = split(LEFT, 0.5, group(&["a", "x"]), split(DOWN, 0.5, group(&["b"]), group(&["e"])));
+        for (x, y) in [(10.0, 16.0), (4.0, 28.0), (14.0, 16.0), (2.0, 16.0), (30.0, 3.0)] {
+            for (dx, dy) in [(0.0, -5.0), (-5.0, 0.0), (5.0, 0.0), (0.0, 5.0)] {
+                let on_screen = |x: f32| if rtl { WIDTH - x } else { x };
+                let mut d = Dock::with(tree.clone(), Options { rtl, ..Options::default() });
+                if y + dy >= d.header() {
+                    continue;
+                }
+                let before = d.run(|dock| dock.snapshot());
+                d.pointer("d-tab-1-0", PointerDown, on_screen(x), y, NONE);
+                d.pointer("d-tab-1-0", PointerMove, on_screen(x + dx), y + dy, NONE);
+                assert_eq!(d.aim(), None, "{x}, {y} by {dx}, {dy}, right to left: {rtl}");
+                d.pointer("d-tab-1-0", PointerUp, on_screen(x + dx), y + dy, NONE);
+                assert!(d.run(|dock| dock.snapshot()) == before && d.take_actions().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_swap_names_the_panel_that_is_in_front_now() {
+    let mut d = Dock::new(two());
+    d.lift("d-tab-1-0", &[(750.0, 420.0)]);
+    assert!(d.visible_text().contains("Swap: B"), "{}", d.visible_text());
+    assert!(d.run(|dock| dock.select_tab(DockGroupId(2), 1)));
+    assert!(d.visible_text().contains("Swap: C"), "{}", d.visible_text());
+    d.pointer("d-tab-1-0", PointerUp, 750.0, 420.0, NONE);
+    assert_eq!(d.take_actions(), [DockAction::Swapped { panel: id("a"), with: id("c") }]);
 }

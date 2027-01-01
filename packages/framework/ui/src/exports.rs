@@ -158,7 +158,7 @@ pub use crate::components::{
     CardContent, CardDescription, CardFooter, CardHeader, CardTitle, CardVariant, Col, Collapsible,
     CollapsibleTriggerPlacement, ComponentWorkbench, ControlAction, DEFAULT_MAX_TIMELINE_FRAMES,
     DEFAULT_MIN_FOLDABLE_PANE_DP, DiffSpan, DiffSpanKind, DisplayCornerRadii, DisplayCutout,
-    DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, DisplayFeature, DockAction, DockCenterDrop, DockDragSession, DockDropTarget, DockEdge, DockGroup, DockGroupId, DockGroupLayout, DockHandle, DockHeaderMode, DockLabels, DockLayout, DockLayoutGeometry, DockNode, DockPanel, DockPanelRenderer, DockRect, DockSizeConstraints, DockSplit, DockSplitId, DockSplitLayout, DockTreeState, DockViewport, DockZone, DocumentBlock, DocumentSpec, Draggable, DropZone, FoldKind,
+    DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, DisplayFeature, DockAction, DockCenterDrop, DockDragSession, DockDropTarget, DockGroup, DockGroupId, DockGroupLayout, DockHandle, DockHeaderMode, DockLabels, DockLayout, DockLayoutGeometry, DockNode, DockPanel, DockPanelRenderer, DockRect, DockSizeConstraints, DockSplit, DockSplitId, DockSplitLayout, DockTreeState, DockViewport, DockZone, DocumentBlock, DocumentSpec, Draggable, DropZone, FoldKind,
     FoldOrientation, FoldPosture, FoldableDisplayMode, FoldablePanes, FoldableProvider,
     FoldableRect, Form, FormSubmitMethod, FormSubmitPayload, IndicatorBadge, IndicatorTone,
     KeyboardAccessoryInset, KeyboardAccessoryView, KeyboardAvoidingView, KeyboardInsetFlags,
@@ -386,7 +386,7 @@ pub use crate::parts::standard::{
 pub use crate::parts::{SidebarHoverStyle, SidebarIndicatorStyle, SidebarVisualConfig};
 #[cfg(feature = "overlays")]
 pub use crate::positioning::{
-    Alignment, ComputedPosition, Placement, Point, PositionOptions, Rect, Side, Size, Viewport,
+    Alignment, ComputedPosition, Placement, Point, PositionOptions, Rect, Size, Viewport,
     compute_overlay_position, point_in_safe_polygon,
 };
 pub use crate::presentation::{
@@ -532,6 +532,7 @@ pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierLi
 pub use nativeview_collection_view;
 #[cfg(feature = "collections")]
 pub use nativeview_query;
+pub use nativeview_tables::tables::Side;
 #[cfg(feature = "virtual-list")]
 pub use nativeview_virtual_list;
 #[cfg(feature = "virtual-list")]

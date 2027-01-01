@@ -24,7 +24,7 @@ pub use layout::{
     DockGroupLayout, DockLayoutGeometry, DockRect, DockSplitLayout, DockViewport,
 };
 pub use node::{
-    DockAction, DockEdge, DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, DockZone,
+    DockAction, DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, DockZone,
     MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, hit_test_drop_zone,
 };
 pub use state::DockTreeState;

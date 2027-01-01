@@ -164,9 +164,9 @@ fn space_lifts_arrows_and_tab_choose_enter_drops_and_the_focus_follows() {
     assert!(d.key("d-tab-2-1", "ArrowRight"));
     assert_eq!(d.target(), Some((2, DockZone::Right)), "the middle of its own group is no place");
     assert!(d.key("d-tab-2-1", "ArrowRight"));
-    assert_eq!(d.aim(), Some(DockDropTarget::Edge(DockEdge::Right)));
+    assert_eq!(d.aim(), Some(DockDropTarget::Edge(Side::Right)));
     assert!(d.key("d-tab-2-1", "ArrowRight"));
-    assert_eq!(d.aim(), Some(DockDropTarget::Edge(DockEdge::Right)), "nothing is further right");
+    assert_eq!(d.aim(), Some(DockDropTarget::Edge(Side::Right)), "nothing is further right");
     assert!(d.key("d-tab-2-1", "Tab"));
     assert_eq!(d.target(), Some((1, DockZone::Center)));
     assert_eq!(d.run(|dock| dock.active_panel(DockGroupId(2))), Some(id("b")), "the tabs stay meanwhile");

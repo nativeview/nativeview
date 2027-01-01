@@ -4,12 +4,13 @@
 use std::borrow::Cow;
 
 use nativeview_abi::num::finite_non_neg_f32;
+use nativeview_tables::tables::Side;
 
 use crate::focus::Orientation;
 use crate::theme::Theme;
 
 use super::drag::DockDropTarget;
-use super::node::{DockEdge, DockGroupId, DockZone};
+use super::node::{DockGroupId, DockZone};
 
 /// Deterministic logical pixel height of a dock group's header bar for `mode` and `theme`,
 /// for the header and the panel below it, at every `TextScale`.
@@ -243,10 +244,10 @@ impl DockLabels {
     pub fn drop_label(&self, target: DockDropTarget) -> &str {
         match target {
             DockDropTarget::Swap { .. } => &self.drop_swap_label,
-            DockDropTarget::Edge(DockEdge::Left) => &self.drop_left_edge_label,
-            DockDropTarget::Edge(DockEdge::Right) => &self.drop_right_edge_label,
-            DockDropTarget::Edge(DockEdge::Top) => &self.drop_top_edge_label,
-            DockDropTarget::Edge(DockEdge::Bottom) => &self.drop_bottom_edge_label,
+            DockDropTarget::Edge(Side::Left) => &self.drop_left_edge_label,
+            DockDropTarget::Edge(Side::Right) => &self.drop_right_edge_label,
+            DockDropTarget::Edge(Side::Top) => &self.drop_top_edge_label,
+            DockDropTarget::Edge(Side::Bottom) => &self.drop_bottom_edge_label,
             DockDropTarget::Zone { zone, .. } => match zone {
                 DockZone::Left => &self.drop_left_label,
                 DockZone::Right => &self.drop_right_label,

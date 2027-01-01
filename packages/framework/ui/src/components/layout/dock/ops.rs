@@ -5,8 +5,9 @@ use std::mem;
 
 use nativeview_abi::hash::HashSet;
 use nativeview_primitives::SplitSide;
+use nativeview_tables::tables::Side;
 
-use super::node::{DockEdge, DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId};
+use super::node::{DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, axis_of, split_side};
 
 impl<K> DockNode<K> {
     /// Calls `visit` for each group, from the leading to the trailing one.
@@ -156,14 +157,14 @@ impl<K> DockNode<K> {
     }
 
     /// Puts `self` at `edge` of `other`, in a new split where it has `share` of the space.
-    pub(super) fn beside(self, edge: DockEdge, other: Self, id: DockSplitId, share: f32) -> Self {
-        let (ratio, first, second) = match edge.side() {
+    pub(super) fn beside(self, edge: Side, other: Self, id: DockSplitId, share: f32) -> Self {
+        let (ratio, first, second) = match split_side(edge) {
             SplitSide::First => (share, self, other),
             SplitSide::Second => (1.0 - share, other, self),
         };
         Self::Split(DockSplit {
             id,
-            orientation: edge.axis(),
+            orientation: axis_of(edge),
             ratio,
             default_ratio: ratio,
             first: Box::new(first),
@@ -281,6 +282,8 @@ impl<K> DockNode<K> {
         match self {
             Self::Group(group) => {
                 group.id = DockGroupId(*next_group);
+                // It names a split by its old number.
+                group.folded_by = None;
                 *next_group += 1;
             }
             Self::Split(split) => {

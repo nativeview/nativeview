@@ -434,3 +434,49 @@ fn a_collapsed_pane_neither_stretches_the_split_nor_takes_the_focus() {
         assert!(!hidden(&h));
     }
 }
+
+#[test]
+fn above_the_least_size_a_threshold_folds_only_a_pane_that_gets_smaller() {
+    let mut h = UiHarness::new(|| {
+        let split = SplitPane::builder()
+            .test_id("sp")
+            .container_size(1006.0)
+            .initial_ratio(0.2)
+            .collapse_threshold_px(300.0)
+            .primary(AnyView::new(Text("Left")))
+            .secondary(AnyView::new(Text("Right")))
+            .build();
+        ThemeProvider::builder().children(split).build()
+    });
+    h.pointer_event("sp-divider", InteractionEvent::PointerDown, 200.0, 20.0, 1, true);
+    for (x, collapsed) in [(210.0, "false"), (190.0, "true"), (210.0, "false")] {
+        h.pointer_event("sp-divider", InteractionEvent::PointerMove, x, 20.0, 1, true);
+        assert_eq!(h.raw_str(h.find("sp-primary"), "data-collapsed"), Some(collapsed), "{x}");
+    }
+}
+
+#[test]
+fn a_collapsed_pane_is_at_zero_also_without_any_space() {
+    let slot = Rc::new(Cell::new(None));
+    let out = Rc::clone(&slot);
+    let mut h = UiHarness::new(move || {
+        let size = Signal::new(1006.0f32);
+        out.set(Some(size));
+        let split = SplitPane::builder()
+            .test_id("sp")
+            .container_size(move || size.get())
+            .primary(AnyView::new(Text("Left")))
+            .secondary(AnyView::new(Text("Right")))
+            .build();
+        ThemeProvider::builder().children(split).build()
+    });
+    let size = slot.get().expect("size");
+    h.keydown("sp-divider", "Enter", false);
+    for px in [506.0, 3.0, 90.0, 1006.0] {
+        h.surface.runtime().run(|| size.set(px));
+        h.render();
+        assert_eq!(h.raw_str(h.find("sp-divider"), "ariaValueNow"), Some("0"), "{px}");
+    }
+    h.keydown("sp-divider", "Enter", false);
+    assert_eq!(h.raw_str(h.find("sp-divider"), "ariaValueNow"), Some("50"));
+}

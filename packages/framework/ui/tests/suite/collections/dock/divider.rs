@@ -292,3 +292,113 @@ fn a_dock_that_changes_its_size_during_a_drag_does_not_jump() {
     d.pointer("d-divider-1", PointerMove, 610.0, 300.0, EventFlags::EMPTY);
     d.assert_ratio(0.7);
 }
+
+#[test]
+fn what_is_folded_has_its_name_from_the_panels_that_are_there_now() {
+    let mut d = Dock::new(two());
+    let says = |d: &Dock, text: &str| super::chrome::html(d).contains(&format!("aria-valuetext=\"{text}\""));
+    assert!(d.run(|dock| dock.collapse_group(DockGroupId(2))));
+    assert!(says(&d, "Collapsed: B · C"));
+    assert!(d.run(|dock| dock.close_panel(&id("c"))));
+    assert!(says(&d, "Collapsed: B"));
+
+    // The app exchanges what is folded in one step, and no size changes.
+    let mut d = Dock::new(two());
+    assert!(d.run(|dock| dock.collapse_group(DockGroupId(1))));
+    assert!(says(&d, "Collapsed: A"));
+    d.run(|dock| {
+        nativeview_reactive::batch(|| dock.swap_panels(&id("c"), &id("a")) && dock.collapse_group(DockGroupId(1)))
+    });
+    assert!(says(&d, "Collapsed: C"));
+}
+
+/// `(a / x) | b`, where `x` is folded, and a drag folds the left side below 90 px.
+fn partly_folded() -> Dock {
+    let mut tree = split(LEFT, 0.3, split(DOWN, 0.5, group(&["a"]), group(&["x"])), group(&["b"]));
+    for group in [1, 2] {
+        tree.set_group_constraints(DockGroupId(group), DockSizeConstraints::NONE.with_collapse_threshold_px(90.0));
+    }
+    assert!(tree.collapse_group(DockGroupId(2)));
+    Dock::new(tree)
+}
+
+#[test]
+fn a_side_that_was_partly_folded_opens_as_it_was() {
+    let both = |d: &mut Dock| d.run(|dock| [1, 2].map(|group| dock.is_group_collapsed(DockGroupId(group))));
+    for way in ["Enter", "ArrowRight", "Escape", "the pointer"] {
+        let mut d = partly_folded();
+        let before = d.run(|dock| dock.snapshot());
+        if way == "Escape" || way == "the pointer" {
+            d.hold(&[300.0, 40.0]);
+        } else {
+            assert!(d.key("d-divider-1", "Enter"));
+        }
+        assert_eq!(both(&mut d), [true; 2], "{way}");
+        if way == "the pointer" {
+            d.pointer("d-divider-1", PointerMove, 300.0, 300.0, EventFlags::EMPTY);
+        } else {
+            assert!(d.key("d-divider-1", way));
+        }
+        assert_eq!(d.run(|dock| dock.snapshot()), before, "{way}");
+        let fold = |collapsed| DockAction::Collapsed { group: DockGroupId(1), collapsed };
+        assert_eq!(d.take_actions(), [fold(true), fold(false)], "{way}");
+    }
+
+    // A group that somebody opens and folds in between is not what it was.
+    let mut d = partly_folded();
+    assert!(d.key("d-divider-1", "Enter"));
+    assert!(d.run(|dock| dock.uncollapse_group(DockGroupId(2)) && dock.uncollapse_group(DockGroupId(1))));
+    assert!(d.run(|dock| dock.collapse_group(DockGroupId(1)) && dock.collapse_group(DockGroupId(2))));
+    assert!(d.key("d-divider-1", "Enter"));
+    assert_eq!(both(&mut d), [false; 2]);
+}
+
+/// Escape also folds a side again that the drag has opened.
+#[test]
+fn a_drag_that_opens_a_side_and_is_given_up_leaves_it_folded_as_it_was() {
+    let mut d = partly_folded();
+    assert!(d.key("d-divider-1", "Enter"));
+    let before = d.run(|dock| dock.snapshot());
+    d.hold(&[47.0, 300.0]);
+    assert!(!d.run(|dock| dock.is_group_collapsed(DockGroupId(1))));
+    assert!(d.run(|dock| dock.is_group_collapsed(DockGroupId(2))));
+    assert!(d.key("d-divider-1", "Escape"));
+    assert_eq!(d.run(|dock| dock.snapshot()), before);
+    assert!(d.key("d-divider-1", "Enter"));
+    assert!(d.run(|dock| !dock.is_group_collapsed(DockGroupId(1)) && dock.is_group_collapsed(DockGroupId(2))));
+}
+
+#[test]
+fn a_key_moves_a_divider_from_where_people_see_it() {
+    let mut tree = split(LEFT, 0.1, group(&["a"]), group(&["b"]));
+    tree.set_group_constraints(DockGroupId(1), DockSizeConstraints::min_size(300.0, 0.0));
+    let mut d = Dock::new(tree);
+    d.assert_rect("d-divider-1", [300.0, 0.0, 6.0, HEIGHT]);
+    assert!(d.key("d-divider-1", "ArrowRight"));
+    d.assert_rect("d-divider-1", [316.0, 0.0, 6.0, HEIGHT]);
+}
+
+#[test]
+fn a_second_finger_on_another_divider_takes_nothing_from_the_first() {
+    let mut d = Dock::new(split(LEFT, 0.33, group(&["a"]), split(LEFT, 0.5, group(&["b"]), group(&["e"]))));
+    let finger = |d: &mut Dock, number: u32, kind, x: f32| {
+        let tid = format!("d-divider-{number}");
+        d.pointer_number(number, &tid, kind, x, 300.0, EventFlags::EMPTY, nativeview_abi::NV_POINTER_TYPE_TOUCH);
+    };
+    finger(&mut d, 1, PointerDown, 330.0);
+    finger(&mut d, 1, PointerMove, 380.0);
+    d.assert_ratio(0.38);
+    finger(&mut d, 2, PointerDown, 660.0);
+    finger(&mut d, 2, PointerMove, 700.0);
+    assert_eq!(d.run(|dock| dock.split_ratio(DockSplitId(2))), Some(0.5));
+    finger(&mut d, 1, PointerMove, 430.0);
+    d.assert_ratio(0.43);
+    finger(&mut d, 2, PointerUp, 700.0);
+    assert!(d.key("d-divider-1", "Escape"));
+    d.assert_ratio(0.33);
+    // Once the first one is free, the other one moves.
+    finger(&mut d, 1, PointerUp, 430.0);
+    finger(&mut d, 2, PointerDown, 660.0);
+    finger(&mut d, 2, PointerMove, 700.0);
+    assert_ne!(d.run(|dock| dock.split_ratio(DockSplitId(2))), Some(0.5));
+}

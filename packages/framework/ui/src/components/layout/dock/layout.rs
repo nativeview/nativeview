@@ -5,17 +5,20 @@
 
 use nativeview_abi::num::finite_non_neg_f32;
 use nativeview_primitives::{SplitMetrics, SplitPlace};
+use nativeview_tables::tables::Side;
 
 use crate::focus::Orientation;
 
 use super::config::DockSizeConstraints;
-use super::node::{DockEdge, DockGroup, DockGroupId, DockNode, DockSplit, DockSplitId, DockZone, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, clamp_ratio, hit_test_drop_zone};
+use super::node::{DockGroup, DockGroupId, DockNode, DockSplit, DockSplitId, DockZone, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, axis_of, clamp_ratio, hit_test_drop_zone};
 use super::state::DockTreeState;
 
 /// How far within the dock a pointer is at its edge, and not at the edge of a group.
 const EDGE_INSIDE_PX: f32 = 16.0;
 /// How far outside of the dock a pointer still is at its edge.
 const EDGE_OUTSIDE_PX: f32 = 24.0;
+/// How far outside of the dock its edge begins beside a header, so that a click on a tab that slips stays a click.
+const EDGE_BESIDE_HEADER_PX: f32 = 8.0;
 /// Least height of the place for a swap in the middle of a panel, if there is enough space.
 const SWAP_MIN_PX: f32 = 28.0;
 
@@ -238,17 +241,22 @@ impl DockLayoutGeometry {
         Some((group.group_id, zone))
     }
 
-    /// The edge of the dock at `(x, y)`. It reaches a little further in and out, but not over the tabs of a header.
+    /// The edge of the dock at `(x, y)`. It reaches a little further in and out. Over a header there is none, and beside
+    /// one it begins outside of the dock.
     #[must_use]
-    pub fn edge_at(&self, x: f32, y: f32) -> Option<DockEdge> {
-        let DockViewport { width, height, header, .. } = self.viewport;
-        let inside = |extent: f32| EDGE_INSIDE_PX.min(extent / 8.0);
-        let top = if header > 0.0 { inside(height).min(header / 4.0) } else { inside(height) };
+    pub fn edge_at(&self, x: f32, y: f32) -> Option<Side> {
+        let DockViewport { width, height, .. } = self.viewport;
+        let (near_x, near_y) = (x.max(0.0).min(width), y.max(0.0).min(height));
+        let is_header = |group: &DockGroupLayout| {
+            group.visible && group.spine.is_none() && near_y < group.body_rect.y && group.rect.contains(near_x, near_y)
+        };
+        let at_header = self.groups.iter().any(is_header);
+        let inside = |extent: f32| if at_header { -EDGE_BESIDE_HEADER_PX } else { EDGE_INSIDE_PX.min(extent / 8.0) };
         let edges = [
-            (DockEdge::Left, x, inside(width)),
-            (DockEdge::Right, width - x, inside(width)),
-            (DockEdge::Top, y, top),
-            (DockEdge::Bottom, height - y, inside(height)),
+            (Side::Left, x, inside(width)),
+            (Side::Right, width - x, inside(width)),
+            (Side::Top, y, inside(height)),
+            (Side::Bottom, height - y, inside(height)),
         ];
         if !edges.iter().all(|&(_, away, _)| away >= -EDGE_OUTSIDE_PX) {
             return None;
@@ -258,15 +266,15 @@ impl DockLayoutGeometry {
     }
 
     /// The group in the middle of the edge of the dock at `edge`.
-    pub(super) fn group_at_edge(&self, edge: DockEdge) -> Option<DockGroupId> {
+    pub(super) fn group_at_edge(&self, edge: Side) -> Option<DockGroupId> {
         let DockViewport { width, height, .. } = self.viewport;
         let away = |rect: DockRect| match edge {
-            DockEdge::Left => rect.x,
-            DockEdge::Right => width - rect.x - rect.width,
-            DockEdge::Top => rect.y,
-            DockEdge::Bottom => height - rect.y - rect.height,
+            Side::Left => rect.x,
+            Side::Right => width - rect.x - rect.width,
+            Side::Top => rect.y,
+            Side::Bottom => height - rect.y - rect.height,
         };
-        let off_middle = |rect: DockRect| match edge.axis() {
+        let off_middle = |rect: DockRect| match axis_of(edge) {
             Orientation::Horizontal => (rect.center().1 - height * 0.5).abs(),
             Orientation::Vertical => (rect.center().0 - width * 0.5).abs(),
         };
@@ -275,16 +283,16 @@ impl DockLayoutGeometry {
     }
 
     /// The nearest group in the direction of `edge`, seen from `from`.
-    pub(super) fn neighbour(&self, from: DockGroupId, edge: DockEdge) -> Option<DockGroupId> {
+    pub(super) fn neighbour(&self, from: DockGroupId, edge: Side) -> Option<DockGroupId> {
         let from = self.group(from)?;
         let (x, y) = from.rect.center();
         let away = |to: &DockGroupLayout| {
             let (to_x, to_y) = to.rect.center();
             let (along, across) = match edge {
-                DockEdge::Left => (x - to_x, to_y - y),
-                DockEdge::Right => (to_x - x, to_y - y),
-                DockEdge::Top => (y - to_y, to_x - x),
-                DockEdge::Bottom => (to_y - y, to_x - x),
+                Side::Left => (x - to_x, to_y - y),
+                Side::Right => (to_x - x, to_y - y),
+                Side::Top => (y - to_y, to_x - x),
+                Side::Bottom => (to_y - y, to_x - x),
             };
             // Beside is nearer than behind: a group straight ahead wins over one at a slant.
             (along > 0.5).then_some(along + across.abs() * 2.0)

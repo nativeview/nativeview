@@ -201,11 +201,26 @@ impl Dock {
     }
 
     pub fn pointer_of(&mut self, tid: &str, kind: InteractionEvent, x: f32, y: f32, flags: EventFlags, pointer_type: u8) {
+        self.pointer_number(1, tid, kind, x, y, flags, pointer_type);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn pointer_number(
+        &mut self,
+        pointer_id: u32,
+        tid: &str,
+        kind: InteractionEvent,
+        x: f32,
+        y: f32,
+        flags: EventFlags,
+        pointer_type: u8,
+    ) {
         let (node, at) = (self.h.find(tid), TimestampUs(self.h.next_ts()));
         let mut batch = EventBatchBuf::new();
         let is_down = !matches!(kind, InteractionEvent::PointerUp | InteractionEvent::PointerCancel);
         batch.push_pointer(PointerEventInput {
-            pointer_id: 1,
+            pointer_id,
+            primary: pointer_id == 1,
             buttons: u16::from(is_down),
             pointer_type,
             flags,

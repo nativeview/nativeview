@@ -193,6 +193,7 @@ fn decode_node(
                 panels,
                 collapsed,
                 constraints,
+                folded_by: None,
             })))
         }
         TAG_SPLIT => {
