@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use crate::focus::Orientation;
 
 /// Detents as the functions below need them: ascending, unique and within `0.0..=1.0`.
-pub(crate) fn sanitize_snap_detents(mut detents: Vec<f32>) -> Vec<f32> {
+pub fn sanitize_snap_detents(mut detents: Vec<f32>) -> Vec<f32> {
     detents.retain(|d| (0.0..=1.0).contains(d));
     detents.sort_by(f32::total_cmp);
     detents.dedup();
@@ -15,7 +15,7 @@ pub(crate) fn sanitize_snap_detents(mut detents: Vec<f32>) -> Vec<f32> {
 }
 
 /// The detent after (`forward`) or before `ratio`.
-pub(crate) fn step_ratio_detents(ratio: f32, detents: &[f32], forward: bool) -> Option<f32> {
+pub fn step_ratio_detents(ratio: f32, detents: &[f32], forward: bool) -> Option<f32> {
     let mut detents = detents.iter().copied();
     if forward {
         detents.find(|&p| p > ratio + 0.01)
@@ -25,11 +25,11 @@ pub(crate) fn step_ratio_detents(ratio: f32, detents: &[f32], forward: bool) -> 
 }
 
 /// How near to a detent a divider has to be let go to snap to it, in logical pixels.
-pub(crate) const DEFAULT_SNAP_TOLERANCE_PX: f32 = 8.0;
+pub const DEFAULT_SNAP_TOLERANCE_PX: f32 = 8.0;
 
 /// The detent nearest to `ratio`, or `ratio` itself when none is within `tolerance_px` on a split
 /// of `usable_px`.
-pub(crate) fn snap_ratio_to_detents(ratio: f32, detents: &[f32], tolerance_px: f32, usable_px: f32) -> f32 {
+pub fn snap_ratio_to_detents(ratio: f32, detents: &[f32], tolerance_px: f32, usable_px: f32) -> f32 {
     if !tolerance_px.is_finite() || tolerance_px <= 0.0 {
         return ratio;
     }
