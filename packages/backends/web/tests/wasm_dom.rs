@@ -353,6 +353,9 @@ mod decorations;
 #[path = "wasm_dom/hit_outset.rs"]
 mod hit_outset;
 
+#[path = "wasm_dom/keys_outside.rs"]
+mod keys_outside;
+
 #[path = "wasm_dom/menu_requests.rs"]
 mod menu_requests;
 

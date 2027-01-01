@@ -160,6 +160,10 @@ impl<'a> ValidatedEvent<'a> {
     /// Returns `true` when focus is on an interactive activation control.
     #[inline(always)] pub const fn in_interactive_control(&self) -> bool { self.raw.flags.in_interactive_control() }
 
+    /// Returns `true` when an element beside every surface has the focus, such as a field of the
+    /// page around it or a panel that a browser extension lays over it.
+    #[inline(always)] pub const fn outside_surface(&self) -> bool { self.raw.flags.outside_surface() }
+
     /// Returns target-local normalized X coordinate when [`EventFlags::TARGET_LOCAL_NORM`] is set.
     #[inline(always)] pub const fn target_norm_x(&self) -> Option<f32> {
         if self.raw.flags.has_target_local_norm() {

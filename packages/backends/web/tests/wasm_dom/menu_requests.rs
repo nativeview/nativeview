@@ -12,7 +12,7 @@ use nativeview_backend_web::MenuInput;
 use super::*;
 
 /// Dispatches `new Type(name, init)` on `target`; returns whether its default was prevented.
-fn fire(target: &web_sys::EventTarget, constructor: &str, name: &str, init: &str) -> bool {
+pub(super) fn fire(target: &web_sys::EventTarget, constructor: &str, name: &str, init: &str) -> bool {
     let js = format!(
         "const ev = new {constructor}('{name}', {{ bubbles: true, cancelable: true, ...{init} }});\
          target.dispatchEvent(ev); return ev.defaultPrevented;"
@@ -43,7 +43,7 @@ async fn a_key_during_a_held_menu_does_not_make_the_gesture_ask_twice() {
     for key in ["Shift", "Escape", "a"] {
         let key = format!("{{ key: '{key}' }}");
         fire(&root, "PointerEvent", "pointerdown", TOUCH);
-        sleep(LONG_PRESS_MS as u32 + 50).await;
+        sleep(LONG_PRESS_MS + 50).await;
         assert_eq!(take(), [MenuInput::Touch], "the long press asks");
         fire(&root, "KeyboardEvent", "keydown", &key);
         assert!(fire(&root, "PointerEvent", "contextmenu", BY_TOUCH), "{key}: the browser opens no menu of its own");

@@ -83,6 +83,11 @@ nativeview_abi_macros::abi_consts! {
     /// and goes on when that grows (`Scroll::requested_scroll_held_seq`, bit 25).
     #[nativeview_abi(hex)]
     pub const SCROLL_HELD: Self = Self(1 << 25);
+    /// On a key event: an element beside every surface has the focus, for example a field of the
+    /// page around it. [`Self::IN_TEXT_INPUT`] says if it is known to be a text field. A component
+    /// of somebody else can hide what it has inside (bit 26).
+    #[nativeview_abi(hex)]
+    pub const OUTSIDE_SURFACE: Self = Self(1 << 26);
 }
 
 const _: () = {
@@ -102,7 +107,8 @@ const _: () = {
         | EventFlags::POINTER_EXT.0
         | EventFlags::SCRUB.0
         | EventFlags::IN_INTERACTIVE_CONTROL.0
-        | EventFlags::SCROLL_HELD.0;
+        | EventFlags::SCROLL_HELD.0
+        | EventFlags::OUTSIDE_SURFACE.0;
     assert!(
         (existing & added) == 0,
         "FOCUS_VISIBLE / IN_TEXT_INPUT / TARGET_LOCAL_NORM must not overlap existing EventFlags bits"
@@ -213,6 +219,12 @@ impl EventFlags {
     #[inline(always)]
     pub const fn in_interactive_control(self) -> bool {
         self.contains(Self::IN_INTERACTIVE_CONTROL)
+    }
+
+    /// Returns `true` when an element beside every surface has the focus ([`Self::OUTSIDE_SURFACE`]).
+    #[inline(always)]
+    pub const fn outside_surface(self) -> bool {
+        self.contains(Self::OUTSIDE_SURFACE)
     }
 
     /// Returns `true` when this event is a continuous scrub sample ([`Self::SCRUB`]).

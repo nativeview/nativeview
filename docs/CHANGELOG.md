@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Key Says That Somebody Types Beside the Surface
+
+- **`in_text_input()`** (`nativeview-backend-web`): also true when the focus is in a field outside of every surface, such as a search field of the page around it or one in a panel of a browser extension. An app with one-letter shortcuts and a `global_key_target` acted while somebody wrote there. Fields in an open shadow root count as well.
+- **`outside_surface()`** on a key event (`EventFlags::OUTSIDE_SURFACE`): an element beside every surface has the focus, whatever it is. A closed shadow root hides its fields, so this is all a page can know about them.
+
 ## A Toast Waits for a Pointer That Is Only Near It
 
 - **Reach** (`nativeview_primitives::toast`): the timer stands still while the pointer is up to 8 logical pixels beside a card or one of its buttons (`HOLD_REACH_PX`), also where a close button sticks out, and beside an island. It goes by distance, so the page beside a toast keeps its clicks.

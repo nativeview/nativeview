@@ -155,6 +155,8 @@ pub struct WebKeyDown<'a> {
     pub in_text_input: bool,
     /// Target is an interactive activation control (`<button>`, `<a href>`, ARIA widget, etc.).
     pub in_interactive_control: bool,
+    /// An element beside every surface has the focus.
+    pub outside_surface: bool,
     /// Nearest `data-nv-id` ancestor of the target.
     pub target_node: Option<NodeId>,
     /// Monotonic event timestamp in microseconds.
@@ -169,7 +171,7 @@ impl<'a> WebKeyDown<'a> {
         Self { key, code, key_code, ..Self::default() }
     }
 
-    /// The key down's event flags: modifiers plus repeat, composing and in-text-input.
+    /// The key down's event flags: modifiers, and what has the key.
     pub fn flags(&self) -> EventFlags {
         let mut flags = self.modifiers;
         for (on, flag) in [
@@ -177,6 +179,7 @@ impl<'a> WebKeyDown<'a> {
             (self.is_composing, EventFlags::COMPOSING),
             (self.in_text_input, EventFlags::IN_TEXT_INPUT),
             (self.in_interactive_control, EventFlags::IN_INTERACTIVE_CONTROL),
+            (self.outside_surface, EventFlags::OUTSIDE_SURFACE),
         ] {
             if on {
                 flags |= flag;
@@ -406,6 +409,12 @@ mod wasm {
         (editable, editable)
     }
 
+    /// The element that has the key, also one in an open shadow root. The target of the event is only
+    /// the element around that root.
+    fn focused_element(ke: &web_sys::KeyboardEvent) -> Option<web_sys::Element> {
+        ke.composed_path().get(0).dyn_into().ok()
+    }
+
     fn closest_owner(el: &web_sys::Element) -> Option<web_sys::Element> {
         el.closest(ARROW_OWNER_SELECTOR).ok().flatten()
     }
@@ -480,8 +489,12 @@ mod wasm {
         let r: &web_sys::Element = surface;
         let chain = el.as_ref().map(|e| collect_ancestors(e, r)).unwrap_or_default();
         let (key, code) = (ke.key(), ke.code());
+        // Somebody can type beside the surface, which has no target then.
+        let focused = focused_element(ke).or_else(|| el.clone());
         let (in_text_input, is_multiline_input) =
-            el.as_ref().map_or((false, false), editable_control_kind);
+            focused.as_ref().map_or((false, false), editable_control_kind);
+        let outside_surface = el.is_none()
+            && focused.is_some_and(|e| !matches!(e.tag_name().as_str(), "BODY" | "HTML"));
         let in_interactive_control = el.as_ref().is_some_and(|e| {
             let input_type = e.dyn_ref::<web_sys::HtmlInputElement>().map(web_sys::HtmlInputElement::type_);
             let role = e.get_attribute("role");
@@ -511,6 +524,7 @@ mod wasm {
             is_composing: ke.is_composing(),
             in_text_input,
             in_interactive_control,
+            outside_surface,
             target_node: chain.first().map(|&(id, _)| id),
             timestamp_us: now_us().0,
             cx: WebKeyContext {
