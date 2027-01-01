@@ -53,8 +53,6 @@ nativeview-text = { workspace = true }
 nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-resources = { workspace = true }
 cosmic-text = { workspace = true }
-base64 = { workspace = true }
-flate2 = "1.1"
 raw-window-handle = "0.6.2"
 skia-safe = { workspace = true }
 skia-bindings = { workspace = true }

@@ -52,7 +52,8 @@ limn-hl = { version = "0.10", default-features = false, features = ["lang-app", 
 litemap = { version = "0.8", default-features = false, features = ["alloc"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
-miniz_oxide = { version = "0.9", features = ["simd"] }
+miniz_oxide-274715c4dabd11b0 = { package = "miniz_oxide", version = "0.9", features = ["simd"] }
+miniz_oxide-c38e5c1d305a1b54 = { package = "miniz_oxide", version = "0.8", features = ["simd"] }
 naga-types = { version = "31", default-features = false, features = ["std"] }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
 object = { version = "0.40", default-features = false, features = ["read", "unaligned", "write"] }
@@ -68,6 +69,7 @@ pulley-interpreter = { version = "51", default-features = false, features = ["di
 quote = { version = "1" }
 rand = { version = "0.10" }
 raw-window-handle = { version = "0.6", default-features = false, features = ["std"] }
+read-fonts = { version = "0.47", default-features = false, features = ["std", "type1"] }
 regex = { version = "1" }
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
@@ -76,6 +78,7 @@ serde = { version = "1", features = ["alloc", "derive"] }
 serde_core = { version = "1", features = ["alloc"] }
 simd-adler32 = { version = "0.3" }
 siphasher = { version = "1" }
+skrifa = { version = "0.50", features = ["type1"] }
 slab = { version = "0.4" }
 smallvec = { version = "1", default-features = false, features = ["const_new", "serde", "union"] }
 socket2 = { version = "0.6", default-features = false, features = ["all"] }
@@ -132,7 +135,7 @@ limn-hl = { version = "0.10", default-features = false, features = ["lang-app", 
 litemap = { version = "0.8", default-features = false, features = ["alloc"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
-miniz_oxide = { version = "0.9", features = ["simd"] }
+miniz_oxide-274715c4dabd11b0 = { package = "miniz_oxide", version = "0.9", features = ["simd"] }
 naga-types = { version = "31", default-features = false, features = ["std"] }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
 once_cell = { version = "1" }
@@ -145,6 +148,7 @@ potential_utf = { version = "0.1", default-features = false, features = ["alloc"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 pulley-interpreter = { version = "51", default-features = false, features = ["disas", "interp", "std"] }
 quote = { version = "1" }
+read-fonts = { version = "0.47", default-features = false, features = ["std", "type1"] }
 regex = { version = "1" }
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
@@ -152,6 +156,7 @@ serde = { version = "1", features = ["alloc", "derive"] }
 serde_core = { version = "1", features = ["alloc"] }
 simd-adler32 = { version = "0.3" }
 siphasher = { version = "1" }
+skrifa = { version = "0.50", features = ["type1"] }
 smallvec = { version = "1", default-features = false, features = ["const_new", "serde", "union"] }
 stable_deref_trait = { version = "1", default-features = false, features = ["std"] }
 strict-num = { version = "0.1" }
