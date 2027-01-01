@@ -2,7 +2,7 @@
 
 use std::hash::Hash;
 
-use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent, NV_POINTER_TYPE_TOUCH};
+use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_reactive::{Memo, ReadSignal, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::TouchAction;
@@ -20,7 +20,6 @@ use crate::focus::Orientation;
 use crate::theme::{Theme, use_theme};
 
 use super::config::DockHeaderMode;
-use super::handle::DockFocus;
 use super::node::{DockAction, DockGroupId, DockPanel};
 use super::{DockCx, Grab, with_inner_ring};
 
@@ -75,24 +74,28 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
             left.panels.get(left.active).map(|panel| panel.id.clone())
         });
         if let Some(next) = next {
-            self.dock.request_focus(DockFocus::Panel(next));
+            self.dock.request_focus(next);
         }
         self.emit(DockAction::Closed { panel: panel.clone() });
     }
 
     fn collapse(self, group: DockGroupId) {
         if self.dock.collapse_group(group) {
-            self.dock.request_focus(DockFocus::Spine(group));
+            self.focus_group(group);
             self.emit(DockAction::Collapsed { group, collapsed: true });
         }
     }
 
     fn expand(self, group: DockGroupId) {
         if self.dock.uncollapse_group(group) {
-            if let Some(panel) = self.dock.active_panel(group) {
-                self.dock.request_focus(DockFocus::Panel(panel));
-            }
+            self.focus_group(group);
             self.emit(DockAction::Collapsed { group, collapsed: false });
+        }
+    }
+
+    fn focus_group(self, group: DockGroupId) {
+        if let Some(panel) = self.dock.active_panel(group) {
+            self.dock.request_focus(panel);
         }
     }
 
@@ -113,7 +116,7 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
         if shift {
             // A tab at the end of the row stays there.
             if at.abs_diff(next) == 1 && self.dock.reorder_tab(group, at, next) {
-                self.dock.request_focus(DockFocus::Panel(panel.clone()));
+                self.dock.request_focus(panel.clone());
                 self.emit(DockAction::Reordered { group, from: at, to: next });
             }
             return true;
@@ -121,7 +124,7 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
         let next = self.dock.with_state(|state| state.group(group)?.panels.get(next).map(|p| p.id.clone()));
         if let Some(next) = next.filter(|next| next != panel) {
             self.activate(&next);
-            self.dock.request_focus(DockFocus::Panel(next));
+            self.dock.request_focus(next);
         }
         true
     }
@@ -129,10 +132,11 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
     /// Lets people take `panel` to another place with `node`: with the pointer, or with Space and the keys of
     /// [`DockCx::arrange_key`].
     fn grip(self, node: Node, panel: impl Fn() -> Option<K> + Copy + 'static) -> Node {
-        node.with(InteractionProps::new().focusable(true).focus_times(move || {
-            panel().map_or(0, |panel| self.dock.focus_times(&DockFocus::Panel(panel)))
-        }))
-        .on_focus(move |_| self.dock.focus_arrived())
+        node.with(
+            InteractionProps::new()
+                .focusable(true)
+                .focus_times(self.dock.focus_times(move |wish| panel().as_ref() == Some(wish))),
+        )
         .on_blur(move |_| {
             if self.dock.drag.with_untracked(|drag| drag.as_ref().is_some_and(|drag| drag.is_keyboard)) {
                 self.dock.cancel_arrange();
@@ -141,8 +145,7 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
         .on_pointer(InteractionEvent::PointerDown, move |cx| {
             let ev = cx.event();
             let panel = untrack(panel).filter(|_| ev.pointer_button() == 0);
-            let is_touch = ev.pointer_type() == NV_POINTER_TYPE_TOUCH;
-            self.grab.set(panel.map_or(Grab::None, |panel| Grab::Held { panel, is_touch, is_new: true }));
+            self.pressed.set(panel);
         })
         .on_key(InteractionEvent::KeyDown, move |cx| {
             let ev = cx.event();
@@ -214,7 +217,9 @@ fn spine<K: Clone + Eq + 'static>(
             InteractionProps::new()
                 .focusable(true)
                 .tab_index(0i16)
-                .focus_times(move || cx.dock.focus_times(&DockFocus::Spine(group))),
+                .focus_times(cx.dock.focus_times(move |wish| {
+                    cx.dock.is_group_collapsed(group) && cx.dock.find_panel(wish).is_some_and(|(at, _)| at == group)
+                })),
         )
         .style(|| {
             spine_surface(&use_theme())
@@ -223,7 +228,6 @@ fn spine<K: Clone + Eq + 'static>(
                 .width_pct(100.0)
                 .height_pct(100.0)
         })
-        .on_focus(move |_| cx.dock.focus_arrived())
         .on_press(move |_| cx.expand(group))
         .on_key(InteractionEvent::KeyDown, move |ev_cx| {
             let ev = ev_cx.event();

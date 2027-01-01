@@ -71,7 +71,7 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
     }
 
     fn hold_divider(self, id: DockSplitId) {
-        self.divider.set(self.split(id).map(|split| DividerDrag {
+        self.dock.divider.set(self.split(id).map(|split| DividerDrag {
             split: id,
             ratio: self.dock.split_ratio(id).unwrap_or(split.effective_ratio),
             side_px: SIDES.map(|side| split.side_px(side)),
@@ -82,7 +82,7 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
 
     /// Takes the held divider this far from where it was. `first` grows by it.
     fn drag_divider(self, by: f32) {
-        let held = self.divider.get();
+        let held = self.dock.divider.get();
         let Some((held, split)) = held.and_then(|held| Some((held, self.split(held.split)?))) else {
             return;
         };
@@ -111,10 +111,10 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
 
     /// Puts a held divider back. Returns `false` if there is none.
     pub(super) fn cancel_divider(self) -> bool {
-        let Some(held) = self.divider.get() else {
+        let Some(held) = self.dock.divider.get() else {
             return false;
         };
-        self.divider.set(None);
+        self.dock.divider.set(None);
         for (side, was) in SIDES.into_iter().zip(held.collapsed) {
             if self.is_collapsed(held.split, side) != was {
                 self.collapse_side(held.split, side, was);
@@ -178,7 +178,7 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
     }
 }
 
-/// The divider of the split `at`.
+/// The divider of the split `at`. One of another axis is another divider.
 pub(super) fn divider<K: Clone + Eq + 'static>(
     cx: DockCx<K>,
     at: ReadSignal<(DockSplitId, Orientation)>,
@@ -250,8 +250,8 @@ pub(super) fn divider<K: Clone + Eq + 'static>(
                     }
                 }
                 PanPhase::End => {
-                    let is_held = cx.divider.with(Option::is_some);
-                    cx.divider.set(None);
+                    let is_held = cx.dock.divider.with(Option::is_some);
+                    cx.dock.divider.set(None);
                     if is_held && is_moved.get() && !pan.alt {
                         cx.snap_divider(split_id);
                     }

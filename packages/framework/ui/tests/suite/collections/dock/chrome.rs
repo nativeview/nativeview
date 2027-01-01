@@ -6,7 +6,7 @@ use nativeview_backend_web::WebBackend;
 
 use super::*;
 
-fn html(d: &Dock) -> String {
+pub(super) fn html(d: &Dock) -> String {
     WebBackend::new().render_html(d.h.surface.store())
 }
 

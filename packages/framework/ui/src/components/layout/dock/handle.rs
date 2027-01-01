@@ -4,29 +4,28 @@ use nativeview_codec::CodecError;
 use nativeview_reactive::{LocalSignal, Signal, StoredValue, batch};
 
 use super::config::DockSizeConstraints;
+use super::divider::DividerDrag;
 use super::drag::{DockDragSession, DockDropTarget};
-use super::layout::{DockLayoutGeometry, DockViewport};
+use super::layout::{DockLayoutGeometry, DockRect, DockViewport};
 use super::node::{DockAction, DockGroupId, DockPanel, DockSide, DockSplitId, DockZone};
 use super::state::DockTreeState;
 
-/// What takes the focus when what had it is gone.
-#[derive(Clone, PartialEq)]
-pub(super) enum DockFocus<K> {
-    /// The tab, or the title, of a panel.
-    Panel(K),
-    /// The spine of a group.
-    Spine(DockGroupId),
-}
-
 /// Copyable reactive handle owning a [`DockTreeState<K>`] with one revision signal per kind of change, for one
 /// [`super::DockLayout`]. No change mounts a panel again that stays in the dock.
+///
+/// What people hold, and what is to take the focus, only name panels, groups and splits. What these are is asked when it
+/// is needed, and every change of the layout goes through [`Self::solve`], which ends what has lost its subject.
 pub struct DockHandle<K: Clone + Eq + 'static> {
     state: StoredValue<DockTreeState<K>>,
     /// Always belongs to `state`.
     pub(super) geometry: LocalSignal<DockLayoutGeometry>,
     pub(super) drag: LocalSignal<Option<DockDragSession<K>>>,
-    /// The last request for the focus, and how many there were.
-    pub(super) focus: LocalSignal<(Option<DockFocus<K>>, u32)>,
+    /// The divider that a pointer holds.
+    pub(super) divider: StoredValue<Option<DividerDrag>>,
+    /// The panel that is to have the focus after the next commit.
+    focus_wish: StoredValue<Option<K>>,
+    /// How many wishes there were.
+    focus_requests: LocalSignal<u32>,
     structure_rev: Signal<u64>,
     ratio_rev: Signal<u64>,
     tab_rev: Signal<u64>,
@@ -49,7 +48,9 @@ pub fn use_dock_state<K: Clone + Eq + 'static>(initial: DockTreeState<K>) -> Doc
         geometry: LocalSignal::new(DockLayoutGeometry::of(&initial, DockViewport::default())),
         state: StoredValue::new(initial),
         drag: LocalSignal::new(None),
-        focus: LocalSignal::new((None, 0)),
+        divider: StoredValue::new(None),
+        focus_wish: StoredValue::new(None),
+        focus_requests: LocalSignal::new(0),
         structure_rev: Signal::new(0),
         ratio_rev: Signal::new(0),
         tab_rev: Signal::new(0),
@@ -89,15 +90,28 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         is_new
     }
 
+    /// Brings everything that follows from the tree and the viewport up to date.
     fn solve(&self) {
         self.geometry.with_mut(|geometry| self.state.with(|state| geometry.solve(state)));
+        if let Some(drag) = self.drag.peek() {
+            let carried = self.geometry.with_untracked(|geometry| {
+                self.with_state(|state| drag.carried_over(state, geometry))
+            });
+            self.drag.set(carried);
+        }
     }
 
     pub(super) fn set_viewport(&self, viewport: DockViewport) {
-        self.geometry.with_mut(|geometry| {
-            geometry.resize(viewport);
-            self.state.with(|state| geometry.solve(state));
+        batch(|| {
+            self.geometry.with_mut(|geometry| geometry.resize(viewport));
+            self.solve();
         });
+    }
+
+    /// Ends what people hold. The layout may be gone already, and the handle with it.
+    pub(super) fn let_go(&self) {
+        let _ = self.drag.try_set(None);
+        let _ = self.divider.try_set(None);
     }
 
     /// Where everything is now, from the size that the [`super::DockLayout`] has.
@@ -140,12 +154,19 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         self.with_state(Clone::clone)
     }
 
-    /// Replaces the entire layout tree cleanly (e.g. after [`DockTreeState::decode_binary`]).
+    /// Replaces the entire layout tree cleanly (e.g. after [`DockTreeState::decode_binary`]). The same ids name other
+    /// groups and splits afterwards, so this ends a drag.
     pub fn replace_layout(&self, next: DockTreeState<K>) {
-        self.cancel_arrange();
-        self.change(self.structure_rev, |state| {
-            *state = next;
-            true
+        batch(|| {
+            self.let_go();
+            let is_other_folded = self.with_state(|state| state.folded() != next.folded());
+            self.change(self.structure_rev, |state| {
+                *state = next;
+                true
+            });
+            if is_other_folded {
+                bump(self.collapse_rev);
+            }
         });
     }
 
@@ -212,7 +233,7 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         zone: DockZone,
     ) -> Option<DockGroupId> {
         let mut added = None;
-        self.change(self.structure_rev, |s| {
+        self.put_into(target_group, |s| {
             added = s.add_panel(target_group, panel, zone);
             added.is_some()
         });
@@ -221,7 +242,19 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
 
     /// Moves `panel_id` into `target_group` at `zone`, removing a source group that has no more panels.
     pub fn move_panel(&self, panel_id: &K, target_group: DockGroupId, zone: DockZone) -> bool {
-        self.change(self.structure_rev, |s| s.move_panel(panel_id, target_group, zone))
+        self.put_into(target_group, |s| s.move_panel(panel_id, target_group, zone))
+    }
+
+    /// A change that puts a panel into or beside `group`, and tells when the group opens for it.
+    fn put_into(&self, group: DockGroupId, f: impl FnOnce(&mut DockTreeState<K>) -> bool) -> bool {
+        batch(|| {
+            let was_folded = self.is_group_collapsed(group);
+            let is_new = self.change(self.structure_rev, f);
+            if was_folded && !self.is_group_collapsed(group) {
+                bump(self.collapse_rev);
+            }
+            is_new
+        })
     }
 
     /// Closes a closable panel, removing a group that has no more panels.
@@ -277,30 +310,28 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         self.drag.get()
     }
 
-    /// Lifts `panel_id` for the pointer.
-    pub(super) fn start_drag(&self, panel_id: K) {
-        self.drag.set(Some(DockDragSession { panel_id, target: None, is_keyboard: false, hit: None }));
+    /// The place that the panel gets that is on its way, if it is let go now.
+    pub fn drop_rect(&self) -> Option<DockRect> {
+        self.drag.with(|drag| {
+            let drag = drag.as_ref()?;
+            let viewport = self.geometry.with(|geometry| geometry.viewport);
+            self.with_state(|state| drag.target?.rect(state, viewport, &drag.panel_id))
+        })
     }
 
-    /// Takes the dragged panel to `(x, y)` in the coordinates of the geometry. Within the same zone nothing changes.
-    pub(super) fn drag_to(&self, x: f32, y: f32) {
-        let next = self.drag.with_untracked(|drag| {
-            let drag = drag.as_ref()?;
-            self.geometry.with_untracked(|geometry| {
-                let hit = geometry.hit_test(x, y);
-                (hit != drag.hit).then(|| {
-                    let (group, zone) = hit?;
-                    self.with_state(|s| DockDropTarget::of(s, geometry, &drag.panel_id, group, zone))
-                })
-                .map(|target| (hit, target))
-            })
-        });
-        if let Some((hit, target)) = next {
-            self.drag.with_mut(|drag| {
-                if let Some(drag) = drag {
-                    (drag.hit, drag.target) = (hit, target);
-                }
-            });
+    /// Lifts `panel_id` for the pointer.
+    pub(super) fn start_drag(&self, panel_id: K) {
+        self.drag.set(Some(DockDragSession::new(panel_id, None, false)));
+    }
+
+    /// Takes the dragged panel to `at` in the coordinates of the geometry. Nobody hears of it within the same zone.
+    pub(super) fn drag_to(&self, at: (f32, f32)) {
+        let Some(mut drag) = self.drag.peek() else {
+            return;
+        };
+        let is_new = self.geometry.with_untracked(|geometry| self.with_state(|state| drag.aim(state, geometry, at)));
+        if is_new {
+            self.drag.set(Some(drag));
         }
     }
 
@@ -311,8 +342,7 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         });
         if first.is_some() {
             let panel_id = panel_id.clone();
-            let session = DockDragSession { panel_id, target: first, is_keyboard: true, hit: None };
-            self.drag.set(Some(session));
+            self.drag.set(Some(DockDragSession::new(panel_id, first, true)));
         }
         first.is_some()
     }
@@ -343,7 +373,7 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
             self.drag.set(None);
             let DockDropTarget { group: target_group, zone, .. } = target?;
             self.move_panel(&panel, target_group, zone).then(|| {
-                self.request_focus(DockFocus::Panel(panel.clone()));
+                self.request_focus(panel.clone());
                 DockAction::Moved { panel, target_group, zone }
             })
         })
@@ -358,22 +388,30 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         is_dragged
     }
 
-    pub(super) fn request_focus(&self, target: DockFocus<K>) {
-        self.focus.with_mut(|(at, times)| {
-            *at = Some(target);
-            *times = times.wrapping_add(1).max(1);
-        });
+    /// Asks for the focus for `panel`: for what stands for it after the next commit.
+    pub(super) fn request_focus(&self, panel: K) {
+        self.focus_wish.set(Some(panel));
+        self.focus_requests.with_mut(|requests| *requests = requests.wrapping_add(1));
     }
 
-    /// How often `target` has been asked to take the focus, or 0 when something else has.
-    pub(super) fn focus_times(&self, target: &DockFocus<K>) -> u32 {
-        self.focus.with(|(at, times)| if at.as_ref() == Some(target) { *times } else { 0 })
+    /// Ends the request.
+    pub(super) fn forget_focus_request(&self) {
+        let _ = self.focus_wish.try_set(None);
     }
 
-    /// The focus has arrived. What mounts later must not take it.
-    pub(super) fn focus_arrived(&self) {
-        if self.focus.with_untracked(|(at, _)| at.is_some()) {
-            self.focus.with_mut(|(at, _)| *at = None);
+    /// How often a node was asked to take the focus that stands for the panels that `stands_for` is true for.
+    pub(super) fn focus_times(self, stands_for: impl Fn(&K) -> bool + 'static) -> impl Fn() -> u32 + 'static {
+        // Its own count: the same request must not count twice, and the next one has to differ from the last.
+        let heard = StoredValue::new((0, 0u32));
+        move || {
+            let request = self.focus_requests.get();
+            let is_meant = self.focus_wish.with(|wish| wish.as_ref().is_some_and(&stands_for));
+            heard.with_mut(|(last, times)| {
+                if is_meant && *last != request {
+                    (*last, *times) = (request, times.wrapping_add(1).max(1));
+                }
+                *times
+            })
         }
     }
 }

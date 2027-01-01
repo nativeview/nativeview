@@ -83,6 +83,8 @@ export async function runDockSuite(ctx) {
     check(`panels keep their node and scroll position after ${after}`, seen.every((p) => p.same && p.top === p.now), seen);
   };
 
+  const room0 = await rect("");
+
   // To every side of the message group and back to its own, in one drag.
   const target = await rect("-panel-2-0");
   const header = await rect("-group-2");
@@ -241,6 +243,64 @@ export async function runDockSuite(ctx) {
   await key("Delete");
   check("Delete brings it back", near((await rect("-divider-1")).x, bar0.x), null);
 
+  // Each request for the focus arrives, also the fourth one round three tabs.
+  await reset();
+  await js(`document.querySelector('[data-testid="ks-dock-tab-2-0"]').focus()`);
+  const round = [];
+  for (let step = 0; step < 7; step++) {
+    await key("ArrowRight");
+    round.push((await focused()).at(-1));
+  }
+  check("the focus goes round three tabs", round.join("") === "1201201", round);
+
+  // The last tab beside a folded group closes: the focus goes to the spine, and stays where people then put it.
+  await reset();
+  await clickElement(cdp, findByTestId("ks-dock-collapse-1"), "Fold the inbox");
+  await clickElement(cdp, findByTestId("ks-dock-close-3-1"), "Close a tab");
+  await clickElement(cdp, findByTestId("ks-dock-close-3-0"), "Close the last tab of the group");
+  await frames();
+  check("a close beside a spine gives it the focus", (await focused()) === "ks-dock-spine-1", await focused());
+  await js(`document.querySelector('[data-testid="ks-dock-panel-2-0"]').focus()`);
+  const split = await js(`document.querySelector('[data-slot="dock-divider"]').dataset.testid`);
+  at = await hold(split.replace("ks-dock", ""));
+  await move(at, { x: at.x + 300, y: at.y });
+  check("a group that opens steals no focus", Boolean(await rect("-panel-1-0")) && (await focused()) !== "ks-dock-tab-1-0", await focused());
+  await letGo({ x: at.x + 300, y: at.y });
+
+  // Without headers, the panel itself takes the focus of its spine.
+  await reset();
+  await clickElement(cdp, findByTestId("ks-dock-mode-2"), "No headers");
+  await toMiddle();
+  at = await hold("-divider-1");
+  await move(at, { x: room0.x + 40, y: at.y });
+  await letGo({ x: room0.x + 40, y: at.y });
+  await js(`document.querySelector('[data-testid="ks-dock-spine-1"]').focus()`);
+  await key("Enter");
+  check("a spine without headers gives the focus to the panel", (await focused()) === "ks-dock-panel-1-0", await focused());
+  await clickElement(cdp, findByTestId("ks-dock-mode-0"), "Tabs");
+
+  // The window gets smaller while a panel is lifted.
+  await reset();
+  await js(`document.querySelector('[data-testid="ks-dock-tab-3-0"]').focus()`);
+  await key(" ");
+  const wide = await rect("-drop-preview");
+  await setViewport(cdp, 700, 900, false);
+  await waitForCondition(cdp, "the smaller dock", `() => document.querySelector('[data-testid="ks-dock"]').getBoundingClientRect().width < ${room0.w - 100}`);
+  await toMiddle();
+  const small = await rect("-drop-preview");
+  await shot("resized");
+  await key("Enter");
+  const landing = (await focused()).replace("ks-dock-tab", "").replace(/-\d+$/, "");
+  const [top, under] = [await rect(`-group${landing}`), await js(`(() => {
+    const r = [...document.querySelectorAll('[data-testid^="ks-dock-panel${landing}-"]')]
+      .find((el) => getComputedStyle(el).visibility === "visible").getBoundingClientRect();
+    return { h: r.height };
+  })()`)];
+  const place2 = { x: top.x, y: top.y, w: top.w, h: top.h + under.h };
+  check("the preview follows the size of the dock", small.w < wide.w && same(small, place2), { wide, small, place2 });
+  await setViewport(cdp, 1280, 900, false);
+  await waitForCondition(cdp, "the wide dock", `() => document.querySelector('[data-testid="ks-dock"]').getBoundingClientRect().width > ${room0.w - 2}`);
+
   // Right to left.
   await reset();
   await clickElement(cdp, findByTestId("ks-dock-rtl"), "Right to left");
@@ -302,8 +362,9 @@ export async function runDockSuite(ctx) {
   check("everything fits into a narrow window", outside.length === 0, outside);
   const tab = await rect("-tab-3-0");
   const message = await rect("-panel-2-0");
-  const touch = (type, x, y) =>
-    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  const touches = (type, ...points) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const touch = (type, x, y) => touches(type, ...(type === "touchEnd" ? [] : [[x, y]]));
   await touch("touchStart", tab.cx, tab.cy);
   for (let step = 1; step <= 8; step++) {
     await touch("touchMove", tab.cx, tab.cy + ((message.y + 20 - tab.cy) * step) / 8);
@@ -311,6 +372,13 @@ export async function runDockSuite(ctx) {
   await frames();
   await shot("finger");
   check("a finger takes a tab out of the row", Boolean(await rect("-drop-preview")), null);
+  const other = await rect("-tab-1-0");
+  const first = [tab.cx, message.y + 20];
+  await touches("touchStart", first, [other.cx, other.cy]);
+  await touches("touchMove", [first[0], first[1] + 4], [other.cx, other.cy]);
+  await frames();
+  const lifted = await js(`[...document.querySelectorAll('[role="tab"][data-testid^="ks-dock-"]')].filter((el) => getComputedStyle(el).opacity < 1).map((el) => el.dataset.testid)`);
+  check("a second finger on another tab takes nothing", lifted.join() === "ks-dock-tab-3-0", lifted);
   await touch("touchEnd");
   await frames();
   check("and drops it", Boolean(await rect("-tab-4-0")), null);

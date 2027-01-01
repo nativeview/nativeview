@@ -34,13 +34,15 @@ use std::hash::Hash;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{ContainerSize, use_trait};
-use nativeview_reactive::{Callback, CopyProp, Memo, ReadSignal, StoredValue, create_effect, untrack};
+use nativeview_reactive::{
+    Callback, CopyProp, Memo, ReadSignal, StoredValue, create_effect, on_cleanup, untrack,
+};
 use nativeview_style::TypedStyle;
 use nativeview_tables::{LayoutDirection, StylePatchExt};
 use nativeview_tables::tables::{AriaRole, CursorKind, Display, Overflow, Visibility};
 use nativeview_view::{
     AnyView, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
-    use_node_rect, use_node_ref,
+    on_reconcile_end, use_node_rect, use_node_ref,
 };
 
 use crate::components::interactive::{InteractionProps, use_instance_id};
@@ -54,7 +56,6 @@ use crate::parts::use_reading_direction;
 use crate::theme::{Theme, use_theme};
 
 use config::dock_header_height_px;
-use divider::DividerDrag;
 use group::GroupRow;
 
 /// Callback rendering the body view of a docked panel identified by `K`.
@@ -65,8 +66,7 @@ pub type DockPanelRenderer<K> = Callback<K, AnyView>;
 enum Grab<K> {
     None,
     /// It may still be a click, or a finger that scrolls the tabs.
-    /// `is_new` until the dock has heard of the pointer.
-    Held { panel: K, is_touch: bool, is_new: bool },
+    Held { panel: K, is_touch: bool },
     /// It took the panel along. Stays until the next pointer goes down.
     Dragged,
 }
@@ -82,8 +82,10 @@ struct DockCx<K: Clone + Eq + 'static> {
     detents: Memo<Vec<f32>>,
     snap_tolerance_px: CopyProp<f32>,
     on_action: Option<Callback<DockAction<K>>>,
+    /// The panel of the tab under a pointer that goes down, until the dock has heard of it. Only the first pointer gets
+    /// to `grab`: another one meanwhile changes nothing.
+    pressed: StoredValue<Option<K>>,
     grab: StoredValue<Grab<K>>,
-    divider: StoredValue<Option<DividerDrag>>,
 }
 
 impl<K: Clone + Eq + 'static> Copy for DockCx<K> {}
@@ -136,8 +138,13 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
     }
 
     fn commit(self) {
+        let target = self.dock.drag.with_untracked(|drag| drag.as_ref()?.target.map(|target| target.group));
+        let folded = target.filter(|&group| self.dock.is_group_collapsed(group));
         if let Some(action) = self.dock.commit_arrange() {
             self.emit(action);
+            if let Some(group) = folded.filter(|&group| !self.dock.is_group_collapsed(group)) {
+                self.emit(DockAction::Collapsed { group, collapsed: false });
+            }
         }
     }
 
@@ -166,7 +173,7 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
             let viewport = self.dock.geometry.with_untracked(|geometry| geometry.viewport);
             let x = pan.norm_x.map_or(pan.x - origin.0, |x| x * viewport.width);
             let y = pan.norm_y.map_or(pan.y - origin.1, |y| y * viewport.height);
-            self.dock.drag_to(if untrack(|| self.rtl.get()) { viewport.width - x } else { x }, y);
+            self.dock.drag_to((if untrack(|| self.rtl.get()) { viewport.width - x } else { x }, y));
         };
         match pan.phase {
             PanPhase::Start => {}
@@ -246,8 +253,8 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
         }),
         snap_tolerance_px: snap_tolerance_px.into_copy(),
         on_action,
+        pressed: StoredValue::new(None),
         grab: StoredValue::new(Grab::None),
-        divider: StoredValue::new(None),
     };
 
     let root = use_node_ref();
@@ -271,6 +278,10 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
     });
     dock.set_viewport(untrack(|| viewport.get()));
     create_effect(move || dock.set_viewport(viewport.get()));
+    on_cleanup(move || {
+        dock.let_go();
+        dock.forget_focus_request();
+    });
 
     let groups = Memo::new(move || {
         dock.structure_rev_signal().get();
@@ -318,6 +329,8 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
         .test_id(base_id)
         .data_slot("dock")
         .with(with)
+        // Everything that could take the focus knows of the request then. What mounts later must not take it.
+        .with(on_reconcile_end(move |_, _| dock.forget_focus_request()))
         .style(move || {
             let style = TypedStyle::new()
                 .position_relative()
@@ -342,17 +355,20 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
         })
         .on_pan_in_scroller(
             // The tab that is under the pointer has said so before the event gets here.
-            move |_| {
-                cx.grab.with_mut(|grab| match grab {
-                    Grab::Held { is_new, .. } => std::mem::take(is_new),
-                    Grab::None | Grab::Dragged => false,
-                })
+            move |is_touch| {
+                let panel = cx.pressed.with(Clone::clone);
+                if let Some(panel) = panel.clone() {
+                    cx.grab.set(Grab::Held { panel, is_touch });
+                }
+                panel.is_some()
             },
             move |pan| {
                 let origin = untrack(|| rect.get()).map_or((0.0, 0.0), |rect| (rect.x, rect.y));
                 cx.drag_tab(pan, origin);
             },
         )
+        // After the pan has asked: the next pointer may go down elsewhere.
+        .on_pointer(InteractionEvent::PointerDown, move |_| cx.pressed.set(None))
         .child(For::new(
             groups,
             |row: &GroupRow<K>| row.id,
@@ -360,7 +376,7 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
         ))
         .child(For::new(
             splits,
-            |&(id, _): &(DockSplitId, Orientation)| id,
+            |&(id, axis): &(DockSplitId, Orientation)| (id, axis == Orientation::Horizontal),
             move |at: ReadSignal<(DockSplitId, Orientation)>| divider::divider(cx, at),
         ))
         .child(For::new(panels, K::clone, move |panel: ReadSignal<K>| {
@@ -382,7 +398,7 @@ fn panel<K: Clone + Eq + 'static>(
     panel: K,
     render: DockPanelRenderer<K>,
 ) -> impl View {
-    let of = panel.clone();
+    let (of, me) = (panel.clone(), panel.clone());
     let at = Memo::new(move || {
         cx.dock.structure_rev_signal().get();
         cx.dock.find_panel(&of)
@@ -413,7 +429,12 @@ fn panel<K: Clone + Eq + 'static>(
                 .labelled_by(move || part("tab").filter(|_| has_tabs()))
                 .label(move || title().filter(|_| !has_tabs())),
         )
-        .with(InteractionProps::new().focusable(true).tab_index(0i16))
+        .with(InteractionProps::new().focusable(true).tab_index(0i16).focus_times(cx.dock.focus_times(move |wish| {
+            // Without a header, nothing else stands for the panel.
+            cx.header_mode.get() == DockHeaderMode::Hidden
+                && *wish == me
+                && cx.dock.find_panel(wish).is_some_and(|(group, _)| !cx.dock.is_group_collapsed(group))
+        })))
         .style(move || {
             // Hidden, not unmounted: the panel keeps what people did in it. And hidden where it was, not taken out of
             // the layout: a browser moves the scroll position when lines break anew, and only moves it back in a box

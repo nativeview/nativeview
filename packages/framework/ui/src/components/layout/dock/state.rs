@@ -231,6 +231,15 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
         self.group(group_id).is_some_and(|group| group.collapsed)
     }
 
+    /// The groups that are folded, in the order of the tree.
+    pub(super) fn folded(&self) -> Vec<DockGroupId> {
+        let mut folded = Vec::new();
+        if let Some(root) = &self.root {
+            root.each_group(&mut |group| folded.extend(group.collapsed.then_some(group.id)));
+        }
+        folded
+    }
+
     /// Folds `group_id` to its spine. The ratio of its split stays for when it opens again. Returns `true` if it was
     /// open.
     pub fn collapse_group(&mut self, group_id: DockGroupId) -> bool {

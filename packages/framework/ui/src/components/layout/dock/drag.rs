@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_primitives::live_region;
+use nativeview_reactive::Memo;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, PointerEvents};
 use nativeview_view::{AriaProps, Node, Show, Text, View};
@@ -11,7 +12,7 @@ use nativeview_view::{AriaProps, Node, Show, Text, View};
 use crate::theme::{use_theme, with_alpha};
 
 use super::DockCx;
-use super::layout::{DockLayoutGeometry, DockRect};
+use super::layout::{DockLayoutGeometry, DockRect, DockViewport};
 use super::node::{DockGroupId, DockZone};
 use super::state::DockTreeState;
 
@@ -22,32 +23,43 @@ pub struct DockDropTarget {
     pub group: DockGroupId,
     /// Zone of that group.
     pub zone: DockZone,
-    /// The place that the group of the panel has after the drop.
-    pub rect: DockRect,
 }
 
 impl DockDropTarget {
     /// What a drop of `panel` into `zone` of `group` does. `None` when it does nothing.
-    ///
-    /// The drop is tried on a copy: the group that the panel leaves may go, and pixel minimums count.
-    pub(super) fn of<K: Clone + Eq + 'static>(
+    fn of<K: Clone + Eq + 'static>(
         state: &DockTreeState<K>,
-        geometry: &DockLayoutGeometry,
         panel: &K,
         group: DockGroupId,
         zone: DockZone,
     ) -> Option<Self> {
+        // A spine has no sides.
+        let zone = if state.is_group_collapsed(group) { DockZone::Center } else { zone };
+        let target = Self { group, zone };
+        target.after(state, panel).map(|_| target)
+    }
+
+    /// The layout after a drop of `panel`, tried on a copy. `None` when the drop does nothing.
+    fn after<K: Clone + Eq + 'static>(self, state: &DockTreeState<K>, panel: &K) -> Option<DockTreeState<K>> {
         let (source, _) = state.find_panel(panel)?;
-        if source == group && zone == DockZone::Center {
+        if source == self.group && self.zone == DockZone::Center {
             return None;
         }
         let mut next = state.clone();
-        if !next.move_panel(panel, group, zone) {
-            return None;
-        }
+        next.move_panel(panel, self.group, self.zone).then_some(next)
+    }
+
+    /// The place that the group of `panel` has after the drop: the group that it leaves may go, and pixel minimums
+    /// count.
+    pub(super) fn rect<K: Clone + Eq + 'static>(
+        self,
+        state: &DockTreeState<K>,
+        viewport: DockViewport,
+        panel: &K,
+    ) -> Option<DockRect> {
+        let next = self.after(state, panel)?;
         let (now_in, _) = next.find_panel(panel)?;
-        let rect = DockLayoutGeometry::of(&next, geometry.viewport).group(now_in)?.rect;
-        Some(Self { group, zone, rect })
+        DockLayoutGeometry::of(&next, viewport).group(now_in).map(|group| group.rect)
     }
 
     /// The first target to offer for the keyboard: beside another group, or else beside the rest of its own.
@@ -62,7 +74,7 @@ impl DockDropTarget {
         let own = [DockZone::Right, DockZone::Left, DockZone::Bottom, DockZone::Top];
         others
             .chain(own.into_iter().map(|zone| (source, zone)))
-            .find_map(|(group, zone)| Self::of(state, geometry, panel, group, zone))
+            .find_map(|(group, zone)| Self::of(state, panel, group, zone))
     }
 
     /// The target after `key`: an arrow goes to that side of the group, from there on to the next group, and from the
@@ -75,7 +87,7 @@ impl DockDropTarget {
         key: &str,
         backward: bool,
     ) -> Option<Self> {
-        let try_at = |group, zone| Self::of(state, geometry, panel, group, zone);
+        let try_at = |group, zone| Self::of(state, panel, group, zone);
         if key == "Tab" {
             let count = geometry.groups.len();
             let at = geometry.groups.iter().position(|g| g.group_id == self.group)?;
@@ -94,10 +106,8 @@ impl DockDropTarget {
         let opposite = toward.opposite();
         let (mut group, mut zone) = (self.group, self.zone);
         // Places where a drop does nothing are passed over.
-        let is_spine = |group| geometry.group(group).is_some_and(|group| group.spine.is_some());
         for _ in 0..=geometry.groups.len() * 3 {
-            // A spine has no sides.
-            if zone == toward || is_spine(group) {
+            if zone == toward || state.is_group_collapsed(group) {
                 group = geometry.neighbour(group, toward)?;
                 zone = opposite;
             } else if zone == opposite {
@@ -105,7 +115,7 @@ impl DockDropTarget {
             } else {
                 zone = toward;
             }
-            if let Some(next) = try_at(group, if is_spine(group) { DockZone::Center } else { zone }) {
+            if let Some(next) = try_at(group, zone) {
                 return Some(next);
             }
         }
@@ -113,7 +123,8 @@ impl DockDropTarget {
     }
 }
 
-/// A panel on its way to another place.
+/// A panel on its way to another place. It names the panel and the target. What they are follows from the layout, also
+/// when that changes meanwhile.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DockDragSession<K> {
     /// The panel.
@@ -122,13 +133,48 @@ pub struct DockDragSession<K> {
     pub target: Option<DockDropTarget>,
     /// Whether the keyboard moves it, and not a pointer.
     pub is_keyboard: bool,
+    /// Where the pointer is, in the coordinates of the geometry.
+    pub(super) at: (f32, f32),
     /// What is under the pointer, also when the panel cannot go there.
     pub(super) hit: Option<(DockGroupId, DockZone)>,
+}
+
+impl<K: Clone + Eq + 'static> DockDragSession<K> {
+    pub(super) const fn new(panel_id: K, target: Option<DockDropTarget>, is_keyboard: bool) -> Self {
+        Self { panel_id, target, is_keyboard, at: (f32::NAN, f32::NAN), hit: None }
+    }
+
+    /// Takes the pointer to `at`. Returns `false` when that changes nothing: it is within the same zone as before.
+    pub(super) fn aim(&mut self, state: &DockTreeState<K>, geometry: &DockLayoutGeometry, at: (f32, f32)) -> bool {
+        self.at = at;
+        let hit = geometry.hit_test(at.0, at.1);
+        let is_new = hit != self.hit;
+        if is_new {
+            self.hit = hit;
+            self.target = hit.and_then(|(group, zone)| DockDropTarget::of(state, &self.panel_id, group, zone));
+        }
+        is_new
+    }
+
+    /// The same panel on its way in another layout: the keyboard keeps its target as long as there is one, the pointer
+    /// means what is under it now. `None` when the panel is gone, or the keyboard has no place for it.
+    pub(super) fn carried_over(mut self, state: &DockTreeState<K>, geometry: &DockLayoutGeometry) -> Option<Self> {
+        state.find_panel(&self.panel_id)?;
+        if self.is_keyboard {
+            let kept = self.target.and_then(|to| DockDropTarget::of(state, &self.panel_id, to.group, to.zone));
+            self.target = Some(kept.or_else(|| DockDropTarget::first(state, geometry, &self.panel_id))?);
+        } else {
+            (self.hit, self.target) = (None, None);
+            self.aim(state, geometry, self.at);
+        }
+        Some(self)
+    }
 }
 
 /// The place that a dragged panel gets, and what screen readers say about it.
 pub(super) fn drop_preview<K: Clone + Eq + 'static>(cx: DockCx<K>) -> (impl View, impl View) {
     let target = move || cx.dock.drag.with(|drag| drag.as_ref().and_then(|drag| drag.target));
+    let rect = Memo::new(move || cx.dock.drop_rect());
     let zone = move || {
         let zone = target()?.zone;
         let on_screen = if cx.rtl.get() { zone.mirrored() } else { zone };
@@ -145,7 +191,7 @@ pub(super) fn drop_preview<K: Clone + Eq + 'static>(cx: DockCx<K>) -> (impl View
         title.map_or(Cow::Borrowed(""), |title| Cow::Owned(format!("{zone}: {title}")))
     };
     let preview = Show::new(
-        move || target().is_some(),
+        move || rect.get().is_some(),
         move || {
             let id = cx.id(format_args!("drop-preview"));
             Node::new()
@@ -155,7 +201,7 @@ pub(super) fn drop_preview<K: Clone + Eq + 'static>(cx: DockCx<K>) -> (impl View
                 .aria(AriaProps::new().hidden(true))
                 .style(move || {
                     let theme = use_theme();
-                    cx.place(target().map_or(DockRect::ZERO, |target| target.rect))
+                    cx.place(rect.get().unwrap_or_default())
                         .flex_col()
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::Center)

@@ -6,6 +6,7 @@
  * `process.env.NV_KS_QA_DIR` (e.g. `/tmp/ks-qa`) for visual inspection.
  */
 
+import { runDockSuite } from "./dock.mjs";
 import { runDynamicTypeBehavioralSuite } from "./dynamic_type.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors.mjs";
 import { runInspectorBehavioralSuite } from "./inspector.mjs";
@@ -36,6 +37,8 @@ export async function runKitchenSinkBehavioralSuite({
   await runFormsAndSelectionSection(ctx);
   await runOverlaysSection(ctx);
   await runLayoutAndDndSection(ctx);
+  await runDockSuite(ctx);
+  await setViewport(cdp, 1280, 840, false);
   await runMotionAndMobileSection(ctx);
 
   await runDynamicTypeBehavioralSuite({
