@@ -282,6 +282,9 @@ impl MockTargetApp {
     }
 }
 
+/// Far above what an answer takes, also on a busy machine. It only ends a test that hangs.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 struct MockDebugWsServer {
     url: String,
     stop: Arc<AtomicBool>,
@@ -302,11 +305,10 @@ impl MockDebugWsServer {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let _ = stream.set_read_timeout(Some(PATIENCE));
                         if server_handshake(&mut stream).is_err() {
                             continue;
                         }
-                        let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
                         if let Ok(banner) = (HotPatchMsg::DevStatus {
                             message: "Hot reload: connected".to_owned(),
                             latency_ms: 0,
@@ -317,6 +319,19 @@ impl MockDebugWsServer {
                         }
                         let mut frags = WsFragmentBuf::default();
                         while !stop_bg.load(Ordering::Acquire) {
+                            // Wakes up to look at `stop`, but never in the middle of a frame.
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+                            match stream.peek(&mut [0]) {
+                                Err(e)
+                                    if e.kind() == std::io::ErrorKind::WouldBlock
+                                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                                {
+                                    continue;
+                                }
+                                Ok(0) | Err(_) => break,
+                                Ok(_) => {}
+                            }
+                            let _ = stream.set_read_timeout(Some(PATIENCE));
                             match read_ws_frame(&mut stream, MAX_WS_FRAME_BYTES, true, &mut frags) {
                                 Ok(WsFrame::Binary(bytes)) => {
                                     if let Ok(HotPatchMsg::DebugRequest { req_id, payload }) =
@@ -335,9 +350,6 @@ impl MockDebugWsServer {
                                 }
                                 Ok(WsFrame::Close) => break,
                                 Ok(_) => {}
-                                Err(e)
-                                    if e.kind() == std::io::ErrorKind::WouldBlock
-                                        || e.kind() == std::io::ErrorKind::TimedOut => {}
                                 Err(_) => break,
                             }
                         }
@@ -367,7 +379,7 @@ fn detached_remote_devtools_end_to_end_over_websocket() {
     let server_a = MockDebugWsServer::spawn("Enterprise Plan");
     let server_b = MockDebugWsServer::spawn("Starter Plan");
 
-    let ws = SharedWsTransport::connect(&server_a.url, Duration::from_secs(3))
+    let ws = SharedWsTransport::connect(&server_a.url, PATIENCE)
         .expect("connect to mock nv debug WS");
     assert_eq!(ws.connection_info().status, ConnectionStatus::Connected);
 
@@ -497,7 +509,7 @@ fn detached_remote_devtools_end_to_end_over_websocket() {
 #[test]
 fn detached_remote_devtools_renders_web_ssr_dark_and_light_all_panels() {
     let server = MockDebugWsServer::spawn("Enterprise Plan");
-    let ws = SharedWsTransport::connect(&server.url, Duration::from_secs(3)).expect("ws");
+    let ws = SharedWsTransport::connect(&server.url, PATIENCE).expect("ws");
     let callbacks = DevToolsCallbacks {
         on_reconnect: Some(ws.reconnect_callback()),
         initial_remote: Some(ws.connection_info()),

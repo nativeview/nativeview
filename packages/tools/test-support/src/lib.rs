@@ -5,6 +5,8 @@
 pub mod alloc;
 pub mod cargo_artifact;
 pub mod golden;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod growth;
 pub mod loader_common;
 #[cfg(feature = "origins")]
 pub mod origins;

@@ -19,6 +19,9 @@ text = ["dep:nativeview-store", "dep:nativeview-tables"]
 # Checks that everything on screen leads to its place in the source (`origins::check_origins`).
 origins = ["dep:nativeview-abi", "dep:nativeview-engine", "dep:nativeview-store", "nativeview-store/devtools"]
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 nativeview-abi = { workspace = true }
 

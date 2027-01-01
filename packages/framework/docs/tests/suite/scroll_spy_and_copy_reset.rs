@@ -2,9 +2,9 @@
 //! suppression, bottom-of-page clamp, and `nativeview-timer` timed copy-reset (including rapid
 //! re-copy generation cancellation, route-change cancellation, and unmount cleanup).
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::task::Waker;
-use std::time::{Duration, Instant};
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
@@ -20,6 +20,11 @@ use nativeview_tables::tables::Scroll;
 use nativeview_tables::TestIdExt;
 use nativeview_view::ReactiveSurface;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
+
+thread_local! {
+    /// The clock that every timer of a test follows. Only [`DocsHarness::advance`] moves it.
+    static NOW_MS: Cell<u64> = const { Cell::new(0) };
+}
 
 fn multi_heading_source() -> SiteSource {
     let mut src = SiteSource::new();
@@ -95,6 +100,7 @@ struct DocsHarness {
 
 impl DocsHarness {
     fn mount(copy_reset_ms: u32, viewport: DocsViewport) -> Self {
+        nativeview_timer::set_guest_clock_hook(|| NOW_MS.get());
         let src = multi_heading_source();
         let registry = default_component_registry();
         let (site, diags) =
@@ -202,15 +208,9 @@ impl DocsHarness {
         progressed
     }
 
-    fn advance_real_time(&mut self, ms: u64) {
-        let deadline = Instant::now() + Duration::from_millis(ms);
-        loop {
-            let _ = self.poll_once();
-            if Instant::now() >= deadline {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(3));
-        }
+    fn advance(&mut self, ms: u64) {
+        NOW_MS.set(NOW_MS.get() + ms);
+        nativeview_timer::poll_guest_timers(NOW_MS.get());
         let _ = self.poll_once();
     }
 
@@ -259,25 +259,25 @@ fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
         .expect("read_text");
     assert!(clip.as_deref().is_some_and(|t| t.contains("fn alpha()")));
 
-    // 2. Rapid re-copy on second block before first timer expires (at ~35ms):
+    // 2. Rapid re-copy on second block before first timer expires (at 35ms):
     //    first timer MUST NOT prematurely clear the second copy!
-    h.advance_real_time(35);
+    h.advance(35);
     assert_eq!(copy_label(&h, copy_btns[0]), "Copied to clipboard");
     h.press(copy_btns[1]);
     assert_eq!(copy_label(&h, copy_btns[0]), "Copy code to clipboard");
     assert_eq!(copy_label(&h, copy_btns[1]), "Copied to clipboard");
 
-    // Wait 45ms (past timer #1's 70ms deadline, before timer #2's 70ms deadline):
+    // Past the end of timer #1, and 1ms before the end of timer #2:
     // block #2 MUST still show "Copied to clipboard"!
-    h.advance_real_time(45);
+    h.advance(69);
     assert_eq!(
         copy_label(&h, copy_btns[1]),
         "Copied to clipboard",
         "stale timer #1 must not prematurely clear newer copy #2"
     );
 
-    // Wait another 55ms -> timer #2 expires and resets automatically!
-    h.advance_real_time(55);
+    // Timer #2 expires and resets automatically!
+    h.advance(1);
     assert_eq!(
         copy_label(&h, copy_btns[1]),
         "Copy code to clipboard",
@@ -297,7 +297,8 @@ fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
         h.handle.read_with(|s| s.copied_code_key.clone()),
         Some(None)
     );
-    h.advance_real_time(100);
+    assert_eq!(nativeview_timer::next_guest_timer_delay_ms(NOW_MS.get()), None, "timer cancelled");
+    h.advance(100);
     assert_eq!(
         h.handle.read_with(|s| s.copied_code_key.clone()),
         Some(None)
@@ -310,7 +311,7 @@ fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
     assert_eq!(copy_label(&h2, btn), "Copied to clipboard");
     let handle2 = h2.handle.clone();
     drop(h2);
-    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(nativeview_timer::next_guest_timer_delay_ms(NOW_MS.get()), None, "timer cancelled");
     assert!(
         handle2.read_with(|_| ()).is_none(),
         "handle must unbind on unmount"

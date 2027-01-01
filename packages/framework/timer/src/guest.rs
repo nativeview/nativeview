@@ -1,19 +1,22 @@
-//! Zero-dependency, cancel-on-drop deadline wheel for non-browser `wasm32` guests.
+//! Zero-dependency, cancel-on-drop deadline wheel for non-browser `wasm32` guests, and for native
+//! threads that install their own clock with [`set_guest_clock_hook`], such as tests.
 //!
 //! Host runtimes (such as `WasmGuestApp`) drive pending timers by calling [`poll_guest_timers`]
 //! from `nv_guest_tick(now_ms)` and wiring [`set_guest_timer_wake_hook`] to `nv_host_wake` so
 //! newly armed timers that shorten the earliest deadline wake the host loop immediately.
 
 use core::cell::RefCell;
-#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
-use core::future::Future;
-#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
-use core::pin::Pin;
-#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
-use core::task::{Context, Poll};
 use core::task::Waker;
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use nativeview_abi::lock_unpoison as lock;
+
+// Browsers sleep with `setTimeout`.
+#[cfg(not(all(target_arch = "wasm32", feature = "web-dom")))]
+mod sleep;
+#[cfg(not(all(target_arch = "wasm32", feature = "web-dom")))]
+pub(crate) use sleep::Sleep;
 
 type Key = (u64, u64);
 
@@ -25,9 +28,7 @@ struct GuestSlot {
 
 #[derive(Default)]
 struct GuestWheel {
-    pending: BTreeMap<Key, Rc<RefCell<GuestSlot>>>,
-    #[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
-    next_seq: u64,
+    pending: BTreeMap<Key, Arc<Mutex<GuestSlot>>>,
     last_now_ms: u64,
     wake_hook: Option<fn()>,
     clock_hook: Option<fn() -> u64>,
@@ -65,6 +66,9 @@ pub fn clear_guest_timer_wake_hook() {
 
 /// Installs a monotonic millisecond clock hook (e.g. `nv_host_clock_ms(0)`) used to timestamp
 /// newly created guest timers between [`poll_guest_timers`] ticks.
+///
+/// On native targets, every [`crate::sleep_ms`] of this thread then also follows that clock, and ends in
+/// [`poll_guest_timers`] instead of after real time. A test moves time forward exactly with it.
 #[inline]
 pub fn set_guest_clock_hook(hook: fn() -> u64) {
     WHEEL.with(|w| {
@@ -84,17 +88,6 @@ pub fn clear_guest_clock_hook() {
     WHEEL.with(|w| {
         w.borrow_mut().clock_hook = None;
     });
-}
-
-#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
-#[inline]
-fn ensure_driver_registered() {
-    if !nativeview_abi::is_guest_timer_driver_registered() {
-        nativeview_abi::register_guest_timer_driver(nativeview_abi::GuestTimerDriver {
-            poll: poll_guest_timers,
-            next_delay: next_guest_timer_delay_ms,
-        });
-    }
 }
 
 /// Returns the active guest monotonic timestamp in milliseconds (from the installed clock hook,
@@ -151,7 +144,7 @@ pub fn poll_guest_timers(now_ms: u64) -> Option<u32> {
                 break;
             }
             let slot = entry.remove();
-            let mut st = slot.borrow_mut();
+            let mut st = lock(&slot);
             st.done = true;
             if let Some(waker) = st.waker.take() {
                 due_wakers.push(waker);
@@ -166,115 +159,13 @@ pub fn poll_guest_timers(now_ms: u64) -> Option<u32> {
     WHEEL.with(|w| w.borrow().earliest_delay_ms(now_ms))
 }
 
-/// Cancel-on-drop guest sleep future backed by the thread-local [`GuestWheel`].
-#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
-pub(crate) struct Sleep {
-    slot: Option<Rc<RefCell<GuestSlot>>>,
-    key: Option<Key>,
-}
-
-#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
-impl Sleep {
-    pub(crate) fn new(ms: u32) -> Self {
-        if ms == 0 {
-            return Self {
-                slot: None,
-                key: None,
-            };
-        }
-
-        ensure_driver_registered();
-
-        // Invoke any clock hook strictly before borrowing `WHEEL` mutably.
-        let now = guest_clock_ms();
-        let deadline = now.saturating_add(u64::from(ms));
-        let slot = Rc::new(RefCell::new(GuestSlot::default()));
-        let mut wake_to_call: Option<fn()> = None;
-        let mut shortened_earliest = false;
-        let key = WHEEL.with(|w| {
-            let mut wheel = w.borrow_mut();
-            let prev_earliest = wheel.pending.first_key_value().map(|(&(d, _), _)| d);
-            let seq = wheel.next_seq;
-            wheel.next_seq = wheel.next_seq.wrapping_add(1);
-            let key = (deadline, seq);
-            wheel.pending.insert(key, Rc::clone(&slot));
-            if prev_earliest.is_none_or(|prev| deadline < prev) {
-                shortened_earliest = true;
-                wake_to_call = wheel.wake_hook;
-            }
-            key
-        });
-
-        // Construct `Self` before invoking `wake_hook` so a panicking hook still runs `Drop` and
-        // removes `key` from `WHEEL.pending`.
-        let sleep = Self {
-            slot: Some(slot),
-            key: Some(key),
-        };
-
-        if let Some(hook) = wake_to_call {
-            hook();
-        } else if shortened_earliest {
-            #[cfg(all(target_arch = "wasm32", not(feature = "web-dom")))]
-            nativeview_abi::wasm_host_wake();
-        }
-
-        sleep
-    }
-}
-
-#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
-impl Drop for Sleep {
-    fn drop(&mut self) {
-        let Some(slot) = self.slot.as_ref() else {
-            return;
-        };
-        let (old_waker, should_remove) = {
-            let mut st = slot.borrow_mut();
-            (st.waker.take(), !st.done)
-        };
-        if should_remove && let Some(key) = self.key.take() {
-            WHEEL.with(|w| {
-                w.borrow_mut().pending.remove(&key);
-            });
-        }
-        // Drop any stored waker strictly after releasing both `slot` and `WHEEL` borrows.
-        drop(old_waker);
-    }
-}
-
-#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
-impl Future for Sleep {
-    type Output = ();
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let Some(slot) = self.slot.as_ref() else {
-            return Poll::Ready(());
-        };
-        let mut old_waker: Option<Waker> = None;
-        let result = {
-            let mut st = slot.borrow_mut();
-            if st.done {
-                Poll::Ready(())
-            } else {
-                if !st.waker.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
-                    old_waker = st.waker.replace(cx.waker().clone());
-                }
-                Poll::Pending
-            }
-        };
-        // Drop any replaced waker strictly after releasing the `slot` borrow.
-        drop(old_waker);
-        result
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use core::cell::Cell;
+    use core::future::Future;
     use core::pin::pin;
+    use core::task::{Context, Poll};
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-    use std::sync::Arc;
     use std::task::Wake;
 
     use super::*;
@@ -283,7 +174,6 @@ mod tests {
         WHEEL.with(|w| {
             let mut wheel = w.borrow_mut();
             wheel.pending.clear();
-            wheel.next_seq = 0;
             wheel.last_now_ms = 0;
             wheel.wake_hook = None;
             wheel.clock_hook = None;

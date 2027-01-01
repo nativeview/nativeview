@@ -158,9 +158,10 @@ impl WsDevToolsTransport {
                     break;
                 }
                 Ok(_) => {
-                    let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
-                    let frame = read_ws_frame(stream, MAX_WS_FRAME_BYTES, false, &mut self.frags);
+                    // A frame has begun. Its rest may take as long as an answer: giving up in the middle
+                    // would lose the connection.
                     let _ = stream.set_read_timeout(Some(self.timeout));
+                    let frame = read_ws_frame(stream, MAX_WS_FRAME_BYTES, false, &mut self.frags);
                     match frame {
                         Ok(WsFrame::Binary(bytes)) => {
                             if let Ok(HotPatchMsg::DevStatus { message, .. }) =

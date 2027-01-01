@@ -47,6 +47,8 @@
 //!   Android, GTK, Qt, Windows).
 //! - **Native targets**: one lazily spawned background thread (`nativeview-timer`) services every
 //!   pending sleep via a deadline-ordered map and `Condvar` — zero async runtime dependencies.
+//!   A thread that installs its own clock with [`set_guest_clock_hook`] has its sleeps end in
+//!   [`poll_guest_timers`] instead, so a test can move time forward without waiting.
 //! - **`wasm32` (`web-dom` feature, default)**: delegates to global `setTimeout` / `clearTimeout`
 //!   (works in both `Window` and Web Worker scopes, chunking delays beyond `i32::MAX` ms).
 //! - **`wasm32` (`--no-default-features`)**: uses a zero-dependency guest deadline wheel driven by

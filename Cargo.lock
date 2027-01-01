@@ -9753,6 +9753,7 @@ dependencies = [
 name = "nativeview-test-support"
 version = "0.2.0"
 dependencies = [
+ "libc",
  "nativeview-abi",
  "nativeview-cargo",
  "nativeview-engine",

@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::guest;
+
 #[derive(Default)]
 struct Slot {
     done: AtomicBool,
@@ -85,13 +87,40 @@ fn wheel() -> Option<&'static Arc<Wheel>> {
         .as_ref()
 }
 
-pub(crate) struct Sleep {
-    slot: Arc<Slot>,
-    key: Option<Key>,
+/// A sleep on the clock of this thread, if it installed one, else on the timer thread.
+pub(crate) enum Sleep {
+    Clock(guest::Sleep),
+    Thread(ThreadSleep),
 }
 
 impl Sleep {
     pub(crate) fn new(ms: u32) -> Self {
+        if guest::guest_clock_hook().is_some() {
+            Self::Clock(guest::Sleep::new(ms))
+        } else {
+            Self::Thread(ThreadSleep::new(ms))
+        }
+    }
+}
+
+impl Future for Sleep {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        match &mut *self {
+            Self::Clock(sleep) => Pin::new(sleep).poll(cx),
+            Self::Thread(sleep) => Pin::new(sleep).poll(cx),
+        }
+    }
+}
+
+pub(crate) struct ThreadSleep {
+    slot: Arc<Slot>,
+    key: Option<Key>,
+}
+
+impl ThreadSleep {
+    fn new(ms: u32) -> Self {
         let slot = Arc::new(Slot::default());
         let wheel = if ms == 0 { None } else { wheel() };
         let Some(wheel) = wheel else {
@@ -108,7 +137,7 @@ impl Sleep {
     }
 }
 
-impl Drop for Sleep {
+impl Drop for ThreadSleep {
     fn drop(&mut self) {
         if let (Some(key), Some(wheel)) = (self.key, wheel())
             && !self.slot.done.load(Ordering::Acquire)
@@ -118,7 +147,7 @@ impl Drop for Sleep {
     }
 }
 
-impl Future for Sleep {
+impl Future for ThreadSleep {
     type Output = ();
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
@@ -177,10 +206,41 @@ mod tests {
     #[test]
     fn dropping_a_sleep_cancels_its_timer() {
         let wheel = wheel().expect("timer thread");
-        let sleep = crate::sleep_ms(10_000);
-        let key = sleep.0.key.expect("scheduled");
+        let sleep = ThreadSleep::new(10_000);
+        let key = sleep.key.expect("scheduled");
         assert!(lock(&wheel.pending).contains_key(&key));
         drop(sleep);
         assert!(!lock(&wheel.pending).contains_key(&key));
+    }
+
+    /// With a clock of its own, a thread decides itself when a sleep ends. No real time passes here.
+    #[test]
+    fn sleeps_follow_the_clock_that_the_thread_installed() {
+        thread_local! {
+            static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(1_000) };
+        }
+        guest::set_guest_clock_hook(|| NOW.get());
+        let day = 86_400_000;
+        let mut sleep = core::pin::pin!(crate::sleep_ms(day));
+        let mut cx = Context::from_waker(Waker::noop());
+        for (passed, state) in [(0, Poll::Pending), (day - 1, Poll::Pending), (day, Poll::Ready(()))] {
+            NOW.set(1_000 + u64::from(passed));
+            guest::poll_guest_timers(NOW.get());
+            assert_eq!(sleep.as_mut().poll(&mut cx), state, "{passed} ms");
+        }
+
+        // Dropped on another thread, a sleep leaves the timers of that thread alone.
+        let sent = crate::sleep_ms(10);
+        std::thread::spawn(move || {
+            guest::set_guest_clock_hook(|| 0);
+            let own = crate::sleep_ms(1_010);
+            drop(sent);
+            assert_eq!(guest::next_guest_timer_delay_ms(0), Some(1_010));
+            drop(own);
+        })
+        .join()
+        .expect("other thread");
+        guest::clear_guest_clock_hook();
+        assert!(matches!(crate::sleep_ms(1).0, Sleep::Thread(_)));
     }
 }

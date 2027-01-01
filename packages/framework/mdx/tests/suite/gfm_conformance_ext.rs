@@ -1,14 +1,13 @@
 //! Extended GFM conformance tests (URL security, review regressions, and linear-time DoS guards)
 //! split out of `gfm_conformance.rs`.
 
-use std::time::Instant;
-
 use nativeview_mdx::ast::{Block, Frontmatter, Inline, SourcePos};
 use nativeview_mdx::inline::{is_safe_url, parse_inlines};
 use nativeview_mdx::{
     CompileOptions, ComponentRegistry, DiagnosticKind, SiteSource, compile_document, compile_site,
     inline_plain_text, validate_site,
 };
+use nativeview_test_support::growth::assert_linear;
 
 #[test]
 fn dangerous_url_schemes_are_neutralized_at_parse_time_and_flagged_by_validator() {
@@ -192,32 +191,21 @@ fn review_regressions_tildes_asterisks_tables_lists_link_defs_entities_and_hosts
     assert_eq!(inline_plain_text(&ents), ":{}♥Á");
 }
 
+fn assert_compiles_linearly(what: &str, source: impl Fn(usize) -> String) {
+    assert_linear(what, 2_500, |n| {
+        let page = compile_document("/lin", "lin.mdx", &source(n));
+        assert!(!page.blocks.is_empty(), "{what}: empty page");
+    });
+}
+
 #[test]
 fn linear_time_guard_prevents_quadratic_backtracking_on_large_adversarial_inputs() {
-    let n = 10_000;
-    let cases = [
-        "[a".repeat(n),
-        "[a](".repeat(n),
-        "[a](x \"".repeat(n),
-        "*a ".repeat(n),
-        "**a ".repeat(n),
-        "***a ".repeat(n),
-        "~a ".repeat(n),
-        "~~a ".repeat(n),
-        "_a ".repeat(n),
-        "{".repeat(n),
-        "<".repeat(n),
-        format!("https://a.com/{}", ")".repeat(n)),
-        format!("- a\n{}  b\n", "\n".repeat(n)),
+    let repeated = [
+        "[a", "[a](", "[a](x \"", "*a ", "**a ", "***a ", "~a ", "~~a ", "_a ", "{", "<",
     ];
-    let t0 = Instant::now();
-    for (idx, sample) in cases.iter().enumerate() {
-        let page = compile_document(&format!("/lin/{idx}"), &format!("lin/{idx}.mdx"), sample);
-        assert!(!page.blocks.is_empty(), "case {idx} produced empty AST");
+    for token in repeated {
+        assert_compiles_linearly(token, |n| token.repeat(n));
     }
-    let elapsed = t0.elapsed();
-    assert!(
-        elapsed.as_millis() < 500,
-        "adversarial 10k-token suite exceeded linear-time budget: {elapsed:?}"
-    );
+    assert_compiles_linearly("url", |n| format!("https://a.com/{}", ")".repeat(n)));
+    assert_compiles_linearly("blank lines", |n| format!("- a\n{}  b\n", "\n".repeat(n)));
 }
