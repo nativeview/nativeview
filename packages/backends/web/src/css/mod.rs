@@ -20,6 +20,7 @@ pub(crate) mod list;
 pub(crate) mod paint;
 pub mod patch;
 mod resolved_style;
+pub(crate) mod stacked;
 pub mod state;
 pub mod stylesheet;
 pub(crate) mod text;

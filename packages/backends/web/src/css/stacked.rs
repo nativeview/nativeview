@@ -4,15 +4,18 @@
 
 use core::fmt::Write as _;
 
+#[cfg(any(target_arch = "wasm32", test))]
 use nativeview_abi::hash::HashMap;
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+#[cfg(any(target_arch = "wasm32", test))]
+use nativeview_store::{ChangeSet, NvTable};
+use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{AnchorPlacement, Layout, Position, Responsive};
 
+use super::stylesheet::ResolvedNodeStyle;
+use super::{CssClassNaming, format_plugin_class, write_px};
 use crate::caps::WebCap;
-use crate::css::stylesheet::ResolvedNodeStyle;
-use crate::css::{CssClassNaming, format_plugin_class, write_px};
 
-pub(super) fn is_stacked(store: &NodeStore, id: NodeId) -> bool {
+pub(crate) fn is_stacked(store: &NodeStore, id: NodeId) -> bool {
     store.try_row::<Responsive>(id).is_some_and(|r| r.anchor_placement() == AnchorPlacement::Stack)
 }
 
@@ -26,11 +29,11 @@ fn above(store: &NodeStore, id: NodeId) -> Option<NodeId> {
 /// The name that the next node of the stack finds `id` by. Each node has its own: with one name for all, `anchor()` finds the
 /// nearest one before the node as well, but a browser looks through all of them for each, and 400 notes take 50 ms instead
 /// of 10.
-pub(super) fn write_name(id: NodeId, out: &mut String) {
+pub(crate) fn write_name(id: NodeId, out: &mut String) {
     let _ = write!(out, "--nv-stack-{}", id.raw());
 }
 
-pub(super) fn write_top(store: &NodeStore, id: NodeId, offset: f32, out: &mut String) {
+pub(crate) fn write_top(store: &NodeStore, id: NodeId, offset: f32, out: &mut String) {
     let above = above(store, id);
     out.push_str(if above.is_some() { "top:max(" } else { "top:calc(" });
     out.push_str("anchor(top,0px)");
@@ -67,17 +70,20 @@ pub(crate) fn push_list_rule(
 
 /// Which stacked node stands above each one in the live document. The CSS of a node names it, so a node is written anew when
 /// another one comes to stand above it.
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Default)]
-pub struct Stacks(HashMap<NodeId, Option<NodeId>>);
+pub(crate) struct Stacks(HashMap<NodeId, Option<NodeId>>);
 
+#[cfg(any(target_arch = "wasm32", test))]
 impl Stacks {
     /// Forgets every stack.
-    pub fn clear(&mut self) {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn clear(&mut self) {
         self.0.clear();
     }
 
     /// Takes over the changes of one commit and appends the nodes whose CSS names another node now.
-    pub fn reconcile(&mut self, store: &NodeStore, changes: &ChangeSet, out: &mut Vec<NodeId>) {
+    pub(crate) fn reconcile(&mut self, store: &NodeStore, changes: &ChangeSet, out: &mut Vec<NodeId>) {
         for id in &changes.removed {
             self.0.remove(id);
         }

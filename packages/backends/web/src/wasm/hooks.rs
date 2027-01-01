@@ -13,7 +13,7 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{Overlay, Responsive};
 
 use crate::events::{EventSinks, WebEventState};
-use crate::overlay_anchor::stacked::Stacks;
+use crate::css::stacked::Stacks;
 use crate::overlay_anchor::{
     FallbackSyncState, OverlayAnchorFallbackManager, should_reposition_overlay_anchors,
 };

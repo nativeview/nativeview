@@ -12,9 +12,7 @@ use nativeview_tables::tables::{
     OverlayFlags, OverlayLayer, OverlayPlacement, Position, Responsive, Side, Transform,
 };
 
-use crate::css::write_px;
-
-pub mod stacked;
+use crate::css::{stacked, write_px};
 
 /// Result of synchronizing a node with the Web JS anchor fallback manager.
 #[cfg(any(target_arch = "wasm32", test))]
