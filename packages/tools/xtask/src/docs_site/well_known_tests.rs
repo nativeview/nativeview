@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine as _;
+use nativeview_abi::MAX_GUEST_WASM_BYTES;
 use nativeview_guest_wasm::manifest::{
-    MAX_WASM_DECOMPRESSED_BYTES, parse_manifest_json, sha256_hex, verify_ed25519_signature,
+    parse_manifest_json, sha256_hex, verify_ed25519_signature,
 };
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -338,7 +339,7 @@ fn rejects_oversized_wasm_above_16_mib_and_keeps_output_untouched() {
     let tmp = TempDir::new("oversized");
     let stage = tmp.path().join("stage");
     let out_dir = tmp.path().join("out");
-    let oversized = vec![0u8; MAX_WASM_DECOMPRESSED_BYTES + 1];
+    let oversized = vec![0u8; MAX_GUEST_WASM_BYTES + 1];
     write_fake_guest(&stage, "huge_guest", &oversized, None, "0x1", &[]);
 
     let err = emit_well_known(&WellKnownOptions {

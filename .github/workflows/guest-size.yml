@@ -1,0 +1,71 @@
+name: Guest size
+
+# Builds the Companion guest of the docs site for every change that can make it larger, and shows
+# which crates grew. It fails only when a Companion would refuse the guest. Growth below that limit
+# is shown in the summary, and close to it as a warning.
+on:
+  pull_request:
+    paths: &paths
+      - "packages/**"
+      - "examples/demos/**"
+      - "examples/nativeview-docs-site/**"
+      - "docs/content/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - ".github/workflows/guest-size.yml"
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: guest-size-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  guest-size:
+    name: Companion guest of the docs site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-docs-build
+        with:
+          cache-key: docs-companion
+
+      - name: Build the guest
+        env:
+          NV_SKIP_CODEGEN: "1"
+        run: |
+          set -o pipefail
+          cargo run --locked -p nativeview-cli -- build examples/nativeview-docs-site/cdylib -t wasm-guest --release --out target/guest-size | tee build.log
+
+      - name: Compare with the last guest of main
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk '/^==> Guest size/ { on = 1; print; next } on && /^  / { print; next } { on = 0 }' build.log > guest-size.txt
+          sed -n 's/^warning: the guest/::warning::the guest/p' build.log
+          last="$(gh run list --workflow guest-size.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty' || true)"
+          if [ -n "$last" ]; then gh run download "$last" --name guest-size --dir last || true; fi
+          {
+            echo '```diff'
+            if [ -s last/guest-size.txt ]; then diff -U 100 last/guest-size.txt guest-size.txt || true; else cat guest-size.txt; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guest-size
+          path: guest-size.txt
+          if-no-files-found: ignore
+          retention-days: 30

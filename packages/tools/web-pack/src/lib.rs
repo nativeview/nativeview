@@ -50,6 +50,8 @@ pub mod pwa_sw;
 #[cfg(feature = "bundle")]
 pub mod wasm_opt;
 #[cfg(feature = "bundle")]
+pub mod wasm_size;
+#[cfg(feature = "bundle")]
 pub mod wasm_split;
 
 pub use fs_util::{atomic_replace_file, atomic_replace_file_io};

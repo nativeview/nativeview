@@ -4,7 +4,7 @@
 use std::fs;
 use std::process::Command;
 
-use nativeview_abi::NV_GUEST_ABI_VERSION;
+use nativeview_abi::{MAX_GUEST_WASM_BYTES, NV_GUEST_ABI_VERSION};
 use nativeview_cli::manifest::NvManifest;
 use tempfile::tempdir;
 
@@ -235,4 +235,45 @@ fn a_guest_gets_every_shared_pass_and_none_that_slows_an_interpreter() {
     for slow in ["--merge-similar-functions", "-Oz", "-Os"] {
         assert!(!passes.contains(&slow), "{slow} costs speed in JavaScriptCore");
     }
+}
+
+/// The smallest module of exactly `size` bytes: a custom section fills it up.
+fn wasm_of_size(size: usize) -> Vec<u8> {
+    let mut wasm = b"\0asm\x01\0\0\0\0".to_vec();
+    // Five bytes of section length, and a section name of no bytes.
+    let payload = size - wasm.len() - 5;
+    let mut length = payload;
+    for at in 0..5 {
+        wasm.push((length & 0x7f) as u8 | if at < 4 { 0x80 } else { 0 });
+        length >>= 7;
+    }
+    wasm.resize(size, 0);
+    wasm
+}
+
+#[test]
+fn a_release_guest_above_the_limit_is_not_published() {
+    let dir = tempdir().expect("tempdir");
+    let src_wasm = dir.path().join("compiled.wasm");
+    let out_dir = dir.path().join("out");
+    let build = |size: usize, release: bool| {
+        fs::write(&src_wasm, wasm_of_size(size)).expect("write wasm");
+        let opts = WasmGuestPostProcessOptions {
+            release,
+            wasm_opt: ExternalTool::default_path("WASM_OPT", "nv-absent-wasm-opt"),
+            brotli: ExternalTool::default_path("BROTLI", "nv-absent-brotli"),
+        };
+        post_process_wasm_guest(&src_wasm, &sample_app(false), &NvManifest::default(), &out_dir, &opts)
+    };
+
+    let error = build(MAX_GUEST_WASM_BYTES + 1, true).expect_err("above the limit");
+    assert!(error.contains("1 more than a Companion accepts"), "got: {error}");
+    assert!(!out_dir.join("demo_guest.wasm").exists());
+    assert!(!out_dir.join(WASM_GUEST_META_FILENAME).exists());
+
+    let full = build(MAX_GUEST_WASM_BYTES, true).expect("exactly the limit");
+    assert!(full.notes.iter().any(|note| note.contains("0 are left")), "got: {:?}", full.notes);
+    let small = build(1024, true).expect("a small guest");
+    assert!(!small.notes.iter().any(|note| note.contains("are left")), "got: {:?}", small.notes);
+    build(MAX_GUEST_WASM_BYTES + 1, false).expect("a debug guest is not optimized yet");
 }

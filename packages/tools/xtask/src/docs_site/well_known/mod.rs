@@ -13,8 +13,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use base64::Engine as _;
+use nativeview_abi::MAX_GUEST_WASM_BYTES;
 use nativeview_guest_wasm::manifest::{
-    MAX_WASM_DECOMPRESSED_BYTES, NormalizedTargetUrl, canonical_signature_message,
+    NormalizedTargetUrl, canonical_signature_message,
     parse_manifest_json, sha256_hex, verify_ed25519_signature,
 };
 use ring::signature::KeyPair;
@@ -233,14 +234,14 @@ pub(crate) fn emit_well_known(opts: &WellKnownOptions) -> Result<WellKnownSummar
         }
 
         let wasm_src = route.staging_dir.join(&meta.wasm);
-        if meta.size_bytes > MAX_WASM_DECOMPRESSED_BYTES as u64 {
+        if meta.size_bytes > MAX_GUEST_WASM_BYTES as u64 {
             return Err(format!(
-                "guest wasm '{}' declares {} bytes, exceeding maximum {MAX_WASM_DECOMPRESSED_BYTES} bytes",
+                "guest wasm '{}' declares {} bytes, exceeding maximum {MAX_GUEST_WASM_BYTES} bytes",
                 wasm_src.display(), meta.size_bytes
             ));
         }
         let wasm_bytes = read_contained_regular_file(
-            &route.staging_dir, &canon_stage, &meta.wasm, "wasm", Some(MAX_WASM_DECOMPRESSED_BYTES),
+            &route.staging_dir, &canon_stage, &meta.wasm, "wasm", Some(MAX_GUEST_WASM_BYTES),
         )?;
         if wasm_bytes.len() as u64 != meta.size_bytes {
             return Err(format!(
@@ -273,7 +274,7 @@ pub(crate) fn emit_well_known(opts: &WellKnownOptions) -> Result<WellKnownSummar
             Some(br_name) => {
                 validate_filename_component(br_name, "wasm_br")?;
                 Some(read_contained_regular_file(
-                    &route.staging_dir, &canon_stage, br_name, "wasm_br", Some(MAX_WASM_DECOMPRESSED_BYTES),
+                    &route.staging_dir, &canon_stage, br_name, "wasm_br", Some(MAX_GUEST_WASM_BYTES),
                 )?)
             }
             None => None,

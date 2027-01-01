@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use base64::Engine as _;
 use brotli_decompressor::Decompressor;
 use flate2::read::GzDecoder;
+use nativeview_abi::MAX_GUEST_WASM_BYTES;
 use nativeview_codec::{NvCodec, NvDecode, NvEncode};
 use ring::signature::{UnparsedPublicKey, ED25519};
 use sha2::{Digest, Sha256};
@@ -18,7 +19,7 @@ use sha2::{Digest, Sha256};
 use crate::policy::OriginId;
 
 use super::freshness::ManifestFreshness;
-use super::{ManifestError, MAX_MANIFEST_BYTES, MAX_WASM_DECOMPRESSED_BYTES};
+use super::{ManifestError, MAX_MANIFEST_BYTES};
 
 /// Computes the lowercase 64-character hex SHA-256 digest of `bytes`.
 #[must_use]
@@ -98,7 +99,7 @@ pub fn decompress_bounded(
     content_encoding: Option<&str>,
     max_bytes: usize,
 ) -> Result<Vec<u8>, ManifestError> {
-    let limit = max_bytes.min(MAX_WASM_DECOMPRESSED_BYTES);
+    let limit = max_bytes.min(MAX_GUEST_WASM_BYTES);
     let enc = content_encoding.map(str::trim).unwrap_or("");
     if enc.is_empty() || enc.eq_ignore_ascii_case("identity") {
         if raw.len() > limit {
@@ -273,7 +274,7 @@ impl WasmCache {
                 fs::read(path).ok()?
             }
         };
-        if bytes.len() <= MAX_WASM_DECOMPRESSED_BYTES && sha256_hex(&bytes) == sha256 {
+        if bytes.len() <= MAX_GUEST_WASM_BYTES && sha256_hex(&bytes) == sha256 {
             Some(bytes)
         } else {
             None

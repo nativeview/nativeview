@@ -10,6 +10,8 @@
 //! - `<out_dir>/wasm-guest-meta.json` (SHA-256, uncompressed `size_bytes`, `guest_abi_version`,
 //!   `table_schema_hash`, and relative artifact paths)
 
+mod size;
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -48,7 +50,7 @@ pub(crate) const WASM_GUEST_INITIAL_MEMORY_FLAG: &str = "-C link-arg=--initial-m
 pub(crate) use nativeview_web_pack::wasm_opt::WASM_OPT_PASSES;
 
 /// Passes a guest gets on top of [`WASM_OPT_PASSES`]. What the Companion limits is the plain size
-/// of a guest, while a browser only cares for the compressed one.
+/// of a guest ([`MAX_GUEST_WASM_BYTES`](nativeview_abi::MAX_GUEST_WASM_BYTES)), while a browser only cares for the compressed one.
 ///
 /// Measured on the guest of the docs site (17.86 MB before): -633 KB plain, -0.3 % compressed, and
 /// as many instructions per page as before in the interpreter of JavaScriptCore. Two passes that
@@ -467,6 +469,20 @@ pub(crate) fn post_process_wasm_guest(
     let size_bytes = fs::metadata(stage_wasm.path())
         .map_err(|e| format!("failed to stat '{}': {e}", stage_wasm.path().display()))?
         .len();
+    if opts.release {
+        let linked = fs::read(wasm_src)
+            .map_err(|e| format!("failed to read '{}': {e}", wasm_src.display()))?;
+        let report = size::report(size_bytes, &linked)?;
+        println!("==> {}", report.text.trim_end());
+        match report.verdict {
+            Some(size::Verdict::TooLarge(reason)) => return Err(reason),
+            Some(size::Verdict::Close(warning)) => {
+                println!("warning: {warning}");
+                notes.push(warning);
+            }
+            None => {}
+        }
+    }
     let sha256 = sha256_file_hex(stage_wasm.path())?;
 
     let mut stage_br: Option<TempFileGuard> = None;

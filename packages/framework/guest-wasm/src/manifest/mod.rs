@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
+use nativeview_abi::MAX_GUEST_WASM_BYTES;
 use nativeview_http::{HttpClient, HttpClientConfig, HttpError, HttpHeader, HttpRequest, SchemePolicy, SsrfPolicy};
 
 use crate::policy::OriginId;
@@ -36,9 +37,6 @@ pub const MAX_MANIFEST_MEMBERS: usize = 1024;
 
 /// Maximum HTML bytes fetched during `<link rel="nativeview-manifest">` fallback discovery (256 KiB).
 pub const MAX_HTML_DISCOVERY_BYTES: usize = 256 * 1024;
-
-/// Hard maximum decompressed `.wasm` payload size (16 MiB).
-pub const MAX_WASM_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
 
 /// Trust classification assigned to a resolved guest bundle.
 #[repr(u8)]
@@ -266,7 +264,7 @@ impl ManifestLoader {
             } else {
                 SchemePolicy::HttpsOnly
             },
-            max_response_bytes: MAX_WASM_DECOMPRESSED_BYTES,
+            max_response_bytes: MAX_GUEST_WASM_BYTES,
             accept_compressed: true,
             ..HttpClientConfig::default()
         });
@@ -322,10 +320,10 @@ impl ManifestLoader {
 
         let trust_tier = self.verify_signature(&target, &manifest, &route)?;
 
-        if route.wasm.size_bytes > MAX_WASM_DECOMPRESSED_BYTES as u64 {
+        if route.wasm.size_bytes > MAX_GUEST_WASM_BYTES as u64 {
             return Err(ManifestError::WasmTooLarge {
                 actual: usize::try_from(route.wasm.size_bytes).unwrap_or(usize::MAX),
-                limit: MAX_WASM_DECOMPRESSED_BYTES,
+                limit: MAX_GUEST_WASM_BYTES,
             });
         }
 
@@ -522,7 +520,7 @@ impl ManifestLoader {
         cancel: &AtomicBool,
     ) -> Result<Vec<u8>, ManifestError> {
         let mut req = HttpRequest::get(wasm_url);
-        req.max_response_bytes = MAX_WASM_DECOMPRESSED_BYTES as u32;
+        req.max_response_bytes = MAX_GUEST_WASM_BYTES as u32;
         req.headers.push(HttpHeader {
             name: "Accept-Encoding".into(),
             value: "br, gzip".into(),
@@ -544,7 +542,7 @@ impl ManifestLoader {
             )));
         }
         let encoding = resp.header("content-encoding");
-        let bytes = decompress_bounded(&resp.body, encoding, MAX_WASM_DECOMPRESSED_BYTES)?;
+        let bytes = decompress_bounded(&resp.body, encoding, MAX_GUEST_WASM_BYTES)?;
         if bytes.len() as u64 != spec.size_bytes {
             return Err(ManifestError::SizeMismatch {
                 expected: spec.size_bytes,

@@ -41,6 +41,10 @@ pub const NV_GUEST_ABI_INFO_BYTES: usize = 16;
 /// reply payloads across the WASM guest boundary.
 pub const MAX_HOST_RPC_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 
+/// Largest `.wasm` guest (16 MiB, decompressed) a Companion downloads and starts. It bounds what an
+/// unknown origin can make the app decompress, keep and compile.
+pub const MAX_GUEST_WASM_BYTES: usize = 16 * 1024 * 1024;
+
 /// Distinct positive status code returned by `nv_host_call` when a synchronous reply exceeds the
 /// guest's scratch buffer capacity (`resp_cap`).
 ///

@@ -12,10 +12,10 @@ use std::thread;
 use base64::Engine as _;
 use flate2::write::GzEncoder;
 use flate2::Compression;
+use nativeview_abi::MAX_GUEST_WASM_BYTES;
 use nativeview_guest_wasm::manifest::{
     canonical_signature_message, decompress_bounded, sha256_hex, verify_ed25519_signature,
     ManifestError, ManifestLoader, ManifestLoaderConfig, NormalizedTargetUrl, TrustTier,
-    MAX_WASM_DECOMPRESSED_BYTES,
 };
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -299,13 +299,13 @@ fn html_link_fallback_discovery_and_sha256_mismatch() {
 #[test]
 fn streaming_decompression_rejects_16mib_bomb() {
     // 17 MiB of zeros compresses down to ~17 KiB gzip, exercising the streaming decompression cap.
-    let bomb_plain = vec![0u8; MAX_WASM_DECOMPRESSED_BYTES + 1024 * 1024];
+    let bomb_plain = vec![0u8; MAX_GUEST_WASM_BYTES + 1024 * 1024];
     let mut gz = GzEncoder::new(Vec::new(), Compression::best());
     gz.write_all(&bomb_plain).expect("compress bomb");
     let compressed = gz.finish().expect("finish bomb");
     assert!(compressed.len() < 64 * 1024);
 
-    let err = decompress_bounded(&compressed, Some("gzip"), MAX_WASM_DECOMPRESSED_BYTES)
+    let err = decompress_bounded(&compressed, Some("gzip"), MAX_GUEST_WASM_BYTES)
         .expect_err("17 MiB gzip bomb must be rejected");
     assert!(matches!(err, ManifestError::WasmTooLarge { .. }));
 }
