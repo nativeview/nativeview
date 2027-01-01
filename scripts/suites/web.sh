@@ -73,6 +73,11 @@ suite_rust_wasip2() {
 suite_web_wasm_e2e() {
   cd "$REPO_ROOT"
   if [ "$WEB_E2E_BUILD_BUNDLE" -eq 1 ]; then
+    if command -v wasm-bindgen-test-runner >/dev/null 2>&1; then
+      NV_CHROME_BIN="$DETECTED_CHROME_BIN" "$REPO_ROOT/scripts/backend-web-browser-tests.sh"
+    else
+      printf '[SKIP] wasm-bindgen-test-runner not installed — skipped the browser tests of nativeview-backend-web\n'
+    fi
     "$REPO_ROOT/hosts/web-shell/build.sh" --dev
     # Live DOM sync edge cases + every bench scenario checked against the SSR rendering.
     NV_CHROME_BIN="$DETECTED_CHROME_BIN" node "$REPO_ROOT/packages/tools/web-dom-bench/run.mjs" --check

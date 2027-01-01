@@ -2,7 +2,7 @@
 
 use nativeview_abi::num::write_u64;
 use nativeview_abi::ColorRgba;
-use nativeview_store::{prop_written, NodeStore, ResourceId};
+use nativeview_store::{prop_written, NodeStore, ResourceId, RowPatchView};
 use nativeview_tables::font_settings::{Axes, Features};
 use nativeview_tables::tables::{
     resolve_inherited_font, resolve_inherited_text_overflow_ids, CalcTable, Display, Layout, Scroll,
@@ -13,7 +13,7 @@ use super::{Patched, PatchedTables, PatchNodeCtx};
 use crate::css::class_tokens::inline_flags;
 use crate::css::text::{
     write_font_family_css, write_font_settings_css, write_font_style_css, write_line_clamp_css,
-    write_line_height_css, write_text_decoration_css, write_text_decoration_style_css,
+    write_line_height_css, write_lines_max_height, write_script_font_size_css, write_text_decoration_css, write_text_decoration_style_css,
     write_text_overflow_css, write_text_transform_css, write_text_wrap_css, write_user_select_css,
     write_vertical_align_css, LineClamp,
 };
@@ -27,6 +27,7 @@ pub(super) fn emit_typography_decls(
     store: Option<&NodeStore>,
     node: PatchNodeCtx<'_>,
     out: &mut String,
+    restored: &mut String,
 ) {
     let text = Patched::<Typography>::over(t.tw, t.tm, store, node.node_id);
     if let Some(slot) = t.text_sem {
@@ -90,7 +91,7 @@ pub(super) fn emit_typography_decls(
     if let Some(transform) = text.written(Typography::TEXT_TRANSFORM) {
         write_text_transform_css(transform, out);
     }
-    emit_line_clamp_decls(t, store, node, out);
+    emit_line_clamp_decls(t, store, node, out, restored);
     if let Some(mode) = text.written(Typography::USER_SELECT) {
         write_user_select_css(mode, out);
     }
@@ -113,23 +114,27 @@ pub(super) fn emit_typography_decls(
             .and_then(|(s, id)| Some((s, s.parent(id).filter(|&p| p != id)?)))
             .map(|(s, parent)| resolve_inherited_font(s, parent, 16.0, 400).0);
         write_vertical_align_css(align, has_size, parent_size, out);
-        if !has_size
-            && !align.is_script()
-            && text.base_explicit(Typography::VERTICAL_ALIGN).is_some_and(VerticalAlign::is_script)
-        {
-            out.push_str("font-size:inherit;");
+        if !has_size {
+            let said = node.any_rule(store, |rule| rule.get_prop(Typography::FONT_SIZE).is_some());
+            let out = if said { restored } else { out };
+            if align.is_script() {
+                write_script_font_size_css(out);
+            } else if text.base_explicit(Typography::VERTICAL_ALIGN).is_some_and(VerticalAlign::is_script) {
+                out.push_str("font-size:inherit;");
+            }
         }
     }
 }
 
 /// The line clamp of a patch. It sets `display`, `overflow` and `max-height` besides its own
-/// properties, so it is written again when the patch changes one of those, and taking it away
-/// gives the node back its own.
+/// properties. Taking it away gives the node back its own, and a patch that changes one of them
+/// beside the clamp of the node writes that one again.
 pub(super) fn emit_line_clamp_decls(
     t: &PatchedTables<'_>,
     store: Option<&NodeStore>,
     node: PatchNodeCtx<'_>,
     out: &mut String,
+    restored: &mut String,
 ) {
     let text = Patched::<Typography>::over(t.tw, t.tm, store, node.node_id);
     let layout = Patched::<Layout>::over(t.lw, t.lm, store, node.node_id);
@@ -138,55 +143,68 @@ pub(super) fn emit_line_clamp_decls(
     let lines = text.written(Typography::MAX_LINES);
     let mark = text.written(Typography::TEXT_OVERFLOW);
     let marked = mark.is_some() || t.text_overflow_token_id.is_some();
-    let resolve_mark = || {
+    let own_mark = || {
         let inherited =
             store.zip(node.node_id).map(|(s, id)| resolve_inherited_text_overflow_ids(s, id));
-        let (base_mode, base_token) = inherited.unwrap_or((TextOverflow::Ellipsis, ResourceId::NONE));
-        let token = t.text_overflow_token_id.unwrap_or(base_token);
-        (mark.unwrap_or(base_mode), store.map_or("", |s| s.text_res(token)))
+        inherited.unwrap_or((TextOverflow::Ellipsis, ResourceId::NONE))
     };
-    let Some(max_lines) = lines.unwrap_or_else(|| text.base_explicit(Typography::MAX_LINES).flatten()) else {
+    let token_text = |id| store.map_or("", |s| s.text_res(id));
+    let own_lines = text.base_explicit(Typography::MAX_LINES).flatten();
+    let Some(max_lines) = lines.unwrap_or(own_lines) else {
         if lines.is_some() {
-            emit_unclamped_decls(&layout, &visual, store, node, out);
+            emit_unclamped_decls(&layout, &visual, store, node, out, restored);
         }
         if marked {
-            let (mode, token) = resolve_mark();
+            let (own_mode, own_token) = own_mark();
+            let token = t.text_overflow_token_id.unwrap_or(own_token);
+            write_text_overflow_css(mark.unwrap_or(own_mode), token_text(token), out);
+        }
+        return;
+    };
+    let own_space = text.base_explicit(Typography::WHITE_SPACE);
+    let space = text.written(Typography::WHITE_SPACE).or(own_space);
+    let (own_mode, own_token) = own_mark();
+    let (mode, token) =
+        (mark.unwrap_or(own_mode), token_text(t.text_overflow_token_id.unwrap_or(own_token)));
+    let form = LineClamp::of(max_lines, space == Some(WhiteSpace::NoWrap), mode, token);
+    let own_form = own_lines.map(|lines| {
+        LineClamp::of(lines, own_space == Some(WhiteSpace::NoWrap), own_mode, token_text(own_token))
+    });
+    let shown = layout.written(Layout::DISPLAY).map(|display| display != Display::None);
+    let height_written = layout.written(Layout::MAX_HEIGHT).is_some();
+    if lines.is_none() && own_form == Some(form) {
+        if shown == Some(true) {
+            out.push_str(form.display());
+        }
+        if visual.written(Visual::OVERFLOW_X).is_some()
+            || visual.written(Visual::OVERFLOW_Y).is_some()
+            || (t.has_sc && prop_written(t.scm, Scroll::SCROLLBARS))
+        {
+            out.push_str("overflow:hidden;");
+        }
+        if height_written && form == LineClamp::Height {
+            write_lines_max_height(max_lines, out);
+        }
+        if marked && form == LineClamp::OneLine {
             write_text_overflow_css(mode, token, out);
         }
         return;
-    };
-    let touched = lines.is_some()
-        || marked
-        || text.written(Typography::WHITE_SPACE).is_some()
-        || (t.has_sc && prop_written(t.scm, Scroll::SCROLLBARS))
-        || layout.written(Layout::DISPLAY).is_some()
-        || layout.written(Layout::MAX_HEIGHT).is_some()
-        || visual.written(Visual::OVERFLOW_X).is_some()
-        || visual.written(Visual::OVERFLOW_Y).is_some();
-    if !touched {
-        return;
     }
-    let base_space = text.base_explicit(Typography::WHITE_SPACE);
-    let nowrap = text.written(Typography::WHITE_SPACE).or(base_space) == Some(WhiteSpace::NoWrap);
-    let (mode, token) = resolve_mark();
-    let hidden = layout.effective(Layout::DISPLAY) == Display::None;
-    write_line_clamp_css(max_lines, nowrap, hidden, mode, token, out);
-    // What the node's own clamp set and this one does not.
-    let (Some(store), Some(id)) = (store, node.node_id) else { return };
-    let Some(base_lines) = text.base_explicit(Typography::MAX_LINES).flatten() else { return };
-    let (base_mode, base_token) = resolve_inherited_text_overflow_ids(store, id);
-    let no_token = store.text_res(base_token).is_empty();
-    let form = LineClamp::of(max_lines, nowrap, mode, token.is_empty());
-    let base_form = LineClamp::of(base_lines, base_space == Some(WhiteSpace::NoWrap), base_mode, no_token);
-    if form == base_form {
-        return;
+    if shown.unwrap_or_else(|| layout.effective(Layout::DISPLAY) != Display::None) {
+        let hides = |rule: RowPatchView<'_>| rule.get_prop(Layout::DISPLAY) == Some(Display::None);
+        let out = if shown.is_none() && node.any_rule(store, hides) { &mut *restored } else { &mut *out };
+        out.push_str(form.display());
     }
-    match base_form {
-        LineClamp::Height if layout.written(Layout::MAX_HEIGHT).is_none() => {
-            write_own_max_height(&layout, Some(store), out);
+    write_line_clamp_css(max_lines, form, mode, token, out);
+    // What the clamp of the node sets and this one does not.
+    if own_form != Some(form) {
+        match own_form {
+            Some(LineClamp::Height) if !height_written => {
+                write_own_max_height(&layout, store, node, out, restored);
+            }
+            Some(LineClamp::OneLine) => out.push_str("text-overflow:clip;"),
+            _ => {}
         }
-        LineClamp::OneLine => out.push_str("text-overflow:clip;"),
-        LineClamp::Height | LineClamp::Ellipsis => {}
     }
 }
 
@@ -197,12 +215,14 @@ fn emit_unclamped_decls(
     store: Option<&NodeStore>,
     node: PatchNodeCtx<'_>,
     out: &mut String,
+    restored: &mut String,
 ) {
     out.push_str("-webkit-line-clamp:none;");
     if layout.written(Layout::DISPLAY).is_none()
         && let (Some(store), Some(id)) = (store, node.node_id)
     {
         let display = layout.effective(Layout::DISPLAY);
+        let said = node.any_rule(Some(store), |rule| rule.get_prop(Layout::DISPLAY).is_some());
         write_decl(
             "display:",
             match (display, inline_flags(store, id)) {
@@ -211,28 +231,46 @@ fn emit_unclamped_decls(
                 (Display::Flex, _) if store.has::<TextContent>(id) => "block",
                 _ => display.keyword(),
             },
-            out,
+            if said { &mut *restored } else { &mut *out },
         );
     }
     let scroll = store
         .zip(node.node_id)
         .filter(|_| nativeview_tables::usage::scroll_used())
         .and_then(|(s, id)| s.try_row::<Scroll>(id));
+    let axes = [("overflow-x:", Visual::OVERFLOW_X), ("overflow-y:", Visual::OVERFLOW_Y)];
+    let said = node.any_rule(store, |rule| {
+        axes.iter().any(|&(_, axis)| rule.get_prop(axis).is_some())
+            || rule.get_prop(Scroll::SCROLLBARS).is_some()
+    });
+    let overflow = if said { &mut *restored } else { &mut *out };
     if let Some(scroll) = scroll {
-        crate::css::paint::write_scroll_overflow_css(scroll.axes(), scroll.scrollbars() == Scrollbars::Always, out);
+        crate::css::paint::write_scroll_overflow_css(
+            scroll.axes(),
+            scroll.scrollbars() == Scrollbars::Always,
+            overflow,
+        );
     } else {
-        for (property, axis) in [("overflow-x:", Visual::OVERFLOW_X), ("overflow-y:", Visual::OVERFLOW_Y)] {
+        for (property, axis) in axes {
             if visual.written(axis).is_none() {
-                write_decl(property, visual.effective(axis).keyword(), out);
+                write_decl(property, visual.effective(axis).keyword(), overflow);
             }
         }
     }
     if layout.written(Layout::MAX_HEIGHT).is_none() {
-        write_own_max_height(layout, store, out);
+        write_own_max_height(layout, store, node, out, restored);
     }
 }
 
-fn write_own_max_height(layout: &Patched<'_, Layout>, store: Option<&NodeStore>, out: &mut String) {
+fn write_own_max_height(
+    layout: &Patched<'_, Layout>,
+    store: Option<&NodeStore>,
+    node: PatchNodeCtx<'_>,
+    out: &mut String,
+    restored: &mut String,
+) {
+    let said = node.any_rule(store, |rule| rule.get_prop(Layout::MAX_HEIGHT).is_some());
+    let out = if said { restored } else { out };
     let height = layout.effective(Layout::MAX_HEIGHT);
     out.push_str("max-height:");
     if height.is_auto() {

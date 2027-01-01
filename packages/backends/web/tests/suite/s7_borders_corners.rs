@@ -318,7 +318,7 @@ fn a_focus_ring_replaces_the_outline_of_the_browser() {
 #[test]
 fn a_border_without_a_color_is_invisible_not_text_colored() {
     let (_, base) = NV_BASE_RESET_CSS.split_once("@layer nv-base{").expect("base layer");
-    assert!(base.contains(":where(.nv:not(input,select,hr)){border-color:transparent;border-width:0}"), "{base}");
+    assert!(base.contains(":where(.nv:not(input,select,hr)){border-color:transparent;border-style:solid;border-width:0}"), "{base}");
     for rule in base.split('}') {
         let Some((selector, decls)) = rule.split_once('{') else { continue };
         assert!(!decls.split(';').any(|d| d.starts_with("border:")), "{selector} resets the border color: {decls}");

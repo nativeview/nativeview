@@ -123,7 +123,7 @@ fn watermarked_delta_reemits_only_the_changed_suffix() {
 fn text_fields_have_only_the_room_their_style_gives_them() {
     let rule = crate::css::NV_BASE_RESET_CSS
         .split('}')
-        .find(|rule| rule.contains(",textarea.nv){") && rule.contains("border-style:none"))
+        .find(|rule| rule.contains(",textarea.nv){") && rule.contains("border-width:0"))
         .expect("the reset of text fields");
     assert!(rule.contains("margin:0;padding:0;"), "{rule}");
 }

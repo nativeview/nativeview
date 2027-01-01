@@ -9,9 +9,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Line height in rules** (`nativeview-backend-web`): a line height in a `@media`, `@container` or state rule arrives, as the font size beside it did. On native hosts it always did.
 - **Also missing in rules until now**: `white_space`, `word_break`, `overflow_wrap`, `max_lines`, `visibility`, `align_content`, `box_sizing`, `pointer_events`, `touch_action`, `overscroll_behavior`, `overflow_anchor`, paging, and the direction of `corners_logical`.
 - **Taking a style back**: a rule can end a line clamp, a gradient, single borders, grid tracks, an aspect ratio, a gap, a concentric or square corner, a shape, a skew and `Scrollbars::Always`. A gradient in a rule also replaces the color of the node, as on native hosts.
-- **Borders**: `border_width` in a rule shows on a node without a border, and `border_style` in a rule uses the width of the node, or none, where the browser took 3 pixels.
+- **Borders**: `border_width` in a rule shows on every node without a border, also on text, and keeps a `border_style` from another rule. `border_style` and `outline_style` in a rule use the width of the node, or none, where the browser took 3 pixels.
+- **Several rules on one node**: a line clamp, its end and a cleared gradient no longer write over the `display`, `overflow`, `max_height` or color of another rule. `grid_column_start` and `grid_column_end` can stand in two rules. Styles that still do not combine across two rules, such as two parts of a transform, are in the backlog.
+- **Concentric corners**: `corner_radius_mode` in a rule keeps the radius of the node as the smallest one, and going back to `Explicit` gives back the corners of a `border_shape`. On a page from the server, concentric corners now also win over the corners of a `border_shape`, as on native hosts.
 - **Line clamp**: `max_lines` no longer shows a node with `Display::None`.
-- A test sets every field of the style tables on a node and in a rule. Chrome must compute the same for both.
+- Tests set every field of the style tables on a node and in a rule, and every two fields that meet in one declaration in two rules. Chrome must compute the same. CI now runs the tests of `nativeview-backend-web` that need a browser.
 
 ## The Edge Belongs to the Navigator, the Slider to Itself
 

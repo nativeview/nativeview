@@ -135,36 +135,30 @@ pub(crate) fn write_css_string(text: &str, out: &mut String) {
     out.push('"');
 }
 
-/// Emits the line clamp `max_lines` and its `text-overflow` mark.
+/// Emits the line clamp `max_lines` in `form`, without the `display` it needs
+/// ([`LineClamp::display`]).
 ///
 /// One `nowrap` line clips with standard `text-overflow` (`-webkit-line-clamp: 1` with `nowrap`
 /// breaks in Chromium). A custom token is written after an `ellipsis` fallback: browsers without
-/// `text-overflow: <string>` drop the declaration they cannot parse and keep the ellipsis. Wrapping text clamps with `-webkit-line-clamp`, which always draws an ellipsis, so
-/// there a token falls back to the ellipsis; `clip` instead caps the height at `max_lines`
-/// line heights (`lh`).
-///
-/// `hidden` keeps the `display: none` of a node that is not shown.
+/// `text-overflow: <string>` drop the declaration they cannot parse and keep the ellipsis.
+/// Wrapping text clamps with `-webkit-line-clamp`, which always draws an ellipsis, so there a
+/// token falls back to the ellipsis; `clip` instead caps the height at `max_lines` line heights
+/// (`lh`).
 pub(crate) fn write_line_clamp_css(
     max_lines: NonZeroU16,
-    nowrap: bool,
-    hidden: bool,
+    form: LineClamp,
     overflow: TextOverflow,
     token: &str,
     out: &mut String,
 ) {
-    let form = LineClamp::of(max_lines, nowrap, overflow, token.is_empty());
-    if !hidden {
-        out.push_str(if form == LineClamp::Ellipsis { "display:-webkit-box;" } else { "display:block;" });
-    }
     match form {
         LineClamp::OneLine => {
             out.push_str("overflow:hidden;");
             write_text_overflow_css(overflow, token, out);
         }
         LineClamp::Height => {
-            out.push_str("overflow:hidden;max-height:");
-            write_u64(out, u64::from(max_lines.get()));
-            out.push_str("lh;");
+            out.push_str("overflow:hidden;");
+            write_lines_max_height(max_lines, out);
         }
         LineClamp::Ellipsis => {
             out.push_str("-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:");
@@ -172,6 +166,12 @@ pub(crate) fn write_line_clamp_css(
             out.push(';');
         }
     }
+}
+
+pub(crate) fn write_lines_max_height(max_lines: NonZeroU16, out: &mut String) {
+    out.push_str("max-height:");
+    write_u64(out, u64::from(max_lines.get()));
+    out.push_str("lh;");
 }
 
 /// The three ways [`write_line_clamp_css`] cuts text.
@@ -186,13 +186,21 @@ pub(crate) enum LineClamp {
 }
 
 impl LineClamp {
-    pub(crate) fn of(max_lines: NonZeroU16, nowrap: bool, overflow: TextOverflow, no_token: bool) -> Self {
+    pub(crate) fn of(max_lines: NonZeroU16, nowrap: bool, overflow: TextOverflow, token: &str) -> Self {
         if max_lines.get() == 1 && nowrap {
             Self::OneLine
-        } else if overflow == TextOverflow::Clip || (overflow == TextOverflow::Token && no_token) {
+        } else if overflow == TextOverflow::Clip || (overflow == TextOverflow::Token && token.is_empty()) {
             Self::Height
         } else {
             Self::Ellipsis
+        }
+    }
+
+    /// The declaration a node needs for the clamp, unless it is hidden.
+    pub(crate) const fn display(self) -> &'static str {
+        match self {
+            Self::Ellipsis => "display:-webkit-box;",
+            Self::OneLine | Self::Height => "display:block;",
         }
     }
 }
@@ -384,9 +392,11 @@ pub(crate) fn write_vertical_align_css(
         }
     }
     out.push(';');
-    if !font_size_explicit {
-        out.push_str("font-size:");
-        super::write_compact_num(VerticalAlign::SCRIPT_FONT_SCALE, out);
-        out.push_str("em;");
-    }
+}
+
+/// The size of a superscript or subscript that has none of its own.
+pub(crate) fn write_script_font_size_css(out: &mut String) {
+    out.push_str("font-size:");
+    super::write_compact_num(VerticalAlign::SCRIPT_FONT_SCALE, out);
+    out.push_str("em;");
 }

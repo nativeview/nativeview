@@ -9,7 +9,7 @@ pub(crate) mod mask_cutout;
 
 pub use calc::write_calc_expr;
 pub use grid::write_grid_tracks;
-pub(crate) use grid::{write_auto_tracks_decl, write_placement_decl, write_template_tracks_decl};
+pub(crate) use grid::{write_auto_tracks_decl, write_line_decl, write_placement_decl, write_template_tracks_decl};
 pub use mask::write_mask_res_decls;
 pub(crate) use mask::write_mask_value;
 

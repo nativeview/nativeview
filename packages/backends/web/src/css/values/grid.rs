@@ -228,6 +228,13 @@ fn write_tracks_decl(
     out.push(';');
 }
 
+/// One line of an item, for a rule that leaves the other to the node and its other rules.
+pub(crate) fn write_line_decl(property: &str, line: GridLine, out: &mut String) {
+    out.push_str(property);
+    line.write_css(out);
+    out.push(';');
+}
+
 /// `grid-column` / `grid-row` from both lines of an item.
 pub(crate) fn write_placement_decl(property: &str, start: GridLine, end: GridLine, out: &mut String) {
     out.push_str(property);

@@ -10,6 +10,7 @@ use crate::css::{write_decl, Keyword, WriteCss};
 use nativeview_store::{
     prop_written, NodeStore, NvTable, ResourceId, RowPatchView, SemanticColorSlot, Word,
 };
+use nativeview_tables::interaction::conditional_patches;
 use nativeview_tables::tables::{
     BackgroundFillRes, BackgroundFillView, BorderStyle, GridItem, GridLayout,
     Interaction, Layout, Scroll, Transform, Typography, Visual,
@@ -108,6 +109,13 @@ impl<'a> PatchNodeCtx<'a> {
     }
 }
 
+impl PatchNodeCtx<'_> {
+    /// `true` if one of the rules of the node has a patch for which `says` holds.
+    fn any_rule(&self, store: Option<&NodeStore>, says: impl Fn(RowPatchView<'_>) -> bool) -> bool {
+        store.zip(self.node_id).is_some_and(|(s, id)| conditional_patches(s, id).any(says))
+    }
+}
+
 struct PatchedTables<'a> {
     lw: &'a [Word],
     lm: &'a [u32],
@@ -160,6 +168,7 @@ fn emit_row_patch_decls(
     store: Option<&NodeStore>,
     node: PatchNodeCtx<'_>,
     out: &mut String,
+    restored: &mut String,
 ) {
     if t.has_l {
         let calc_tables = if nativeview_tables::usage::calc_exprs_used() {
@@ -245,7 +254,6 @@ fn emit_row_patch_decls(
             t.border_sem,
             var_color,
             border_plan.next_flat.is_active(),
-            base_vis,
             out,
         );
         let defer_radius = t.has_v
@@ -286,11 +294,18 @@ fn emit_row_patch_decls(
         }
     } else if nativeview_tables::usage::background_fill_used() && t.bg_fill_id.is_some_and(|id| id.is_none()) {
         out.push_str(if node.bg_layered { "--nv-bg-img:none;" } else { "background-image:none;" });
-        // The fill of the node is a `background` shorthand, which leaves no color below it.
+        // A fill is a `background` shorthand, which leaves no color below it.
+        let under_fill = base_vis.is_some_and(|v| !v.background_fill().is_none())
+            || node.any_rule(store, |rule| rule.get_res_id(Visual::BACKGROUND_FILL).is_some_and(|id| !id.is_none()));
         if t.bg_sem.is_none()
             && !prop_written(t.vm, Visual::BACKGROUND)
+            && under_fill
             && let (Some(store), Some(id), Some(vis)) = (store, node.node_id, base_vis)
         {
+            let colored = node.any_rule(Some(store), |rule| {
+                rule.get_prop(Visual::BACKGROUND).is_some() || rule.get_semantic_color(Visual::BACKGROUND).is_some()
+            });
+            let out = if colored { &mut *restored } else { &mut *out };
             out.push_str("background-color:");
             write_background_color(store, id, vis, out);
             out.push(';');
@@ -329,13 +344,13 @@ fn emit_row_patch_decls(
         || t.list_marker_id.is_some()
         || t.text_overflow_token_id.is_some()
     {
-        typography::emit_typography_decls(&t, store, node, out);
+        typography::emit_typography_decls(&t, store, node, out, restored);
     } else {
-        typography::emit_line_clamp_decls(&t, store, node, out);
+        typography::emit_line_clamp_decls(&t, store, node, out, restored);
     }
 
     if nativeview_tables::usage::grid_used() {
-        grid::emit_grid_decls(&t, store, node, out);
+        grid::emit_grid_decls(&t, store, out);
     }
 
     if t.has_tf && nativeview_tables::usage::transform_used() {
@@ -449,7 +464,7 @@ const _: () = {
 /// Emits compact CSS declarations for patched core fields in a zero-copy [`RowPatchView`],
 /// resolving embedded child resources (`BackgroundFillRes`, `GridTracks`) from `store` when given.
 pub fn write_row_patch_view_decls(patch: RowPatchView<'_>, store: Option<&NodeStore>, out: &mut String) {
-    write_patch_decls_opts(patch, store, false, PatchNodeCtx::default(), out);
+    write_patch_decls_opts(patch, store, false, PatchNodeCtx::default(), out, &mut String::new());
 }
 
 /// [`write_row_patch_view_decls`] for an `@container` rule on a node whose own `display` is
@@ -461,15 +476,22 @@ pub fn write_container_rule_decls(
     node_is_contents: bool,
     out: &mut String,
 ) {
-    write_patch_decls_opts(patch, store, node_is_contents, PatchNodeCtx::default(), out);
+    write_patch_decls_opts(patch, store, node_is_contents, PatchNodeCtx::default(), out, &mut String::new());
 }
 
+/// The declarations of `patch` in a rule of `node`.
+///
+/// Some say what the patch sets, others give back what the node itself has or complete a line
+/// clamp. Where another rule of the node says something else about the latter, they go to
+/// `restored`, for a rule below all the others, so they never stand above what somebody wrote.
+/// Without a node that stays empty.
 pub(crate) fn write_patch_decls_opts(
     patch: RowPatchView<'_>,
     store: Option<&NodeStore>,
     omit_display: bool,
     node: PatchNodeCtx<'_>,
     out: &mut String,
+    restored: &mut String,
 ) {
     let ln = Layout::DESC.words();
     let vn = Visual::DESC.words();
@@ -562,6 +584,7 @@ pub(crate) fn write_patch_decls_opts(
         store,
         node,
         out,
+        restored,
     );
     if let (Some(store), Some(systems)) = (store, node.systems) {
         systems.write_patch_css(store, node.node_id, node.naming, patch, out);

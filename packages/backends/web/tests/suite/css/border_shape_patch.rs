@@ -214,7 +214,7 @@ fn state_and_responsive_patches_recolor_custom_borders_via_the_variable() {
         vec![n]
     });
     let hover_decls = rule_after(&css, ":hover");
-    assert_eq!(hover_decls, "border-style:solid;border-width:3px;--nv-bs-bc:#3b82f6;", "{css}");
+    assert_eq!(hover_decls, "border-width:3px;--nv-bs-bc:#3b82f6;", "{css}");
     let media_decls = rule_after(&css, "@layer nv-m");
     assert!(media_decls.contains("--nv-bs-bc:#10b981;") && !media_decls.contains("border-color"), "{css}");
 }

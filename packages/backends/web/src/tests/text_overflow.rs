@@ -6,12 +6,14 @@
 use core::num::NonZeroU16;
 
 use super::*;
-use crate::css::text::{write_line_clamp_css, write_text_overflow_css};
+use crate::css::text::{write_line_clamp_css, write_text_overflow_css, LineClamp};
 use nativeview_tables::tables::{TextOverflow, WhiteSpace};
 
 fn clamp(lines: u16, nowrap: bool, overflow: TextOverflow, token: &str) -> String {
-    let mut out = String::new();
-    write_line_clamp_css(NonZeroU16::new(lines).unwrap(), nowrap, false, overflow, token, &mut out);
+    let lines = NonZeroU16::new(lines).unwrap();
+    let form = LineClamp::of(lines, nowrap, overflow, token);
+    let mut out = String::from(form.display());
+    write_line_clamp_css(lines, form, overflow, token, &mut out);
     out
 }
 

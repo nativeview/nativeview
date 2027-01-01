@@ -240,7 +240,7 @@ const GROUP_DISABLED      = 1 << 22; // group-disabled:
 - **Evaluation cost**:
   - `InteractionTracker` already tracks focused node + ancestor chain; updating `FOCUS_WITHIN` walks at most tree depth (~10 hops) on focus change.
   - `StyleCascade` propagates a single `u8` group-state mask down the tree when crossing `is_group == true` nodes — O(1) bitwise ops, 0 heap allocations.
-  - `WebBackend` (`packages/backends/web/src/css/state.rs`) compiles these directly to native CSS selectors (`:focus-within`, `[aria-checked="true"]`, `[aria-selected="true"]`, `[aria-expanded="true"]`, `[aria-invalid="true"]`, `.nv-grp:hover .nv-s-xxxx`).
+  - `WebBackend` (`packages/backends/web/src/css/state/mod.rs`) compiles these directly to native CSS selectors (`:focus-within`, `[aria-checked="true"]`, `[aria-selected="true"]`, `[aria-expanded="true"]`, `[aria-invalid="true"]`, `.nv-grp:hover .nv-s-xxxx`).
 
 #### 2.2 Platform, Environment & Adaptive Modifiers
 

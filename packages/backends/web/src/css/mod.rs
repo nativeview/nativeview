@@ -111,10 +111,10 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(body){display:flex;flex-direction:column;min-height:100dvh}",
     ":where(#app){display:flex;flex-direction:column;flex:1 1 auto;width:100%}",
     ":where(.nv){display:flex;flex-direction:column;min-width:0;min-height:0}",
-    // A border without a color is invisible, as on native hosts; CSS would give it the color of the
-    // text. Without a width it has none, where CSS has `medium`. No rule below may use the `border` shorthand, which takes this back. Controls the
-    // browser draws keep its border.
-    ":where(.nv:not(input,select,hr)){border-color:transparent;border-width:0}",
+    // The defaults of `Visual`, so a rule can set one part of a border alone: CSS starts from the
+    // color of the text, `medium` and `none`. No rule below may use the `border` shorthand, which
+    // takes the color back. Controls that the browser draws keep its border.
+    ":where(.nv:not(input,select,hr)){border-color:transparent;border-style:solid;border-width:0}",
     // Scroll content keeps CSS's automatic minimum size on the scrolling axes: with the `min-*:0`
     // reset above, `flex-shrink:1` children would otherwise be squeezed to fit the viewport and
     // the container would never scroll. `auto` only binds on the parent's main axis.
@@ -153,7 +153,7 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(h1.nv,h2.nv,h3.nv,h4.nv,h5.nv,h6.nv){font-size:inherit;font-weight:inherit}",
     ":where(pre.nv>code){display:flex;flex-direction:column;width:100%;min-width:0}",
     ":where(a.nv){color:inherit;text-decoration:none}",
-    ":where(button.nv){background:none;border-style:none;padding:0;font-family:inherit;color:inherit;text-align:inherit;cursor:pointer}",
+    ":where(button.nv){background:none;padding:0;font-family:inherit;color:inherit;text-align:inherit;cursor:pointer}",
     ":where(button.nv:disabled,.nv[aria-disabled=\"true\"]){cursor:not-allowed}",
     ":where([data-nv-capture=\"primary\"]){touch-action:none;user-select:none}",
     // Hit outset (`Interaction::hit_outset_*`): an invisible, unpainted `::before` ring grown by the
@@ -163,9 +163,9 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(.nv-ho:not(.nv-mk))::before{content:\"\";position:absolute;top:calc(-1*var(--nv-hot,0px));right:calc(-1*var(--nv-hor,0px));bottom:calc(-1*var(--nv-hob,0px));left:calc(-1*var(--nv-hol,0px))}",
     // Overlays are their own surfaces on native hosts: text wrapping does not follow the anchor's
     // DOM parent (a hover card inside a code block's `<pre>` must still wrap).
-    ":where(dialog.nv,.nv[popover]){margin:0;padding:0;border-style:none;background:transparent;color:inherit;white-space:normal;inset:auto;max-width:none;max-height:none;overflow:visible}",
+    ":where(dialog.nv,.nv[popover]){margin:0;padding:0;background:transparent;color:inherit;white-space:normal;inset:auto;max-width:none;max-height:none;overflow:visible}",
     ":where(input.nv,textarea.nv){font-family:inherit}:where(textarea.nv){resize:none}",
-    ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker],[data-nv-time-picker]),textarea.nv){margin:0;padding:0;color:inherit;background:transparent;border-style:none;border-color:transparent;outline:none}",
+    ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker],[data-nv-time-picker]),textarea.nv){margin:0;padding:0;color:inherit;background:transparent;border-color:transparent;border-style:solid;border-width:0;outline:none}",
     ":where(table.nv){display:table;border-collapse:collapse;border-style:hidden}",
     ":where(caption.nv){display:table-caption;caption-side:top;text-align:left}",
     ":where(colgroup.nv){display:table-column-group}:where(col.nv){display:table-column}",

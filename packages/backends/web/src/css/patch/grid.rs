@@ -1,16 +1,15 @@
 //! Patched `GridLayout` / `GridItem` declarations.
 
-use nativeview_store::NodeStore;
+use nativeview_store::{prop_written, NodeStore};
 use nativeview_tables::tables::GridItem;
 
-use super::{Patched, PatchedTables, PatchNodeCtx};
-use crate::css::values::{write_auto_tracks_decl, write_placement_decl, write_template_tracks_decl};
+use super::PatchedTables;
+use crate::css::values::{write_auto_tracks_decl, write_line_decl, write_template_tracks_decl};
 use crate::css::{write_decl, Keyword};
 
 pub(super) fn emit_grid_decls(
     t: &PatchedTables<'_>,
     store: Option<&NodeStore>,
-    node: PatchNodeCtx<'_>,
     out: &mut String,
 ) {
     if let Some(store) = store {
@@ -31,13 +30,14 @@ pub(super) fn emit_grid_decls(
     if !t.has_gi {
         return;
     }
-    let item = Patched::<GridItem>::over(t.giw, t.gim, store, node.node_id);
-    for (property, start, end) in [
-        ("grid-column:", GridItem::COLUMN_START, GridItem::COLUMN_END),
-        ("grid-row:", GridItem::ROW_START, GridItem::ROW_END),
+    for (property, line) in [
+        ("grid-column-start:", GridItem::COLUMN_START),
+        ("grid-column-end:", GridItem::COLUMN_END),
+        ("grid-row-start:", GridItem::ROW_START),
+        ("grid-row-end:", GridItem::ROW_END),
     ] {
-        if item.written(start).is_some() || item.written(end).is_some() {
-            write_placement_decl(property, item.effective(start), item.effective(end), out);
+        if prop_written(t.gim, line) {
+            write_line_decl(property, line.get(t.giw), out);
         }
     }
 }
