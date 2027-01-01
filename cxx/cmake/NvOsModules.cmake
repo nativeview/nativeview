@@ -25,7 +25,7 @@ endif()
 include("${_nv_module_catalog}")
 unset(_nv_module_catalog)
 
-set(NV_MODULES "" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. camera;blur;video;webview)")
+set(NV_MODULES "" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. camera;glass;video;webview)")
 
 # Normalizes a semicolon- or comma-separated module list into unique lowercase snake_case tokens
 # (so both directory names like `date-text` and catalog keys like `date_text` match).

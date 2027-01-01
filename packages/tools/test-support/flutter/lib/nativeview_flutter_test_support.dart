@@ -54,8 +54,9 @@ final class FakeNvCanvasController extends NvSceneCanvasController {
 /// Packed `r | g << 8 | b << 16 | a << 24`.
 int packRgba(int r, int g, int b, [int a = 255]) => r | (g << 8) | (b << 16) | (a << 24);
 
-final class _TestPaintingContext extends PaintingContext {
-  _TestPaintingContext(super.containerLayer, super.estimatedBounds);
+/// A [PaintingContext] that a test can end: its layers are complete after [finish].
+final class TestPaintingContext extends PaintingContext {
+  TestPaintingContext(super.containerLayer, super.estimatedBounds);
 
   void finish() => stopRecordingIfNeeded();
 }
@@ -69,7 +70,7 @@ Future<Uint8List> rasterizeWithContext(
 ) async {
   final bounds = Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble());
   final root = OffsetLayer();
-  final pc = _TestPaintingContext(root, bounds);
+  final pc = TestPaintingContext(root, bounds);
   try {
     draw(pc);
     pc.finish();

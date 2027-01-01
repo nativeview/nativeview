@@ -75,10 +75,17 @@ jobs:
         with:
           tool: cargo-hakari
 
-      - name: Install wasm-bindgen-test-runner (the version of `wasm-bindgen` in Cargo.lock)
+      - name: Read the version of wasm-bindgen from Cargo.lock
+        id: wasm-bindgen
+        run: |
+          version="$(awk -F'"' '$0 == "name = \"wasm-bindgen\"" { getline; print $2 }' Cargo.lock)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen-test-runner
         uses: taiki-e/install-action@v2
         with:
-          tool: wasm-bindgen@0.2.130
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
 
       - name: Run L2 hybrid lints (arch-invariants + ast-grep + cargo-deny + workspace-hack drift)
         env:
@@ -492,7 +499,7 @@ jobs:
             -DNV_SKIP_CODEGEN=ON \
             -DNV_RUNTIME_PREBUILT_LIB="$RT_LIB" \
             -DNV_HOST_SANITIZE=OFF \
-            -DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"
+            -DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;glass;video;webview"
           cmake --build build/ios-shell-all --target nv_ios_shell --parallel
           otool -L build/ios-shell-all/nv_ios_shell | grep -q 'AVFoundation'
           otool -L build/ios-shell-all/nv_ios_shell | grep -q 'WebKit'
@@ -560,10 +567,10 @@ jobs:
           rm -rf "$FLUTTER_GENERATED"
           NV_OS_MODULES_LIB="$PWD/build/os-modules/libnv_os_modules.dylib" \
             bash -c 'cd packages/packs/standard-flutter && flutter pub get && flutter analyze --fatal-infos && flutter test'
-          for cap in blur camera canvas charts date-text gauge image media-fit native-component progress svg text-input toggle; do
+          for cap in camera canvas charts date-text gauge glass image media-fit native-component progress svg text-input toggle; do
             (cd "packages/modules/$cap/dart" && dart pub get && dart analyze --fatal-infos && dart test)
           done
-          for fcap in blur camera canvas charts date-text gauge image native-component progress svg text-input toggle; do
+          for fcap in camera canvas charts date-text gauge glass image native-component progress svg text-input toggle; do
             (cd "packages/modules/$fcap/flutter" && flutter pub get && flutter analyze --fatal-infos && flutter test)
           done
 

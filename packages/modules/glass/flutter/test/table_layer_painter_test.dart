@@ -121,9 +121,9 @@ void main() {
     final glassPainter = NvGlassTableLayerPainter(preloadShader: false);
     final painter = NvScenePainter(layerPainters: <NvTableLayerPainter>[glassPainter]);
     final rootLayer = OffsetLayer();
-    final pc = PaintingContext(rootLayer, const Rect.fromLTWH(0, 0, 480, 200));
+    final pc = TestPaintingContext(rootLayer, const Rect.fromLTWH(0, 0, 480, 200));
     painter.paintWithContext(pc, b.tree(), Offset.zero);
-    pc.stopRecordingIfNeeded();
+    pc.finish();
 
     final builder = ui.SceneBuilder();
     rootLayer.addToScene(builder);
