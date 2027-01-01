@@ -283,6 +283,17 @@ impl WriteCss for BackgroundFillView<'_> {
     }
 }
 
+/// `background` of a box that has nothing but `fill`. A gradient covers the whole box, also under a
+/// translucent border, as on native hosts. CSS starts it inside the border and repeats it there.
+pub fn write_background_shorthand(fill: &BackgroundFillView<'_>, out: &mut String) {
+    out.push_str("background:");
+    fill.write_css(out);
+    if !matches!(fill, BackgroundFillView::Solid(_) | BackgroundFillView::WideSolid(_)) {
+        out.push_str(" border-box");
+    }
+    out.push(';');
+}
+
 /// `background-*` declaration(s) of `fill`. With `clear_image_on_solid` (state/`@media`
 /// overrides), a solid fill also resets any base gradient (`background-image:none`).
 pub fn write_background_decl(fill: &BackgroundFillView<'_>, clear_image_on_solid: bool, out: &mut String) {
@@ -306,7 +317,7 @@ pub fn write_background_decl(fill: &BackgroundFillView<'_>, clear_image_on_solid
         None => {
             out.push_str("background-image:");
             fill.write_css(out);
-            out.push(';');
+            out.push_str(";background-origin:border-box;");
         }
     }
 }

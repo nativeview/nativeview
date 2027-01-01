@@ -255,7 +255,7 @@ async fn pure_css_flat_clip_edge_stripe_rtl_angles_and_non_inheriting_vars_in_li
     let st_cs = win.get_computed_style(&st_el).unwrap().unwrap();
     assert_eq!(st_cs.get_property_value("border-left-width").unwrap(), "1px");
     assert_eq!(st_cs.get_property_value("border-left-color").unwrap(), "rgb(203, 213, 225)");
-    assert_eq!(st_cs.get_property_value("background-origin").unwrap(), "padding-box");
+    assert_eq!(st_cs.get_property_value("background-origin").unwrap(), "padding-box, border-box");
     assert_eq!(
         st_cs.get_property_value("background-clip").unwrap(),
         "padding-box, border-box",
@@ -278,6 +278,76 @@ async fn pure_css_flat_clip_edge_stripe_rtl_angles_and_non_inheriting_vars_in_li
     let st_img_rtl = win.get_computed_style(&st_el).unwrap().unwrap().get_property_value("background-image").unwrap();
     assert!(st_img_rtl.contains("linear-gradient(270deg, rgb(16, 185, 129) 4px"), "RTL stripe: {st_img_rtl}");
 
+    drop(backend);
+    container.remove();
+}
+
+/// Native hosts lay a gradient over the whole box and paint the border on top. CSS starts it inside
+/// the border and repeats it there, so the far end of the gradient showed under a translucent border.
+#[wasm_bindgen_test]
+async fn a_gradient_starts_at_the_border_whichever_way_it_gets_on_the_box() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::RowPatch;
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::{BackgroundFillRes, Responsive};
+
+    let container = make_mount_container("nv-wasm-gradient-origin");
+    nativeview_tables::usage::BOX_BORDERS.mark();
+    nativeview_tables::usage::BACKGROUND_FILL.mark();
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let mut backend = WebBackend::mount_into(container.clone());
+    let grad = BackgroundFillRes(BackgroundFill::Linear(LinearGradient::new(
+        180.0,
+        vec![GradientStop::new(0.0, ColorRgba::rgb(255, 0, 0)), GradientStop::new(1.0, ColorRgba::rgb(0, 0, 255))],
+    )));
+    let cards = {
+        let mut tx = store.tx();
+        let cards = [(); 4].map(|()| tx.create());
+        let [plain, striped, flat, by_rule] = cards;
+        for card in cards {
+            tx.edit::<Layout>(card).width(Length::points(200.0)).height(Length::points(80.0));
+            tx.edit::<Visual>(card).border_radius(12.0);
+        }
+        for card in [plain, striped, by_rule] {
+            tx.edit::<Visual>(card).border_width(8.0).border_color(Rgba::new(0, 0, 0, 64));
+        }
+        for card in [plain, striped, flat] {
+            tx.edit::<Visual>(card).background_fill(Some(&grad));
+        }
+        let mut stripe = BoxBorders::EMPTY;
+        stripe.set_stripe(EdgeStripe::new(EdgeStripeSide::Start, 4.0, Rgba::rgb(16, 185, 129)));
+        tx.edit::<Visual>(striped).box_borders(Some(&stripe));
+        let mut side = BoxBorders::EMPTY;
+        side.set_side_width(0, 8.0);
+        side.set_side_color(0, Rgba::new(0, 0, 0, 64));
+        tx.edit::<Visual>(flat).box_borders(Some(&side));
+        tx.edit::<Visual>(by_rule).background(Rgba::WHITE);
+        tx.with_temp_resources(|scope| {
+            let mut patch = RowPatch::new();
+            patch.set_res_id(Visual::BACKGROUND_FILL, scope.intern(&grad));
+            scope
+                .tx()
+                .edit::<Responsive>(by_rule)
+                .style_rules(Some(&StyleRules::new(vec![StyleRule::media(MediaQuery::min_width(1), patch)])));
+        });
+        tx.set_children(NodeId::ROOT, &cards);
+        tx.commit_into(&mut changes);
+        cards
+    };
+    backend.commit(&store, &changes).expect("mount");
+    wait_frames(2).await;
+    let window = web_sys::window().expect("window");
+    for (name, card) in ["plain", "striped", "flat", "by a style rule"].into_iter().zip(cards) {
+        let style = window.get_computed_style(&query_node(&container, card).expect("card")).unwrap().unwrap();
+        let of = |name: &str| style.get_property_value(name).expect("property");
+        assert!(of("background-image").contains("rgb(255, 0, 0)"), "{name}: {}", of("background-image"));
+        // The gradient is the last layer.
+        for property in ["background-origin", "background-clip"] {
+            assert!(of(property).ends_with("border-box"), "{name}: {property} is {}", of(property));
+        }
+    }
     drop(backend);
     container.remove();
 }

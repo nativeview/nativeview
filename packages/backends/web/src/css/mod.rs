@@ -48,7 +48,7 @@ pub use text::{
 pub use tokens::write_semantic_color_var;
 
 pub use values::{
-    write_background_decl, write_box_shadows, write_calc_expr, write_calc_px, write_grid_tracks,
+    write_background_decl, write_background_shorthand, write_box_shadows, write_calc_expr, write_calc_px, write_grid_tracks,
     write_pct, write_px, write_transform_decls, write_transform_patch_decls, write_transform_value,
     Keyword, WriteCss,
 };

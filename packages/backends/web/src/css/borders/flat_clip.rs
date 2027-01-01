@@ -16,7 +16,7 @@ use crate::css::box_shape::{
     write_custom_bg_and_state_var_decls,
 };
 use crate::css::tokens::write_semantic_color_var;
-use crate::css::{write_calc_px, write_px, WriteCss};
+use crate::css::{write_background_shorthand, write_calc_px, write_px, WriteCss};
 
 use super::{
     border_style_keyword, has_custom_dash_border, write_box_borders_sides_css,
@@ -325,15 +325,16 @@ pub(super) fn write_es_img_decl(side: EdgeStripeSide, out: &mut String) {
 
 /// Stacks the flat-clip, stripe and fill layers. `background-color` takes the clip of the last
 /// layer, so that one stays `border-box`: the fill lies under a translucent border, as on a box
-/// without a stripe and as on the native hosts.
+/// without a stripe and as on the native hosts. A gradient begins at the border too; from the
+/// padding box it would repeat under the border.
 pub(super) fn write_layered_bg_stack_css(fb_layers: u8, has_stripe: bool, out: &mut String) {
     match (fb_layers, has_stripe) {
-        (0, false) => out.push_str("background-image:var(--nv-bg-img,none);"),
+        (0, false) => out.push_str("background-image:var(--nv-bg-img,none);background-origin:border-box;"),
         (_, false) => out.push_str(
             "background-image:var(--nv-fb-img),var(--nv-bg-img,none);background-origin:border-box;background-clip:border-box;",
         ),
         (0, true) => out.push_str(
-            "background-image:var(--nv-es-img),var(--nv-bg-img,none);background-origin:padding-box;background-clip:padding-box,border-box;",
+            "background-image:var(--nv-es-img),var(--nv-bg-img,none);background-origin:padding-box,border-box;background-clip:padding-box,border-box;",
         ),
         (1, true) => out.push_str(
             "background-image:var(--nv-fb-img),var(--nv-es-img),var(--nv-bg-img,none);background-origin:border-box,padding-box,border-box;background-clip:border-box,padding-box,border-box;",
@@ -411,9 +412,7 @@ pub(crate) fn write_visual_bg_and_borders_css(
         && !v.background_fill().is_none()
         && let Some(fill) = store.resource::<BackgroundFillRes>(v.background_fill())
     {
-        out.push_str("background:");
-        fill.write_css(out);
-        out.push(';');
+        write_background_shorthand(&fill, out);
     } else if nativeview_tables::usage::token_palette_used()
         && let Some(slot) = bg_slot
     {

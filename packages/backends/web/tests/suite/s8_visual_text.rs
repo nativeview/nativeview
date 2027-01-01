@@ -60,7 +60,7 @@ fn base_and_hover_emit_skew_conic_gradient_and_text_decoration_style() {
         "expected skewX/skewY CSS, got: {css}"
     );
     assert!(
-        css.contains("background:conic-gradient(from 90deg at 25% 75%,#ff0000 0%,#0000ff 100%);"),
+        css.contains("background:conic-gradient(from 90deg at 25% 75%,#ff0000 0%,#0000ff 100%) border-box;"),
         "expected conic-gradient CSS, got: {css}"
     );
 
@@ -109,7 +109,7 @@ fn conic_gradient_preserves_off_box_centers() {
     let mut css = String::new();
     write_store_node_css(&store, card, true, &mut css);
     assert!(
-        css.contains("background:conic-gradient(from 30deg at -25% 125%,#ff0000 0%,#0000ff 100%);"),
+        css.contains("background:conic-gradient(from 30deg at -25% 125%,#ff0000 0%,#0000ff 100%) border-box;"),
         "expected unclamped off-box conic center, got: {css}"
     );
 }
