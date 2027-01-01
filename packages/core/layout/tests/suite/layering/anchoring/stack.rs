@@ -64,6 +64,24 @@ fn a_note_without_an_anchor_stands_below_the_one_before_it_and_the_first_one_at_
     assert_eq!(places(&margin), [(200.0, 0.0), (200.0, 100.0), (200.0, 130.0)]);
 }
 
+/// The same with the engine and with what the scene adds afterwards.
+#[test]
+fn a_note_whose_anchor_is_hidden_counts_as_one_without_an_anchor() {
+    for (hidden, want) in [(1, [0.0, 150.0, 300.0]), (0, [0.0, 150.0, 300.0]), (2, [0.0, 150.0, 300.0])] {
+        let (mut store, mut changes, notes) = margin(&[("b0", 150.0, 0.0), ("b1", 150.0, 0.0), ("b2", 20.0, 0.0)]);
+        let block = store.children(store.children(NodeId::ROOT)[0])[hidden];
+        let mut scene = LaidOutScene::default();
+        scene.set_viewport(VP);
+        scene.commit_frame(&store, &changes);
+        let mut tx = store.tx();
+        tx.edit::<Layout>(block).display(Display::None);
+        tx.commit_into(&mut changes);
+        scene.commit_frame(&store, &changes);
+        let got: Vec<f32> = notes.iter().map(|&id| scene.layout_of(id).expect("laid out").y).collect();
+        assert_eq!(got, want, "block {hidden} is hidden");
+    }
+}
+
 #[test]
 fn a_stack_of_a_hundred_is_deeper_than_a_chain_of_anchors_may_be() {
     let margin = margin(&vec![("b0", 10.0, 0.0); 100]);

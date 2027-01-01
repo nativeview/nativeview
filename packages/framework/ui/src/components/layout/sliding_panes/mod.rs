@@ -104,6 +104,9 @@ pub fn SlidingPanes(
         }
     });
 
+    let resolved_spine_w = move || {
+        valid_positive(Some(spine_w_copy.get())).unwrap_or(DEFAULT_SPINE_WIDTH_PX)
+    };
     let layout = Memo::new(move || {
         let overrides: Vec<Option<f32>> = panes_copy.with(|items| {
             pane_widths_copy.with(|map_opt| {
@@ -126,7 +129,7 @@ pub fn SlidingPanes(
             &overrides,
             pane_w_copy.get(),
             active_min_copy.get(),
-            spine_w_copy.get(),
+            resolved_spine_w(),
             max_vis_copy.get(),
             max_spines_copy.get(),
         )
@@ -137,13 +140,10 @@ pub fn SlidingPanes(
     let room = Memo::new(move || {
         let width = resolve_container_width(cw_copy.get(), measured_rect.get());
         let spines = layout.with(|l| l.leading_spine_slots() + l.trailing_spine_slots()) as f32;
-        if width > 0.0 { (width - spines * spine_w_copy.get()).max(1.0) } else { 0.0 }
+        if width > 0.0 { (width - spines * resolved_spine_w()).max(1.0) } else { 0.0 }
     });
 
     let is_rtl = move || use_is_rtl(dir_copy.get());
-    let resolved_spine_w = move || {
-        valid_positive(Some(spine_w_copy.get())).unwrap_or(DEFAULT_SPINE_WIDTH_PX)
-    };
 
     let select_cb = Callback::new(move |next: usize| {
         let len = untrack(|| pane_count.get());

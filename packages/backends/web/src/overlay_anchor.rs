@@ -280,13 +280,14 @@ pub fn write_overlay_anchor_css_scoped(
     let is_stacked = resp.as_ref().is_some_and(|r| r.has_anchor_target())
         && stacked::is_stacked(store, id)
         && !store.has::<Overlay>(id);
-    if !aname.is_empty() || dom_anchor.is_some() || is_stacked {
+    let is_named_for_stack = is_stacked || stacked::holds_stack(store, id);
+    if !aname.is_empty() || dom_anchor.is_some() || is_named_for_stack {
         out.push_str("anchor-name:");
         for name in [Some(aname).filter(|name| !name.is_empty()), dom_anchor].into_iter().flatten() {
             write_anchor_ident_scoped(id_scope, name, out);
             out.push(',');
         }
-        if is_stacked {
+        if is_named_for_stack {
             stacked::write_name(id, out);
         } else {
             out.pop();

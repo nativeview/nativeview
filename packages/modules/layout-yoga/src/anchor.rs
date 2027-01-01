@@ -182,7 +182,7 @@ impl YogaLayoutEngine {
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
-        scene_rects: &[(NodeId, LayoutRect)],
+        scene_rects: Option<&[(NodeId, LayoutRect)]>,
     ) -> bool {
         if !self.has_live_in_tree_anchors(store) {
             self.has_in_tree_anchors = false;
@@ -232,7 +232,7 @@ impl YogaLayoutEngine {
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
-        scene_rects: &[(NodeId, LayoutRect)],
+        scene_rects: Option<&[(NodeId, LayoutRect)]>,
         index: &mut nativeview_layout::AnchorIndex,
         marks: &mut [u8],
         id: NodeId,
@@ -252,9 +252,12 @@ impl YogaLayoutEngine {
             return false;
         };
         let is_stacked = resp.anchor_placement() == AnchorPlacement::Stack;
-        let Some(anchor_id) = index.lookup_scoped(store, id, resp.anchor_target(), true).or_else(|| {
-            is_stacked.then(|| store.parent(id)).flatten().filter(|parent| self.computed_rects.contains_key(parent))
-        }) else {
+        let from_scene = scene_rects.and_then(|rects| rects.iter().find(|&&(node, _)| node == id)).map(|&(_, rect)| rect);
+        let has_place = |anchor: NodeId| match store.is_inline(anchor) {
+            true => scene_rects.is_none() || from_scene.is_some(),
+            false => self.is_anchor_visible(store, anchor),
+        };
+        let Some(anchor_id) = index.anchor_of(store, id, resp.anchor_target(), is_stacked, has_place) else {
             marks[idx] = 2;
             return false;
         };
@@ -276,7 +279,6 @@ impl YogaLayoutEngine {
                 depth + 1,
             );
         }
-        let from_scene = scene_rects.iter().find(|&&(node, _)| node == id).map(|&(_, rect)| rect);
         let is_known = if store.is_inline(anchor_id) { from_scene.is_some() } else { self.is_anchor_visible(store, anchor_id) };
         if !is_known {
             marks[idx] = 2;

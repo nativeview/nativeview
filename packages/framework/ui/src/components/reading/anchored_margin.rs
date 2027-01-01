@@ -264,11 +264,27 @@ pub fn AnchoredMargin(
 
     // Picking another note is shown as a movement. The first placement and a new layout are not: the notes stay with the text.
     let moves = LocalSignal::new(false);
-    let before = StoredValue::new(untrack(|| (active.get(), measured.get())));
+    let before = StoredValue::new(untrack(|| (None, active.get(), measured.get())));
     create_effect(move || {
-        let now = (active.get(), measured.get());
-        let (is_picked, is_laid_out) = before.with(|before| (before.0 != now.0, before.1 != now.1));
-        before.with_mut(|before| *before = now);
+        let (now, places) = (active.get(), measured.get());
+        let (is_picked, is_laid_out) = before.with_mut(|(left, picked, before)| {
+            let is_picked = *picked != now;
+            if is_picked {
+                *left = core::mem::replace(picked, now);
+            }
+            // The note that is picked and the one that was before may have another size then: that belongs to the movement.
+            let may_resize = |entry: &AnchoredMarginEntry| [&*left, &*picked].into_iter().flatten().any(|key| *key == entry.anchor_key);
+            let is_same = match (&*before, &places) {
+                (Some(before), Some(places)) if before.len() == places.len() => entries.with(|list| {
+                    let mut all = before.iter().zip(places).zip(list);
+                    all.all(|((before, now), entry)| before.0 == now.0 && (before.1 == now.1 || may_resize(entry)))
+                }),
+                (None, None) => true,
+                _ => false,
+            };
+            *before = places;
+            (is_picked, !is_same)
+        });
         if is_picked || is_laid_out {
             moves.set_if_changed(!is_laid_out);
         }
@@ -359,7 +375,7 @@ pub fn AnchoredMargin(
                 let Some(rest) = is_resting() else {
                     return style.overflow(Overflow::Visible);
                 };
-                let style = style.position_sticky().inset_top_px(-rest.above).height_px(rest.height).overflow_y(Overflow::Auto);
+                let style = style.position_sticky().inset_top_px(-rest.above).height_px(rest.height).flex_shrink(0.0).overflow_y(Overflow::Auto);
                 let in_list = RowPatch::new().position(Position::Static).height(Dimension::Auto).overflow_y(Overflow::Visible);
                 list_when.apply(style, in_list)
             })

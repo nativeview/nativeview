@@ -452,7 +452,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             self.relayout_deferred_stretched_subtrees(store, viewport, interaction);
         }
         self.refit_overlays(store, viewport, interaction);
-        self.resolve_in_tree_anchors_with_scene(store, viewport, interaction, &|_| (0.0, 0.0), &[]);
+        self.resolve_in_tree_anchors_with_scene(store, viewport, interaction, &|_| (0.0, 0.0), None);
         self.last_pass = Some(pass_key);
         if self.measurer_panicked.swap(false, Ordering::AcqRel) {
             for entry in self.nodes.values() {
@@ -631,7 +631,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             viewport,
             interaction,
             scroll_offset,
-            fixed_visual_rects,
+            Some(fixed_visual_rects),
         )
     }
 }

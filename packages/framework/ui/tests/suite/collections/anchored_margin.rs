@@ -12,6 +12,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::Display;
 use nativeview_ui::components::passage_links::{LinkSide, PassageBox, PassageLinks, use_passage_links};
 use nativeview_ui::components::reading::{AnchoredMargin, AnchoredMarginEntry, MarginListRule};
 use nativeview_ui::AttributedText;
@@ -27,6 +28,8 @@ struct Page {
     /// Some words inside of the fourth block.
     part: LocalSignal<Option<PassageBox>>,
     note_height: LocalSignal<f32>,
+    /// How much higher the active note is.
+    active_grows: LocalSignal<f32>,
     /// What stands above the first block.
     heading: LocalSignal<f32>,
     /// What stands above the text and the margin.
@@ -44,6 +47,7 @@ fn page(keys: &'static [&'static str], rule: MarginListRule, out: Rc<std::cell::
         rest_at_top: LocalSignal::new(false),
         part: LocalSignal::new(None),
         note_height: LocalSignal::new(40.0),
+        active_grows: LocalSignal::new(0.0),
         heading: LocalSignal::new(50.0),
         above: LocalSignal::new(0.0),
         block_height: LocalSignal::new(100.0),
@@ -63,8 +67,9 @@ fn page(keys: &'static [&'static str], rule: MarginListRule, out: Rc<std::cell::
         .iter()
         .enumerate()
         .map(|(i, key)| {
-            AnchoredMarginEntry::new(format!("n{i}"), *key, move |_| {
-                AnyView::new(Node::new().style(move || TypedStyle::new().height_px(page.note_height.get())))
+            AnchoredMarginEntry::new(format!("n{i}"), *key, move |on| {
+                let more = move || if on { page.active_grows.get() } else { 0.0 };
+                AnyView::new(Node::new().style(move || TypedStyle::new().height_px(page.note_height.get() + more())))
             })
         })
         .collect();
@@ -215,8 +220,8 @@ thread_local! {
     static IN_TRANSITION: RefCell<HashSet<NodeId>> = RefCell::default();
 }
 
-#[test]
-fn notes_move_when_another_one_is_picked_and_jump_when_the_layout_changes() {
+/// Fills [`IN_TRANSITION`] from now on.
+fn use_transitions() {
     nativeview_style::register_motion_style_hook(
         |style, _, _, node| {
             IN_TRANSITION.with_borrow_mut(|nodes| if style.target.is_some() { nodes.insert(node) } else { nodes.remove(&node) });
@@ -225,8 +230,16 @@ fn notes_move_when_another_one_is_picked_and_jump_when_the_layout_changes() {
             IN_TRANSITION.with_borrow_mut(|nodes| nodes.remove(&node));
         },
     );
+}
+
+fn moves(h: &UiHarness) -> bool {
+    IN_TRANSITION.with_borrow(|nodes| nodes.contains(&h.find("margin-item-n1")))
+}
+
+#[test]
+fn notes_move_when_another_one_is_picked_and_jump_when_the_layout_changes() {
+    use_transitions();
     let (mut h, page) = mount(&["b1", "b1", "b2"], never());
-    let moves = |h: &UiHarness| IN_TRANSITION.with_borrow(|nodes| nodes.contains(&h.find("margin-item-n1")));
     assert!(!moves(&h), "the first placement");
     act(&mut h, || page.active.set(Some("b2".into())));
     assert!(moves(&h), "another one is picked");
@@ -236,6 +249,50 @@ fn notes_move_when_another_one_is_picked_and_jump_when_the_layout_changes() {
     assert!(moves(&h));
     act(&mut h, || page.note_height.set(44.0));
     assert!(!moves(&h), "a note grew");
+}
+
+#[test]
+fn a_note_that_is_larger_while_it_is_active_moves_like_the_others() {
+    use_transitions();
+    let (mut h, page) = mount(&["b1", "b1", "b2", "b3"], never());
+    act(&mut h, || page.active_grows.set(60.0));
+    for key in ["b2", "b3", "b1"] {
+        act(&mut h, || page.active.set(Some(key.into())));
+        assert!(moves(&h), "{key} is picked");
+    }
+    act(&mut h, || page.active.set(None));
+    assert!(moves(&h), "the last one got smaller");
+    act(&mut h, || page.heading.set(90.0));
+    assert!(!moves(&h));
+}
+
+#[test]
+fn notes_of_hidden_words_and_of_a_hidden_block_stand_below_the_one_before() {
+    let shown: Rc<std::cell::OnceCell<LocalSignal<bool>>> = Rc::default();
+    let filled = Rc::clone(&shown);
+    let mut h = UiHarness::new(move || {
+        let links = use_passage_links();
+        let is_shown = LocalSignal::new(true);
+        let _ = filled.set(is_shown);
+        let hides = move |height: f32| TypedStyle::new().height_px(height).display(if is_shown.get() { Display::Flex } else { Display::None });
+        let block = |key: &'static str| links.passage(LinkSide::Start, key, Node::new());
+        let words = links.passage(LinkSide::Start, "words", Text("words"));
+        let text = Node::new().style(TypedStyle::col().width_px(200.0))
+            .child(block("a").style(TypedStyle::new().height_px(200.0)))
+            .child(block("b").style(move || hides(300.0)))
+            .child(Node::new().style(move || hides(300.0)).child(paragraph("some ", words)))
+            .child(block("c").style(TypedStyle::new().height_px(200.0)));
+        let notes = ["a", "b", "words", "c"].iter().enumerate().map(|(i, key)| {
+            AnchoredMarginEntry::new(format!("n{i}"), *key, |_| AnyView::new(Node::new().style(TypedStyle::new().height_px(150.0))))
+        });
+        let margin = AnchoredMargin::builder().links(links).entries(notes.collect::<Vec<_>>()).list_when(never()).test_id("margin").build();
+        let row = Node::new().style(TypedStyle::row()).child(text).child(margin);
+        links.surface(LinkSide::Start, Node::new().style(TypedStyle::col().height_px(600.0)).child(links.content(LinkSide::Start, row)))
+    });
+    settle(&mut h);
+    assert_eq!(tops(&h, 4), [0.0, 200.0, 500.0, 800.0]);
+    act(&mut h, || shown.get().expect("mounted").set(false));
+    assert_eq!(tops(&h, 4), [0.0, 158.0, 316.0, 474.0]);
 }
 
 #[test]
@@ -265,6 +322,9 @@ fn a_margin_that_rests_never_makes_the_text_longer() {
             settle(&mut h);
         }
         assert_eq!(tops(&h, 4), [50.0, 258.0, 466.0, 674.0]);
+        let margin = h.surface.store().children(h.find("margin"))[0];
+        let rests = h.surface.store().children(margin)[0];
+        assert_eq!(h.backend.layout_of(rests).expect("laid out").height, content(&h).clamp(600.0, 634.0), "down to the end of the surface or of the text");
         h.render();
         assert!(h.surface.last_changes().is_empty(), "it came to rest");
     }
@@ -351,8 +411,8 @@ fn the_page_from_the_server_places_the_notes_by_style_rules_and_hydrates() {
     surface.commit_to(FrameId(1), &mut web).expect("committed");
     let ssr = web.render_ssr(surface.store());
     let page = format!("{}{}", ssr.style_css, ssr.html);
-    assert_eq!(page.matches("anchor-name:--nv-stack-").count(), 2, "a name for each note: {page}");
-    assert_eq!(page.matches("top:max(anchor(top,0px),anchor(--nv-stack-").count(), 1, "the second one waits for the first");
+    assert_eq!(page.matches("anchor-name:--nv-stack-").count(), 3, "a name for each note and for their column: {page}");
+    assert_eq!(page.matches(" top,0px)),anchor(--nv-stack-").count(), 1, "the second one waits for the first");
     assert!(page.contains("@supports not ((anchor-name:--a) and (position-area:bottom center) and (anchor-scope:all))"), "a list without support: {page}");
     assert!(!page.contains("transition"), "the first placement does not move");
     assert!(page.contains("position:static"), "a list by a media rule");

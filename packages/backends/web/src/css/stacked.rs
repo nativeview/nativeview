@@ -5,7 +5,7 @@
 use core::fmt::Write as _;
 
 #[cfg(any(target_arch = "wasm32", test))]
-use nativeview_abi::hash::HashMap;
+use nativeview_abi::hash::{HashMap, HashSet};
 #[cfg(any(target_arch = "wasm32", test))]
 use nativeview_store::{ChangeSet, NvTable};
 use nativeview_store::{NodeId, NodeStore};
@@ -26,7 +26,12 @@ fn above(store: &NodeStore, id: NodeId) -> Option<NodeId> {
     siblings[..at].iter().rev().copied().find(|&sibling| is_stacked(store, sibling))
 }
 
-/// The name that the next node of the stack finds `id` by. Each node has its own: with one name for all, `anchor()` finds the
+/// Whether a stack stands in `id`. Its top is the place of a note without an anchor.
+pub(crate) fn holds_stack(store: &NodeStore, id: NodeId) -> bool {
+    store.children(id).iter().any(|&child| is_stacked(store, child))
+}
+
+/// The name that the next node of the stack, or the whole stack in it, finds `id` by. Each node has its own: with one name for all, `anchor()` finds the
 /// nearest one before the node as well, but a browser looks through all of them for each, and 400 notes take 50 ms instead
 /// of 10.
 pub(crate) fn write_name(id: NodeId, out: &mut String) {
@@ -36,7 +41,15 @@ pub(crate) fn write_name(id: NodeId, out: &mut String) {
 pub(crate) fn write_top(store: &NodeStore, id: NodeId, offset: f32, out: &mut String) {
     let above = above(store, id);
     out.push_str(if above.is_some() { "top:max(" } else { "top:calc(" });
-    out.push_str("anchor(top,0px)");
+    out.push_str("anchor(top,");
+    if let Some(parent) = store.parent(id) {
+        out.push_str("anchor(");
+        write_name(parent, out);
+        out.push_str(" top,0px)");
+    } else {
+        out.push_str("0px");
+    }
+    out.push(')');
     if offset.is_finite() && offset != 0.0 {
         out.push_str(" + ");
         write_px(offset, out);
@@ -68,32 +81,37 @@ pub(crate) fn push_list_rule(
     }
 }
 
-/// Which stacked node stands above each one in the live document. The CSS of a node names it, so a node is written anew when
-/// another one comes to stand above it.
+/// The stacks of the live document. The CSS of a node names the stacked node above it, so it is written anew when another one
+/// comes to stand there. What holds a stack gets a name, so it is written anew when it gets its first stacked node.
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Default)]
-pub(crate) struct Stacks(HashMap<NodeId, Option<NodeId>>);
+pub(crate) struct Stacks {
+    above: HashMap<NodeId, Option<NodeId>>,
+    holders: HashSet<NodeId>,
+}
 
 #[cfg(any(target_arch = "wasm32", test))]
 impl Stacks {
     /// Forgets every stack.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn clear(&mut self) {
-        self.0.clear();
+        self.above.clear();
+        self.holders.clear();
     }
 
     /// Takes over the changes of one commit and appends the nodes whose CSS names another node now.
     pub(crate) fn reconcile(&mut self, store: &NodeStore, changes: &ChangeSet, out: &mut Vec<NodeId>) {
         for id in &changes.removed {
-            self.0.remove(id);
+            self.above.remove(id);
+            self.holders.remove(id);
         }
         let changed = changes.table(Responsive::slot());
         let changed = || changed.into_iter().flat_map(|table| table.nodes.iter().chain(&table.detached)).copied();
-        if self.0.is_empty() && !changed().any(|id| is_stacked(store, id)) {
+        if self.above.is_empty() && !changed().any(|id| is_stacked(store, id)) {
             return;
         }
         let mut parents: Vec<NodeId> = changed()
-            .filter(|&id| is_stacked(store, id) || self.0.contains_key(&id))
+            .filter(|&id| is_stacked(store, id) || self.above.contains_key(&id))
             .filter_map(|id| store.parent(id))
             .chain(changes.children.iter().copied().filter(|&id| store.is_live(id)))
             .collect();
@@ -103,14 +121,19 @@ impl Stacks {
             let mut above = None;
             for &child in store.children(parent) {
                 if !is_stacked(store, child) {
-                    self.0.remove(&child);
+                    self.above.remove(&child);
                 } else {
                     // One that was not in a stack before has just been written.
-                    if self.0.insert(child, above).is_some_and(|before| before != above) {
+                    if self.above.insert(child, above).is_some_and(|before| before != above) {
                         out.push(child);
                     }
                     above = Some(child);
                 }
+            }
+            if above.is_none() {
+                self.holders.remove(&parent);
+            } else if self.holders.insert(parent) && !changes.created.contains(&parent) {
+                out.push(parent);
             }
         }
     }
@@ -163,11 +186,12 @@ mod tests {
     #[test]
     fn a_stacked_node_is_level_with_its_anchor_and_below_the_one_before() {
         let (mut store, mut stacks, notes) = stack(2);
-        let [a, b] = [notes[0], notes[1]].map(NodeId::raw);
+        let [root, a, b] = [NodeId::ROOT, notes[0], notes[1]].map(NodeId::raw);
         assert_eq!(
             css(&store, notes[0]),
-            format!("anchor-name:--nv-stack-{a};position-anchor:--nv-a-w0;top:calc(anchor(top,0px));")
+            format!("anchor-name:--nv-stack-{a};position-anchor:--nv-a-w0;top:calc(anchor(top,anchor(--nv-stack-{root} top,0px)));")
         );
+        assert_eq!(css(&store, NodeId::ROOT), format!("anchor-name:--nv-stack-{root};"));
         change(&mut store, &mut stacks, |tx| {
             tx.edit::<Responsive>(notes[1]).anchor_offset_px(12.0).anchor_name("own");
         });
@@ -175,9 +199,26 @@ mod tests {
             css(&store, notes[1]),
             format!(
                 "anchor-name:--nv-a-own,--nv-stack-{b};position-anchor:--nv-a-w1;\
-                 top:max(anchor(top,0px) + 12px,anchor(--nv-stack-{a} bottom,0px));"
+                 top:max(anchor(top,anchor(--nv-stack-{root} top,0px)) + 12px,anchor(--nv-stack-{a} bottom,0px));"
             )
         );
+    }
+
+    #[test]
+    fn what_holds_a_stack_has_a_name_as_long_as_it_does() {
+        let (mut store, mut stacks, notes) = stack(1);
+        let mut column = NodeId::ROOT;
+        let got = change(&mut store, &mut stacks, |tx| {
+            column = tx.create();
+            tx.set_children(column, &notes);
+            tx.set_children(NodeId::ROOT, &[column]);
+        });
+        assert_eq!(got, [], "a new one is written anyway");
+        let name = format!("anchor-name:--nv-stack-{};", column.raw());
+        assert_eq!([css(&store, column), css(&store, NodeId::ROOT)], [name, String::new()]);
+        let got = change(&mut store, &mut stacks, |tx| tx.set_children(NodeId::ROOT, &[column, notes[0]]));
+        assert_eq!(got, [NodeId::ROOT]);
+        assert_eq!(css(&store, column), "");
     }
 
     #[test]

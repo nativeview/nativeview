@@ -162,7 +162,9 @@ fn desktop_collapses_ancestors_into_clickable_spines_with_overflow_counter() {
 
 #[test]
 fn the_active_pane_is_no_wider_than_the_spines_leave_room_for() {
-    for (width, active, expected) in [(330.0, 0, 242.0), (330.0, 1, 242.0), (1_000.0, 0, 912.0)] {
+    for (width, active, spine, expected) in
+        [(330.0, 0, 44.0, 242.0), (330.0, 1, 44.0, 242.0), (1_000.0, 0, 44.0, 912.0), (330.0, 0, 0.0, 242.0), (330.0, 0, f32::NAN, 242.0)]
+    {
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             Node::new().style(nativeview_style::TypedStyle::new().width_px(width).height_px(300.0)).child(
                 SlidingPanes::builder()
@@ -170,6 +172,7 @@ fn the_active_pane_is_no_wider_than_the_spines_leave_room_for() {
                     .active_index(active)
                     .pane_width_px(900.0)
                     .active_min_width_px(280.0)
+                    .spine_width_px(spine)
                     .test_id("narrow")
                     .build(),
             )
@@ -177,7 +180,7 @@ fn the_active_pane_is_no_wider_than_the_spines_leave_room_for() {
         let mut backend = HeadlessBackend::new();
         surface.commit_to(FrameId(1), &mut backend).expect("committed");
         let pane = find_by_test_id(&surface, &format!("narrow-pane-p{active}")).expect("the active pane");
-        assert_eq!(backend.layout_of(pane).expect("laid out").width, expected, "pane {active} in {width}, not measured");
+        assert_eq!(backend.layout_of(pane).expect("laid out").width, expected, "pane {active} in {width} with spines of {spine}, not measured");
         for frame in 2..5 {
             surface.commit_to(FrameId(frame), &mut backend).expect("committed");
             let mut events = EventBatchBuf::new();
@@ -185,7 +188,7 @@ fn the_active_pane_is_no_wider_than_the_spines_leave_room_for() {
             surface.dispatch_events(events.as_validated());
         }
         let pane = find_by_test_id(&surface, &format!("narrow-pane-p{active}")).expect("the active pane");
-        assert_eq!(backend.layout_of(pane).expect("laid out").width, expected, "pane {active} of 3 in {width}");
+        assert_eq!(backend.layout_of(pane).expect("laid out").width, expected, "pane {active} of 3 in {width} with spines of {spine}");
     }
 }
 

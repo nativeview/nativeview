@@ -638,7 +638,7 @@ impl StoreLayoutEngine for TaffyStoreLayout {
             viewport,
             interaction,
             scroll_offset,
-            fixed_visual_rects,
+            Some(fixed_visual_rects),
         )
     }
 }

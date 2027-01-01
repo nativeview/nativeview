@@ -201,13 +201,14 @@ impl TaffyStoreLayout {
             viewport,
             interaction,
             &|_| (0.0, 0.0),
-            &[],
+            None,
         );
     }
 
     /// Post-layout / post-scroll in-tree anchor resolution (`Responsive::anchor_target` +
     /// `anchor_scope` + `anchor-fill` + `ResolvedAnchorFallback`) with live scene scroll offsets
-    /// and pre-resolved transform-aware visual rects for `position: fixed` anchors.
+    /// and pre-resolved transform-aware visual rects for `position: fixed` anchors. `scene_rects` is `None` before there is a
+    /// scene, when nobody knows yet where words are.
     ///
     /// Fast-exits in 1 branch with 0 allocations when no in-tree anchors exist or were active.
     pub(crate) fn resolve_in_tree_anchors_with_scene(
@@ -217,7 +218,7 @@ impl TaffyStoreLayout {
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
-        scene_rects: &[(NodeId, LayoutRect)],
+        scene_rects: Option<&[(NodeId, LayoutRect)]>,
     ) -> bool {
         if self.anchored_node_count == 0 && self.active_in_tree_anchors.is_empty() {
             return false;
@@ -347,7 +348,7 @@ impl TaffyStoreLayout {
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
-        scene_rects: &[(NodeId, LayoutRect)],
+        scene_rects: Option<&[(NodeId, LayoutRect)]>,
         index: &mut AnchorIndex,
         id: NodeId,
         visiting_mark: u32,
@@ -376,10 +377,12 @@ impl TaffyStoreLayout {
         let flags = resp.anchor_flags();
 
         let is_stacked = placement == AnchorPlacement::Stack;
-        let Some(anchor_id) = index.lookup_scoped(store, id, target, true).or_else(|| {
-            // Without an anchor a stacked node stands below the one before it, or at the top of its parent.
-            is_stacked.then(|| store.parent(id)).flatten().filter(|&parent| self.has_valid_rect(parent))
-        }) else {
+        let from_scene = scene_rects.and_then(|rects| rects.iter().find(|&&(node, _)| node == id)).map(|&(_, rect)| rect);
+        let has_place = |anchor: NodeId| match store.is_inline(anchor) {
+            true => scene_rects.is_none() || from_scene.is_some(),
+            false => self.is_anchor_visible(store, anchor, interaction),
+        };
+        let Some(anchor_id) = index.anchor_of(store, id, target, is_stacked, has_place) else {
             index.resolved_marks[idx] = done_mark;
             return;
         };
@@ -406,7 +409,6 @@ impl TaffyStoreLayout {
             );
         }
 
-        let from_scene = scene_rects.iter().find(|&&(node, _)| node == id).map(|&(_, rect)| rect);
         let is_known = if store.is_inline(anchor_id) { from_scene.is_some() } else { self.is_anchor_visible(store, anchor_id, interaction) };
         if !is_known {
             index.resolved_marks[idx] = done_mark;

@@ -278,6 +278,18 @@ impl AnchorIndex {
         }
     }
 
+    /// What `id` is placed by: the node with the name `target`. One with [`AnchorPlacement::Stack`] falls back to the top of its
+    /// parent when that node has no place, and then stands below the sibling before it, as if nothing had the name.
+    pub fn anchor_of(
+        &mut self, store: &NodeStore, id: NodeId, target: &str, is_stacked: bool, has_place: impl Fn(NodeId) -> bool,
+    ) -> Option<NodeId> {
+        let named = self.lookup_scoped(store, id, target, true);
+        if !is_stacked {
+            return named;
+        }
+        named.filter(|&anchor| has_place(anchor)).or_else(|| store.parent(id).filter(|&parent| has_place(parent)))
+    }
+
     /// The stacked sibling before `id`, of the last [`Self::order_stacks`].
     #[inline]
     pub fn above(&self, id: NodeId) -> Option<NodeId> {
