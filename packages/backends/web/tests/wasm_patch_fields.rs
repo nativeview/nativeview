@@ -65,12 +65,11 @@ async fn a_rule_comes_to_the_same_computed_style_as_the_node_itself() {
         });
         tx.set_children(NodeId::ROOT, &boxes);
         tx.commit_into(&mut changes);
-        let page = if table.name == "nv.visual" {
-            Page::from_server
+        let page = if table.name == "nv.visual" || !around.reset().is_empty() {
+            Page::from_server(&store, &changes, around.reset())
         } else {
-            Page::live
+            Page::live(&store, &changes)
         };
-        let page = page(&store, &changes);
         for (field, name, [own, set, _, cleared, default]) in cases {
             for (what, want, got) in [("set", own, set), ("cleared", default, cleared)] {
                 if around == Around::NoRow && what == "cleared" {
@@ -80,7 +79,7 @@ async fn a_rule_comes_to_the_same_computed_style_as_the_node_itself() {
                 for line in differences(&["", "::before"], &page.element(want), &page.element(got))
                 {
                     let property = line.split(':').next().expect("a property");
-                    let known = patch_fields::not_in_rules(table, field, property).is_some()
+                    let known = patch_fields::not_computed(table, field, property)
                         || patch_fields::not_on_this_node(around, table, field, property)
                         || DIFFERS
                             .iter()

@@ -2,7 +2,9 @@
 //! 2-word [`EdgeStripe`]s, and layered `--nv-bg-img` background fills.
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::{prop_written, NodeStore, ResourceId, Rgba, SemanticColorSlot, Word};
+use nativeview_store::{
+    prop_written, NodeStore, ResourceId, Rgba, RowPatchView, SemanticColorSlot, Word,
+};
 use nativeview_tables::tables::{
     BackgroundFillView, BorderCornerJoin, BorderStyle, BoxBorders, CornerRadiusMode,
     CornerShapeKind, ResolvedBoxBorders, Visual,
@@ -12,7 +14,7 @@ use nativeview_tables::BoxShapeView;
 use crate::css::box_shape::{active_box_shape, write_border_color};
 use crate::css::tokens::write_semantic_color_var;
 use crate::css::{canonical_f32, write_calc_px, write_px, WriteCss};
-use crate::patch_css::PatchNodeCtx;
+use crate::patch_css::{sink, PatchNodeCtx};
 
 use super::flat_clip::{
     active_base_stripe, flat_color_var, flat_side_css_prop, flat_width_var,
@@ -244,6 +246,7 @@ pub(crate) fn write_patch_borders_and_stripe(
     store: Option<&NodeStore>,
     node: PatchNodeCtx<'_>,
     out: &mut String,
+    restored: &mut String,
 ) {
     let has_palette = store.is_some_and(|s| s.tokens().has_any_palette());
     let base_vis = store.zip(node.node_id).and_then(|(s, nid)| s.try_row::<Visual>(nid));
@@ -257,18 +260,44 @@ pub(crate) fn write_patch_borders_and_stripe(
     let prev = plan.prev_flat;
     let next = plan.next_flat;
     let mut emitted_bg_stack = false;
+    let said = |says: &dyn Fn(RowPatchView<'_>) -> bool| node.any_rule(store, says);
+    let style_below = !(has_v && prop_written(vm, Visual::BORDER_STYLE))
+        && said(&|rule| rule.get_prop(Visual::BORDER_STYLE).is_some());
     if plan.sides_cleared {
-        out.push_str("border-width:");
-        write_px(plan.eff_resolved.sides[0].width, out);
-        out.push_str(";border-style:");
-        out.push_str(border_style_keyword(eff_style));
-        out.push(';');
+        let width_below = !(has_v && prop_written(vm, Visual::BORDER_WIDTH))
+            && said(&|rule| rule.get_prop(Visual::BORDER_WIDTH).is_some());
+        let out_width = sink(width_below, out, restored);
+        out_width.push_str("border-width:");
+        write_px(
+            if has_v && prop_written(vm, Visual::BORDER_WIDTH) {
+                canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0)
+            } else {
+                base_vis.map_or(0.0, |v| v.border_width()).max(0.0)
+            },
+            out_width,
+        );
+        out_width.push(';');
+        let out_style = sink(style_below, out, restored);
+        out_style.push_str("border-style:");
+        out_style.push_str(border_style_keyword(eff_style));
+        out_style.push(';');
         if !node.var_border_color && !plan.scalar_color_patched
             && let (Some(s), Some(id), Some(v)) = (store, node.node_id, base_vis)
         {
+            let out = sink(said(&|rule| rule.get_prop(Visual::BORDER_COLOR).is_some()), out, restored);
             out.push_str("border-color:");
             write_border_color(s, id, v, out);
             out.push(';');
+        }
+    }
+    // The style of a side that only has a width comes from the line around the box.
+    let line_style = if style_below { BorderStyle::None } else { eff_style };
+    if let Some(bb) = patch_bb.filter(|_| style_below) {
+        for idx in (0..4).filter(|&i| bb.side_width_mask.has_side(i) && !bb.side_style_mask.has_side(i)) {
+            restored.push_str(flat_side_css_prop(idx, bb.logical_inline));
+            restored.push_str("-style:");
+            restored.push_str(border_style_keyword(eff_style));
+            restored.push(';');
         }
     }
 
@@ -281,13 +310,13 @@ pub(crate) fn write_patch_borders_and_stripe(
     if prev == next {
         if !next.is_active() {
             if let Some(bb) = patch_bb {
-                write_box_borders_sides_css(bb, eff_style, has_palette, suppress_dash_colors, 0, out);
+                write_box_borders_sides_css(bb, line_style, has_palette, suppress_dash_colors, 0, out);
             }
         } else {
             if let Some(bb) = patch_bb {
                 write_box_borders_sides_css(
                     bb,
-                    eff_style,
+                    line_style,
                     has_palette,
                     suppress_dash_colors,
                     next.mask,
@@ -349,7 +378,7 @@ pub(crate) fn write_patch_borders_and_stripe(
             "--nv-fb-img:none;"
         });
         if let Some(bb) = patch_bb {
-            write_box_borders_sides_css(bb, eff_style, has_palette, suppress_dash_colors, 0, out);
+            write_box_borders_sides_css(bb, line_style, has_palette, suppress_dash_colors, 0, out);
         }
         if !suppress_dash_colors {
             for idx in 0..4 {
@@ -372,7 +401,7 @@ pub(crate) fn write_patch_borders_and_stripe(
         if let Some(bb) = patch_bb {
             write_box_borders_sides_css(
                 bb,
-                eff_style,
+                line_style,
                 has_palette,
                 suppress_dash_colors,
                 next.mask,

@@ -28,9 +28,9 @@ use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::shape::BoxShapeRes;
 use nativeview_tables::tables::{
     Accessibility, BackgroundFillRes, BorderStyle, BoxBorders, BoxShadow, BoxShadows,
-    CORE_TABLE_DESCS, CornerRadiusMode, DebugId, DragDrop, GridTracks, Layout, MaskImage,
-    MaskImageRes, Overlay, Responsive, Scroll, ScrollAxes, ScrollSnapAxis, SharedTransition,
-    TextContent, TextOverflow, Typography, Visual, WhiteSpace,
+    CORE_TABLE_DESCS, CornerRadiusMode, CornerShapeKind, DebugId, DragDrop, GridTracks, Layout,
+    MaskImage, MaskImageRes, Overlay, Responsive, Scroll, ScrollAxes, ScrollSnapAxis,
+    SharedTransition, TextContent, TextOverflow, Typography, Visual, WhiteSpace,
 };
 use nativeview_tables::{BoxShape, CornerSpec, GridTrack};
 
@@ -134,6 +134,15 @@ pub fn not_in_rules(table: &TableDesc, field: &FieldDesc, property: &str) -> Opt
         .position(|entry| entry.covers(table, field, property))
 }
 
+/// `true` if [`NOT_IN_RULES`] also explains another computed value. The drawn border of corners is in
+/// the declarations only: both browsers with and without `corner-shape` compute the same border.
+pub fn not_computed(table: &TableDesc, field: &FieldDesc, property: &str) -> bool {
+    let border = ["border", "clip-path"]
+        .iter()
+        .any(|start| property.starts_with(start));
+    not_in_rules(table, field, property).is_some() && !(border && field.name.starts_with("corner_"))
+}
+
 /// What else the node has. Some fields only show beside others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Around {
@@ -148,9 +157,12 @@ pub enum Around {
     Shape,
     Concentric,
     ConcentricShape,
+    Square,
+    /// On a page of the server: a class of a module resets the element.
+    Pressable,
 }
 
-pub const AROUND: [Around; 9] = [
+pub const AROUND: [Around; 11] = [
     Around::NoRow,
     Around::Nothing,
     Around::Box,
@@ -160,13 +172,24 @@ pub const AROUND: [Around; 9] = [
     Around::Shape,
     Around::Concentric,
     Around::ConcentricShape,
+    Around::Square,
+    Around::Pressable,
 ];
 
 impl Around {
+    /// Declarations in the base layer: `PRESSABLE_RESET_CSS` of the button.
+    pub fn reset(self) -> &'static str {
+        if self == Self::Pressable {
+            "appearance:none;background:transparent;border:0 solid transparent;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;"
+        } else {
+            ""
+        }
+    }
+
     fn patch(self, res: &mut TempResources<'_>) -> RowPatch {
         let patch = RowPatch::new();
         match self {
-            Self::NoRow | Self::Nothing => patch,
+            Self::NoRow | Self::Nothing | Self::Pressable => patch,
             Self::Box => patch
                 .with(Visual::BORDER_WIDTH, 2.0)
                 .with(Visual::BORDER_COLOR, Rgba::rgb(9, 8, 7))
@@ -199,6 +222,9 @@ impl Around {
             Self::ConcentricShape => Self::Shape
                 .patch(res)
                 .with(Visual::CORNER_RADIUS_MODE, CornerRadiusMode::Concentric),
+            Self::Square => patch
+                .with(Visual::CORNER_SHAPE, CornerShapeKind::Square)
+                .with(Visual::BORDER_RADIUS, 12.0),
         }
     }
 }
@@ -434,22 +460,38 @@ fn set_rules(patches: &[&[u32]], id: NodeId, res: &mut TempResources<'_>) {
         .style_rules(Some(&StyleRules::new(rules.collect::<Vec<_>>())));
 }
 
-/// Two samples on a node: in two rules, or as its own.
+/// Two samples on a node: in two rules, or as its own. A rule can also take a value of the node back.
 pub fn style_pair(
     by_rules: bool,
     around: Around,
-    pair: [&Sample; 2],
+    pair: [(&Sample, Takes); 2],
     id: NodeId,
     res: &mut TempResources<'_>,
 ) {
-    around.apply(&pair, id, res);
+    around.apply(&pair.map(|(sample, _)| sample), id, res);
+    let said = pair.map(|(sample, takes)| match takes {
+        Takes::Set => sample.set.as_slice(),
+        Takes::Back => sample.clear.as_slice(),
+    });
     if by_rules {
-        set_rules(&pair.map(|sample| sample.set.as_slice()), id, res);
-    } else {
-        for sample in pair {
+        for (sample, _) in pair.iter().filter(|(_, takes)| *takes == Takes::Back) {
             res.tx().apply_row_patch(id, view(&sample.set));
         }
+        set_rules(&said, id, res);
+    } else {
+        for words in said {
+            res.tx().apply_row_patch(id, view(words));
+        }
     }
+}
+
+/// What a rule does with a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    /// The rule sets it.
+    Set,
+    /// The node has it, and the rule takes it back.
+    Back,
 }
 
 pub fn style(way: Way, around: Around, sample: &Sample, id: NodeId, res: &mut TempResources<'_>) {
@@ -494,7 +536,14 @@ pub fn not_on_this_node(
                 "overflow-inline",
             ]
             .contains(&property));
-    corners || scroller
+    // A square node with a shape says so with the radius alone.
+    let square =
+        around == Around::Square && field.name == "border_shape" && property.starts_with("corner-");
+    // A shape with other than round corners is drawn as a path, which does not know concentric ones.
+    let path = around == Around::ConcentricShape
+        && field.name == "corner_shape"
+        && property.starts_with("border-");
+    corners || scroller || square || path
 }
 
 /// The declarations of a node and of its rules.

@@ -95,36 +95,6 @@ pub const DIFFERS: &[NotInRules] = &[
         why: "a scroller ignores its own overflow for its axes. A rule is how it stops to scroll",
     },
     NotInRules {
-        fields: &[
-            ("nv.visual", "background_fill"),
-            ("nv.visual", "border_corner_join"),
-            ("nv.visual", "box_borders"),
-            ("nv.visual", "border_style"),
-            ("nv.visual", "border_width"),
-        ],
-        properties: &[
-            "background-origin",
-            "border-top-style",
-            "border-right-style",
-            "border-bottom-style",
-            "border-left-style",
-            "border-block-start-style",
-            "border-block-end-style",
-            "border-inline-start-style",
-            "border-inline-end-style",
-        ],
-        why: "an origin without an image, and a style without a width",
-    },
-    NotInRules {
-        fields: &[
-            ("nv.visual", "outline_style"),
-            ("nv.visual", "outline_color"),
-            ("nv.visual", "outline_width"),
-        ],
-        properties: &["outline"],
-        why: "the parts of an outline that is not drawn",
-    },
-    NotInRules {
         fields: &[("nv.typography", "max_lines")],
         properties: &["-webkit-box-orient", "text-overflow"],
         why: "only count for `-webkit-box` and where the overflow is hidden",
@@ -180,10 +150,14 @@ impl Page {
         }
     }
 
-    pub fn from_server(store: &NodeStore, changes: &ChangeSet) -> Self {
+    /// `reset` are declarations for every node in the base layer, as a module has them.
+    pub fn from_server(store: &NodeStore, changes: &ChangeSet, reset: &str) -> Self {
         let mut web = WebBackend::new();
         web.commit(store, changes).expect("commit");
-        let html = web.render_ssr_document(store, &Default::default());
+        let mut html = web.render_ssr_document(store, &Default::default());
+        if !reset.is_empty() {
+            html += &format!("<style>@layer nv-base{{[data-nv-id]{{{reset}}}}}</style>");
+        }
         let frame = append("iframe");
         let root = js_sys::Function::new_with_args(
             "frame,html",
@@ -227,14 +201,22 @@ pub fn append(tag: &str) -> web_sys::Element {
     element
 }
 
-/// `property: value of a / value of b`, a line per property that is not the same.
+/// `property: value of a / value of b`, a line per property that is not the same. The parts of a
+/// line, of an image and of a corner that neither of the two draws do not count.
 pub fn differences(parts: &[&str], a: &web_sys::Element, b: &web_sys::Element) -> Vec<String> {
     let compare = js_sys::Function::new_with_args(
         "a,b,parts",
         "const out = [];
          for (const part of parts.split(' ')) {
            const [x, y] = [a, b].map((e) => getComputedStyle(e, part || null));
+           const drawn = (s, line) => parseFloat(s.getPropertyValue(`${line}-width`)) > 0
+             && !['none', 'hidden'].includes(s.getPropertyValue(`${line}-style`));
            for (const name of x) {
+             const line = name.match(/^(outline|border-(?:block-start|block-end|inline-start|inline-end|top|right|bottom|left))-(?:style|color|width)$/)?.[1];
+             if (line && !drawn(x, line) && !drawn(y, line)) continue;
+             const corner = name.match(/^corner-(.*)-shape$/)?.[1];
+             if (corner && [x, y].every((s) => s.getPropertyValue(`border-${corner}-radius`) === '0px')) continue;
+             if (name === 'background-origin' && [x, y].every((s) => s.backgroundImage === 'none')) continue;
              const [v, w] = [x.getPropertyValue(name), y.getPropertyValue(name)];
              if (v !== w) out.push(`${name}${part}: ${v} / ${w}`);
            }

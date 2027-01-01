@@ -13,7 +13,7 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::{BackgroundFill, GradientStop};
 use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    register_core_tables, BackgroundFillRes, BorderStyle, Display, GridItem, Layout, Overflow,
+    register_core_tables, BackgroundFillRes, BorderStyle, BoxBorders, CornerRadiusMode, CornerShapeKind, Display, GridItem, Layout, Overflow,
     Responsive, Scroll, ScrollSnapAxis, ScrollSnapStrictness, Scrollbars, TextContent, TextOverflow,
     Transform, Typography, Visual, WhiteSpace,
 };
@@ -31,7 +31,13 @@ fn css_of(store: &NodeStore, id: NodeId) -> (String, Vec<String>) {
 
 /// What each property comes to while all rules apply.
 fn cascade(store: &NodeStore, id: NodeId) -> BTreeMap<String, String> {
+    cascade_without("nothing", store, id)
+}
+
+/// What each property comes to while all rules apply but those with `condition`.
+fn cascade_without(condition: &str, store: &NodeStore, id: NodeId) -> BTreeMap<String, String> {
     let (own, mut rules) = fields::css_of(store, id);
+    rules.retain(|rule| !rule.css_rule.contains(condition));
     rules.sort_by_key(|rule| (rule.layer_rank, rule.css_rule.matches(&rule.class_name).count()));
     let all = [own.as_str()].into_iter().chain(rules.iter().map(|rule| body(&rule.css_rule)));
     let mut out = BTreeMap::new();
@@ -214,7 +220,7 @@ fn a_clamp_in_a_rule_reads_the_mark_of_the_parent_and_text_is_no_box_without_it(
     let css = sheet.serialize_css().0;
     for (class, decls) in classes.iter().zip([
         "{display:block;overflow:hidden;max-height:2lh;}",
-        "{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:2;}",
+        "{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;}",
         "{-webkit-line-clamp:none;display:block;overflow-x:visible;overflow-y:visible;max-height:none;}",
         "{-webkit-line-clamp:none;display:flex;overflow-x:visible;overflow-y:visible;max-height:none;}",
     ]) {
@@ -393,6 +399,116 @@ fn clearing_a_fill_leaves_the_color_of_another_rule() {
             let color = css.get("background-color").or(css.get("background").filter(|_| !filled));
             assert_eq!(color.map(String::as_str), Some(expected), "filled {filled}: {own} {rules:?}");
             assert!(filled || !rules.concat().contains("background-color:#ff0000"), "{rules:?}");
+        }
+    }
+}
+
+#[test]
+fn a_clamp_ends_with_the_rule_that_ends_it_whatever_a_third_rule_says() {
+    let thirds = || {
+        [
+            RowPatch::new().with(Layout::ORDER, 3),
+            RowPatch::new().display(Display::Grid),
+            RowPatch::new().display(Display::None),
+            RowPatch::new().with(Layout::MAX_HEIGHT, Length::points(60.0)),
+            RowPatch::new().with(Visual::OVERFLOW_X, Overflow::Auto).with(Visual::OVERFLOW_Y, Overflow::Auto),
+            RowPatch::new().with(Scroll::SCROLLBARS, Scrollbars::Always),
+        ]
+    };
+    for mark in [TextOverflow::Ellipsis, TextOverflow::Clip] {
+        for own_lines in [0, 2] {
+            for (index, third) in thirds().into_iter().enumerate() {
+                let at = |width, patch: &RowPatch| StyleRule::media(MediaQuery::min_width(width), patch.clone());
+                let node = |rules| {
+                    let (mut store, id) = node_with_rules(rules);
+                    let mut tx = store.tx();
+                    tx.edit::<Typography>(id).max_lines(core::num::NonZeroU16::new(own_lines)).text_overflow(mark);
+                    tx.commit_into(&mut ChangeSet::default());
+                    (store, id)
+                };
+                let what = format!("{mark:?}, {own_lines} lines, {index}");
+                let clamp = RowPatch::new().max_lines(3);
+                // The third rule stands below, between or above the two others and does not apply.
+                for far in [1, 3, 5] {
+                    let condition = format!("({far}px <= width)");
+                    let end = at(4, &RowPatch::new().max_lines(0));
+                    let (store, id) = node(vec![at(far, &third), at(2, &clamp), end]);
+                    let css = cascade_without(&condition, &store, id);
+                    let got = ["display", "-webkit-line-clamp", "max-height", "overflow-x", "overflow-y"].map(|name| &*css[name]);
+                    assert_eq!(got, ["block", "none", "none", "visible", "visible"], "{what}, at {far}: {css:?}");
+
+                    let begin = at(4, &clamp);
+                    let (store, id) = node(vec![at(far, &third), at(2, &RowPatch::new().max_lines(0)), begin]);
+                    let css = cascade_without(&condition, &store, id);
+                    let (display, height) = match mark {
+                        TextOverflow::Clip => ("block", "3lh"),
+                        _ => ("-webkit-box", "none"),
+                    };
+                    let got = ["display", "max-height", "overflow-x", "overflow-y"].map(|name| &*css[name]);
+                    assert_eq!(got, [display, height, "hidden", "hidden"], "{what}, at {far}: {css:?}");
+                }
+                // And while it applies, it says what it says. (Beside a clamp of the node, a rule
+                // writes that clamp again, which does not know the rule that ends it.)
+                if own_lines != 0 {
+                    continue;
+                }
+                let (store, id) = node(vec![at(1, &third), at(2, &clamp), at(4, &RowPatch::new().max_lines(0))]);
+                let css = cascade(&store, id);
+                let expected = [
+                    ("display", "block"),
+                    ("display", "grid"),
+                    ("display", "none"),
+                    ("max-height", "60px"),
+                    ("overflow-x", "auto"),
+                    ("display", "block"),
+                ][index];
+                assert_eq!(css[expected.0], expected.1, "{what}: {css:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn what_a_rule_gives_back_leaves_the_radius_and_the_border_of_another_rule() {
+    let red = || Rgba::rgb(255, 0, 0);
+    let radius = || RowPatch::new().with(Visual::BORDER_RADIUS, 9.0);
+    let line = || RowPatch::new().with(Visual::BORDER_WIDTH, 1.0).with(Visual::BORDER_COLOR, red());
+    let explicit = || RowPatch::new().with(Visual::CORNER_RADIUS_MODE, CornerRadiusMode::Explicit);
+    let shape = |shape| RowPatch::new().with(Visual::CORNER_SHAPE, shape);
+    fields::mark_all_used();
+    type Node = fn(&mut Transaction<'_>, NodeId);
+    let concentric: Node = |tx, id| {
+        tx.edit::<Visual>(id).border_radius(12.0).corner_radius_mode(CornerRadiusMode::Concentric);
+    };
+    let square: Node = |tx, id| {
+        tx.edit::<Visual>(id).border_radius(12.0).corner_shape(CornerShapeKind::Square);
+    };
+    let side: Node = |tx, id| {
+        let mut sides = BoxBorders::EMPTY;
+        sides.set_side_width(2, 3.0);
+        tx.edit::<Visual>(id).box_borders(Some(&sides));
+    };
+    let no_sides = || RowPatch::new().with_res_id(Visual::BOX_BORDERS, ResourceId::NONE);
+    for (node, pair, expected) in [
+        (concentric, [radius(), explicit()], vec![("border-radius", "9px")]),
+        (concentric, [shape(CornerShapeKind::Square), explicit()], vec![("border-radius", "0px")]),
+        (square, [radius(), shape(CornerShapeKind::Round)], vec![("border-radius", "9px")]),
+        (side, [line(), no_sides()], vec![("border-width", "1px"), ("border-style", "solid"), ("border-color", "#ff0000")]),
+    ] {
+        for swap in [false, true] {
+            let [first, second] = pair.clone();
+            let rules = if swap { [second, first] } else { [first, second] };
+            let [first, second] = rules;
+            let (mut store, id) = node_with_rules(vec![always(first), then(second)]);
+            let mut tx = store.tx();
+            node(&mut tx, id);
+            tx.commit_into(&mut ChangeSet::default());
+            let css = cascade(&store, id);
+            for (name, value) in &expected {
+                let got = css[*name].strip_prefix("max(").map_or(&*css[*name], |rest| &rest[..rest.find(',').unwrap()]);
+                let got = if got.starts_with("var(--nv-cr-min,") { &*css["--nv-cr-min"] } else { got };
+                assert_eq!(got, *value, "{pair:?}, swapped {swap}: {css:?}");
+            }
         }
     }
 }

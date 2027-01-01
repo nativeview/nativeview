@@ -9,7 +9,7 @@ mod patch;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use flat_clip::has_rounded_or_shaped_corners;
 pub(crate) use flat_clip::{
-    FlatClipPlan, active_base_stripe, compute_flat_clip_plan, has_non_flat_border_side,
+    FlatClipPlan, active_base_stripe, compute_flat_clip_plan, flat_side_css_prop, has_non_flat_border_side,
     is_stripe_clear_or_invisible, node_uses_layered_bg, resolve_node_borders_for_css,
     write_visual_bg_and_borders_css,
 };
@@ -18,7 +18,7 @@ pub(crate) use patch::{
 };
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::{NodeId, NodeStore, ResourceId, Rgba, SemanticColorSlot};
+use nativeview_store::{NodeId, NodeStore, ResourceId, Rgba, RowPatchView, SemanticColorSlot};
 use nativeview_tables::tables::{
     BorderStyle, BoxBorders, BoxBordersView, BoxShadows, CornerShapeKind, Layout, Position, Visual,
     VisualRef, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET,
@@ -31,6 +31,7 @@ use crate::css::box_shape::{
 use crate::css::resolved_style::ResolvedNodeStyle;
 use crate::css::tokens::write_semantic_color_var;
 use crate::css::{format_plugin_class, CssClassNaming, WriteCss};
+use crate::patch_css::sink;
 
 /// CSS keyword for [`BorderStyle`].
 #[inline]
@@ -359,31 +360,47 @@ impl ShapePatchCtx {
 pub(crate) fn write_border_shape_patch_decls(
     shape: Option<nativeview_tables::BoxShapeView<'_>>,
     ctx: ShapePatchCtx,
+    any_rule: impl Fn(&dyn Fn(RowPatchView<'_>) -> bool) -> bool,
     out: &mut String,
+    restored: &mut String,
 ) {
+    // What comes from the node stays below the rules that say something about it.
+    let round = |out: &mut String, restored: &mut String| {
+        if !ctx.corner_shape_patched {
+            let said = any_rule(&|rule| {
+                rule.get_prop(Visual::CORNER_SHAPE).is_some() || rule.get_prop(Visual::CORNER_CURVE).is_some()
+            });
+            sink(said, out, restored).push_str("corner-shape:round;");
+        }
+    };
     use crate::css::box_shape::{
         classify_box_shape_web, write_border_shape_node_decls, write_css_border_shape_opts,
         BoxShapeWebTier,
     };
+    let clipped = any_rule(&|rule| rule.get_res_id(Visual::CLIP_PATH).is_some());
     let tier = shape.map_or(BoxShapeWebTier::None, classify_box_shape_web);
     match (shape, tier) {
         (Some(s), BoxShapeWebTier::CustomHybrid) => {
-            write_border_shape_node_decls(s, ctx.owns_clip_path, ctx.corners_logical, false, out);
+            write_border_shape_node_decls(s, ctx.owns_clip_path && !clipped, ctx.corners_logical, false, out);
+            if ctx.owns_clip_path && clipped {
+                crate::css::box_shape::write_clip_path_decl(s, restored);
+            }
             return;
         }
         (Some(s), BoxShapeWebTier::NativeCssOnly) => {
             write_css_border_shape_opts(s, ctx.corners_logical, out);
             out.push_str("border-shape:none;");
-            if !ctx.corner_shape_patched {
-                out.push_str("corner-shape:round;");
-            }
+            round(out, restored);
         }
         _ => {
             out.push_str("border-shape:none;");
-            if !ctx.corner_shape_patched {
-                out.push_str("corner-shape:round;");
-            }
+            round(out, restored);
             if !ctx.radius_patched {
+                let said = any_rule(&|rule| {
+                    rule.get_prop(Visual::BORDER_RADIUS).is_some()
+                        || rule.get_prop(Visual::CORNER_SHAPE) == Some(CornerShapeKind::Square)
+                });
+                let out = sink(said, out, restored);
                 out.push_str("border-radius:");
                 crate::css::write_calc_px(ctx.own_radius, out);
                 out.push(';');
@@ -391,10 +408,11 @@ pub(crate) fn write_border_shape_patch_decls(
         }
     }
     if ctx.owns_clip_path {
-        out.push_str("clip-path:none;");
+        sink(clipped, out, restored).push_str("clip-path:none;");
     }
     if ctx.restore_border_color {
-        out.push_str("border-color:var(--nv-bs-bc);");
+        let said = any_rule(&|rule| rule.get_prop(Visual::BORDER_COLOR).is_some());
+        sink(said, out, restored).push_str("border-color:var(--nv-bs-bc);");
     }
 }
 

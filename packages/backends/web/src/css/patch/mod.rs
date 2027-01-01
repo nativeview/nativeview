@@ -111,9 +111,14 @@ impl<'a> PatchNodeCtx<'a> {
 
 impl PatchNodeCtx<'_> {
     /// `true` if one of the rules of the node has a patch for which `says` holds.
-    fn any_rule(&self, store: Option<&NodeStore>, says: impl Fn(RowPatchView<'_>) -> bool) -> bool {
+    pub(crate) fn any_rule(&self, store: Option<&NodeStore>, says: impl Fn(RowPatchView<'_>) -> bool) -> bool {
         store.zip(self.node_id).is_some_and(|(s, id)| conditional_patches(s, id).any(says))
     }
+}
+
+/// `restored` if `below`, else `out` (see [`write_patch_decls_opts`]).
+pub(crate) fn sink<'o>(below: bool, out: &'o mut String, restored: &'o mut String) -> &'o mut String {
+    if below { restored } else { out }
 }
 
 struct PatchedTables<'a> {
@@ -254,7 +259,12 @@ fn emit_row_patch_decls(
             t.border_sem,
             var_color,
             border_plan.next_flat.is_active(),
+            base_vis,
+            base_bb.as_ref(),
+            store,
+            node,
             out,
+            restored,
         );
         let defer_radius = t.has_v
             && super::paint::patch_owns_continuous_radius(
@@ -274,9 +284,10 @@ fn emit_row_patch_decls(
             custom_border_shape,
             node.bg_layered && !patch_has_gradient_fill,
             store,
-            node.node_id,
+            node,
             base_vis,
             out,
+            restored,
         );
     }
 
@@ -305,7 +316,7 @@ fn emit_row_patch_decls(
             let colored = node.any_rule(Some(store), |rule| {
                 rule.get_prop(Visual::BACKGROUND).is_some() || rule.get_semantic_color(Visual::BACKGROUND).is_some()
             });
-            let out = if colored { &mut *restored } else { &mut *out };
+            let out = sink(colored, out, restored);
             out.push_str("background-color:");
             write_background_color(store, id, vis, out);
             out.push(';');
@@ -324,6 +335,7 @@ fn emit_row_patch_decls(
         store,
         node,
         out,
+        restored,
     );
     let scroll_wrote_mask = super::paint::write_patch_scroll_css(
         t.scw,
@@ -373,6 +385,7 @@ fn emit_row_patch_decls(
             store,
             node,
             out,
+            restored,
         );
     }
     if nativeview_tables::usage::box_borders_used() || nativeview_tables::usage::box_shadows_used() {

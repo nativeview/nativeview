@@ -151,7 +151,7 @@ fn pressable_reset_lives_in_nv_base_preserves_compact_naming_and_guards_non_butt
 
     let base_pos = ssr
         .style_css
-        .find("@layer nv-base{.nv-pressable{appearance:none;background:transparent;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;}}")
+        .find("@layer nv-base{.nv-pressable{appearance:none;background:transparent;border:0 solid transparent;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;}}")
         .unwrap_or_else(|| panic!("expected @layer nv-base pressable reset in: {}", ssr.style_css));
     let struct_pos = ssr
         .style_css
@@ -393,7 +393,7 @@ fn variant_colors_follow_the_inherited_color_scheme_via_light_dark() {
     assert!(css.contains("border-color:light-dark(#cbd5e1,#3a4458);"), "{css}");
     assert!(css.contains("background:light-dark(#e2e8f0,#273142);"), "{css}");
     // Primary / Destructive are identical in both schemes: no `light-dark()` noise.
-    assert!(css.contains("background:#2563eb;color:#ffffff;border:0;"), "{css}");
+    assert!(css.contains("background:#2563eb;color:#ffffff;border:0 solid transparent;"), "{css}");
     assert!(!css.contains("light-dark(#2563eb"), "{css}");
     // One shared hover / press state layer, in `@layer nv-base`.
     assert_eq!(css.matches(":hover:not(:disabled)").count(), 1, "{css}");

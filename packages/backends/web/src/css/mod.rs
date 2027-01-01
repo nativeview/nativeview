@@ -89,6 +89,7 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "@property --nv-bs-eff-bc{syntax:\"*\";inherits:false}",
     "@property --nv-bs-eff-clip{syntax:\"*\";inherits:false}",
     "@property --nv-bg-img{syntax:\"*\";inherits:false}",
+    "@property --nv-cr-min{syntax:\"*\";inherits:false}",
     "@keyframes nv-ft{from{--nv-ft:1}to{--nv-ft:0}}",
     "@keyframes nv-fb{from{--nv-fb:0}to{--nv-fb:1}}",
     "@keyframes nv-fl{from{--nv-fl:1}to{--nv-fl:0}}",

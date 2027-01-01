@@ -9,10 +9,10 @@ use nativeview_tables::tables::{
     Scrollbars, TextContent, TextOverflow, TextWrap, Typography, VerticalAlign, Visual, WhiteSpace,
 };
 
-use super::{Patched, PatchedTables, PatchNodeCtx};
+use super::{sink, Patched, PatchedTables, PatchNodeCtx};
 use crate::css::class_tokens::inline_flags;
 use crate::css::text::{
-    write_font_family_css, write_font_settings_css, write_font_style_css, write_line_clamp_css,
+    write_font_family_css, write_font_settings_css, write_font_style_css, write_clamp_mark_css,
     write_line_height_css, write_lines_max_height, write_script_font_size_css, write_text_decoration_css, write_text_decoration_style_css,
     write_text_overflow_css, write_text_transform_css, write_text_wrap_css, write_user_select_css,
     write_vertical_align_css, LineClamp,
@@ -116,7 +116,7 @@ pub(super) fn emit_typography_decls(
         write_vertical_align_css(align, has_size, parent_size, out);
         if !has_size {
             let said = node.any_rule(store, |rule| rule.get_prop(Typography::FONT_SIZE).is_some());
-            let out = if said { restored } else { out };
+            let out = sink(said, out, restored);
             if align.is_script() {
                 write_script_font_size_css(out);
             } else if text.base_explicit(Typography::VERTICAL_ALIGN).is_some_and(VerticalAlign::is_script) {
@@ -190,12 +190,26 @@ pub(super) fn emit_line_clamp_decls(
         }
         return;
     }
+    // A rule that ends the clamp gives back `display`, `overflow` and `max-height`, below all rules
+    // that say something about them. There it must meet what this clamp sets.
+    let ends = node.any_rule(store, |rule| rule.get_prop(Typography::MAX_LINES) == Some(None));
     if shown.unwrap_or_else(|| layout.effective(Layout::DISPLAY) != Display::None) {
-        let hides = |rule: RowPatchView<'_>| rule.get_prop(Layout::DISPLAY) == Some(Display::None);
-        let out = if shown.is_none() && node.any_rule(store, hides) { &mut *restored } else { &mut *out };
-        out.push_str(form.display());
+        let hides = |rule: RowPatchView<'_>| match rule.get_prop(Layout::DISPLAY) {
+            Some(Display::None) => true,
+            other => ends && other.is_some(),
+        };
+        let below = shown.is_none() && node.any_rule(store, hides);
+        sink(below, out, restored).push_str(form.display());
     }
-    write_line_clamp_css(max_lines, form, mode, token, out);
+    let overflow_written =
+        visual.written(Visual::OVERFLOW_X).is_some() || visual.written(Visual::OVERFLOW_Y).is_some();
+    let below = ends && !overflow_written && node.any_rule(store, says_overflow);
+    sink(below, out, restored).push_str("overflow:hidden;");
+    if form == LineClamp::Height {
+        let below = ends && !height_written && node.any_rule(store, says_max_height);
+        write_lines_max_height(max_lines, sink(below, out, restored));
+    }
+    write_clamp_mark_css(max_lines, form, mode, token, out);
     // What the clamp of the node sets and this one does not.
     if own_form != Some(form) {
         match own_form {
@@ -206,6 +220,16 @@ pub(super) fn emit_line_clamp_decls(
             _ => {}
         }
     }
+}
+
+fn says_overflow(rule: RowPatchView<'_>) -> bool {
+    rule.get_prop(Visual::OVERFLOW_X).is_some()
+        || rule.get_prop(Visual::OVERFLOW_Y).is_some()
+        || rule.get_prop(Scroll::SCROLLBARS).is_some()
+}
+
+fn says_max_height(rule: RowPatchView<'_>) -> bool {
+    rule.get_prop(Layout::MAX_HEIGHT).is_some()
 }
 
 /// What the node has without a line clamp.
@@ -231,7 +255,7 @@ fn emit_unclamped_decls(
                 (Display::Flex, _) if store.has::<TextContent>(id) => "block",
                 _ => display.keyword(),
             },
-            if said { &mut *restored } else { &mut *out },
+            sink(said, out, restored),
         );
     }
     let scroll = store
@@ -239,11 +263,7 @@ fn emit_unclamped_decls(
         .filter(|_| nativeview_tables::usage::scroll_used())
         .and_then(|(s, id)| s.try_row::<Scroll>(id));
     let axes = [("overflow-x:", Visual::OVERFLOW_X), ("overflow-y:", Visual::OVERFLOW_Y)];
-    let said = node.any_rule(store, |rule| {
-        axes.iter().any(|&(_, axis)| rule.get_prop(axis).is_some())
-            || rule.get_prop(Scroll::SCROLLBARS).is_some()
-    });
-    let overflow = if said { &mut *restored } else { &mut *out };
+    let overflow = sink(node.any_rule(store, says_overflow), out, restored);
     if let Some(scroll) = scroll {
         crate::css::paint::write_scroll_overflow_css(
             scroll.axes(),
@@ -269,8 +289,7 @@ fn write_own_max_height(
     out: &mut String,
     restored: &mut String,
 ) {
-    let said = node.any_rule(store, |rule| rule.get_prop(Layout::MAX_HEIGHT).is_some());
-    let out = if said { restored } else { out };
+    let out = sink(node.any_rule(store, says_max_height), out, restored);
     let height = layout.effective(Layout::MAX_HEIGHT);
     out.push_str("max-height:");
     if height.is_auto() {

@@ -47,7 +47,7 @@ const SHEET_CSS: &str = concat!(
     "nv-st6,nv-st6-m,nv-st6-cq,nv-st6-mcq,",
     "nv-st7,nv-st7-m,nv-st7-cq,nv-st7-mcq,",
     "nv-st8,nv-st8-m,nv-st8-cq,nv-st8-mcq;",
-    "@layer nv-base{:where([data-nv-proj-lift][popover]){padding:0;border:none;",
+    "@layer nv-base{:where([data-nv-proj-lift][popover]){padding:0;border:0 solid transparent;",
     "background:transparent;color:inherit;overflow:visible}}",
 );
 

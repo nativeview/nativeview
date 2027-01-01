@@ -181,18 +181,17 @@ pub(crate) fn push_concentric_supports_rule(
     }
 }
 
-/// Emits the SSR concentric `border-radius:max(<min_r>px,calc(var(--nv-cr-outer,0px) - ...))`
+/// Emits the SSR concentric `border-radius:max(<least>,calc(var(--nv-cr-outer,0px) - ...))`
 /// declaration for a `CornerRadiusMode::Concentric` node.
 pub(crate) fn write_concentric_radius_decl(
     store: Option<&NodeStore>,
     id: Option<NodeId>,
-    min_r: f32,
+    least: impl FnOnce(&mut String),
     out: &mut String,
 ) {
-    let floor_r = finite_pos(min_r);
     let margin = store.zip(id).map_or(0.0, |(s, nid)| uniform_margin_px(s, nid));
     out.push_str("border-radius:max(");
-    write_calc_px(floor_r, out);
+    least(out);
     out.push_str(",calc(var(--nv-cr-outer,0px) - var(--nv-cr-inset,0px)");
     if margin > 0.0 {
         out.push_str(" - ");

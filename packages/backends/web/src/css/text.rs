@@ -151,17 +151,26 @@ pub(crate) fn write_line_clamp_css(
     token: &str,
     out: &mut String,
 ) {
+    out.push_str("overflow:hidden;");
+    if form == LineClamp::Height {
+        write_lines_max_height(max_lines, out);
+    }
+    write_clamp_mark_css(max_lines, form, overflow, token, out);
+}
+
+/// The part of [`write_line_clamp_css`] besides `overflow` and `max-height`.
+pub(crate) fn write_clamp_mark_css(
+    max_lines: NonZeroU16,
+    form: LineClamp,
+    overflow: TextOverflow,
+    token: &str,
+    out: &mut String,
+) {
     match form {
-        LineClamp::OneLine => {
-            out.push_str("overflow:hidden;");
-            write_text_overflow_css(overflow, token, out);
-        }
-        LineClamp::Height => {
-            out.push_str("overflow:hidden;");
-            write_lines_max_height(max_lines, out);
-        }
+        LineClamp::OneLine => write_text_overflow_css(overflow, token, out),
+        LineClamp::Height => {}
         LineClamp::Ellipsis => {
-            out.push_str("-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:");
+            out.push_str("-webkit-box-orient:vertical;-webkit-line-clamp:");
             write_u64(out, u64::from(max_lines.get()));
             out.push(';');
         }

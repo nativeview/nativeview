@@ -3,6 +3,7 @@
 mod compositor;
 mod concentric;
 pub(crate) mod fading_edge;
+mod patch_corners;
 mod scroll;
 
 pub(crate) use compositor::{
@@ -15,12 +16,16 @@ pub(crate) use concentric::{
 };
 pub(super) use scroll::{write_patch_mask_css, write_patch_scroll_css, write_scroll_overflow_css};
 
+pub(crate) use patch_corners::{
+    patch_owns_continuous_radius, radius_goes_below, stays_square, write_own_radius, write_rule_radius_var,
+};
+pub(super) use patch_corners::write_patch_corner_and_clip_css;
+
 use compositor::write_visual_compositor_decls;
 
 use crate::css::{Keyword, WriteCss};
 use nativeview_abi::num::write_u64;
 use nativeview_abi::ColorRgba;
-use nativeview_tables::{BoxShapeRes, BoxShapeView};
 use nativeview_tables::font_settings::{Axes, Features};
 use nativeview_tables::tables::{
     BorderStyle, ColorSchemeHint, CornerCurve, CornerRadiusMode, CornerShapeKind,
@@ -31,15 +36,13 @@ use nativeview_tables::tables::{
 use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::borders::{
-    border_style_keyword, corner_shape_keyword, load_box_borders, write_border_shape_patch_decls,
-    write_combined_box_shadow_css, write_visual_bg_and_borders_css, ShapePatchCtx,
+    border_style_keyword, corner_shape_keyword, load_box_borders,
+    write_combined_box_shadow_css, write_visual_bg_and_borders_css,
 };
 use crate::css::box_shape::{
-    BoxShapeWebTier, active_box_shape, apple_continuous_css_corner, classify_box_shape_web,
-    fixed_layout_dims, node_border_shape_for, push_num, write_border_shape_node_decls,
-    write_clip_path_decl, write_css_border_shape_opts,
+    BoxShapeWebTier, active_box_shape, classify_box_shape_web, node_border_shape_for,
+    write_border_shape_node_decls, write_clip_path_decl,
 };
-use crate::css::patch::Patched;
 use crate::css::tokens::write_semantic_color_var;
 use super::values::{
     write_auto_tracks_decl, write_decl, write_placement_decl, write_template_tracks_decl,
@@ -81,218 +84,6 @@ pub(super) fn write_grid_layout_and_item_css(store: &NodeStore, id: NodeId, out:
         ] {
             if start != GridLine::Auto || end != GridLine::Auto {
                 write_placement_decl(property, start, end, out);
-            }
-        }
-    }
-}
-
-struct EffectivePatchCorners<'s> {
-    eff_shape: CornerShapeKind,
-    eff_curve: CornerCurve,
-    eff_mode: CornerRadiusMode,
-    eff_r: f32,
-    lw: Option<f32>,
-    lh: Option<f32>,
-    wrote_cs: bool,
-    wrote_curve: bool,
-    wrote_radius: bool,
-    wrote_mode: bool,
-    base_continuous_scaled: bool,
-    base_continuous_r: Option<f32>,
-    /// The node has no `border-radius` of its own that the patch could keep: it is square, or
-    /// concentric and the patch makes it explicit.
-    radius_returns: bool,
-    /// The `border_shape` of the node, whose corners stand above its radius and its curve. Only
-    /// concentric corners stand above them.
-    shape: Option<BoxShapeView<'s>>,
-}
-
-fn effective_patch_corners<'s>(
-    vw: &[nativeview_store::Word],
-    vm: &[u32],
-    store: Option<&'s NodeStore>,
-    node: crate::patch_css::PatchNodeCtx<'_>,
-) -> EffectivePatchCorners<'s> {
-    use nativeview_store::prop_written;
-    let base_v = store.and_then(|s| node.node_id.and_then(|id| s.try_row::<Visual>(id)));
-    let (lw, lh) = store.and_then(|s| node.node_id.map(|id| fixed_layout_dims(s, id))).unwrap_or((None, None));
-    let (wrote_cs, wrote_curve, wrote_radius, wrote_mode) = (
-        prop_written(vm, Visual::CORNER_SHAPE),
-        prop_written(vm, Visual::CORNER_CURVE),
-        prop_written(vm, Visual::BORDER_RADIUS),
-        prop_written(vm, Visual::CORNER_RADIUS_MODE),
-    );
-    let eff_shape = if wrote_cs { Visual::CORNER_SHAPE.get(vw) } else { base_v.map_or(CornerShapeKind::Round, |v| v.corner_shape()) };
-    let eff_curve = if wrote_curve { Visual::CORNER_CURVE.get(vw) } else { base_v.map_or(CornerCurve::Circular, |v| v.corner_curve()) };
-    let eff_mode = if wrote_mode { Visual::CORNER_RADIUS_MODE.get(vw) } else { base_v.map_or(CornerRadiusMode::Explicit, |v| v.corner_radius_mode()) };
-    let eff_r = if wrote_radius {
-        crate::css::canonical_f32(Visual::BORDER_RADIUS.get(vw)).max(0.0)
-    } else {
-        base_v.map_or(0.0, |v| crate::css::canonical_f32(v.border_radius()).max(0.0))
-    };
-    let base_continuous_r = base_v.and_then(|v| {
-        let r = crate::css::canonical_f32(v.border_radius());
-        (v.corner_shape() == CornerShapeKind::Round
-            && v.corner_curve() == CornerCurve::Continuous
-            && v.corner_radius_mode() != CornerRadiusMode::Concentric
-            && r > 0.0)
-            .then_some(r)
-    });
-    let base_continuous_scaled = base_continuous_r.is_some_and(|r| apple_continuous_css_corner(r, lw, lh).is_some());
-    let shape = store
-        .zip(base_v)
-        .filter(|_| nativeview_tables::usage::box_shape_used())
-        .and_then(|(s, v)| active_box_shape(s, v.border_shape()));
-    let radius_returns = !wrote_radius
-        && base_v.is_some_and(|v| {
-            (wrote_cs && v.corner_shape() == CornerShapeKind::Square)
-                || (wrote_mode && v.corner_radius_mode() == CornerRadiusMode::Concentric)
-        })
-        && eff_mode == CornerRadiusMode::Explicit
-        && eff_shape != CornerShapeKind::Square;
-    EffectivePatchCorners {
-        radius_returns, shape,
-        eff_shape, eff_curve, eff_mode, eff_r, lw, lh,
-        wrote_cs, wrote_curve, wrote_radius, wrote_mode, base_continuous_scaled, base_continuous_r,
-    }
-}
-
-/// Returns `true` when [`write_patch_corner_and_clip_css`] owns `border-radius:` emission for this
-/// patch (scalar `CornerCurve::Continuous` scaling or pill collapse) so `emit_visual_decls` avoids
-/// emitting a duplicate unscaled `border-radius:`.
-pub(crate) fn patch_owns_continuous_radius(
-    vw: &[nativeview_store::Word],
-    vm: &[u32],
-    has_border_shape_patch: bool,
-    shape_owns_radius: bool,
-    store: Option<&NodeStore>,
-    node: crate::patch_css::PatchNodeCtx<'_>,
-) -> bool {
-    if shape_owns_radius || has_border_shape_patch { return false; }
-    let c = effective_patch_corners(vw, vm, store, node);
-    !c.wrote_cs
-        && c.eff_shape == CornerShapeKind::Round
-        && c.eff_mode != CornerRadiusMode::Concentric
-        && c.eff_curve == CornerCurve::Continuous
-        && c.wrote_radius
-        && c.eff_r > 0.0
-}
-
-/// `visual` is the patched Visual `(words, write mask)` when the patch touches the table.
-pub(super) fn write_patch_corner_and_clip_css(
-    visual: Option<(&[nativeview_store::Word], &[u32])>,
-    clip_id: Option<nativeview_store::ResourceId>,
-    border_shape_id: Option<nativeview_store::ResourceId>,
-    store: Option<&NodeStore>,
-    node: crate::patch_css::PatchNodeCtx<'_>,
-    out: &mut String,
-) {
-    let has_border_shape_patch = border_shape_id.is_some();
-    if let Some((vw, vm)) = visual {
-        let c = effective_patch_corners(vw, vm, store, node);
-        let corners_logical =
-            Patched::<Visual>::over(vw, vm, store, node.node_id).effective(Visual::CORNERS_LOGICAL);
-        if c.wrote_cs {
-            let cs = Visual::CORNER_SHAPE.get(vw);
-            if cs == CornerShapeKind::Square {
-                out.push_str("border-radius:0px;");
-                // A node with a shape says this with the radius alone.
-                if c.shape.is_none() || node.shape_owns_radius || c.eff_mode == CornerRadiusMode::Concentric {
-                    out.push_str("corner-shape:square;");
-                }
-            } else {
-                let own_shape = c.shape.filter(|_| c.radius_returns);
-                if let Some(shape) = own_shape {
-                    write_css_border_shape_opts(shape, corners_logical, out);
-                }
-                let radius = if own_shape.is_some() {
-                    None
-                } else if c.radius_returns {
-                    Some(c.eff_r)
-                } else {
-                    c.base_continuous_r.filter(|_| !c.wrote_radius && c.base_continuous_scaled)
-                };
-                if let Some(radius) = radius {
-                    out.push_str("border-radius:"); crate::css::write_px(radius, out); out.push(';');
-                }
-                out.push_str("corner-shape:"); out.push_str(corner_shape_keyword(cs)); out.push(';');
-            }
-        } else if !has_border_shape_patch && !node.shape_owns_radius
-            && c.eff_mode == CornerRadiusMode::Explicit
-            && !c.wrote_radius
-            && let Some(shape) = c.shape
-        {
-            if c.radius_returns {
-                write_css_border_shape_opts(shape, corners_logical, out);
-            }
-        } else if !has_border_shape_patch && !node.shape_owns_radius && c.eff_shape == CornerShapeKind::Round {
-            if c.eff_mode == CornerRadiusMode::Concentric {
-                if c.wrote_curve || (c.wrote_mode && c.eff_curve == CornerCurve::Continuous) {
-                    out.push_str(if c.eff_curve == CornerCurve::Continuous { "corner-shape:superellipse(1.7);" } else { "corner-shape:round;" });
-                }
-            } else if c.wrote_curve || c.wrote_radius || c.wrote_mode {
-                match c.eff_curve {
-                    CornerCurve::Continuous => {
-                        if c.eff_r <= 0.0 {
-                            if c.wrote_curve { out.push_str("corner-shape:superellipse(1.25);"); }
-                        } else if let Some((css_r, css_k)) = apple_continuous_css_corner(c.eff_r, c.lw, c.lh) {
-                            out.push_str("border-radius:"); push_num(out, css_r);
-                            out.push_str("px;corner-shape:superellipse("); push_num(out, css_k); out.push_str(");");
-                        } else {
-                            if c.wrote_radius || c.base_continuous_scaled || c.wrote_mode {
-                                out.push_str("border-radius:"); crate::css::write_px(c.eff_r, out); out.push(';');
-                            }
-                            out.push_str("corner-shape:round;");
-                        }
-                    }
-                    CornerCurve::Circular if c.wrote_curve => {
-                        out.push_str("corner-shape:round;");
-                        if !c.wrote_radius && let Some(base_r) = c.base_continuous_r {
-                            out.push_str("border-radius:"); crate::css::write_px(base_r, out); out.push(';');
-                        }
-                    }
-                    CornerCurve::Circular if c.radius_returns => {
-                        out.push_str("border-radius:"); crate::css::write_px(c.eff_r, out); out.push(';');
-                    }
-                    CornerCurve::Circular => {}
-                }
-            }
-        }
-        if nativeview_store::prop_written(vm, Visual::COLOR_SCHEME) {
-            out.push_str(match Visual::COLOR_SCHEME.get(vw) {
-                ColorSchemeHint::Auto => "color-scheme:inherit;",
-                ColorSchemeHint::Light => "color-scheme:light;",
-                ColorSchemeHint::Dark => "color-scheme:dark;",
-            });
-        }
-    }
-    if nativeview_tables::usage::box_shape_used() {
-        let table = visual.map(|(vw, vm)| Patched::<Visual>::over(vw, vm, store, node.node_id));
-        // Which corner is which depends on the direction: the shape of the node is written again.
-        let turned = table
-            .as_ref()
-            .filter(|v| v.written(Visual::CORNERS_LOGICAL).is_some())
-            .and_then(|v| v.base_res(Visual::BORDER_SHAPE));
-        if let (Some(store), Some(rid)) = (store, border_shape_id.or(turned)) {
-            let shape = (!rid.is_none()).then(|| store.resource::<BoxShapeRes>(rid)).flatten();
-            let logical = table.as_ref().is_some_and(|v| v.effective(Visual::CORNERS_LOGICAL));
-            let radius = table.as_ref().map_or(0.0, |v| v.effective(Visual::BORDER_RADIUS).max(0.0));
-            // Concentric corners stand above those of a box with round corners, as in the node.
-            let concentric = nativeview_tables::usage::concentric_corners_used()
-                && table.as_ref().is_some_and(|v| {
-                    v.effective(Visual::CORNER_RADIUS_MODE) == CornerRadiusMode::Concentric
-                })
-                && !node.shape_owns_radius
-                && shape.is_none_or(|shape| classify_box_shape_web(shape) != BoxShapeWebTier::CustomHybrid);
-            if !concentric {
-                write_border_shape_patch_decls(shape, ShapePatchCtx::new(visual, clip_id.is_some(), logical, radius, node), out);
-            }
-        }
-        if let (Some(store), Some(rid)) = (store, clip_id) {
-            if rid.is_none() {
-                out.push_str("clip-path:none;");
-            } else if let Some(shape) = store.resource::<BoxShapeRes>(rid) {
-                write_clip_path_decl(shape, out);
             }
         }
     }
@@ -346,7 +137,8 @@ pub(super) fn write_visual_and_typography_css(
             out.push_str("border-radius:0px;corner-shape:square;");
         } else {
             if concentric {
-                concentric::write_concentric_radius_decl(Some(store), Some(id), v.border_radius(), out);
+                let least = |out: &mut String| crate::css::write_calc_px(v.border_radius().max(0.0), out);
+                concentric::write_concentric_radius_decl(Some(store), Some(id), least, out);
             } else if v.border_radius() > 0.0 {
                 out.push_str("border-radius:");
                 crate::css::write_px(v.border_radius(), out);

@@ -18,7 +18,7 @@ const RING_CIRCUMFERENCE: f32 = 2.0 * core::f32::consts::PI * RING_RADIUS;
 
 /// Static `@layer nv-base` class for linear `<meter>` gauges (strictly below `@layer nv-s`).
 const LINEAR_BASE_CLASS: &str = "nv-gauge-lin";
-const LINEAR_BASE_CSS: &str = "display:block;height:8px;margin:0;vertical-align:middle;border:0;background:color-mix(in srgb,var(--nv-gauge-tint,currentColor) 20%,transparent);border-radius:9999px;overflow:hidden;";
+const LINEAR_BASE_CSS: &str = "display:block;height:8px;margin:0;vertical-align:middle;border:0 solid transparent;background:color-mix(in srgb,var(--nv-gauge-tint,currentColor) 20%,transparent);border-radius:9999px;overflow:hidden;";
 const RING_SVG_RULES: [(&str, &str); 5] = [
     (
         "nv-gauge-ring-svg",

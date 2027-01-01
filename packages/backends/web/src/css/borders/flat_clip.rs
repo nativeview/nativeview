@@ -226,7 +226,7 @@ pub(crate) fn node_uses_layered_bg(
 }
 
 #[inline]
-pub(super) const fn flat_side_css_prop(idx: usize, logical_inline: bool) -> &'static str {
+pub(crate) const fn flat_side_css_prop(idx: usize, logical_inline: bool) -> &'static str {
     match (idx, logical_inline) {
         (0, _) => "border-top",
         (1, true) => "border-inline-end",

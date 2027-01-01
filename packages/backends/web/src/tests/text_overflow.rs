@@ -34,7 +34,7 @@ fn single_nowrap_line_uses_standard_text_overflow_with_a_string_fallback() {
 
 #[test]
 fn wrapping_clamps_line_clamp_or_cap_the_height_for_clip() {
-    let line_clamp = "display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:3;";
+    let line_clamp = "display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;";
     assert_eq!(clamp(3, false, TextOverflow::Ellipsis, ""), line_clamp);
     // `-webkit-line-clamp` always draws an ellipsis: a token falls back to it.
     assert_eq!(clamp(3, false, TextOverflow::Token, "…more"), line_clamp);

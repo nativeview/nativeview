@@ -38,7 +38,10 @@ use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, has_visual
 /// `@layer nv-st0..4`, and inline `style="..."`, every user `TypedStyle` property (`background`,
 /// `border`, `padding`, `margin`, `color`, `font-size`, `font-weight`, `text-align`, etc.)
 /// unconditionally overrides these defaults regardless of rule registration order.
-pub const PRESSABLE_RESET_CSS: &str = "appearance:none;background:transparent;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;";
+///
+/// The border is `0 solid transparent`, the default of a node: with `border: 0` a rule that only
+/// sets a width would draw it in the color of the text.
+pub const PRESSABLE_RESET_CSS: &str = "appearance:none;background:transparent;border:0 solid transparent;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;";
 
 /// Class name for [`PressableWebSystem`]'s `@layer nv-base` chrome-reset rule.
 pub const PRESSABLE_RESET_CLASS: &str = "nv-pressable";
@@ -176,7 +179,7 @@ fn write_button_base_css(
             write_scheme_color("border-color", border, dark_border, out);
         }
     } else {
-        out.push_str("border:0;");
+        out.push_str("border:0 solid transparent;");
     }
 
     if disabled {
