@@ -87,6 +87,10 @@ pub trait NavDriver<R: Routable> {
     fn arrival_route(&self) -> Option<R> {
         None
     }
+    /// Position in the browser's history, if this driver follows one.
+    fn history_position(&self) -> Option<u32> {
+        None
+    }
     /// Plans and commits `step` without asking any leave guard.
     fn step(&mut self, step: Step<R>) -> Result<NavigationTransition<R>, NavigationError> {
         let plan = self.plan(step)?;
@@ -338,6 +342,9 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     fn arrival_route(&self) -> Option<R> {
         self.adapter.initial_route()
     }
+    fn history_position(&self) -> Option<u32> {
+        Some(self.adapter.position())
+    }
     fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) -> GuardId {
         self.router.add_guard(BoxedGuard(guard))
     }
@@ -498,6 +505,9 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable, H: HistoryBackend> NavDriver<R> 
     }
     fn arrival_route(&self) -> Option<R> {
         self.1.as_ref()?.adapter.initial_route()
+    }
+    fn history_position(&self) -> Option<u32> {
+        self.1.as_ref().map(|h| h.adapter.position())
     }
     fn refuse(&mut self, plan: &Plan<R>) {
         if let Some(history) = &mut self.1 { history.adapter.refuse(plan); }

@@ -16,6 +16,10 @@ use crate::route::Routable;
 use crate::stack::{
     NavDirection, NavigationError, NavigationPath, NavigationTransition, RouteEntry, Step,
 };
+use crate::web::HistoryArrival;
+
+/// Callback of [`on_history_arrival`](super::super::RouterProvider::on_history_arrival).
+pub(crate) type HistoryArrivalFn<R> = Rc<dyn Fn(&HistoryArrival<R>)>;
 
 use super::bubble::{BubbleOutcome, BubbleResult};
 use super::lifecycle::ScreenLifecycleHandle;
@@ -49,6 +53,58 @@ impl<R: Routable> Navigator<R> {
         self.direction
             .try_with_untracked(|&d| d)
             .unwrap_or(NavDirection::Replace)
+    }
+
+    pub(crate) fn set_on_history_arrival(&self, cb: Option<HistoryArrivalFn<R>>) {
+        *self.shared().on_history_arrival.borrow_mut() = cb;
+    }
+
+    /// Like [`Self::handle_popstate`], and tells which entry was left and how far away it is.
+    pub fn handle_popstate_arrival(&self) -> Option<HistoryArrival<R>> {
+        let driver = self.driver.with_untracked(Rc::clone);
+        let attempted = driver.borrow().arrival_route();
+        let plan = match driver.borrow_mut().plan_arrival()? {
+            Ok(plan) => plan,
+            Err(NavigationError::Forbidden) => {
+                if let Some(route) = attempted {
+                    self.forbidden.set(Some(route));
+                }
+                return None;
+            }
+            Err(_) => return None,
+        };
+        let (_, arrival) = self.go_on(Vec::new(), None, plan, true).ok()?;
+        arrival
+    }
+
+    /// Follows the browser to where it went by itself (`popstate`). Returns the new route, or `None`
+    /// when nothing changed, a guard refused, or a leave guard asks first.
+    pub fn handle_popstate(&self) -> Option<R> {
+        self.handle_popstate_arrival().map(|a| a.route)
+    }
+
+    /// Navigates to a validated cross-origin HTTP(S) URL via the attached history backend.
+    /// Rejects same-origin URLs, relative paths, credentials, and dangerous schemes
+    /// (`javascript:`, `vbscript:`, `data:`, etc.).
+    pub fn open_external(&self, href: &str) -> bool {
+        self.driver
+            .with_untracked(Rc::clone)
+            .borrow_mut()
+            .navigate_external(href)
+    }
+
+    pub(crate) fn set_prefetch(&self, prefetch: super::super::prefetch::RouterPrefetch<R>) {
+        *self.shared().prefetch.borrow_mut() = Some(prefetch);
+    }
+
+    /// Triggers split-chunk and router-level `on_prefetch` warming for `route` (deduplicated per
+    /// route within the current navigation revision).
+    pub fn prefetch(&self, route: &R) {
+        if let Some(rp) = self.shared().prefetch.borrow().clone() {
+            rp.prefetch(route);
+        } else if let Some(chunk_id) = route.split_chunk_id() {
+            nativeview_view::prefetch_split_chunk(chunk_id);
+        }
     }
 
     /// Goes to `route` in a new stack entry tagged with explicit per-instance key `instance_id`

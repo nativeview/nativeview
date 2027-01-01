@@ -63,15 +63,13 @@ fn detect_back_swipe_blockers(
         {
             blockers.pointer_in_non_modal_overlay = true;
         }
-        if !blockers.active_text_selection_handle {
-            if node_has_active_text_selection(store, cur) {
-                blockers.active_text_selection_handle = true;
-            } else if store
-                .try_row::<Interaction>(cur)
-                .is_some_and(|i| i.capture_mode() == PointerCaptureMode::OnPrimaryDown)
-            {
-                blockers.active_text_selection_handle = true;
-            }
+        if !blockers.active_text_selection_handle
+            && (node_has_active_text_selection(store, cur)
+                || store
+                    .try_row::<Interaction>(cur)
+                    .is_some_and(|i| i.capture_mode() == PointerCaptureMode::OnPrimaryDown))
+        {
+            blockers.active_text_selection_handle = true;
         }
         if !blockers.nested_horizontal_scroll_can_consume {
             let allows_horiz = store

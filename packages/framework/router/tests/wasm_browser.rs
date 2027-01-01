@@ -57,7 +57,7 @@ impl Routable for DemoRoute {
 }
 
 fn state(entry_id: u64) -> EntryState {
-    EntryState { entry_id, position: 0, serials: vec![entry_id] }
+    EntryState { entry_id, position: 0, last: 0, serials: vec![entry_id] }
 }
 
 fn reset_url(backend: &mut BrowserHistoryBackend) {
@@ -257,4 +257,47 @@ fn browser_popstate_syncs_router_and_anchor_scroll_and_link_interception() {
 
     reset_url(adapter.backend_mut());
     anchor_el.remove();
+}
+
+#[wasm_bindgen_test]
+async fn browser_back_and_forward_report_the_entry_and_the_distance() {
+    let mut backend = BrowserHistoryBackend::new().expect("browser history");
+    reset_url(&mut backend);
+    let mut router = RouterState::new(DemoRoute::Home);
+    let mut adapter: WebHistoryAdapter<DemoRoute, _> = WebHistoryAdapter::new("", backend);
+    adapter.apply_initial_route(&mut router);
+    let mut ids = vec![router.current().entry_id];
+    for slug in ["a", "b", "c"] {
+        let route = DemoRoute::Docs { slug: slug.to_owned(), tab: None };
+        let done = router.push(route).expect("push");
+        adapter.sync_transition(&done);
+        ids.push(done.entry_id);
+    }
+    let (popped, waiting) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(None::<std::task::Waker>)));
+    let (seen, wake) = (Rc::clone(&popped), Rc::clone(&waiting));
+    adapter
+        .backend_mut()
+        .register_popstate(move || {
+            seen.set(true);
+            if let Some(waker) = wake.take() {
+                waker.wake();
+            }
+        })
+        .expect("register popstate");
+    for (from, to) in [(3usize, 0usize), (0, 2), (2, 1)] {
+        let delta = to as isize - from as isize;
+        adapter.backend_mut().go(delta);
+        std::future::poll_fn(|cx| {
+            if popped.replace(false) {
+                return std::task::Poll::Ready(());
+            }
+            waiting.set(Some(cx.waker().clone()));
+            std::task::Poll::Pending
+        })
+        .await;
+        let arrival = adapter.handle_popstate_arrival(&mut router).expect("arrival");
+        assert_eq!((arrival.from_entry_id, arrival.entry_id), (ids[from], ids[to]));
+        assert_eq!((arrival.from_position, arrival.position), (from as u32, to as u32));
+        assert_eq!(arrival.delta, delta);
+    }
 }

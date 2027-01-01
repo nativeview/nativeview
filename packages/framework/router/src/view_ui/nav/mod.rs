@@ -27,8 +27,11 @@ use crate::stack::{
     ViewId,
 };
 
+use crate::web::HistoryArrival;
+
 use super::driver::{NavDriver, SharedDriver};
 
+pub(crate) use actions::HistoryArrivalFn;
 pub use actions::OpenLinkError;
 
 pub(crate) use bubble::{BubbleOutcome, NavigatorNode};
@@ -83,12 +86,13 @@ pub(super) struct Shared<R: Routable> {
     turn: RefCell<Option<Turn<R>>>,
     pub(super) links: Option<DeepLinkConfig>,
     tab_index: Option<Signal<u32>>,
-    prefetch: RefCell<Option<super::prefetch::RouterPrefetch<R>>>,
+    pub(super) prefetch: RefCell<Option<super::prefetch::RouterPrefetch<R>>>,
     pub(super) preload: PreloadQueue<R>,
     pub(super) node: RefCell<Option<Rc<NavigatorNode>>>,
     pub(super) shell_lifecycle: ScreenLifecycleHandle,
     pub(super) modal_lifecycle: RefCell<Option<ScreenLifecycleHandle>>,
     pub(super) tab_reselect: RefCell<Option<TabReselectContext>>,
+    pub(super) on_history_arrival: RefCell<Option<HistoryArrivalFn<R>>>,
 }
 
 /// Copyable reactive navigation controller provided by [`super::RouterProvider`] and
@@ -150,6 +154,7 @@ impl<R: Routable> Navigator<R> {
             shell_lifecycle: shell_lifecycle.clone(),
             modal_lifecycle: RefCell::new(None),
             tab_reselect: RefCell::new(None),
+            on_history_arrival: RefCell::new(None),
         });
         // The operations of the navigator need the navigator: tie the knot with its handles.
         let ops: LocalSignal<Rc<dyn RouteOps<R>>> = LocalSignal::new_in_scope(scope, Rc::new(NoOps));
@@ -247,7 +252,7 @@ impl<R: Routable> Navigator<R> {
             }
             Err(err) => return Err(err),
         };
-        self.go_on(Vec::new(), None, plan)
+        self.go_on(Vec::new(), None, plan, false).map(|(done, _)| done)
     }
 
     fn target_of_step(&self, step: &Step<R>) -> Option<R> {
@@ -280,13 +285,15 @@ impl<R: Routable> Navigator<R> {
     }
 
     /// Carries out `plan`, after asking the leave guards that did not agree yet. They agreed to
-    /// `agreed_to`; a plan that leads elsewhere by now asks everyone again.
+    /// `agreed_to`; a plan that leads elsewhere by now asks everyone again. A plan that follows the
+    /// `browser` is reported as an arrival, also when a guard let it go on later.
     pub(super) fn go_on(
         &self,
         mut agreed: Vec<u64>,
         agreed_to: Option<&Leads<R>>,
         plan: Plan<R>,
-    ) -> NavResult<R> {
+        browser: bool,
+    ) -> Result<(NavigationTransition<R>, Option<HistoryArrival<R>>), NavigationError> {
         let driver = self.driver.with_untracked(Rc::clone);
         let (stack_entries, cursor, modals) = {
             let d = driver.borrow();
@@ -314,7 +321,7 @@ impl<R: Routable> Navigator<R> {
         let (nav, before) = (*self, self.rev.peek());
         let again: Rc<dyn Fn(Vec<u64>) -> bool> = {
             let (step, leads) = (plan.again.clone(), leads.clone());
-            Rc::new(move |agreed| nav.plan(step.clone()).and_then(|plan| nav.go_on(agreed, Some(&leads), plan)).is_ok())
+            Rc::new(move |agreed| nav.plan(step.clone()).and_then(|plan| nav.go_on(agreed, Some(&leads), plan, browser)).is_ok())
         };
         let shared = self.shared();
         let leaving = Leaving { left: &leads.left, stay: &stay, to: &to };
@@ -330,7 +337,12 @@ impl<R: Routable> Navigator<R> {
         let prev_active_tab = self.with_driver(NavDriver::active_tab_index) as usize;
         let is_tab_reselect = matches!(plan.again, Step::SwitchTab(idx) if idx == prev_active_tab);
         let prev_top_modal = self.top_modal_entry().map(|e| e.entry_id);
+        let place = |d: &dyn NavDriver<R>| Some((d.current_entry().entry_id, d.history_position()?));
+        let from = if browser { place(&*driver.borrow()) } else { None };
         let done = driver.borrow_mut().commit(plan);
+        let arrival = from
+            .zip(driver.borrow().history_position())
+            .map(|(from, position)| HistoryArrival::new(from, position, &done));
         let next_top_modal = self.top_modal_entry().map(|e| e.entry_id);
         if prev_top_modal.is_some()
             && prev_top_modal != next_top_modal
@@ -352,7 +364,14 @@ impl<R: Routable> Navigator<R> {
         {
             reselect.emit(prev_active_tab);
         }
-        Ok(done)
+        if let Some(arrival) = &arrival {
+            // Last, and without a borrow: the callback may navigate.
+            let callback = shared.on_history_arrival.borrow().clone();
+            if let Some(callback) = callback {
+                callback(arrival);
+            }
+        }
+        Ok((done, arrival))
     }
 
     /// The current entry, then the open modals.
@@ -599,46 +618,5 @@ impl<R: Routable> Navigator<R> {
         if self.forbidden.with_untracked(Option::is_some) {
             self.forbidden.set(None);
         }
-    }
-
-    /// Navigates to a validated cross-origin HTTP(S) URL via the attached history backend.
-    /// Rejects same-origin URLs, relative paths, credentials, and dangerous schemes
-    /// (`javascript:`, `vbscript:`, `data:`, etc.).
-    pub fn open_external(&self, href: &str) -> bool {
-        self.driver
-            .with_untracked(Rc::clone)
-            .borrow_mut()
-            .navigate_external(href)
-    }
-
-    pub(crate) fn set_prefetch(&self, prefetch: super::prefetch::RouterPrefetch<R>) {
-        *self.shared().prefetch.borrow_mut() = Some(prefetch);
-    }
-
-    /// Triggers split-chunk and router-level `on_prefetch` warming for `route` (deduplicated per
-    /// route within the current navigation revision).
-    pub fn prefetch(&self, route: &R) {
-        if let Some(rp) = self.shared().prefetch.borrow().clone() {
-            rp.prefetch(route);
-        } else if let Some(chunk_id) = route.split_chunk_id() {
-            nativeview_view::prefetch_split_chunk(chunk_id);
-        }
-    }
-
-    /// Follows the browser to where it went by itself (`popstate`).
-    pub fn handle_popstate(&self) -> Option<R> {
-        let driver = self.driver.with_untracked(Rc::clone);
-        let attempted = driver.borrow().arrival_route();
-        let plan = match driver.borrow_mut().plan_arrival()? {
-            Ok(plan) => plan,
-            Err(NavigationError::Forbidden) => {
-                if let Some(route) = attempted {
-                    self.forbidden.set(Some(route));
-                }
-                return None;
-            }
-            Err(_) => return None,
-        };
-        self.go_on(Vec::new(), None, plan).ok().map(|done| done.route)
     }
 }

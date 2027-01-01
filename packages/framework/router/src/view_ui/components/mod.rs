@@ -65,6 +65,17 @@ macro_rules! provider_builders {
             self
         }
 
+        /// Calls `f` after the browser went to another entry by itself (Back, Forward, an address
+        /// typed by hand) and the app followed, with the entry, the direction and the distance.
+        /// Navigation from the app itself is not reported, nor is one that a guard refused.
+        pub fn on_history_arrival(
+            mut self,
+            f: impl Fn(&crate::HistoryArrival<R>) + 'static,
+        ) -> Self {
+            self.subtree.on_history_arrival = Some(Rc::new(f));
+            self
+        }
+
         /// Configures how inactive route entries are retained (`Unmount`, `KeepStack`, or `KeepTabs`).
         #[inline]
         pub fn retention(mut self, policy: RetentionPolicy) -> Self {

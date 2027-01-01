@@ -215,8 +215,8 @@ pub use tabs::{TabRouterState, TabSpec};
 pub use web::BrowserHistoryBackend;
 pub use web::{
     is_safe_external_url, is_same_origin, normalize_base_path, sanitize_external_url, EntryState,
-    HistoryBackend, MemoryHistoryBackend, ScrollTarget, TabHistoryMode, WebHistoryAdapter,
-    WebHistoryError, HISTORY_STATE_KEY, ROUTE_META_ATTR,
+    HistoryArrival, HistoryBackend, MemoryHistoryBackend, ScrollTarget, TabHistoryMode,
+    WebHistoryAdapter, WebHistoryError, HISTORY_STATE_KEY, ROUTE_META_ATTR,
 };
 
 /// Convenient prelude re-exporting everyday router types, macros, hooks, and components.
@@ -296,8 +296,8 @@ pub mod prelude {
     pub use crate::web::BrowserHistoryBackend;
     pub use crate::web::{
         is_safe_external_url, is_same_origin, normalize_base_path, sanitize_external_url,
-        EntryState, HistoryBackend, MemoryHistoryBackend, ScrollTarget, TabHistoryMode,
-        WebHistoryAdapter, WebHistoryError, ROUTE_META_ATTR,
+        EntryState, HistoryArrival, HistoryBackend, MemoryHistoryBackend, ScrollTarget,
+        TabHistoryMode, WebHistoryAdapter, WebHistoryError, ROUTE_META_ATTR,
     };
 }
 

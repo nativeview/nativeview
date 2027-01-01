@@ -39,6 +39,7 @@ pub(crate) struct SubtreeMount<R: Routable> {
     pub(crate) transition_for: Option<TransitionResolver<R>>,
     pub(crate) detail_pct: u8,
     pub(crate) path_persistence: Option<PathPersistence>,
+    pub(crate) on_history_arrival: Option<super::nav::HistoryArrivalFn<R>>,
     pub(crate) child: Option<AnyView>,
 }
 
@@ -60,6 +61,7 @@ impl<R: Routable> SubtreeMount<R> {
             transition_for: None,
             detail_pct: DEFAULT_DETAIL_PCT,
             path_persistence: None,
+            on_history_arrival: None,
             child: None,
         }
     }
@@ -107,6 +109,7 @@ pub(crate) fn mount_router_subtree<R: Routable>(
     provide_context_in_scope(router_scope, hero);
     let router_prefetch = super::prefetch::RouterPrefetch::new(router_scope, nav.rev, subtree.prefetch);
     nav.set_prefetch(router_prefetch.clone());
+    nav.set_on_history_arrival(subtree.on_history_arrival);
     provide_context_in_scope(router_scope, router_prefetch);
     provide_context_in_scope(
         router_scope,

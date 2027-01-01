@@ -9,6 +9,7 @@
 
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 mod browser;
+mod arrival;
 mod entry_state;
 mod memory;
 mod tabs;
@@ -35,6 +36,7 @@ use crate::stack::{
 pub use browser::BrowserHistoryBackend;
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub(crate) use browser::{on_page_hide, CloseQuestion};
+pub use arrival::HistoryArrival;
 pub use entry_state::{EntryState, ScrollTarget, WebHistoryError};
 pub use memory::MemoryHistoryBackend;
 pub use title::ROUTE_META_ATTR;
@@ -542,8 +544,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     /// Follows the browser to where it went by itself (`popstate`). Returns the new route, or `None`
     /// when nothing changed or a guard refused.
     pub fn handle_popstate(&mut self, router: &mut RouterState<R>) -> Option<R> {
-        let plan = self.plan_arrival(router)?.ok()?;
-        Some(self.commit(router, plan).route)
+        self.handle_popstate_arrival(router).map(|a| a.route)
     }
 
     /// The route `link` leads to, if it is an address of this app: a path below the base path, or

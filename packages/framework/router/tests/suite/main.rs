@@ -10,6 +10,7 @@ mod channel;
 mod devtools;
 mod hero;
 mod hero_release;
+mod history_arrival;
 mod location;
 mod mobile_back;
 mod notification_drain;
