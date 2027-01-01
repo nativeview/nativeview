@@ -20,6 +20,9 @@ pub struct DockHandle<K: Clone + Eq + 'static> {
     /// Always belongs to `state`.
     pub(super) geometry: LocalSignal<DockLayoutGeometry>,
     pub(super) drag: LocalSignal<Option<DockDragSession<K>>>,
+    /// Where the pointer is that drags a panel, in the coordinates of the geometry. Beside `drag`, because nobody has to
+    /// hear of a move within a zone.
+    pointer: StoredValue<(f32, f32)>,
     /// The divider that a pointer holds.
     pub(super) divider: StoredValue<Option<DividerDrag>>,
     /// The panel that is to have the focus after the next commit.
@@ -48,6 +51,7 @@ pub fn use_dock_state<K: Clone + Eq + 'static>(initial: DockTreeState<K>) -> Doc
         geometry: LocalSignal::new(DockLayoutGeometry::of(&initial, DockViewport::default())),
         state: StoredValue::new(initial),
         drag: LocalSignal::new(None),
+        pointer: StoredValue::new((f32::NAN, f32::NAN)),
         divider: StoredValue::new(None),
         focus_wish: StoredValue::new(None),
         focus_requests: LocalSignal::new(0),
@@ -95,9 +99,12 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         self.geometry.with_mut(|geometry| self.state.with(|state| geometry.solve(state)));
         if let Some(drag) = self.drag.peek() {
             let carried = self.geometry.with_untracked(|geometry| {
-                self.with_state(|state| drag.carried_over(state, geometry))
+                self.with_state(|state| drag.carried_over(state, geometry, self.pointer.get()))
             });
             self.drag.set(carried);
+        }
+        if self.divider.get().is_some_and(|held| self.with_state(|state| state.split_at(held.split).is_none())) {
+            self.divider.set(None);
         }
     }
 
@@ -326,12 +333,16 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
 
     /// Takes the dragged panel to `at` in the coordinates of the geometry. Nobody hears of it within the same zone.
     pub(super) fn drag_to(&self, at: (f32, f32)) {
-        let Some(mut drag) = self.drag.peek() else {
-            return;
-        };
-        let is_new = self.geometry.with_untracked(|geometry| self.with_state(|state| drag.aim(state, geometry, at)));
-        if is_new {
-            self.drag.set(Some(drag));
+        self.pointer.set(at);
+        let hit = self.geometry.with_untracked(|geometry| geometry.hit_test(at.0, at.1));
+        // The pointer may still be down when the keyboard has lifted another panel.
+        let is_new = |drag: &DockDragSession<K>| !drag.is_keyboard && drag.hit != hit;
+        if self.drag.with_untracked(|drag| drag.as_ref().is_some_and(is_new)) {
+            self.drag.with_mut(|drag| {
+                if let Some(drag) = drag {
+                    self.with_state(|state| drag.aim(state, hit));
+                }
+            });
         }
     }
 

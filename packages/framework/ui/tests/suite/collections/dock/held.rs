@@ -3,6 +3,7 @@
 
 use nativeview_abi::InteractionEvent::{PointerDown, PointerMove, PointerUp};
 use nativeview_abi::NV_POINTER_TYPE_TOUCH;
+use nativeview_test_support::count_allocs;
 use nativeview_view::Show;
 
 use super::chrome::html;
@@ -254,4 +255,57 @@ fn a_group_that_a_panel_opens_is_told() {
     let moved = DockAction::Moved { panel: id("c"), target_group: DockGroupId(1), zone: DockZone::Center };
     let opened = DockAction::Collapsed { group: DockGroupId(1), collapsed: false };
     assert_eq!(d.take_actions(), [moved, opened]);
+}
+
+#[test]
+fn the_target_is_under_the_pointer_and_not_where_it_came_into_the_zone() {
+    let mut d = Dock::new(two());
+    d.pointer("d-tab-2-1", PointerDown, 550.0, 10.0, NONE);
+    d.pointer("d-tab-2-1", PointerMove, 130.0, 300.0, NONE);
+    d.pointer("d-tab-2-1", PointerMove, 370.0, 300.0, NONE);
+    d.run(|dock| dock.set_split_ratio(DockSplitId(1), 0.3));
+    let target = d.run(|dock| dock.drag_session()?.target).map(|target| (target.group, target.zone));
+    assert_eq!(target, d.run(|dock| dock.geometry().hit_test(370.0, 300.0)));
+    d.assert_preview_is_true();
+}
+
+#[test]
+fn a_move_within_a_zone_allocates_nothing() {
+    let mut d = Dock::new(two());
+    d.pointer("d-tab-2-1", PointerDown, 550.0, 10.0, NONE);
+    for x in [200.0, 201.0, 202.0] {
+        d.pointer("d-tab-2-1", PointerMove, x, 300.0, NONE);
+    }
+    let node = d.h.find("d-tab-2-1");
+    let mut moves = EventBatchBuf::new();
+    for step in 0..50_u16 {
+        let at = TimestampUs(d.h.next_ts());
+        moves.push_pointer(PointerEventInput {
+            pointer_id: 1,
+            buttons: 1,
+            pointer_type: NV_POINTER_TYPE_MOUSE,
+            ..PointerEventInput::at(SurfaceId::ROOT, node, at, PointerMove, 202.0 + f32::from(step), 300.0)
+        });
+    }
+    let (_, allocs) = count_allocs(|| d.h.surface.dispatch_events(moves.as_validated()));
+    assert_eq!(allocs, 0, "50 moves");
+    assert_eq!(d.lifted(), Some(id("c")));
+}
+
+#[test]
+fn a_held_divider_goes_with_its_split() {
+    let mut d = Dock::new(two());
+    d.pointer("d-divider-1", PointerDown, 503.0, 300.0, NONE);
+    d.pointer("d-divider-1", PointerMove, 603.0, 300.0, NONE);
+    assert!(d.run(|dock| dock.close_panel(&id("a"))));
+    assert!(d.h.maybe_find("d-divider-1").is_none());
+    assert!(!d.key("d-tab-2-0", "Escape"), "a dialog around may close");
+
+    let mut d = Dock::new(split(LEFT, 0.5, split(LEFT, 0.5, group(&["a"]), group(&["e"])), group(&["b", "c"])));
+    d.pointer("d-divider-2", PointerDown, 250.0, 300.0, NONE);
+    assert!(d.run(|dock| dock.close_panel(&id("a"))));
+    d.key("d-tab-3-0", " ");
+    assert!(d.h.maybe_find("d-drop-preview").is_some());
+    d.key("d-tab-3-0", "Escape");
+    assert!(d.h.maybe_find("d-drop-preview").is_none(), "the first Escape ends the drag");
 }

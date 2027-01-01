@@ -133,39 +133,35 @@ pub struct DockDragSession<K> {
     pub target: Option<DockDropTarget>,
     /// Whether the keyboard moves it, and not a pointer.
     pub is_keyboard: bool,
-    /// Where the pointer is, in the coordinates of the geometry.
-    pub(super) at: (f32, f32),
     /// What is under the pointer, also when the panel cannot go there.
     pub(super) hit: Option<(DockGroupId, DockZone)>,
 }
 
 impl<K: Clone + Eq + 'static> DockDragSession<K> {
     pub(super) const fn new(panel_id: K, target: Option<DockDropTarget>, is_keyboard: bool) -> Self {
-        Self { panel_id, target, is_keyboard, at: (f32::NAN, f32::NAN), hit: None }
+        Self { panel_id, target, is_keyboard, hit: None }
     }
 
-    /// Takes the pointer to `at`. Returns `false` when that changes nothing: it is within the same zone as before.
-    pub(super) fn aim(&mut self, state: &DockTreeState<K>, geometry: &DockLayoutGeometry, at: (f32, f32)) -> bool {
-        self.at = at;
-        let hit = geometry.hit_test(at.0, at.1);
-        let is_new = hit != self.hit;
-        if is_new {
-            self.hit = hit;
-            self.target = hit.and_then(|(group, zone)| DockDropTarget::of(state, &self.panel_id, group, zone));
-        }
-        is_new
+    /// The pointer is over `hit` now.
+    pub(super) fn aim(&mut self, state: &DockTreeState<K>, hit: Option<(DockGroupId, DockZone)>) {
+        self.hit = hit;
+        self.target = hit.and_then(|(group, zone)| DockDropTarget::of(state, &self.panel_id, group, zone));
     }
 
     /// The same panel on its way in another layout: the keyboard keeps its target as long as there is one, the pointer
-    /// means what is under it now. `None` when the panel is gone, or the keyboard has no place for it.
-    pub(super) fn carried_over(mut self, state: &DockTreeState<K>, geometry: &DockLayoutGeometry) -> Option<Self> {
+    /// means what is under it at `pointer` now. `None` when the panel is gone, or the keyboard has no place for it.
+    pub(super) fn carried_over(
+        mut self,
+        state: &DockTreeState<K>,
+        geometry: &DockLayoutGeometry,
+        pointer: (f32, f32),
+    ) -> Option<Self> {
         state.find_panel(&self.panel_id)?;
         if self.is_keyboard {
             let kept = self.target.and_then(|to| DockDropTarget::of(state, &self.panel_id, to.group, to.zone));
             self.target = Some(kept.or_else(|| DockDropTarget::first(state, geometry, &self.panel_id))?);
         } else {
-            (self.hit, self.target) = (None, None);
-            self.aim(state, geometry, self.at);
+            self.aim(state, geometry.hit_test(pointer.0, pointer.1));
         }
         Some(self)
     }

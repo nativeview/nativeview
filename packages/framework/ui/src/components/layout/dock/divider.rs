@@ -27,7 +27,7 @@ const MOVES_FROM_PX: f32 = 2.0;
 /// A divider that a pointer holds, as it was when the pointer went down.
 #[derive(Clone, Copy)]
 pub(super) struct DividerDrag {
-    split: DockSplitId,
+    pub split: DockSplitId,
     ratio: f32,
     side_px: [f32; 2],
     usable_px: f32,

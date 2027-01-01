@@ -130,6 +130,24 @@ export async function runDockSuite(ctx) {
   await shot("dropped-right");
   await kept("a move");
 
+  // The layout changes under a pointer that rests: the target is what is under it now.
+  await reset();
+  const wideMessage = await rect("-panel-2-0");
+  const across = (part) => ({ x: wideMessage.x + wideMessage.w * part, y: wideMessage.cy });
+  at = await hold("-tab-3-0");
+  await move(at, across(0.3));
+  await move(across(0.3), across(0.7));
+  await js(`document.querySelector('[data-testid="ks-dock-collapse-1"]').click()`);
+  await frames();
+  const resting = await rect("-drop-preview");
+  await mouse("mouseMoved", across(0.7).x + 1, across(0.7).y);
+  await frames();
+  const nudged = await rect("-drop-preview");
+  check("a resting pointer aims at what is under it", same(resting, nudged) && resting.w < wideMessage.w, { resting, nudged });
+  await key("Escape");
+  await letGo(across(0.7));
+  await reset();
+
   // Dividers.
   const before = await rect("-divider-1");
   at = await hold("-divider-1");
