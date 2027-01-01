@@ -47,11 +47,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Stacking**: the rows or cells that scroll are a stacking context of their own, so a raised part in a row never covers a pinned header.
 - **Android**: a sticky box stays in view when its parent is laid out again; a pinned heading could be gone until the next touch. A fling to the side gives the focus to nobody any more, which made a table at its end jump.
 - **Fewer elements**: a grid, a list with pinned headers and a sliver view have no box around their scroller any more. `nv_style` applies to the scroller, as with a plain list. The test ids `*-wrapper` and `*-sticky-wrapper` are gone, and the cells of a grid that scroll are in `*-body`.
+- **Borders**: the last row and column of a list, a grid or a sliver view with a border are whole. The scroller took its borders for room that shows rows. Rows that keep their size in a list of another width stay measured.
 
 ## One Swipe Does One Thing
 
 - **Gestures** (`nativeview-gestures`): a gesture that activates claims its contacts for its node, on every host. On iOS, Android, Flutter, GTK, Qt, Windows and in browsers, whoever followed the same finger from further out did not learn of it: a swipe that uncovered *Delete* in a list also changed the tab. A control that claimed a contact first keeps it.
-- **`EventCx::claim_implicit_pointers`** and **`ViewInputCtx::claim_pointer`** (`nativeview-view`): give a contact that nobody claimed to the node of a recognizer. `GestureHost::take_over` gets that node.
+- **Web, mouse**: a mouse drag on a row moved the row and the pager around it. The engine now names each contact that a gesture took, so a mouse counts like a finger, and a finger that only rests on the row stays free.
+- **Slow swipes**: `pan_horizontal` and `pan_vertical` start after 8 dp, as what lies around them does. They waited for 10, so on every host the page moved first and the row with it. A navigator that began first lets go when a row inside it takes the contact.
+- **Lists, grids and sliver views** let go of a finger that a row takes for a swipe or a hold. They took it for a finger that still scrolls, so a chat with `stick_to_end` followed no new message after a swipe.
+- **`PointerContact`** and **`ContactFollower`** (`nativeview-view`): follow one contact until it lifts, is cancelled or goes to another node. The navigators of the router and the scrollers use it.
+- **`EventCx::claim_pointer`** and **`ViewInputCtx::claim_pointer`** (`nativeview-view`): give a contact that nobody claimed to the node of a recognizer. `GestureHost::take_over` gets that node.
 - **`TopTabNavigator::swipeable`**: whether a swipe on a page goes to the tab beside it. By default it does with a bar at the top, and no longer with one at the bottom, where a swipe belongs to what is on the page.
 - **`CollectionView`, table**: only a mouse drags the edge of a column. For a finger it was an invisible strip of 44 points in every title that made the column narrower instead of scrolling. The menu of the column makes it wider and narrower.
 
