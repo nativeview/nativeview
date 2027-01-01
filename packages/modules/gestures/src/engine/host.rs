@@ -32,8 +32,9 @@ pub trait GestureHost {
     fn try_app_drag(&mut self, _node: NodeId, _key: PointerKey) -> bool {
         false
     }
-    /// The engine owns contact `key` from `timestamp` on: the app gets `pointercancel`.
-    fn take_over(&mut self, key: PointerKey, timestamp: TimestampUs);
+    /// A gesture of `node` owns contact `key` from `timestamp` on: the app gets `pointercancel`, or learns that `node`
+    /// claimed it.
+    fn take_over(&mut self, key: PointerKey, node: NodeId, timestamp: TimestampUs);
 }
 
 /// One callback's host and output buffer.

@@ -333,11 +333,12 @@ impl GestureEngineState {
         if scroll {
             cx.host.cancel_scroll();
         }
+        let Some(node) = self.nodes[inst.node as usize].as_ref().map(|node| node.id) else { return };
         for (_, c) in self.pointers.iter(inst.ptrs) {
             if claim == Claim::PointersAndMenu {
                 cx.host.cancel_context_menu(c.key);
             }
-            cx.host.take_over(c.key, inst.ts);
+            cx.host.take_over(c.key, node, inst.ts);
         }
     }
 

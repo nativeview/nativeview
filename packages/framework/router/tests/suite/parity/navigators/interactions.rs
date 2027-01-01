@@ -232,7 +232,8 @@ fn pager_view() -> (ReactiveSurface, TabNavigator<i32, Page>, TabBarController) 
                 .adaptation(TabBarAdaptation::SidebarAdaptable {
                     breakpoint_px: 700.,
                 })
-                .tab_view_bottom_accessory(Text("Player")),
+                .tab_view_bottom_accessory(Text("Player"))
+                .swipeable(true),
         )
     });
     s.reconcile(FrameId(1));
@@ -301,6 +302,41 @@ fn returning_by_gesture_never_replays_a_keyboard_focus_request() {
     s.reconcile(FrameId(5));
     assert_eq!(s.run_in_runtime(|| nav.active_tab()), 1);
     assert_eq!(token(&s), requested);
+}
+
+/// A swipe across a page goes to the next tab with a bar at the top, and does nothing with one at the bottom. An app can
+/// say otherwise, and a tap on a tab always works.
+#[test]
+fn a_swipe_goes_to_the_next_tab_where_people_expect_it() {
+    for (is_bottom, says, goes_on) in
+        [(false, None, true), (true, None, false), (true, Some(true), true), (false, Some(false), false)]
+    {
+        let slot = Rc::new(Cell::new(None));
+        let out = slot.clone();
+        let mut s = ReactiveSurface::new(SID, move || {
+            let tabs = vec![TabSpec::new(0, "feed", Page::Feed), TabSpec::new(1, "inbox", Page::Inbox)];
+            let bar = TopTabNavigator::<i32, Page>::new();
+            let bar = if is_bottom { bar.bottom() } else { bar };
+            let bar = if let Some(says) = says { bar.swipeable(says) } else { bar };
+            Tabs::new(tabs, 0, move |_| {
+                out.set(Some(use_tab_navigator::<i32, Page>()));
+                Node::new()
+            })
+            .child(bar)
+        });
+        s.reconcile(FrameId(1));
+        layout(&mut s, PAGER, 400.);
+        s.reconcile(FrameId(2));
+        let nav = slot.get().expect("a page");
+        for (event, x, ts) in [(PointerDown, 300., 1), (PointerMove, 100., 500_001), (PointerUp, 100., 600_001)] {
+            pointer(&mut s, PAGER, event, x, ts);
+        }
+        s.reconcile(FrameId(3));
+        assert_eq!(s.run_in_runtime(|| nav.active_tab()), i32::from(goes_on), "{is_bottom} {says:?}");
+        s.run_in_runtime(|| nav.select_tab(1).unwrap());
+        s.reconcile(FrameId(4));
+        assert_eq!(s.run_in_runtime(|| nav.active_tab()), 1);
+    }
 }
 
 #[test]

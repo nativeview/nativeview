@@ -122,7 +122,7 @@ impl GestureHost for WebGestureHost<'_> {
         *self.block_menu = true;
     }
 
-    fn take_over(&mut self, key: PointerKey, timestamp: TimestampUs) {
+    fn take_over(&mut self, key: PointerKey, _node: NodeId, timestamp: TimestampUs) {
         let down = self.contacts.contains(&Some(key));
         *self.click = if down { OwedClick::Held(key) } else { OwedClick::lifted(timestamp) };
     }

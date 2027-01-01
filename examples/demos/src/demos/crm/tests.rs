@@ -1,6 +1,9 @@
 //! The CRM on screens of different sizes.
 
-use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, KeyEventInput, NodeId, ScrollEventInput, SurfaceId, TimestampUs};
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, FrameId, KeyEventInput, NV_POINTER_TYPE_TOUCH, NodeId, PointerEventInput, ScrollEventInput,
+    SurfaceId, TimestampUs,
+};
 use nativeview_backend_skia::text::CosmicTextEngine;
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
@@ -8,7 +11,7 @@ use nativeview_interop::traits::{ContainerSize, Locale, SafeAreaInsets, TraitOve
 use nativeview_layout::TaffyStoreLayout;
 use nativeview_router::Routable;
 use nativeview_svg_skia::SvgSkiaSystem;
-use nativeview_tables::tables::{Accessibility, DebugId};
+use nativeview_tables::tables::{Accessibility, DebugId, Transform};
 use nativeview_test_support::text::{TextScope, subtree_text};
 use nativeview_text_input::TextInputEventBufExt as _;
 use nativeview_text_input_skia::TextInputSkiaSystem;
@@ -375,6 +378,56 @@ fn on_a_phone_a_page_is_over_the_list() {
     assert!(!desk.has("crm-details-root") && desk.text("crm-history").contains("Wants to start small"));
     desk.press("crm-back");
     assert!(desk.has("deals-root") && !desk.has("crm-page"));
+}
+
+/// A swipe on a line uncovers what is behind it, and does nothing else. The parts change by a tap on their bar.
+#[test]
+fn a_swipe_on_a_phone_belongs_to_the_line() {
+    let mut desk = Desk::new(PHONE);
+    for _again in 0..2 {
+        desk.swipe("tasks-line-1-front", 300.0, 60.0);
+        assert!(desk.has("tasks-root") && desk.is_aside("tasks-line-1-front"), "the parts stay where they are");
+    }
+    desk.swipe("tasks-line-1-front", 60.0, 300.0);
+    assert!(desk.has("tasks-root") && !desk.is_aside("tasks-line-1-front"));
+    desk.swipe("tasks-line-0", 300.0, 60.0);
+    assert!(desk.has("tasks-root"), "there is nothing to uncover, and people stay too");
+}
+
+impl Desk {
+    /// Whether a line is pulled aside.
+    fn is_aside(&self, id: &str) -> bool {
+        self.surface.store().try_row::<Transform>(self.node(id)).is_some_and(|row| row.translate_x() < -20.0)
+    }
+
+    /// Moves a finger sideways, from one place in a line to another.
+    fn swipe(&mut self, id: &str, from: f32, to: f32) {
+        use nativeview_abi::InteractionEvent::{PointerDown, PointerMove, PointerUp};
+        let (node, y) = (self.node(id), self.rect(id).y + 20.0);
+        let moves = (0..=6).map(|step| (PointerMove, from + (to - from) * step as f32 / 6.0));
+        for (event, x) in [(PointerDown, from)].into_iter().chain(moves).chain([(PointerUp, to)]) {
+            self.now_us += 16_000;
+            let mut batch = EventBatchBuf::new();
+            batch.push_pointer(PointerEventInput {
+                surface: SurfaceId::ROOT,
+                node,
+                timestamp: TimestampUs(self.now_us),
+                event,
+                x,
+                y,
+                pointer_id: 1,
+                buttons: u16::from(event != PointerUp),
+                pointer_type: NV_POINTER_TYPE_TOUCH,
+                primary: true,
+                flags: EventFlags::CAPTURE.with_bubbles(true),
+                norm: None,
+            });
+            self.surface.dispatch_events(batch.as_validated());
+            self.surface.drain_pointer_capture_requests(&mut |_| ());
+            self.wait(1);
+        }
+        self.wait(60);
+    }
 }
 
 /// On a large phone, a field is wider than its menu wants to be. The menu gets as wide, and so do its choices. In a low window,

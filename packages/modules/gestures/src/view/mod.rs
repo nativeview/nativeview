@@ -100,7 +100,7 @@ struct Stage3(Rc<ViewGestures>);
 
 impl<'a> InputInterceptor<ViewInputCtx<'a>> for Stage3 {
     fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut ViewInputCtx<'a>) -> Disposition {
-        let (ran, disposition) = self.0.on_input(cx.store(), ev);
+        let (ran, disposition) = self.0.on_input(cx, ev);
         if ran {
             // The callbacks may have changed app state: the host renders after this batch.
             cx.mark_changed();
@@ -151,7 +151,7 @@ impl Modifier for GestureModifier {
         let listener: EventListener = Rc::new(move |ecx: &mut EventCx<'_, ValidatedEvent<'_>>| {
             let ev = ecx.event();
             if ev.node() == node && ecx.current_target() == node {
-                st.on_stage2(node, id, ev);
+                st.on_stage2(node, id, ecx);
             }
         });
         for kind in ALL_KINDS

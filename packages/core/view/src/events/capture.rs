@@ -105,6 +105,11 @@ impl CaptureMirror {
         self.get(pointer_key_of(ev)?).map(|c| c.node).filter(|node| !node.is_null())
     }
 
+    /// The node that claimed the pointer `key`. None while it is free, or only kept at its hit.
+    fn claimant(&self, key: PointerKey) -> Option<NodeId> {
+        self.get(key).filter(|c| c.explicit && !c.node.is_null()).map(|c| c.node)
+    }
+
     /// The node that does not hear of `ev`: when a node takes the pointer from one inside it, the loss of that one
     /// bubbles up to it (W3C), but it has lost nothing. All others around it have to know.
     pub(crate) fn keeper(&self, ev: &ValidatedEvent<'_>) -> Option<NodeId> {
@@ -175,6 +180,17 @@ impl CaptureMirror {
             self.clear(key);
         }
     }
+}
+
+/// Gives the pointer of `ev` to `node`, whose recognizer took it. Says no if it is claimed already.
+pub(crate) fn claim_for(
+    captures: &mut CaptureMirror,
+    capture_requests: &mut PointerCaptureRequests,
+    ev: &ValidatedEvent<'_>,
+    node: NodeId,
+) -> bool {
+    pointer_key_of(ev).is_some_and(|key| captures.claimant(key).is_none())
+        && request_capture_for(captures, capture_requests, ev, node, true)
 }
 
 /// Shared W3C sequential pointer-capture request helper for both [`EventCx`] and [`super::ViewInputCtx`].
@@ -274,10 +290,19 @@ impl EventCx<'_, ValidatedEvent<'_>> {
     /// the pointer is free or a touch or pen only captured its hit implicitly: that leaves an
     /// ancestor free to recognize a swipe.
     pub fn explicit_pointer_capture_target(&self) -> Option<NodeId> {
-        self.captures
-            .get(self.pointer_key()?)
-            .filter(|c| c.explicit && !c.node.is_null())
-            .map(|c| c.node)
+        self.captures.claimant(self.pointer_key()?)
+    }
+
+    /// Gives `node` the touches and pens that went down in it and that nobody claimed. For an event that names no
+    /// pointer, as when the host tells that a gesture of `node` is active.
+    pub fn claim_implicit_pointers(&mut self, node: NodeId) {
+        for at in 0..self.captures.slice().len() {
+            let Capture { key, node: hit, explicit, .. } = self.captures.entries[at];
+            let mut around = std::iter::successors(Some(hit), |&at| self.store.parent(at));
+            if !explicit && !hit.is_null() && around.any(|at| at == node) {
+                request(self.captures, self.capture_requests, key, node, true, true);
+            }
+        }
     }
 }
 

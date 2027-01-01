@@ -309,12 +309,14 @@ fn small_things_are_large_enough_for_a_finger() {
         });
         sheet.act(|table| table.set(&"b".into(), "parent", &EntityValue::Ref("a".into())));
         sheet.click("deals-cell-0-1", 1, NONE);
-        ["deals-open-0", "deals-knob", "deals-edge-1"].map(|id| {
+        // Only a mouse drags the edge of a column. A finger on a title scrolls, and the menu makes the column wider.
+        assert_eq!(sheet.has("deals-edge-1"), kind == PointerKind::Fine);
+        ["deals-open-0", "deals-knob"].map(|id| {
             sheet.surface.store().try_row::<Interaction>(sheet.node(id)).map_or(0, |row| row.hit_outset_left())
         })
     };
-    assert_eq!(reaches(PointerKind::Fine), [6, 8, 0]);
-    assert_eq!(reaches(PointerKind::Coarse), [11, 18, 18]);
+    assert_eq!(reaches(PointerKind::Fine), [6, 8]);
+    assert_eq!(reaches(PointerKind::Coarse), [11, 18]);
 }
 
 /// Only a column that is sorted can be sorted no more. This would move everything below it in a menu that fades out.

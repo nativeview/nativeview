@@ -47,7 +47,7 @@ impl GestureHost for HeadlessArenaHost<'_> {
     fn scroll_pending(&self, _key: PointerKey) -> bool { self.scroll_pending }
     fn cancel_scroll(&mut self) { self.requests.cancelled_scroll = true; }
     fn cancel_context_menu(&mut self, _key: PointerKey) { self.requests.cancelled_context_menu = true; }
-    fn take_over(&mut self, key: PointerKey, _timestamp: TimestampUs) {
+    fn take_over(&mut self, key: PointerKey, _node: NodeId, _timestamp: TimestampUs) {
         self.requests.taken_over_pointers.push(key.id);
     }
 }

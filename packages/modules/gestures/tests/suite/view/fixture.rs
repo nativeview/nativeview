@@ -10,6 +10,7 @@ use nativeview_abi::{
     NodeId, NvTrackpadPhase, RawPointerInput, RawTrackpadInput, TimestampUs,
 };
 use nativeview_engine::Viewport;
+use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::Length;
 use nativeview_tables::tables::{Interaction, Layout, Position, TouchAction, core_realization_order};
@@ -113,8 +114,17 @@ impl ViewFx {
         handled
     }
 
+    /// Hands the captures that the app asked for to the scene, as hosts do after every batch.
+    pub fn apply_captures(&mut self) {
+        let requests = PointerCaptureRequests::collect(|sink| self.surface.drain_pointer_capture_requests(sink));
+        for request in requests.as_slice() {
+            let _is_down = self.scene.request_pointer_capture(self.surface.store(), *request);
+        }
+    }
+
     fn deliver(&mut self) {
         let _ = self.dispatch();
+        self.apply_captures();
         self.reconcile();
     }
 

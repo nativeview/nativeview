@@ -51,7 +51,7 @@ mod native {
         }
         fn cancel_scroll(&mut self) {}
         fn cancel_context_menu(&mut self, _: PointerKey) {}
-        fn take_over(&mut self, _: PointerKey, _: TimestampUs) {}
+        fn take_over(&mut self, _: PointerKey, _: NodeId, _: TimestampUs) {}
     }
 
     struct Engine {

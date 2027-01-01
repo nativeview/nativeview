@@ -108,7 +108,7 @@ impl GestureHost for SceneHost<'_, '_> {
         true
     }
 
-    fn take_over(&mut self, key: PointerKey, timestamp: TimestampUs) {
+    fn take_over(&mut self, key: PointerKey, _node: NodeId, timestamp: TimestampUs) {
         self.cx.request_take_over(key, timestamp);
     }
 }

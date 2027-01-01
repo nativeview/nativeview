@@ -270,6 +270,13 @@ impl<'a> ViewInputCtx<'a> {
         capture::request_capture_for(self.captures, self.capture_requests, ev, node, true)
     }
 
+    /// Gives the pointer of `ev` to `node`, whose recognizer took it. Whoever follows the pointer too learns of it and
+    /// lets go. Says no if it is claimed already.
+    #[inline]
+    pub fn claim_pointer(&mut self, ev: &ValidatedEvent<'_>, node: NodeId) -> bool {
+        capture::claim_for(self.captures, self.capture_requests, ev, node)
+    }
+
     /// The node that has the pointer of `ev`, or gets it with its next sample.
     #[inline]
     pub fn pointer_owner(&self, ev: &ValidatedEvent<'_>) -> Option<NodeId> {

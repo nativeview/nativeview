@@ -9,7 +9,7 @@ use nativeview_reactive::{LocalSignal, Memo, StoredValue, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, CursorKind};
 use nativeview_tables::{StylePatchExt, TouchAction};
-use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View, table_effect};
+use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View, table_effect, use_style_env};
 use nativeview_virtual_list::RecycledCell;
 
 use super::boxes::cell_box;
@@ -159,7 +159,8 @@ fn column(sheet: Sheet, slot: RecycledCell, field: Rc<Field>, is_first: bool) ->
                     ))
             },
         ))
-        .child(edge(sheet, slot, field))
+        // A finger scrolls the titles too, and the menu makes a column wider step by step.
+        .child(Show::new(|| !use_style_env().coarse_pointer, move || edge(sheet, slot, Rc::clone(&field))))
 }
 
 const fn direction(order: Order) -> AriaSortDirection {
@@ -169,7 +170,7 @@ const fn direction(order: Order) -> AriaSortDirection {
     }
 }
 
-/// The edge of a column. Dragging it makes the column wider, and a double click gives it back its first width.
+/// The edge of a column, for a mouse. Dragging it makes the column wider, and a double click gives it back its first width.
 fn edge(sheet: Sheet, slot: RecycledCell, field: Rc<Field>) -> impl View {
     let (frame, table) = (sheet.frame, sheet.frame.table);
     let from = StoredValue::new(0.0_f32);
@@ -187,7 +188,7 @@ fn edge(sheet: Sheet, slot: RecycledCell, field: Rc<Field>) -> impl View {
     on_cleanup(stop.clone());
     Node::new()
         .test_id(move || slot.in_use().map(|cell| frame.id(format_args!("edge-{}", cell.col))))
-        // Screen readers use the menu, which makes a column wider step by step.
+        // Screen readers use the menu.
         .aria(AriaProps::new().hidden(true))
         .style(move || {
             let theme = use_theme();
@@ -197,7 +198,6 @@ fn edge(sheet: Sheet, slot: RecycledCell, field: Rc<Field>) -> impl View {
                 .inset_top_px(0.0)
                 .inset_bottom_px(0.0)
                 .width_px(EDGE)
-                .hit_outset_x(shared::reach(EDGE, 0.0))
                 .cursor(CursorKind::ColResize)
                 .touch_action(TouchAction::NONE)
                 .capture_on_primary_down()

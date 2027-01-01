@@ -209,7 +209,8 @@ pub(super) fn finalize(cut: Vec<Rc<Handlers>>) {
 pub(super) struct ActiveContact {
     pub(super) key: PointerKey,
     pub(super) down_node: NodeId,
-    pub(super) taken_over: bool,
+    /// The node whose gesture took it.
+    pub(super) taken_by: Option<NodeId>,
 }
 
 /// The Stage 3 engine's view of the surface: the targeted event's node is the hit; nothing
@@ -240,14 +241,14 @@ impl GestureHost for ViewHost<'_> {
     }
     fn cancel_scroll(&mut self) {}
     fn cancel_context_menu(&mut self, _key: PointerKey) {}
-    fn take_over(&mut self, key: PointerKey, _timestamp: TimestampUs) {
+    fn take_over(&mut self, key: PointerKey, node: NodeId, _timestamp: TimestampUs) {
         if let Some(contact) = self
             .contacts
             .iter_mut()
             .flatten()
             .find(|c| c.key == key)
         {
-            contact.taken_over = true;
+            contact.taken_by = Some(node);
             return;
         }
         if let Some(down_node) = self.hit
@@ -257,7 +258,7 @@ impl GestureHost for ViewHost<'_> {
             *slot = Some(ActiveContact {
                 key,
                 down_node,
-                taken_over: true,
+                taken_by: Some(node),
             });
         }
     }

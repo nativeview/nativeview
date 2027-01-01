@@ -21,9 +21,9 @@ use super::fixture::{Down, Log, Move, S, Stage, Up, ViewFx, id_slot, log, place,
 
 /// An engine outside this thread's view of things (no `HostEngineMark`), as an app built as
 /// its own dynamic library sees its host's engine.
-struct Foreign<'a> {
-    store: &'a NodeStore,
-    hit: Option<NodeId>,
+pub(super) struct Foreign<'a> {
+    pub(super) store: &'a NodeStore,
+    pub(super) hit: Option<NodeId>,
 }
 
 impl GestureHost for Foreign<'_> {
@@ -44,7 +44,7 @@ impl GestureHost for Foreign<'_> {
     }
     fn cancel_scroll(&mut self) {}
     fn cancel_context_menu(&mut self, _: PointerKey) {}
-    fn take_over(&mut self, _: PointerKey, _: TimestampUs) {}
+    fn take_over(&mut self, _: PointerKey, _: NodeId, _: TimestampUs) {}
 }
 
 fn manual(log: &Log) -> Gesture<nativeview_gestures::StateChangeEvent> {

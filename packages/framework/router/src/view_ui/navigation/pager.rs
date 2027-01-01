@@ -185,6 +185,7 @@ impl<R: Routable> Pager<R> {
 /// `Tabs` provides the labels and badge data through [`crate::TabSpec`].
 pub struct TopTabNavigator<T, R> {
     options: EdgeSwipeConfig,
+    swipeable: Option<bool>,
     labels: bar::Labels,
     icon: Option<bar::Icons<T>>,
     adaptation: TabBarAdaptation,
@@ -202,6 +203,7 @@ impl<T, R> Default for TopTabNavigator<T, R> {
     fn default() -> Self {
         Self {
             options: EdgeSwipeConfig::default(),
+            swipeable: None,
             labels: bar::Labels::default(),
             icon: None,
             adaptation: TabBarAdaptation::default(),
@@ -242,6 +244,13 @@ impl<T, R> TopTabNavigator<T, R> {
     /// Place the strip below the outlet on compact windows.
     pub fn bottom(mut self) -> Self {
         self.bottom = true;
+        self
+    }
+
+    /// Whether a swipe on a page goes to the tab beside it. It does by default with a bar at the top. With one at the
+    /// bottom it does not, as in other apps on phones: there, a swipe belongs to what is on the page.
+    pub fn swipeable(mut self, is_swipeable: bool) -> Self {
+        self.swipeable = Some(is_swipeable);
         self
     }
 
@@ -337,8 +346,9 @@ impl<T: Copy + Ord + 'static, R: Routable> View for TopTabNavigator<T, R> {
             };
             provide_context(bar);
             Pager::install(tabs, bar);
+            let is_swipeable = self.swipeable.unwrap_or(!bottom);
             let can_swipe = Memo::new(move || {
-                if count < 2 || sidebar.get() {
+                if !is_swipeable || count < 2 || sidebar.get() {
                     return false;
                 }
                 let _ = tabs.nav.rev.get();

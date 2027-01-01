@@ -383,7 +383,7 @@ impl GestureHost for TestHost<'_> {
     fn cancel_context_menu(&mut self, _key: PointerKey) {
         self.requests.cancel_menu += 1;
     }
-    fn take_over(&mut self, _key: PointerKey, _ts: TimestampUs) {
+    fn take_over(&mut self, _key: PointerKey, _node: NodeId, _ts: TimestampUs) {
         self.requests.take_over += 1;
     }
 }

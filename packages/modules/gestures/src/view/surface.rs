@@ -27,6 +27,7 @@ use nativeview_reactive::{
     ScopeId, catch_boundary_panic, in_scope, is_scope_alive, is_scope_faulted, throw_error,
 };
 use nativeview_store::{NodeSlotTable, NodeStore, Transaction};
+use nativeview_view::{EventCx, ViewInputCtx};
 
 pub(crate) use super::attached::Needs;
 use super::attached::{
@@ -121,7 +122,7 @@ impl Inner {
                 *slot = None;
             }
         }
-        let entry = ActiveContact { key, down_node, taken_over: false };
+        let entry = ActiveContact { key, down_node, taken_by: None };
         if let Some(slot) = self.contacts.iter_mut().find(|s| s.is_some_and(|c| c.key == key)) {
             *slot = Some(entry);
             return;
@@ -379,10 +380,16 @@ impl ViewGestures {
     }
 
     /// A Stage 2 `NV_TABLE_GESTURE` event for attached gesture `entry` of `node`.
-    pub(crate) fn on_stage2(&self, node: NodeId, entry: u32, ev: &ValidatedEvent<'_>) {
+    pub(crate) fn on_stage2(&self, node: NodeId, entry: u32, cx: &mut EventCx<'_, ValidatedEvent<'_>>) {
+        let ev = cx.event();
         let (Some(g), Some(slot)) = (GestureEvent::decode(ev), ev.gesture_slot()) else {
             return;
         };
+        let surface = ev.surface();
+        // A browser goes on with the samples of the contact. A scene cancels it, and then there is nothing to claim.
+        if g.common().phase == NvGesturePhase::Active && g.common().pointer_count > 0 {
+            cx.claim_implicit_pointers(node);
+        }
         let queue = {
             let mut inner = self.inner.borrow_mut();
             if !inner.stage2 {
@@ -393,7 +400,7 @@ impl ViewGestures {
                 inner.swallows = [None; MAX_ACTIVE_POINTERS];
             }
             // Looked up per event: the host may replace its engine (and queue) at any time.
-            GestureCommandQueue::published(ev.surface()).unwrap_or_else(|| inner.inert.clone())
+            GestureCommandQueue::published(surface).unwrap_or_else(|| inner.inert.clone())
         };
         self.dispatch(node, slot, &g, Some(entry), queue);
     }
@@ -411,13 +418,13 @@ impl ViewGestures {
     /// [`DERIVED_PRESS_WINDOW_US`] of `PointerUp` (matching Stage 2 and Web behavior), without
     /// ever swallowing keyboard `Press` (`detail == 0`) or unrelated simultaneous taps.
     /// Returns `(callbacks_ran, disposition)`.
-    pub(crate) fn on_input(&self, store: &NodeStore, ev: &ValidatedEvent<'_>) -> (bool, Disposition) {
+    pub(crate) fn on_input(&self, cx: &mut ViewInputCtx<'_>, ev: &ValidatedEvent<'_>) -> (bool, Disposition) {
         if ev.interaction() == Some(InteractionEvent::Press) {
             let mut inner = self.inner.borrow_mut();
             if !Self::stage3(&inner) || ev.payload_u32(2) == 0 {
                 return (false, Disposition::PassThrough);
             }
-            let consumed = inner.consume_matching_swallow(store, ev.node(), ev.timestamp());
+            let consumed = inner.consume_matching_swallow(cx.store(), ev.node(), ev.timestamp());
             let disp = if consumed {
                 Disposition::Consumed
             } else {
@@ -436,10 +443,10 @@ impl ViewGestures {
         {
             self.inner
                 .borrow_mut()
-                .record_down(store, s.key, ev.node(), s.timestamp);
+                .record_down(cx.store(), s.key, ev.node(), s.timestamp);
         }
         let hit = Some(ev.node()).filter(|n| !n.is_null());
-        let ran = self.drive(store, ev.surface(), |local, host, out| {
+        let ran = self.drive(cx.store(), ev.surface(), |local, host, out| {
             host.hit = hit;
             match &sample {
                 Sample::Pointer(s) => local.on_pointer(host, s, out),
@@ -452,13 +459,13 @@ impl ViewGestures {
                 PointerPhase::Up => {
                     let mut inner = self.inner.borrow_mut();
                     if let Some(contact) = inner.take_contact(s.key)
-                        && contact.taken_over
+                        && contact.taken_by.is_some()
                     {
                         let up_node = ev.node();
                         if !contact.down_node.is_null()
-                            && store.is_live(contact.down_node)
+                            && cx.store().is_live(contact.down_node)
                             && !up_node.is_null()
-                            && store.is_live(up_node)
+                            && cx.store().is_live(up_node)
                         {
                             inner.push_swallow(PendingSwallow {
                                 key: s.key,
@@ -478,7 +485,15 @@ impl ViewGestures {
                         inner.clear_swallows_for_key(s.key);
                     }
                 }
-                PointerPhase::Down | PointerPhase::Move | PointerPhase::Leave => {}
+                // A gesture took it with this sample, or since the last one: a hold does that while the finger rests.
+                PointerPhase::Down | PointerPhase::Move => {
+                    let inner = self.inner.borrow();
+                    let contact = inner.contacts.iter().flatten().find(|contact| contact.key == s.key);
+                    if let Some(node) = contact.and_then(|contact| contact.taken_by) {
+                        let _is_new = cx.claim_pointer(ev, node);
+                    }
+                }
+                PointerPhase::Leave => {}
             }
         }
         (ran, Disposition::PassThrough)
