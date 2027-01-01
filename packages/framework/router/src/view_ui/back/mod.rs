@@ -7,12 +7,12 @@ mod system;
 use nativeview_reactive::{
     LocalSignal, ScopeId, Signal, StoredValue, batch, create_effect_in_scope, current_scope_id, try_use_context,
 };
+use nativeview_view::ContactFollower;
 
 use crate::gesture::{
     EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipeVisual, InteractiveBackGesture, PresentationDrag,
 };
 use crate::{NavDirection, RoutePresentation};
-use super::contact::Recognizer;
 use system::Handlers;
 
 pub(super) use container::container;
@@ -296,7 +296,7 @@ impl BackGestureState {
     }
 }
 
-impl Recognizer for BackGestureState {
+impl ContactFollower for BackGestureState {
     fn dragging(&self) -> Option<bool> {
         self.tracking.try_with(|t| {
             if t.external {

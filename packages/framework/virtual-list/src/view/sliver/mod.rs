@@ -17,7 +17,6 @@ pub use descriptors::Sliver;
 
 use std::sync::Arc;
 
-use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
@@ -37,6 +36,7 @@ use crate::view::measure::LayoutMark;
 use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::{below_pinned, pos_finite, sized};
 use crate::view::slot::on_scroll_settled;
+use crate::view::touch::held_by_touch;
 use crate::view::sliver::render::{
     build_sliver_boxes, build_sliver_items, pinned_headers,
 };
@@ -111,7 +111,7 @@ pub fn SliverScrollView(
     /// Optional `test_id` applied to the scroll container and sub-elements.
     #[prop(default)]
     test_id: OptTextProp,
-    /// Optional user [`TypedStyle`] merged onto the outer wrapper.
+    /// Optional user [`TypedStyle`] merged onto the scroll container.
     #[prop(default)]
     nv_style: OptProp<TypedStyle>,
     /// Optional extra [`ModifierList`] attached to the scroll container.
@@ -204,7 +204,7 @@ pub fn SliverScrollView(
         scroll_node = scroll_node.aria(container_aria);
     }
 
-    scroll_node
+    scroll_node = scroll_node
         .with(
             ScrollProps::new()
                 .axes(scroll_axes)
@@ -289,16 +289,10 @@ pub fn SliverScrollView(
             let ev = cx.event();
             let now_ms = ev.timestamp().0 / 1_000;
             ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
-        })
-        .on_pointer(InteractionEvent::PointerDown, move |_| {
-            ctrl.set_user_scroll_state(UserScrollState::Dragging);
-        })
-        .on_pointer(InteractionEvent::PointerUp, move |_| {
-            ctrl.set_user_scroll_state(UserScrollState::Idle);
-        })
-        .on_pointer(InteractionEvent::PointerCancel, move |_| {
-            ctrl.set_user_scroll_state(UserScrollState::Idle);
-        })
-        .child((pinned_headers(ctrl, base_id.clone()), canvas, mark.node()))
-        .into_any_view()
+        });
+    held_by_touch(scroll_node, move |is_down| {
+        ctrl.set_user_scroll_state(if is_down { UserScrollState::Dragging } else { UserScrollState::Idle });
+    })
+    .child((pinned_headers(ctrl, base_id.clone()), canvas, mark.node()))
+    .into_any_view()
 }

@@ -36,6 +36,7 @@ use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::{pos_finite, sized};
 use crate::view::rows::key_to_nav_direction;
 use crate::view::slot::on_scroll_settled;
+use crate::view::touch::held_by_touch;
 
 /// Headless dual-axis X×Y virtualized 2D grid component backed by [`crate::Grid2DLayout`].
 ///
@@ -161,7 +162,7 @@ pub fn VirtualGrid2D(
     /// Optional `test_id` applied to the scroll container and sub-elements.
     #[prop(default)]
     test_id: OptTextProp,
-    /// Optional user [`TypedStyle`] merged onto the outer wrapper.
+    /// Optional user [`TypedStyle`] merged onto the scroll container.
     #[prop(default)]
     nv_style: OptProp<TypedStyle>,
     /// Optional extra [`ModifierList`] attached to the scroll container.
@@ -418,16 +419,10 @@ pub fn VirtualGrid2D(
             let ev = cx.event();
             let now_ms = ev.timestamp().0 / 1_000;
             ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
-        })
-        .on_pointer(InteractionEvent::PointerDown, move |_| {
-            ctrl.set_user_scroll_state(UserScrollState::Dragging);
-        })
-        .on_pointer(InteractionEvent::PointerUp, move |_| {
-            ctrl.set_user_scroll_state(UserScrollState::Idle);
-        })
-        .on_pointer(InteractionEvent::PointerCancel, move |_| {
-            ctrl.set_user_scroll_state(UserScrollState::Idle);
         });
+    scroll_node = held_by_touch(scroll_node, move |is_down| {
+        ctrl.set_user_scroll_state(if is_down { UserScrollState::Dragging } else { UserScrollState::Idle });
+    });
     if keyboard_navigation {
         scroll_node = scroll_node.on_key(InteractionEvent::KeyDown, move |cx| {
             let Some(nav_dir) = key_to_nav_direction(cx.event().key()) else {

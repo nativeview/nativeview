@@ -26,6 +26,7 @@ pub(crate) mod hold;
 pub(crate) mod measure;
 pub(crate) mod slot;
 pub mod sticky;
+mod touch;
 
 pub use aria::AriaConfig;
 pub use config::VirtualListControllerConfig;

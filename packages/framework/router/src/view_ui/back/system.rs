@@ -10,12 +10,11 @@ use nativeview_reactive::{
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
-use nativeview_view::{ChildTarget, Modifier, MountCx, Node, Show, View, on_reconcile_end};
+use nativeview_view::{ChildTarget, ContactFollower, Modifier, MountCx, Node, Show, View, on_reconcile_end};
 
 use super::BackGestureState;
 use crate::{EdgeSwipeOutcome, NavigationError, Navigator, Routable, try_use_is_focused};
 use crate::view_ui::closing::quit;
-use crate::view_ui::contact::Recognizer;
 use crate::view_ui::navigation::BackLayers;
 
 #[derive(Clone, Copy)]

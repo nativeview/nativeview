@@ -57,6 +57,8 @@ nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-reactive = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-test-support = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-virtual-list = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

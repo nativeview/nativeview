@@ -8,13 +8,12 @@ use nativeview_reactive::{
     provide_context, set_scope_activity, untrack,
 };
 use nativeview_view::{
-    AnyView, AriaProps, ChildTarget, MountCx, Node, OptTextProp, Show, View, with_mount_cx,
+    AnyView, AriaProps, ChildTarget, ContactFollower, MountCx, Node, OptTextProp, Show, View, with_mount_cx,
 };
 
 use super::slide::{Motion, Slide};
 use super::style::{SlotDisplayMode, card_peek_strip_view, slot_style, underlay_scrim};
 use crate::view_ui::back::Preview;
-use crate::view_ui::contact::Recognizer;
 use crate::{BackGestureState, RoutePresentation, RouteTransition};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

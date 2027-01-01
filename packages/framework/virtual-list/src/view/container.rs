@@ -31,6 +31,7 @@ use crate::view::rows::{
 use crate::view::slot::on_scroll_settled;
 use crate::view::sticky::pinned_headers;
 use crate::view::{pos_finite, sized};
+use crate::view::touch::held_by_touch;
 
 /// Arguments passed to [`mount_virtual_scroll_view`] by `VirtualList`, `VirtualGrid`, and
 /// `VirtualMasonry`.
@@ -349,16 +350,14 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             let ev = cx.event();
             let now_ms = ev.timestamp().0 / 1_000;
             ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
-        })
-        .on_pointer(InteractionEvent::PointerDown, move |_| {
-            ctrl.on_pointer_down();
-        })
-        .on_pointer(InteractionEvent::PointerUp, move |_| {
-            ctrl.on_pointer_up_or_cancel();
-        })
-        .on_pointer(InteractionEvent::PointerCancel, move |_| {
-            ctrl.on_pointer_up_or_cancel();
         });
+    scroll_node = held_by_touch(scroll_node, move |is_down| {
+        if is_down {
+            ctrl.on_pointer_down();
+        } else {
+            ctrl.on_pointer_up_or_cancel();
+        }
+    });
     if args.keyboard_navigation {
         scroll_node = scroll_node.on_key(InteractionEvent::KeyDown, move |cx| {
             let Some(nav_dir) = key_to_nav_direction(cx.event().key()) else {

@@ -2,6 +2,7 @@
 //! [`DragPayloadView`].
 
 mod capture;
+mod contact;
 mod cx;
 mod dispatch;
 mod focus_within;
@@ -27,6 +28,7 @@ use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NvTable, TableKey, Tran
 use nativeview_tables::tables::Layout;
 use smallvec::SmallVec;
 
+pub use contact::{ContactFollower, PointerContact};
 pub use cx::{DragPayloadView, EventCx, ViewInputCtx};
 pub use focus_within::FocusWithin;
 pub use frame::ViewFrameTick;

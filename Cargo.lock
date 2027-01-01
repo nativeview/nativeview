@@ -6775,6 +6775,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
+ "nativeview-virtual-list",
  "nativeview-workspace-hack",
 ]
 

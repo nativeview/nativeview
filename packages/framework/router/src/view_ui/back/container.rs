@@ -7,11 +7,10 @@ use nativeview_tables::tables::{
     TEXT_HIGHLIGHT_FLAG_END_HANDLE, TEXT_HIGHLIGHT_FLAG_START_HANDLE, TextHighlightKind,
     TextHighlights, Visual,
 };
-use nativeview_view::{AnyView, EventCx, Node, table_fn};
+use nativeview_view::{AnyView, ContactFollower, EventCx, Node, PointerContact, table_fn};
 
 use crate::gesture::{DragAxis, EdgeSwipeBlockers, EdgeSwipeOutcome};
 use crate::RoutePresentation;
-use crate::view_ui::contact::{Contact, Recognizer};
 use crate::view_ui::retention::SPLIT_BREAKPOINT_PX;
 use super::BackGestureState;
 
@@ -137,7 +136,7 @@ pub(in crate::view_ui) fn container(
     if !gesture.edge_swipe_enabled {
         return AnyView::new(container.child(slots));
     }
-    let contact = Contact::new(gesture);
+    let contact = PointerContact::new(gesture);
     let (press, moved, lifted) = (contact.clone(), contact.clone(), contact.clone());
     let container = container
         .on_pointer(InteractionEvent::PointerDown, move |ev_cx| {

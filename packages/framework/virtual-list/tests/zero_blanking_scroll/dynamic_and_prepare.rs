@@ -525,15 +525,17 @@ fn scroll_event_prepare_premounts_without_scroll_mutation_and_clamps_hostile_rec
     });
     assert_eq!(after_snap, (0..10, 10, 0..10), "ScrollEvent::Snap must clear prepared_window");
 
-    // 4c. PointerUp clears prepared_window on SliverScrollView and VirtualGrid2D.
+    // 4c. A press that lifts clears prepared_window on SliverScrollView and VirtualGrid2D.
     prepare_all(&mut rt, 2_200);
-    let mut ptr_buf = EventBatchBuf::with_capacity(2, 0);
+    let mut ptr_buf = EventBatchBuf::with_capacity(4, 0);
     for node in [sliver_scroller, grid_scroller] {
-        ptr_buf.push_pointer(PointerEventInput {
-            surface: SurfaceId::ROOT, node, timestamp: TimestampUs(2_216_000),
-            event: InteractionEvent::PointerUp, x: 10.0, y: 10.0, pointer_id: 1,
-            flags: EventFlags::EMPTY, buttons: 0, pointer_type: 0, primary: true, norm: None,
-        });
+        for (event, buttons) in [(InteractionEvent::PointerDown, 1), (InteractionEvent::PointerUp, 0)] {
+            ptr_buf.push_pointer(PointerEventInput {
+                surface: SurfaceId::ROOT, node, timestamp: TimestampUs(2_216_000),
+                event, x: 10.0, y: 10.0, pointer_id: 1,
+                flags: EventFlags::EMPTY, buttons, pointer_type: 0, primary: true, norm: None,
+            });
+        }
     }
     let _ = rt.dispatch_events(ptr_buf.as_validated()).expect("ptr up");
     let _ = rt.tick_ex(1.0 / 60.0, 2_216).expect("ptr tick");

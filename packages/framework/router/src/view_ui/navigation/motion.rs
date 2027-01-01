@@ -3,9 +3,8 @@
 use nativeview_abi::{InteractionEvent, NV_POINTER_ID_ALL};
 use nativeview_interop::traits::{Locale, ReducedMotion, use_trait};
 use nativeview_reactive::{LocalSignal, Memo, create_effect, untrack};
-use nativeview_view::{FrameLoop, Node, use_frame_loop};
+use nativeview_view::{ContactFollower, FrameLoop, Node, PointerContact, use_frame_loop};
 
-use crate::view_ui::contact::{Contact, Recognizer};
 use crate::{EdgeSwipeConfig, PageSwipe};
 
 #[derive(Clone, Copy)]
@@ -16,7 +15,7 @@ pub(super) struct Motion {
     count: usize,
 }
 
-impl Recognizer for Motion {
+impl ContactFollower for Motion {
     fn dragging(&self) -> Option<bool> {
         self.read()?.contact_drags()
     }
@@ -117,7 +116,7 @@ impl Motion {
         bounded: bool,
     ) -> Node {
         let state = self.state;
-        let contact = Contact::new(self);
+        let contact = PointerContact::new(self);
         let (press, moved, lifted) = (contact.clone(), contact.clone(), contact.clone());
         let node = node
             .on_pointer(InteractionEvent::PointerDown, move |cx| {
