@@ -3,7 +3,7 @@
 //!
 //! [`use_passage_links`] measures where every bound passage stands. From that
 //! [`PassageLinks::align`] brings the counterpart of a picked passage to the same height, and
-//! [`PassageGutter`] draws a line between the two that follows while either side scrolls.
+//! [`PassageGutter`] draws a line or a ribbon between the two that follows while either side scrolls.
 //!
 //! Which passages belong together is decided by their key alone: bind the same key on each surface.
 //! What is selected, and how a selected passage looks, stays with the application.
@@ -14,12 +14,13 @@ mod gutter;
 
 pub use geometry::{align, attachment, in_sight, Alignment, Attachment, PassageBox, SurfaceBox};
 #[cfg(feature = "svg")]
-pub use gutter::{ConnectorStyle, PassageGutter};
+pub use gutter::{ConnectorShape, ConnectorStyle, PassageGutter};
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use nativeview_engine::LayoutRect;
 use nativeview_reactive::{create_effect, on_cleanup, untrack, LocalSignal, Memo, ReadSignal, StoredValue};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AnchorPlacement, ScrollAxes};
@@ -63,20 +64,16 @@ pub struct SurfaceFrame {
     pub content: f32,
 }
 
-/// A passage as laid out: its top edge in the window as if nothing were scrolled, and its height.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct LaidOut {
-    top: f32,
-    height: f32,
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Surface {
+    left: f32,
+    width: f32,
     top: f32,
     height: f32,
     content: f32,
     /// Every binding of a key by its number. A passage may run over several nodes.
-    passages: HashMap<Rc<str>, Vec<(u32, LaidOut)>>,
+    /// Their places are those in the window as if nothing were scrolled.
+    passages: HashMap<Rc<str>, Vec<(u32, LayoutRect)>>,
 }
 
 impl Surface {
@@ -86,13 +83,20 @@ impl Surface {
 
     fn passage(&self, key: &str) -> Option<PassageBox> {
         let parts = self.passages.get(key)?;
-        let top = parts.iter().map(|(_, part)| part.top).reduce(f32::min)?;
-        let bottom = parts.iter().map(|(_, part)| part.top + part.height).reduce(f32::max)?;
+        let top = parts.iter().map(|(_, part)| part.y).reduce(f32::min)?;
+        let bottom = parts.iter().map(|(_, part)| part.y + part.height).reduce(f32::max)?;
         Some(PassageBox { top: top - self.top, height: bottom - top })
     }
 
+    /// The left and the right edge of a passage.
+    fn sides(&self, key: &str) -> Option<(f32, f32)> {
+        let parts = self.passages.get(key)?;
+        let left = parts.iter().map(|(_, part)| part.x).reduce(f32::min)?;
+        Some((left, parts.iter().map(|(_, part)| part.x + part.width).reduce(f32::max)?))
+    }
+
     /// Puts the place of one binding, or takes it out.
-    fn put(&mut self, key: &Rc<str>, binding: u32, place: Option<LaidOut>) {
+    fn put(&mut self, key: &Rc<str>, binding: u32, place: Option<LayoutRect>) {
         let parts = self.passages.entry(Rc::clone(key)).or_default();
         parts.retain(|(known, _)| *known != binding);
         parts.extend(place.map(|place| (binding, place)));
@@ -134,22 +138,24 @@ pub struct PassageLinks {
 type AnchorName = Memo<Option<Cow<'static, str>>>;
 
 mod node {
+    use nativeview_engine::LayoutRect;
+
     use super::AnchorName;
 
     /// What [`super::PassageLinks::passage`] can bind: a box, or words as a `Text`, also in an `AttributedText`.
     pub trait PassageNode: Sized {
-        /// Gives the node `name` as an anchor, and tells `place` its top edge and its height after every layout.
+        /// Gives the node `name` as an anchor, and tells `place` where it is after every layout.
         #[doc(hidden)]
-        fn measured(self, name: AnchorName, place: impl Fn(f32, f32) + 'static) -> Self;
+        fn measured(self, name: AnchorName, place: impl Fn(LayoutRect) + 'static) -> Self;
     }
 
     macro_rules! impl_passage_node {
         ($($ty:ty),*) => {$(
             impl PassageNode for $ty {
-                fn measured(self, name: AnchorName, place: impl Fn(f32, f32) + 'static) -> Self {
+                fn measured(self, name: AnchorName, place: impl Fn(LayoutRect) + 'static) -> Self {
                     self.anchor_name(move || name.get()).on_layout(move |cx| {
                         let event = cx.event();
-                        place(event.y(), event.height());
+                        place(LayoutRect { x: event.x(), y: event.y(), width: event.width(), height: event.height() });
                     })
                 }
             }
@@ -192,8 +198,10 @@ impl PassageLinks {
             ))
             .on_layout(move |cx| {
                 let event = cx.event();
-                let (top, height) = (event.y(), event.height());
+                let (left, top, width, height) = (event.x(), event.y(), event.width(), event.height());
                 surface.with_mut(|s| {
+                    s.left = left;
+                    s.width = width;
                     s.top = top;
                     s.height = height;
                 });
@@ -233,7 +241,7 @@ impl PassageLinks {
     #[must_use]
     pub fn passage<N: PassageNode>(self, side: LinkSide, key: impl Into<Rc<str>>, node: N) -> N {
         let (place, name) = self.bind(side, key.into());
-        node.measured(name, move |top, height| place(Some(LaidOut { top, height })))
+        node.measured(name, move |rect| place(Some(rect)))
     }
 
     /// Binds a part of `node`, for example some words of a text field, as the passage `key` on
@@ -258,19 +266,19 @@ impl PassageLinks {
                 insides.with_mut(|i| i.insert(Rc::clone(&key), inside));
             }
         });
-        let top = LocalSignal::new(None::<f32>);
+        let whole = LocalSignal::new(None::<LayoutRect>);
         create_effect(move || {
-            let inside = top.get().zip(part.get());
-            place(inside.map(|(top, part)| LaidOut { top: top + part.top, height: part.height }));
+            let inside = whole.get().zip(part.get());
+            place(inside.map(|(whole, part)| LayoutRect { y: whole.y + part.top, height: part.height, ..whole }));
         });
         node.anchor_name(move || name.get()).on_layout(move |cx| {
-            let y = cx.event().y();
-            top.set_if_changed(Some(y));
+            let event = cx.event();
+            whole.set_if_changed(Some(LayoutRect { x: event.x(), y: event.y(), width: event.width(), height: event.height() }));
         })
     }
 
     /// A new binding of `key`: what to call with its place, and with `None` while it has none, and the name of its node.
-    fn bind(self, side: LinkSide, key: Rc<str>) -> (impl Fn(Option<LaidOut>) + 'static, AnchorName) {
+    fn bind(self, side: LinkSide, key: Rc<str>) -> (impl Fn(Option<LayoutRect>) + 'static, AnchorName) {
         let (surface, bound) = (self.surfaces[side.index()], self.bound[side.index()]);
         let binding = self.bindings.with_mut(|last| {
             *last += 1;
@@ -372,6 +380,28 @@ impl PassageLinks {
     #[must_use]
     pub fn scrolled(self, side: LinkSide) -> f32 {
         self.scrolls[side.index()].get()
+    }
+
+    /// Whether the start surface stands on the left.
+    #[must_use]
+    pub fn runs_rightwards(self) -> bool {
+        let [start, end] = self.surfaces.map(|surface| surface.with(|s| s.left));
+        start <= end
+    }
+
+    /// The passage `key` on `side` as one end of a [`crate::components::ribbon::Ribbon`], in window coordinates. Tracks layout and scrolling.
+    #[must_use]
+    #[cfg(feature = "svg")]
+    pub fn ribbon_end(self, side: LinkSide, key: &str) -> Option<crate::components::ribbon::RibbonEnd> {
+        use crate::components::ribbon::RibbonEnd;
+        let scroll = self.scrolls[side.index()].get();
+        self.surfaces[side.index()].with(|s| {
+            let (place, (left, right)) = (s.passage(key)?, s.sides(key)?);
+            Some(RibbonEnd {
+                area: LayoutRect { x: s.left, y: s.top, width: s.width, height: s.height },
+                block: LayoutRect { x: left, y: s.top + place.top - scroll, width: right - left, height: place.height },
+            })
+        })
     }
 
     fn settle(self) {

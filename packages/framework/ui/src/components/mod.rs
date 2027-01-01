@@ -32,6 +32,8 @@ pub mod passage_links;
 pub mod primitives;
 pub mod qr_code;
 pub mod reading;
+#[cfg(feature = "svg")]
+pub mod ribbon;
 pub mod roles;
 pub mod schedule;
 pub mod selection;

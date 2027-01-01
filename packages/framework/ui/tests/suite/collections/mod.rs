@@ -14,6 +14,8 @@ mod live_feed;
 mod media;
 #[cfg(feature = "svg")]
 mod passage_links;
+#[cfg(feature = "svg")]
+mod ribbon;
 mod split_pane;
 mod status_strip;
 mod table_component;

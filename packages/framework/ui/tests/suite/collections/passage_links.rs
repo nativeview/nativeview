@@ -6,10 +6,11 @@ use nativeview_abi::{ColorRgba, EventBatchBuf};
 use nativeview_engine::StoreBackend;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_svg::{Svg, SvgPicture};
+use nativeview_svg::{Svg, SvgPicture, VectorPathCmd};
 use nativeview_ui::components::passage_links::{
-    use_passage_links, ConnectorStyle, LinkSide, PassageBox, PassageGutter, PassageLinks,
+    use_passage_links, ConnectorShape, ConnectorStyle, LinkSide, PassageBox, PassageGutter, PassageLinks,
 };
+use nativeview_ui::components::ribbon::ribbon_path;
 use nativeview_view::{For, Node, View};
 
 use crate::common::UiHarness;
@@ -23,6 +24,8 @@ struct Probe {
     end_height: LocalSignal<f32>,
     end_keys: LocalSignal<Vec<usize>>,
     selected: LocalSignal<usize>,
+    /// What the selected passage is drawn with.
+    shape: LocalSignal<ConnectorShape>,
 }
 
 fn side(probe: Probe, side: LinkSide) -> impl View {
@@ -58,6 +61,7 @@ fn mount() -> (UiHarness, Probe) {
             end_height: LocalSignal::new(50.0),
             end_keys: LocalSignal::new((0..COUNT).collect()),
             selected: LocalSignal::new(0),
+            shape: LocalSignal::new(ConnectorShape::Line),
         };
         let _ = filled.set(probe);
         let keys: Vec<Rc<str>> = (0..COUNT).map(|key| Rc::from(format!("p{key}"))).collect();
@@ -72,7 +76,7 @@ fn mount() -> (UiHarness, Probe) {
                         color: ColorRgba::rgb(1, 2, 3),
                         width: 2.0,
                         dashed: false,
-                        across: key == format!("p{}", probe.selected.get()),
+                        shape: if key == format!("p{}", probe.selected.get()) { probe.shape.get() } else { ConnectorShape::Tick },
                     }) as Rc<dyn Fn(&str) -> ConnectorStyle>)
                     .test_id("gutter")
                     .nv_style(TypedStyle::new().width_px(46.0).height_pct(100.0))
@@ -183,6 +187,34 @@ fn the_gutter_draws_one_line_across_and_a_tick_per_visible_passage() {
     assert_eq!(shapes(&h), 8);
     act(&mut h, || probe.selected.set(30));
     assert_eq!(shapes(&h), 9, "the line stays although its passage is out of view");
+}
+
+#[test]
+fn a_ribbon_follows_both_surfaces_and_ends_when_both_passages_are_out_of_view() {
+    let (mut h, probe) = mount();
+    // The left or right edge, the top and the bottom of both ends, as drawn.
+    let ends = |h: &UiHarness, key: &str| {
+        h.surface.in_root_scope(|| {
+            let side = |side| probe.links.ribbon_end(side, key);
+            let path = ribbon_path(side(LinkSide::Start)?, side(LinkSide::End)?, 7.0)?;
+            let [VectorPathCmd::MoveTo(x1, top), VectorPathCmd::CubicTo(.., x2, end_top), VectorPathCmd::LineTo(_, end_bottom), VectorPathCmd::CubicTo(.., bottom), VectorPathCmd::Close] = path[..] else {
+                panic!("{path:?}")
+            };
+            Some([(x1, top, bottom), (x2, end_top, end_bottom)])
+        })
+    };
+    // p2 covers 160 to 240 on the start side and 100 to 150 on the end side, which begins after the gutter.
+    assert_eq!(ends(&h, "p2"), Some([(300.0, 160.0, 240.0), (346.0, 100.0, 150.0)]));
+    h.scroll("start", 200.0);
+    settle(&mut h);
+    assert_eq!(ends(&h, "p2"), Some([(300.0, 0.0, 40.0), (346.0, 100.0, 150.0)]), "cut off at the edge");
+    h.scroll("start", 400.0);
+    settle(&mut h);
+    assert_eq!(ends(&h, "p2"), Some([(300.0, 0.0, 7.0), (346.0, 100.0, 150.0)]), "a stub");
+    h.scroll("end", 400.0);
+    settle(&mut h);
+    assert_eq!(ends(&h, "p2"), None, "nothing to point at");
+    assert_eq!(ends(&h, "no such passage"), None);
 }
 
 /// The links, the part of a node they mark, and whether the last node is there.
