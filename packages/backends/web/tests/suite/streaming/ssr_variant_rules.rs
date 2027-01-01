@@ -3,12 +3,14 @@
 
 use nativeview_backend_web::ssr_variants::{ssr_style_overrides, write_scoped_overrides};
 use nativeview_backend_web::{WebTableRegistry, WebTableSystem};
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, RowPatch, TableSlot};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, RowPatch, TableSlot, TextRes};
 use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::rules::{StyleRule, StyleRules};
-use nativeview_tables::tables::{DebugId, Responsive, Typography};
+use nativeview_tables::tables::{
+    DebugId, Responsive, TextOverflow, Typography, Visual, WhiteSpace,
+};
 
 const INK: Rgba = Rgba::rgb(0x11, 0x22, 0x33);
 const SNOW: Rgba = Rgba::rgb(0xff, 0xee, 0xdd);
@@ -150,4 +152,55 @@ fn a_value_of_the_style_attribute_is_important() {
     let id = NodeId::ROOT.raw();
     assert_eq!(css, format!("@layer nv-s{{html [data-nv-id=\"{id}\"]{{--placeholder:blue!important;}}}}"));
     assert_eq!(ssr_style_overrides(&build("red"), &build("red"), &systems), Ok(Vec::new()));
+}
+
+/// Only a node without a rule for it has its opacity in the `style` attribute, which hides every
+/// class. The rules of the other appearance have to win over it, the one for the pointer too.
+#[test]
+fn a_value_that_moves_from_the_style_attribute_to_classes_stays_in_every_state() {
+    let build = |rules: Vec<StyleRule>| {
+        let mut store = tree(vec![rules]);
+        let node = store.children(NodeId::ROOT)[0];
+        let mut tx = store.tx();
+        tx.edit::<Visual>(node).opacity(0.5);
+        tx.commit_into(&mut ChangeSet::default());
+        store
+    };
+    let opaque = StyleRule::state(InteractionState::HOVER, RowPatch::new().with(Visual::OPACITY, 1.0));
+    let rules = ssr_style_overrides(&build(vec![]), &build(vec![opaque]), &WebTableRegistry::new());
+    let of_attribute: Vec<_> = rules
+        .expect("the same tree")
+        .into_iter()
+        .filter(|rule| rule.declarations.contains("!important"))
+        .map(|rule| (rule.layer(), rule.selector.matches("[data-nv-id").count(), rule.declarations))
+        .collect();
+    // In one layer, because the first layer is the strongest for `!important`.
+    assert_eq!(
+        of_attribute,
+        [
+            ("nv-s", 1, "opacity:unset!important;".to_owned()),
+            ("nv-s", 2, "opacity:0.5!important;".to_owned()),
+            ("nv-s", 3, "opacity:1!important;".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn overrides_are_escaped_like_the_stylesheet_of_the_page() {
+    let build = |token: &'static str| {
+        let mut store = tree(vec![vec![]]);
+        let node = store.children(NodeId::ROOT)[0];
+        let mut tx = store.tx();
+        tx.edit::<Typography>(node)
+            .max_lines(core::num::NonZeroU16::new(1))
+            .white_space(WhiteSpace::NoWrap)
+            .text_overflow(TextOverflow::Token)
+            .text_overflow_token(Some(&TextRes::from(token)));
+        tx.commit_into(&mut ChangeSet::default());
+        store
+    };
+    let rules = ssr_style_overrides(&build("a"), &build("</style"), &WebTableRegistry::new());
+    let mut css = String::new();
+    write_scoped_overrides(&rules.expect("the same tree"), "", &mut css);
+    assert!(css.contains("<\\/style") && !css.contains("</style"), "{css}");
 }

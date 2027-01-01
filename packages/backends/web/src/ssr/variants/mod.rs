@@ -30,6 +30,7 @@ use rule::{Rule, RuleShape, rules_of};
 
 use crate::css::CssClassNaming;
 use crate::css::tokens::format_token_palette_rules;
+use crate::html::push_style_css_escaped;
 use crate::stylesheet::{SnapshotMemo, resolve_store_node_style_with_naming};
 use crate::table_system::WebTableRegistry;
 
@@ -200,6 +201,23 @@ fn inline_style(store: &NodeStore, id: NodeId, systems: &WebTableRegistry, style
     out
 }
 
+/// What `variant` changes of the `style` attribute `base`. All of it is `!important`, and for that the
+/// first layer is the strongest. So what the attribute no longer hides of `rules`, the ones of the
+/// variant, stands in one layer, where each weighs more than the one before.
+fn inline_changes(base: &str, variant: &str, rules: &[Rule]) -> Vec<(RuleShape, String)> {
+    let (base, variant) = (Declarations::of(base), Declarations::of(variant));
+    let mut out = vec![(RuleShape::bare(Some(0)), base.inline_changes_to(&variant))];
+    for rule in rules {
+        let shown = base.uncovered_by(&variant, &Declarations::of(&rule.declarations));
+        if !shown.is_empty() {
+            let mut shape = rule.shape.clone();
+            (shape.layer, shape.weight) = (Some(0), out.len() + 1);
+            out.push((shape, shown));
+        }
+    }
+    out
+}
+
 /// Token palette overrides (`:root` / `[data-nv-theme="…"]` `--nv-*` declarations) restyling
 /// `base`'s palettes into `variant`'s, per selector.
 fn palette_overrides(base: &[(String, String)], variant: &NodeStore, out: &mut Vec<SsrStyleOverride>) {
@@ -289,8 +307,8 @@ impl<'a> SsrBaseStyleSnapshot<'a> {
             let variant_style = self.style_of(variant, variant_id, &mut styles);
             let variant_inline = inline_style(variant, variant_id, self.systems, &variant_style);
             if *inline != variant_inline {
-                let changes = Declarations::of(inline).inline_changes_to(&Declarations::of(&variant_inline));
-                of_nodes.push((*id, SsrStyleOverride::of_node(*id, &RuleShape::bare(Some(0)), &changes)));
+                let changes = inline_changes(inline, &variant_inline, &variant_style.rules);
+                of_nodes.extend(changes.iter().map(|(shape, css)| (*id, SsrStyleOverride::of_node(*id, shape, css))));
             }
             let group = *group_of.entry((Rc::as_ptr(style), Rc::as_ptr(&variant_style))).or_insert_with(|| {
                 let changes = StyleChanges::between(&style.rules, &variant_style.rules);
@@ -352,13 +370,14 @@ pub fn ssr_style_overrides_with_naming(
     SsrBaseStyleSnapshot::new(base, systems, naming).overrides_for(variant)
 }
 
-/// Writes `rules` as CSS that applies while the `<html>` element matches `condition`, e.g.
+/// Writes `rules` as the text of a `<style>` element that applies while the `<html>` element matches `condition`, e.g.
 /// `[data-theme-mode="light"]`, or always if that is empty. Put the result after the stylesheet of
 /// the page, which says in what order the layers are, and into an `@media` rule if the variant
 /// depends on one.
 ///
 /// Remove it once the client has painted the page: rules for the `style` attribute are `!important`.
 pub fn write_scoped_overrides(rules: &[SsrStyleOverride], condition: &str, out: &mut String) {
+    let mut css = String::new();
     // Weighs one element whatever the condition is: more than the rule it overrides, and less than
     // the next rule of the node, which names its class once more.
     let root = if condition.is_empty() { "html".to_owned() } else { format!("html:where({condition})") };
@@ -372,23 +391,24 @@ pub fn write_scoped_overrides(rules: &[SsrStyleOverride], condition: &str, out: 
     let (mut layer, mut wrapper) = (None, None);
     for ((shape, _, declarations), selectors) in &by_rule {
         if wrapper.is_some() && (layer != Some(shape.layer) || wrapper != shape.wrapper()) {
-            out.push_str(wrapper.take().map_or("", |(_, tail)| tail));
+            css.push_str(wrapper.take().map_or("", |(_, tail)| tail));
         }
         if layer != Some(shape.layer) {
             if layer.is_some() {
-                out.push('}');
+                css.push('}');
             }
-            out.extend(["@layer ", shape.layer_name(), "{"]);
+            css.extend(["@layer ", shape.layer_name(), "{"]);
             layer = Some(shape.layer);
         }
         if wrapper != shape.wrapper() {
             wrapper = shape.wrapper();
-            out.push_str(wrapper.map_or("", |(before, _)| before));
+            css.push_str(wrapper.map_or("", |(before, _)| before));
         }
-        shape.write(&root, selectors, declarations, out);
+        shape.write(&root, selectors, declarations, &mut css);
     }
-    out.push_str(wrapper.map_or("", |(_, tail)| tail));
+    css.push_str(wrapper.map_or("", |(_, tail)| tail));
     if layer.is_some() {
-        out.push('}');
+        css.push('}');
     }
+    push_style_css_escaped(&css, out);
 }

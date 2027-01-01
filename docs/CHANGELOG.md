@@ -32,6 +32,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Colors in the `style` attribute**, such as `placeholder_color`, and an `opacity` there are compared as well.
 - **Changed**: `write_scoped_overrides` takes a condition on the `<html>` element, such as `[data-theme="dark"]`, or `""`, where it took a whole selector. What the variant does not set is `revert-layer` and no longer `unset`, so the styles of the base layer show again.
 - The landing page of the docs gains 7.6 KB of HTML, 0.6 KB compressed.
+- **Also right now**: an `opacity` or `transform` that is in the `style` attribute in one appearance and in a class in the other, a side of a border that only one appearance has, and the color under a gradient. Overrides are escaped like the stylesheet of the page.
 
 ## More Places for a Panel (`DockLayout`)
 

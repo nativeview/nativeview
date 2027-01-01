@@ -67,7 +67,11 @@ impl<'a> Declarations<'a> {
     /// Adds the declarations of a rule that wins over the ones so far.
     pub(super) fn extend(&mut self, css: &'a str) {
         for_each_declaration(css, |property, value| {
-            self.0.retain(|(earlier, _)| *earlier != property);
+            // A `background` also ends the color, the image and the rest from before it.
+            let ends = |earlier: &str| {
+                property == "background" && earlier.starts_with("background-") && earlier != "background-blend-mode"
+            };
+            self.0.retain(|(earlier, _)| *earlier != property && !ends(earlier));
             self.0.push((property, value));
         });
     }
@@ -78,7 +82,7 @@ impl<'a> Declarations<'a> {
 
     /// Whether one of them has a say in `property`.
     pub(super) fn touch(&self, property: &str) -> bool {
-        self.0.iter().any(|(own, _)| covers(own, property) || covers(property, own))
+        self.0.iter().any(|(own, _)| overlap(own, property))
     }
 
     pub(super) fn properties(&self) -> impl Iterator<Item = &'a str> + '_ {
@@ -89,15 +93,16 @@ impl<'a> Declarations<'a> {
     /// declarations of the same layer that always apply, or to the layer before.
     pub(super) fn changes_to(&self, variant: &Self, below: &Self) -> String {
         let mut out = String::new();
-        // Written so far: a shorthand takes its longhands with it, even the ones that stay.
+        // Written so far: what stays is written again after it where both have a say.
         let mut written: Vec<&str> = Vec::new();
         for (property, value) in &self.0 {
             if variant.get(property).is_none() {
                 let important = is_important(value);
                 write(&mut out, property, "revert-layer", important);
                 written.push(property);
+                let from = written.len();
                 for (own, value) in &below.0 {
-                    if covers(own, property) || covers(property, own) {
+                    if overlap(own, property) || written[from..].iter().any(|w| overlap(w, own)) {
                         write(&mut out, own, value, important);
                         written.push(own);
                     }
@@ -106,7 +111,7 @@ impl<'a> Declarations<'a> {
         }
         for (property, value) in &variant.0 {
             let before = self.get(property);
-            if before != Some(value) || written.iter().any(|w| w != property && covers(w, property)) {
+            if before != Some(value) || written.iter().any(|w| w != property && overlap(w, property)) {
                 write(&mut out, property, value, before.is_some_and(is_important));
                 written.push(property);
             }
@@ -117,6 +122,17 @@ impl<'a> Declarations<'a> {
     /// Takes every declaration back, as if the rule was not there.
     pub(super) fn taken_back(&self, below: &Self) -> String {
         self.changes_to(&Self::default(), below)
+    }
+
+    /// The `style` attribute of `self` hides what the classes of a node say. These are the
+    /// declarations about what `variant`, the attribute of the other appearance, no longer has.
+    pub(super) fn uncovered_by(&self, variant: &Self, class: &Self) -> String {
+        let mut out = String::new();
+        let gone = Self(self.0.iter().filter(|(p, _)| variant.get(p).is_none()).copied().collect());
+        for (property, value) in class.0.iter().filter(|(p, _)| gone.touch(p)) {
+            write(&mut out, property, value, true);
+        }
+        out
     }
 
     /// Only what `variant` changes of `self`, both the value of a `style` attribute.
@@ -139,6 +155,14 @@ fn is_important(value: &str) -> bool {
 fn write(out: &mut String, property: &str, value: &str, important: bool) {
     let important = if important && !is_important(value) { "!important" } else { "" };
     out.extend([property, ":", value, important, ";"]);
+}
+
+/// Whether there is something that both set. Apart from a shorthand with its parts, these are a side
+/// and a part of all sides of a border.
+fn overlap(one: &str, other: &str) -> bool {
+    let side = |property: &str| matches!(property, "border-top" | "border-right" | "border-bottom" | "border-left");
+    let part = |property: &str| matches!(property, "border-width" | "border-style" | "border-color");
+    covers(one, other) || covers(other, one) || side(one) && part(other) || part(one) && side(other)
 }
 
 /// Whether `shorthand` sets `property` too: `border-color` is in `border-top-color`, `background` in
@@ -172,6 +196,11 @@ mod tests {
     fn a_property_the_variant_has_not_goes_back_to_what_is_below() {
         assert_eq!(changes("color:red;top:0;", "top:0;", ""), "color:revert-layer;");
         assert_eq!(changes("color:red;", "", "gap:1px;color:blue;"), "color:revert-layer;color:blue;");
+        assert_eq!(
+            changes("border-bottom-style:solid;", "", "border:1px;color:red;border-top-width:3px;"),
+            "border-bottom-style:revert-layer;border:1px;border-top-width:3px;",
+            "the side that the shorthand below takes away"
+        );
         let side = "border-top-color:blue;";
         assert_eq!(changes("border-color:red;", "", side), format!("border-color:revert-layer;{side}"));
     }
@@ -194,6 +223,30 @@ mod tests {
         assert_eq!(
             changes("background:red;", "background-clip:text;", ""),
             "background:revert-layer;background-clip:text;"
+        );
+    }
+
+    #[test]
+    fn a_color_under_a_later_background_does_not_count() {
+        let fill = |color: &str| format!("background-color:{color};background:linear-gradient(red,blue);");
+        assert_eq!(changes(&fill("red"), &fill("blue"), ""), "");
+        let after = |color: &str| format!("background:linear-gradient(red,blue);background-color:{color};");
+        assert_eq!(changes(&after("red"), &after("blue"), ""), "background-color:blue;");
+    }
+
+    #[test]
+    fn what_goes_back_leaves_the_shorthand_that_stays() {
+        assert_eq!(
+            changes("border:2px solid red;border-top-color:blue;", "border:2px solid red;", ""),
+            "border-top-color:revert-layer;border:2px solid red;"
+        );
+        assert_eq!(
+            changes("border-color:red;border-right:3px solid;", "border-color:red;border-top:3px solid;", ""),
+            "border-right:revert-layer;border-color:red;border-top:3px solid;"
+        );
+        assert_eq!(
+            changes("border:1px;border-top-color:blue;", "border:1px;border-left-color:red;", ""),
+            "border-top-color:revert-layer;border:1px;border-left-color:red;"
         );
     }
 
