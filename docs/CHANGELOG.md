@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## The App Guest of the Docs Site Fits Again, and Stays Open on Long Visits
+
+- **Size**: the guest of `nativeview.org` had 17.9 MB, and a Companion refuses more than 16 MiB, so the site could not be deployed. It now has 16.4 MB, and nothing was taken out of it.
+  - **Shaders** (`nativeview-shader`, feature `packed`): `shader!` and `include_shader!` can keep the sources of a shader compressed and unpack them at the first use. The guest turns this on.
+  - **`wasm-opt`**: guests get 13 more passes that make them smaller and cost no speed in an interpreter.
+- **Crash after a few pages**: a guest has 64 MiB of memory, and the app ended on the seventh large page. It now stays below 56 MB, also after 540 pages.
+  - **Docs pages** (`nativeview-docs`): a guest keeps no hidden pages. A page that returns is built again, with its state.
+  - **`KeepAliveSwitch`** (`nativeview-view`): a view that is not kept goes before the next one is built, so that two large pages do not need memory at once.
+  - **Scopes** (`nativeview-reactive`): what a large scope needed is given back when it ends. Every later scope in its place used to hold on to it, so each page made an app a little larger, on every system.
+  - **Any guest** (`nativeview-engine`) watches its memory and lets go of hidden views as it grows.
+- **A guest above the limit is not published** (`nv build -t wasm-guest --release`): the build fails, warns from 90 % on, says what to do, and lists the size of each crate. A new workflow shows on each pull request what the guest gained or lost since `main`.
+
+
 ## The First Paint Has the Colors of the Appearance in Every State
 
 - **Hover, focus, small screens** (`nativeview-backend-web`, `ssr_variants`): a page from the server that was rendered in one appearance and opened in another took the colors of the other one only where they always apply. A color under the pointer, with the focus, in a `@media` or a `@container` rule stayed that of the first appearance until hydration, and without JavaScript for good. A node with another color of its own lost these states altogether, because the overrides stood above all of them.

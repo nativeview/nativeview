@@ -393,3 +393,19 @@ Each phase lands as small, independently verified slices (live OS runtime verifi
 | `[INV:companion-runtime-zero-wasm]` | `packages/core/runtime` must never depend (directly or transitively) on `wasmi`, `wasmtime`, `nativeview-guest-wasm`, or `nativeview-companion`. |
 | `[INV:wasm-guest-zero-web-sys]` | `nativeview-{ui,i18n,router,timer,virtual-list,docs}` with `--no-default-features` on `wasm32-unknown-unknown` must have zero transitive edges to `wasm-bindgen`, `web-sys`, or `js-sys`. |
 | `[INV:origin-proxy-covers-all-direct-modules]` | Every discovered `#[nv_hybrid_module(binding = "direct")]` crate under `packages/modules/*` must have an explicit policy classification entry in `OriginPolicyProxy` (deny-by-default for unknown IDs; CI fails when a new module is added without a sandbox policy decision). |
+
+---
+
+## 10. Docs Pages from the Site
+
+Not built: it needs the `http` service on every system, which only the next Companion release can bring (`docs/BACKLOG.md`, "Next Companion release").
+
+Today the guest of `nativeview.org` embeds 1.76 MB of pages and 0.51 MB of search index, both deflated. That is 34 % of its download. The site publishes the same data for browsers: `pages/manifest.nv-nav` (199 KB), one `pages/<slug>.<hash>.nv-page` for each page (the largest has 131 KB) and `search.nv-idx` (1.2 MB). Each fits into the 4 MiB that a guest may pass over `nv_host_call`.
+
+1. **One loader for browser and guest** over `HttpAsyncBackend`: `BrowserHttpClient` in the browser, `WireHttpClient` in a guest. It replaces the `fetch` closures in `wasm/remote.rs` and `wasm/search_index.rs`.
+2. **States**: a page is loading, ready, offline or failed. The title comes from the navigation in each of them, and the last two offer "Try again". Search finds titles from the navigation until its index is there. Leaving a page cancels its request.
+3. **Nothing embedded**: `embedded_page`, the blobs for navigation and search, `CompiledSite::with_page_loader` and their half of `build.rs` go.
+4. **Versions**: the guest loads `pages/manifest.nv-nav` at the start and takes page paths only from it, so a stored guest never asks for a hash that the site no longer has. A newer `PAGE_VERSION` than the guest knows is a failed page that offers to load the app again.
+5. **Offline**: opened pages, the navigation and the search index go to the storage of the origin (32 MiB), and above 16 MiB the page that was not used for the longest time goes first. The landing page stays embedded for a first start without network.
+
+Publish such a guest only after the new Companion is out. In an older one, docs pages would stay in the failed state on every system but Android.
