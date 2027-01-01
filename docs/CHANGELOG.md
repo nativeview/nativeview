@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Split Stops Where the App Wants, and a Page Knows How Far Back Went
+
+- **`SplitPane::snap_detents`**: the positions a released divider snaps to, for example thirds. They were always 25%, 50% and 75%. The nearest one wins.
+- **`SplitPane::snap_tolerance_px`**: how near counts, 8 logical pixels by default. It was 3% of the split, so 6 pixels on a phone and 40 on a wide window.
+- **`SplitPane`, Alt or Option**: the divider stays where it is let go. `Delete` or `Backspace` on it restores the initial ratio, as does a double click with `collapsible` off.
+- **`SplitPane`, collapsed**: a collapsed pane has no height either. In a split that is as tall as its content, the text of the pane, wrapped at zero width, made it thousands of pixels tall. The controls in the pane no longer take the focus.
+- **`SplitPaneState`**: `snap_to_nearest_point` takes logical pixels. `snap_ratio` is gone.
+- **`RouterProvider::on_history_arrival`** and **`Tabs::on_history_arrival`** (`nativeview-router`): one call when Back, Forward or an address typed by hand led somewhere, with both entries, the direction and the distance, also over several entries and after a reload. `handle_popstate_arrival` returns the same.
+- **Web, `on_layout` of an open overlay**: an overlay in a scrolled pane or page, and what is in it, report where they are shown, as on native hosts. They were off by what the pane was scrolled.
+
 ## The Keys Pass a Page by, and a Sheet Gives the Focus Back
 
 - **What can have the focus** (`nativeview_engine::is_focusable_self`): a `Focus` or `Blur` listener no longer makes an element a focus target, as in a browser. On native hosts, Tab stopped at every routed page, at a `MiddleTruncate` whose text fits, and at every container that a visibility observer watches. Android put a gray veil over the whole page then.
