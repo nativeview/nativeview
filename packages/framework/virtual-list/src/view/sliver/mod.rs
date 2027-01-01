@@ -21,7 +21,7 @@ use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
-use nativeview_tables::tables::{Overflow, OverflowAnchor, Position, Scroll, ScrollAxes};
+use nativeview_tables::tables::{OverflowAnchor, Position, Scroll, ScrollAxes};
 use nativeview_view::{
     IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps, component,
     on_dispatch_batch_end, scroll_to, table_effect,
@@ -35,10 +35,10 @@ use crate::view::engine::types::ScrollCommand;
 use crate::view::hold::{HoldAxis, hold};
 use crate::view::measure::LayoutMark;
 use crate::view::rendering::{RowContent, ScrollEdge};
-use crate::view::pos_finite;
+use crate::view::{below_pinned, pos_finite, sized};
 use crate::view::slot::on_scroll_settled;
 use crate::view::sliver::render::{
-    build_sliver_boxes, build_sliver_items, build_sliver_sticky_overlay,
+    build_sliver_boxes, build_sliver_items, pinned_headers,
 };
 
 #[inline]
@@ -170,7 +170,7 @@ pub fn SliverScrollView(
                 direction: eff_dir,
                 placed,
                 viewport: signals.viewport_main,
-                frozen: None,
+                covered: None,
             }],
         )
     } else {
@@ -183,9 +183,7 @@ pub fn SliverScrollView(
     canvas = canvas
         .style(move || {
             let total = signals.total_extent.get() as f32;
-            let base = TypedStyle::new()
-                .position(Position::Relative)
-                .flex_shrink(0.0);
+            let base = below_pinned(TypedStyle::new().position(Position::Relative).flex_shrink(0.0));
             match eff_axis {
                 Axis::Vertical => base.width_pct(100.0).height_px(total),
                 Axis::Horizontal => base.height_pct(100.0).width_px(total),
@@ -206,7 +204,7 @@ pub fn SliverScrollView(
         scroll_node = scroll_node.aria(container_aria);
     }
 
-    scroll_node = scroll_node
+    scroll_node
         .with(
             ScrollProps::new()
                 .axes(scroll_axes)
@@ -238,14 +236,14 @@ pub fn SliverScrollView(
         ))
         .with(with)
         .style(move || {
-            let mut s = TypedStyle::new()
-                .width_pct(100.0)
-                .height_pct(100.0)
-                .overflow_anchor(OverflowAnchor::None);
-            if eff_dir == InlineDirection::Rtl {
-                s = s.direction(LayoutDirection::Rtl);
-            }
-            s
+            let (main, cross) = (pos_finite(vp_ov.get()), pos_finite(vp_cross_ov.get()));
+            let (width, height, style) = match eff_axis {
+                Axis::Vertical => (cross, main, TypedStyle::new().flex_col()),
+                Axis::Horizontal => (main, cross, TypedStyle::new().flex_row()),
+            };
+            let style = sized(style, width, height).overflow_anchor(OverflowAnchor::None);
+            let style = if eff_dir == InlineDirection::Rtl { style.direction(LayoutDirection::Rtl) } else { style };
+            nv_style.with(|extra| style.merge_opt(extra.as_ref()))
         })
         .with(on_dispatch_batch_end(
             move |id| ctrl.set_post_dispatch_hook(id),
@@ -301,44 +299,6 @@ pub fn SliverScrollView(
         .on_pointer(InteractionEvent::PointerCancel, move |_| {
             ctrl.set_user_scroll_state(UserScrollState::Idle);
         })
-        .child((canvas, mark.node()));
-
-    let sticky_overlay = build_sliver_sticky_overlay(ctrl, base_id.clone());
-    let mut wrapper = Node::new();
-    if let Some(ref id) = base_id {
-        wrapper = wrapper.test_id(format!("{id}-wrapper"));
-    }
-    wrapper
-        .style(move || {
-            let m_ov = pos_finite(vp_ov.get());
-            let c_ov = pos_finite(vp_cross_ov.get());
-            let base = TypedStyle::new()
-                .position(Position::Relative)
-                .overflow(Overflow::Hidden);
-            let sized = match eff_axis {
-                Axis::Vertical => {
-                    let s = match c_ov {
-                        Some(w) => base.width_px(w),
-                        None => base.width_pct(100.0),
-                    };
-                    match m_ov {
-                        Some(h) => s.height_px(h),
-                        None => s.height_pct(100.0),
-                    }
-                }
-                Axis::Horizontal => {
-                    let s = match c_ov {
-                        Some(h) => base.height_px(h),
-                        None => base.height_pct(100.0),
-                    };
-                    match m_ov {
-                        Some(w) => s.width_px(w),
-                        None => s.width_pct(100.0),
-                    }
-                }
-            };
-            nv_style.with(|extra| sized.merge_opt(extra.as_ref()))
-        })
-        .child((scroll_node, sticky_overlay))
+        .child((pinned_headers(ctrl, base_id.clone()), canvas, mark.node()))
         .into_any_view()
 }

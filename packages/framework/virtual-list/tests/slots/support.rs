@@ -6,10 +6,11 @@ use nativeview_abi::{EventBatchBuf, FrameId, NodeId, ScrollEventInput, SurfaceId
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::ext::frame::{TickDemand, set_work_clock};
 use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_style::TypedStyle;
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Display, Layout, Position, register_core_tables};
 use nativeview_test_support::text::{TextScope, subtree_text};
-use nativeview_view::{ReactiveSurface, View};
+use nativeview_view::{AnyView, IntoAnyView, Node, ReactiveSurface, Text, View};
 use nativeview_virtual_list::{OverscanConfig, Px16};
 
 thread_local! {
@@ -152,3 +153,9 @@ pub const NO_OVERSCAN: OverscanConfig = OverscanConfig {
     max_leading_px16: Px16::ZERO,
     lookahead_secs: 0.0,
 };
+
+/// What apps put into rows and cells: a part that is above the others in it, such as a line that people swipe aside.
+pub fn raised(text: String) -> AnyView {
+    let style = || TypedStyle::new().position(Position::Relative).z_index(9).width_pct(100.0).height_px(40.0);
+    Node::new().style(style).child(Text(text)).into_any_view()
+}

@@ -5,7 +5,10 @@
  * settles.
  *
  * With `ScrollEdge::Hold` cells also cover the viewport before the app has seen a scroll. The jump
- * and the check run in one task, which is what the browser shows when it scrolls ahead.
+ * and the check run in one task, which is what the browser shows when it scrolls ahead. Frozen cells
+ * are held by the same amount, so no row and no column is torn apart then.
+ *
+ * A wheel and a finger scroll the grid from its frozen cells too.
  */
 
 import { findByTestId } from "./helpers.mjs";
@@ -28,6 +31,7 @@ const INSTALL = `(() => {
   if (!scroller) return null;
   scroller.scrollIntoView({ block: 'center' });
   const canvas = cell.parentElement;
+  const CELL = /-cell-(\\d+)-(\\d+)$/;
   const shown = () => {
     const view = scroller.getBoundingClientRect();
     return [...canvas.children].filter((el) => {
@@ -52,7 +56,27 @@ const INSTALL = `(() => {
     },
     jump(x, y) {
       scroller.scrollTo(x, y);
-      return { holes: this.holes(), moved: Math.abs(scroller.scrollLeft - x) < 2 && Math.abs(scroller.scrollTop - y) < 2 };
+      return { holes: this.holes(), torn: this.torn(), moved: Math.abs(scroller.scrollLeft - x) < 2 && Math.abs(scroller.scrollTop - y) < 2 };
+    },
+    // Lines whose cells are not in one line on the screen, over all bands.
+    torn() {
+      const lines = new Map();
+      for (const el of scroller.querySelectorAll('[data-testid*="-cell-"]')) {
+        const at = CELL.exec(el.dataset.testid);
+        const r = el.getBoundingClientRect();
+        if (!at || !r.width) continue;
+        for (const [line, place] of [['row ' + at[1], r.top], ['column ' + at[2], r.left]]) {
+          const seen = lines.get(line) || [place, place];
+          lines.set(line, [Math.min(seen[0], place), Math.max(seen[1], place)]);
+        }
+      }
+      return [...lines].filter(([, [low, high]]) => high - low > 1).map(([line, places]) => line + ': ' + places);
+    },
+    // Whether every cell shows its own content. After a jump, a cell has its new place at once, and the name and the
+    // content of the last one until a frame has time for it.
+    atRest() {
+      const s = this.settled();
+      return s.rows && s.cols && s.holes === 0 && this.torn().length === 0;
     },
     offset: () => [scroller.scrollLeft, scroller.scrollTop],
     rules: () => [...document.adoptedStyleSheets, ...document.styleSheets].reduce((n, s) => n + countRules(s.cssRules), 0),
@@ -127,14 +151,16 @@ export async function runGridScrollSuite({ cdp, evalJs, waitForCondition, clickE
     await waitForCondition(cdp, "Virtualization demos", () => Boolean(document.querySelector('[data-testid="ks-vl-demo-grid"]')));
     await clickElement(cdp, findByTestId("ks-vl-demo-grid"), "Switch to Grid demo");
     await scrollEveryWay({ cdp, evalJs, waitForCondition }, "Free");
+    await scrollFromFrozenCells({ cdp, evalJs, waitForCondition }, "Free");
     // A new grid starts where the last one was.
     await clickElement(cdp, findByTestId("ks-grid-top"), "Back to the top");
     await clickElement(cdp, findByTestId("ks-grid-edge"), "Hold the scroll edge");
     await scrollEveryWay({ cdp, evalJs, waitForCondition }, "Hold");
+    await scrollFromFrozenCells({ cdp, evalJs, waitForCondition }, "Hold");
     for (const [x, y] of [[0, 3000], [0, 250000], [0, 249000], [3000, 249000], [0, 0]]) {
-      const at = await evalJs(cdp, `__grid.jump(${x}, ${y})`);
-      if (at.holes || !at.moved) throw new Error(`Grid Hold: jump to ${x},${y} left the viewport uncovered: ${JSON.stringify(at)}`);
-      await waitForCondition(cdp, "cells after a jump", () => { const s = window.__grid.settled(); return s.rows && s.cols && s.holes === 0; });
+      const at = await jump({ cdp, evalJs, waitForCondition }, x, y);
+      if (at.holes || at.torn.length || !at.moved) throw new Error(`Grid Hold: jump to ${x},${y} left the viewport uncovered or tore a line apart: ${JSON.stringify(at)}`);
+      await atRest(cdp, waitForCondition);
     }
     // Let Blink's deferred `scrollend` fire so `Grid2D` exits `scrolling` mode and trims
     // speculative overscan observers cleanly before any following layout-observer check runs.
@@ -157,6 +183,45 @@ export async function runGridScrollSuite({ cdp, evalJs, waitForCondition, clickE
     cdp.off?.("Runtime.consoleAPICalled", onConsole);
     cdp.off?.("Log.entryAdded", onLog);
   }
+}
+
+const atRest = (cdp, waitForCondition) => waitForCondition(cdp, "cells at rest", () => window.__grid.atRest());
+
+/** Jumps in the task that finds the cells at rest: the grid goes on to prepare cells around the viewport. */
+async function jump({ cdp, evalJs, waitForCondition }, x, y) {
+  await waitForCondition(cdp, "cells at rest before a jump", `() => window.__grid.atRest() && Boolean(window.__jumped = window.__grid.jump(${x}, ${y}))`);
+  return evalJs(cdp, "window.__jumped");
+}
+
+/** Scrolls with a wheel and with a finger that begin on a frozen cell. */
+async function scrollFromFrozenCells({ cdp, evalJs, waitForCondition }, edge) {
+  const places = await evalJs(
+    cdp,
+    `(() => {
+      const view = __grid.scroller.getBoundingClientRect();
+      const corner = document.querySelector('[data-testid="ks-grid-frozen-corner"]').getBoundingClientRect();
+      const [x, y] = [corner.left + corner.width / 2, corner.top + corner.height / 4];
+      return { corner: [x, y], title: [view.left + view.width * 0.7, y], name: [x, view.top + view.height * 0.7] };
+    })()`
+  );
+  const rest = () => atRest(cdp, waitForCondition);
+  for (const [place, [x, y]] of Object.entries(places)) {
+    for (const source of ["mouse", "touch"]) {
+      await jump({ cdp, evalJs, waitForCondition }, 1000, 9000);
+      await rest();
+      const from = await evalJs(cdp, "__grid.offset()");
+      await cdp.send("Input.synthesizeScrollGesture", { x, y, yDistance: -120, gestureSourceType: source, preventFling: true });
+      await rest();
+      const down = await evalJs(cdp, "__grid.offset()");
+      await cdp.send("Input.synthesizeScrollGesture", { x, y, xDistance: -60, gestureSourceType: source, preventFling: true });
+      await rest();
+      const right = await evalJs(cdp, "__grid.offset()");
+      if (down[1] - from[1] < 60 || right[0] - down[0] < 30) {
+        throw new Error(`Grid ${edge}: a ${source} on the ${place} does not scroll: ${JSON.stringify({ from, down, right })}`);
+      }
+    }
+  }
+  console.log(`    PASS Grid ${edge}: a wheel and a finger scroll both ways from the corner, a title and a name`);
 }
 
 async function scrollEveryWay({ cdp, evalJs, waitForCondition }, edge) {

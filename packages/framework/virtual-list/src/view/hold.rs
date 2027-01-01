@@ -58,17 +58,8 @@ pub(crate) struct HoldAxis {
     pub direction: InlineDirection,
     pub placed: LocalSignal<PlacedSpan>,
     pub viewport: LocalSignal<f32>,
-    pub frozen: Option<FrozenBand>,
-}
-
-/// Frozen rows or columns, which lie outside the scroller and move with the app's frames.
-#[derive(Clone, Copy)]
-pub(crate) struct FrozenBand {
-    /// Extent of the band that covers the start of the viewport on this axis.
-    pub covers: LocalSignal<f32>,
-    /// Extent of the band that shows the other half of the lines this axis scrolls: the frozen
-    /// columns when rows scroll.
-    pub beside: LocalSignal<f32>,
+    /// Extent of the frozen lines that cover the start of the viewport on this axis.
+    pub covered: Option<LocalSignal<f32>>,
 }
 
 impl HoldAxis {
@@ -80,13 +71,7 @@ impl HoldAxis {
         if viewport <= 0.0 || span.total <= viewport {
             return None;
         }
-        // Beside a frozen band the rows move with the band. Scrolling ahead of it would put one
-        // row's frozen cells next to another row's data.
-        if self.frozen.is_some_and(|band| band.beside.get() > 0.0) {
-            let start = span.start - span.view;
-            return Some((start, viewport - start - size));
-        }
-        let covered = self.frozen.map_or(0.0, |band| band.covers.get()).min(viewport);
+        let covered = self.covered.map_or(0.0, |extent| extent.get()).min(viewport);
         if self.axis == Axis::Horizontal && self.direction == InlineDirection::Rtl {
             let last = covered.max((span.view + viewport) - span.end);
             return Some((viewport - last - size, viewport - size));

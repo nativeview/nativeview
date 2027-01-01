@@ -24,8 +24,8 @@ pub fn sticky_specs_from_indices(indices: &[usize]) -> Arc<[StickySpec]> {
         .into()
 }
 
-/// Builds the positioned sticky header overlay node rendered above the scroll container.
-pub(crate) fn build_sticky_overlay(
+/// The pinned headers of a list, on their [`shelf`].
+pub(crate) fn pinned_headers(
     controller: VirtualListController,
     render_sticky: Callback<StickyHeaderPlacement, AnyView>,
     base_id: Option<&str>,
@@ -41,7 +41,6 @@ pub(crate) fn build_sticky_overlay(
         placements_sig.with(|list| list.iter().map(|p| p.key).collect::<Vec<ItemKey>>())
     });
 
-    let overlay_tid = base_id.map(|id| format!("{id}-sticky-overlay"));
     let item_base_id: Option<Arc<str>> = base_id.map(Arc::from);
 
     let items = ForKeyed::new(
@@ -121,27 +120,40 @@ pub(crate) fn build_sticky_overlay(
         },
     );
 
-    let mut overlay = Node::new();
-    if let Some(tid) = overlay_tid {
-        overlay = overlay.test_id(tid);
+    shelf(axis, direction, base_id, 1, move || placements_sig.with(|list| !list.is_empty()), items.into_any_view())
+}
+
+/// What pinned headers lie on: a box without extent that sticks to the start of
+/// the scroller around it.
+///
+/// It is the first thing in the scroller, so a finger or a wheel on a header scrolls the list, and the host keeps the
+/// headers in view while it scrolls.
+pub(crate) fn shelf(
+    axis: Axis,
+    direction: InlineDirection,
+    base_id: Option<&str>,
+    z_index: i32,
+    is_used: impl Fn() -> bool + 'static,
+    headers: AnyView,
+) -> AnyView {
+    let mut shelf = Node::new();
+    if let Some(id) = base_id {
+        shelf = shelf.test_id(format!("{id}-sticky-overlay"));
     }
-    overlay
+    shelf
         .style(move || {
-            let has_any = placements_sig.with(|l| !l.is_empty());
-            let base = TypedStyle::new()
-                .position(Position::Absolute)
-                .inset_top_px(0.0)
-                .inset_left_px(0.0)
-                .inset_right_px(0.0)
-                .inset_bottom_px(0.0)
-                .z_index(1)
+            let style = TypedStyle::new()
+                .position(Position::Sticky)
+                .flex_shrink(0.0)
+                .z_index(z_index)
                 .pointer_events(PointerEvents::None);
-            if has_any {
-                base
-            } else {
-                base.display(Display::None)
-            }
+            let style = match (axis, direction) {
+                (Axis::Vertical, _) => style.width_pct(100.0).height_px(0.0).inset_top_px(0.0),
+                (Axis::Horizontal, InlineDirection::Ltr) => style.height_pct(100.0).width_px(0.0).inset_left_px(0.0),
+                (Axis::Horizontal, InlineDirection::Rtl) => style.height_pct(100.0).width_px(0.0).inset_right_px(0.0),
+            };
+            if is_used() { style } else { style.display(Display::None) }
         })
-        .child(items)
+        .child(headers)
         .into_any_view()
 }

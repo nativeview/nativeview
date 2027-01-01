@@ -14,7 +14,7 @@ use nativeview_virtual_list::{
 use crate::support::{Host, NO_OVERSCAN};
 
 /// One sticky layer as the browser sees it along its axis.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Layer {
     /// Where it lies in the canvas while it does not stick.
     at: f32,
@@ -174,7 +174,8 @@ fn a_right_to_left_list_holds_from_the_other_side() {
     }
 }
 
-/// The rows and columns of a grid, as layers.
+/// The rows and columns of a grid, as layers. Those of its frozen bands have to be the same: cells of one row, or of one
+/// column, are in several of them.
 fn grid(frozen_rows: usize, frozen_cols: usize, padding: f32) -> (Host, impl Fn(&Host) -> [Layer; 2]) {
     let host = Host::new(move || {
         let ctrl = VirtualGrid2DController::new(Grid2DControllerConfig {
@@ -209,6 +210,10 @@ fn grid(frozen_rows: usize, frozen_cols: usize, padding: f32) -> (Host, impl Fn(
         let (spacer, layer) = layer_in(store, layer);
         let cols = Layer::read(store, layer, spacer, Axis::Horizontal, None);
         assert_eq!(shift(store, store.children(layer)[0]), (-cols.at, -rows.at));
+        for (band, axis, of_cells) in [("rows", Axis::Horizontal, cols), ("cols", Axis::Vertical, rows)] {
+            let (spacer, layer) = layer_in(store, host.find(&format!("grid-frozen-{band}")));
+            assert_eq!(Layer::read(store, layer, spacer, axis, None), of_cells, "frozen {band}");
+        }
         [rows, cols]
     };
     (host, layers)
@@ -233,41 +238,19 @@ fn a_grid_holds_both_axes() {
 }
 
 #[test]
-fn under_a_frozen_header_rows_hold_below_it_and_columns_move_with_it() {
+fn cells_hold_beside_and_below_frozen_ones() {
     let _web = scoped_runtime_platform_kind(PlatformKind::Web);
-    let (mut host, layers) = grid(1, 0, 0.0);
-    let scroller = host.find("grid");
-    for (x, y) in GRID_SCROLLS {
-        host.scroll(scroller, x, y);
-        let [rows, cols] = layers(&host);
-        rows.assert_holds(400.0, 40_000.0, 40.0);
-        rows.assert_rests(y, 400.0, 40_000.0);
-        assert_locked(cols, x, 20_000.0);
-    }
-}
-
-#[test]
-fn beside_frozen_bands_cells_move_only_with_the_app() {
-    let _web = scoped_runtime_platform_kind(PlatformKind::Web);
-    let (mut host, layers) = grid(1, 1, 0.0);
-    let scroller = host.find("grid");
-    for (x, y) in GRID_SCROLLS {
-        host.scroll(scroller, x, y);
-        let [rows, cols] = layers(&host);
-        assert_locked(rows, y, 40_000.0);
-        assert_locked(cols, x, 20_000.0);
-    }
-}
-
-/// The layer stays where it is on the screen, as far as the canvas goes.
-fn assert_locked(layer: Layer, scroll: f32, total: f32) {
-    layer.assert_rests(scroll, 400.0, total);
-    let on_screen = layer.at - scroll;
-    for ahead in [-900.0, -30.0, 30.0, 900.0] {
-        let ahead = (scroll + ahead).clamp(0.0, total - 400.0);
-        let shown = layer.stuck(ahead, 400.0, total) - ahead;
-        let room = total - layer.size - ahead;
-        assert!((shown - on_screen.max(-ahead).min(room)).abs() < 0.1, "{layer:?} left its band at {ahead}");
+    for (frozen_rows, frozen_cols) in [(1, 0), (0, 1), (1, 1), (2, 2)] {
+        let (mut host, layers) = grid(frozen_rows, frozen_cols, 0.0);
+        let scroller = host.find("grid");
+        for (x, y) in GRID_SCROLLS {
+            host.scroll(scroller, x, y);
+            let [rows, cols] = layers(&host);
+            rows.assert_holds(400.0, 40_000.0, 40.0 * frozen_rows as f32);
+            cols.assert_holds(400.0, 20_000.0, 100.0 * frozen_cols as f32);
+            rows.assert_rests(y, 400.0, 40_000.0);
+            cols.assert_rests(x, 400.0, 20_000.0);
+        }
     }
 }
 
@@ -398,11 +381,10 @@ fn a_right_to_left_grid_holds_from_the_other_side() {
             assert_eq!(shift(store, store.children(c_layer)[0]), (-cols.at, -rows.at));
             let view_x = 20_000.0 - 400.0 - x;
             cols.assert_rests(view_x, 400.0, 20_000.0);
+            rows.assert_holds(400.0, 40_000.0, 0.0);
             if frozen_cols == 0 {
-                rows.assert_holds(400.0, 40_000.0, 0.0);
                 cols.assert_holds(400.0, 20_000.0, 0.0);
             } else {
-                assert_locked(rows, y, 40_000.0);
                 // RTL frozen column covers the right 100px of the 400px viewport:
                 // inset_left = viewport - last - size, inset_right = viewport - size.
                 let last = 100.0_f32.max((view_x + 400.0) - (cols.at + cols.size));

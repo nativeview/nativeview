@@ -6,11 +6,11 @@ nativeview_test_support::install_counting_allocator!();
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nativeview_abi::{EventBatchBuf, FrameId, ScrollEventInput, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, ScrollEventInput, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::{Direction, Display, Layout, Scroll, Transform};
+use nativeview_tables::tables::{Direction, Layout, Scroll};
 use nativeview_test_support::measure_allocs;
 use nativeview_view::{IntoAnyView, ReactiveSurface, Text};
 use nativeview_virtual_list::{
@@ -345,32 +345,16 @@ fn rtl_virtual_grid2d_view_mirrors_body_overlays_scroll_to_cell_and_navigation()
     let tw = surface.runtime().run(|| ctrl.total_width().get());
     assert!((tw - 1036.0).abs() < 0.01);
 
-    // 2. Check frozen corner & frozen col overlays are anchored to RIGHT (`inset_right`), NOT left.
-    let corner_id = surface.store().find_by_test_id("rtl-grid-frozen-corner").unwrap();
-    let fc_id = surface.store().find_by_test_id("rtl-grid-frozen-cols").unwrap();
-    let fr_id = surface.store().find_by_test_id("rtl-grid-frozen-rows").unwrap();
-    {
-        let corner_l = surface.store().row::<Layout>(corner_id);
-        assert_eq!(corner_l.display(), Display::Flex);
-        assert!((corner_l.inset_right().value() - 16.0).abs() < 0.01);
-        assert!(corner_l.inset_left().is_auto());
-
-        let fc_l = surface.store().row::<Layout>(fc_id);
-        assert_eq!(fc_l.display(), Display::Flex);
-        assert!((fc_l.inset_right().value() - 16.0).abs() < 0.01);
-        assert!(fc_l.inset_left().is_auto());
-
-        // Frozen rows clip on the right (`inset_right = 16 + 200 = 216`, `inset_left = 0`).
-        let fr_l = surface.store().row::<Layout>(fr_id);
-        assert_eq!(fr_l.display(), Display::Flex);
-        assert!((fr_l.inset_left().value() - 0.0).abs() < 0.01);
-        assert!((fr_l.inset_right().value() - 216.0).abs() < 0.01);
-
-        // Frozen row inner translation at sx=0: `sx + vp_w - tw = 0 + 400 - 1036 = -636`.
-        let fr_inner_id = surface.store().children(fr_id)[0];
-        let tx = surface.store().row::<Transform>(fr_inner_id).translate_x();
-        assert!((tx - (-636.0)).abs() < 0.01, "expected translate_x=-636, got {tx}");
-    }
+    // 2. The frozen bands lie at the right: rows end there, and frozen columns stay there.
+    let bands = ["rtl-grid-frozen-rows", "rtl-grid-frozen-cols", "rtl-grid-frozen-corner"]
+        .map(|band| surface.store().find_by_test_id(band).expect("a band"));
+    let on_screen = |surface: &ReactiveSurface, backend: &HeadlessBackend, node: NodeId| {
+        let rect = backend.scene().visual_rect_of(surface.store(), node).expect("a laid out node");
+        [rect.x, rect.y, rect.width, rect.height].map(|px| (px * 4.0).round() / 4.0)
+    };
+    // 400 wide view: 16 of padding at the right, then 200 of frozen columns.
+    let expected = [[-636.0, 10.0, 1036.0, 40.0], [184.0, 0.0, 200.0, 420.0], [184.0, 10.0, 200.0, 40.0]];
+    assert_eq!(bands.map(|band| on_screen(&surface, &backend, band)), expected);
 
     // 3. Inside frozen corner band (width 200), col 0 sits on the RIGHT (inset_left=100) and col 1
     //    sits on the LEFT (inset_left=0).
@@ -380,15 +364,14 @@ fn rtl_virtual_grid2d_view_mirrors_body_overlays_scroll_to_cell_and_navigation()
     assert!((surface.store().row::<Layout>(c01).inset_left().value() - 0.0).abs() < 0.01);
 
     // 4. Scrollable body cell (1, 2) has mirrored canvas X = 1036 - (16 + 200) - 100 = 720, and
-    //    frozen row cell (0, 2) has identical canvas X = 720 -> viewport X = 720 - 636 = 84,
-    //    sitting immediately to the left of frozen cols (`[184, 384]` in viewport)!
+    //    frozen row cell (0, 2) has identical canvas X = 720.
     let body_1_2 = surface.store().find_by_test_id("rtl-grid-cell-1-2").unwrap();
     let hdr_0_2 = surface.store().find_by_test_id("rtl-grid-cell-0-2").unwrap();
     assert!((surface.store().row::<Layout>(body_1_2).inset_left().value() - 720.0).abs() < 0.01);
     assert!((surface.store().row::<Layout>(hdr_0_2).inset_left().value() - 720.0).abs() < 0.01);
 
     // 5. `scroll_to_cell` in RTL emits negative `requested_scroll_x` matching CSS RTL scrollers,
-    //    pins frozen corner & frozen col flush to `inset_right = 0`, and keeps header aligned!
+    //    and the frozen columns stay at the right edge.
     surface.runtime().run(|| {
         ctrl.scroll_to_cell(3, 6, ScrollAlign::Start, ScrollAlign::Start);
     });
@@ -396,18 +379,14 @@ fn rtl_virtual_grid2d_view_mirrors_body_overlays_scroll_to_cell_and_navigation()
     let req_x = surface.store().row::<Scroll>(scroll_id).requested_scroll_x().expect("requested_scroll_x");
     // col 6 logical start = 16 + 600 = 616; after clearing frozen_w=200 => logical scroll = 416 -> req_x = -416.
     assert!((req_x - (-416.0)).abs() < 0.01, "expected req_x=-416, got {req_x}");
-    assert!((surface.store().row::<Layout>(corner_id).inset_right().value() - 0.0).abs() < 0.01);
-    assert!((surface.store().row::<Layout>(fc_id).inset_right().value() - 0.0).abs() < 0.01);
-    assert!((surface.store().row::<Layout>(fr_id).inset_right().value() - 200.0).abs() < 0.01);
-
-    // At sx=416, fr_inner translate_x = 416 + 400 - 1036 = -220.
-    // col 6 canvas X = 1036 - 616 - 100 = 320 -> viewport X = 320 - 220 = 100 -> right edge = 200,
-    // flush against frozen col band (`[200, 400]` in viewport)!
-    let fr_inner_id = surface.store().children(fr_id)[0];
-    let tx = surface.store().row::<Transform>(fr_inner_id).translate_x();
-    assert!((tx - (-220.0)).abs() < 0.01, "expected translate_x=-220, got {tx}");
+    // Scrolled there, column 6 (canvas X = 1036 - 616 - 100 = 320) begins where the frozen columns end.
+    backend.set_scroll_offset(scroll_id, req_x, 0.0);
+    surface.commit_to(FrameId(3), &mut backend).unwrap();
+    let [_, columns, corner] = bands.map(|band| on_screen(&surface, &backend, band));
+    assert_eq!((columns[0], corner[0]), (200.0, 200.0));
     let body_3_6 = surface.store().find_by_test_id("rtl-grid-cell-3-6").unwrap();
     assert!((surface.store().row::<Layout>(body_3_6).inset_left().value() - 320.0).abs() < 0.01);
+    assert_eq!(on_screen(&surface, &backend, body_3_6)[0], 100.0);
 
     // 6. Host RTL scroll event (negative ev.x) updates logical scroll_x positively.
     let mut batch = EventBatchBuf::new();
@@ -421,7 +400,7 @@ fn rtl_virtual_grid2d_view_mirrors_body_overlays_scroll_to_cell_and_navigation()
         content_height: 420.0,
     });
     surface.dispatch_events(batch.as_validated());
-    surface.commit_to(FrameId(3), &mut backend).unwrap();
+    surface.commit_to(FrameId(4), &mut backend).unwrap();
     surface.runtime().run(|| {
         assert!((ctrl.scroll_x().get() - 250.0).abs() < 0.1);
         assert!((ctrl.scroll_y().get() - 80.0).abs() < 0.1);

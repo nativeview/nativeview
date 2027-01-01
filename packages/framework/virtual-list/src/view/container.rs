@@ -8,7 +8,7 @@ use nativeview_reactive::{Callback, LocalSignal, ReadSignal, create_effect, untr
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
-    Interaction, Isolation, Overflow, OverflowAnchor, Position, Scroll, ScrollAxes,
+    Interaction, Isolation, OverflowAnchor, Scroll, ScrollAxes,
 };
 use nativeview_view::{
     AnyView, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps,
@@ -29,7 +29,8 @@ use crate::view::rows::{
     key_to_nav_direction,
 };
 use crate::view::slot::on_scroll_settled;
-use crate::view::sticky::build_sticky_overlay;
+use crate::view::sticky::pinned_headers;
+use crate::view::{pos_finite, sized};
 
 /// Arguments passed to [`mount_virtual_scroll_view`] by `VirtualList`, `VirtualGrid`, and
 /// `VirtualMasonry`.
@@ -62,8 +63,8 @@ fn apply_viewport_overrides(
     main_ov: Option<f32>,
     cross_ov: Option<f32>,
 ) {
-    let main = crate::view::pos_finite(main_ov).unwrap_or(0.0);
-    let cross = crate::view::pos_finite(cross_ov).unwrap_or(0.0);
+    let main = pos_finite(main_ov).unwrap_or(0.0);
+    let cross = pos_finite(cross_ov).unwrap_or(0.0);
     if main > 0.0 || cross > 0.0 {
         match axis {
             Axis::Vertical => ctrl.on_viewport_layout(cross, main, 0),
@@ -189,7 +190,7 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         direction: eff_direction,
         placed,
         viewport: signals.viewport_main,
-        frozen: None,
+        covered: None,
     });
     let rows_view = match eff_positioning {
         PositioningMode::FlowSpacers => build_items_box(
@@ -285,30 +286,12 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         ))
         .with(args.with)
         .style(move || {
-            let vp_ov = crate::view::pos_finite(viewport_override.get());
-            let cross_ov = crate::view::pos_finite(viewport_cross_override.get());
+            let main = pos_finite(viewport_override.get());
+            let cross = pos_finite(viewport_cross_override.get());
             let reveal = signals.reveal_phase.get();
             let mut base = match eff_axis {
-                Axis::Vertical => {
-                    let s = match cross_ov {
-                        Some(w) => TypedStyle::new().width_px(w).flex_col(),
-                        None => TypedStyle::new().width_pct(100.0).flex_col(),
-                    };
-                    match vp_ov {
-                        Some(h) => s.height_px(h),
-                        None => s.height_pct(100.0),
-                    }
-                }
-                Axis::Horizontal => {
-                    let s = match cross_ov {
-                        Some(h) => TypedStyle::new().height_px(h).flex_row(),
-                        None => TypedStyle::new().height_pct(100.0).flex_row(),
-                    };
-                    match vp_ov {
-                        Some(w) => s.width_px(w),
-                        None => s.width_pct(100.0),
-                    }
-                }
+                Axis::Vertical => sized(TypedStyle::new().flex_col(), cross, main),
+                Axis::Horizontal => sized(TypedStyle::new().flex_row(), main, cross),
             };
             if eff_direction == InlineDirection::Rtl {
                 base = base.direction(LayoutDirection::Rtl);
@@ -331,13 +314,13 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             let ev = cx.event();
             let now_ms = ev.timestamp().0 / 1_000;
             let (mut w, mut h) = (ev.width(), ev.height());
-            if let Some(vp) = crate::view::pos_finite(untrack(|| viewport_override.get())) {
+            if let Some(vp) = pos_finite(untrack(|| viewport_override.get())) {
                 match eff_axis {
                     Axis::Vertical => h = vp,
                     Axis::Horizontal => w = vp,
                 }
             }
-            if let Some(cp) = crate::view::pos_finite(untrack(|| viewport_cross_override.get())) {
+            if let Some(cp) = pos_finite(untrack(|| viewport_cross_override.get())) {
                 match eff_axis {
                     Axis::Vertical => w = cp,
                     Axis::Horizontal => h = cp,
@@ -398,47 +381,6 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             }
         });
     }
-    scroll_node = scroll_node.child((body_view, measure.map(LayoutMark::node)));
-
-    let Some(render_sticky) = args.render_sticky_header else {
-        return scroll_node.into_any_view();
-    };
-
-    let sticky_overlay = build_sticky_overlay(ctrl, render_sticky, base_id.as_deref());
-    let mut wrapper = Node::new();
-    if let Some(ref id) = base_id {
-        wrapper = wrapper.test_id(format!("{id}-sticky-wrapper"));
-    }
-    wrapper
-        .style(move || {
-            let vp_ov = crate::view::pos_finite(viewport_override.get());
-            let cross_ov = crate::view::pos_finite(viewport_cross_override.get());
-            let base = TypedStyle::new()
-                .position(Position::Relative)
-                .overflow(Overflow::Hidden);
-            match eff_axis {
-                Axis::Vertical => {
-                    let s = match cross_ov {
-                        Some(w) => base.width_px(w),
-                        None => base.width_pct(100.0),
-                    };
-                    match vp_ov {
-                        Some(h) => s.height_px(h),
-                        None => s.height_pct(100.0),
-                    }
-                }
-                Axis::Horizontal => {
-                    let s = match cross_ov {
-                        Some(h) => base.height_px(h),
-                        None => base.height_pct(100.0),
-                    };
-                    match vp_ov {
-                        Some(w) => s.width_px(w),
-                        None => s.width_pct(100.0),
-                    }
-                }
-            }
-        })
-        .child((scroll_node, sticky_overlay))
-        .into_any_view()
+    let pinned = args.render_sticky_header.map(|render| pinned_headers(ctrl, render, base_id.as_deref()));
+    scroll_node.child((pinned, body_view, measure.map(LayoutMark::node))).into_any_view()
 }

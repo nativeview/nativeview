@@ -145,17 +145,17 @@ fn grid_cells_and_sliver_items_wait_with_their_own_placeholders() {
             .render_placeholder(|(c, _): (CellCoord, CellPin)| Text(format!("wait {}", c.row)).into_any_view())
             .build()
     });
-    let (scroller, canvas) = (host.find("grid"), host.find("grid-canvas"));
+    let (scroller, body) = (host.find("grid"), host.find("grid-body"));
     for y in [40_000.0, 80_000.0, 40_000.0] {
         host.scroll(scroller, 0.0, y);
-        let slots = host.slots(canvas);
+        let slots = host.slots(body);
         assert!(slots.iter().any(|s| s.1.starts_with("wait")), "{slots:?}");
         for (top, text) in slots {
             assert!(text.ends_with(&format!(" {}", top as usize / 40)), "{text} at {top}");
         }
     }
     host.settle();
-    assert!(host.slots(canvas).iter().all(|s| s.1.starts_with("cell")));
+    assert!(host.slots(body).iter().all(|s| s.1.starts_with("cell")));
 
     // One sliver has a placeholder, the other shows its rows in the frame that has to wait.
     let mut host = Host::new(|| {

@@ -359,23 +359,21 @@ fn virtual_grid2d_frozen_padding_clip_pointer_events_small_counts_and_migration(
     h.pump_layout(4);
     let ctrl = ctrl_slot.get().expect("ctrl");
 
-    // 1. At scroll=(0,0) with padding=(16,20):
-    //    - corner sits at (16, 20) with size (100, 30), z=3, PointerEvents::None.
-    //    - frozen-rows sits at top=20, left=116 (clipped right of corner!), height=30, z=2.
-    //    - frozen-cols sits at top=50 (clipped below corner!), left=16, width=100, z=2.
-    let fr_band = h.find("pad-sheet-frozen-rows");
-    let fc_band = h.find("pad-sheet-frozen-cols");
-    let corner_band = h.find("pad-sheet-frozen-corner");
+    // 1. At scroll=(0,0) with padding=(16,20) the frozen bands lie where their cells belong in the canvas.
+    let bands = ["pad-sheet-frozen-rows", "pad-sheet-frozen-cols", "pad-sheet-frozen-corner"].map(|band| h.find(band));
+    let [fr_band, fc_band, corner_band] = bands;
     let corner_cell = h.find("pad-sheet-cell-0-0");
+    // Left, top, width and height of a band on the screen.
+    let on_screen = |h: &Harness, band: NodeId| {
+        let rect = h.backend.scene().visual_rect_of(h.surface.store(), band).expect("a laid out band");
+        [rect.x, rect.y, rect.width, rect.height].map(|px| (px * 4.0).round() / 4.0)
+    };
+    let (width, height) = (20.0 * 100.0 + 16.0, 50.0 * 30.0 + 20.0);
+    assert_eq!(on_screen(&h, corner_band), [16.0, 20.0, 100.0, 30.0]);
+    assert_eq!(on_screen(&h, fr_band), [0.0, 20.0, width, 30.0]);
+    assert_eq!(on_screen(&h, fc_band), [16.0, 0.0, 100.0, height]);
 
-    let fr_rect = h.backend.scene().layout_of(fr_band).expect("fr_band layout");
-    let fc_rect = h.backend.scene().layout_of(fc_band).expect("fc_band layout");
-    let cn_rect = h.backend.scene().layout_of(corner_band).expect("corner layout");
-    assert!((cn_rect.x - 16.0).abs() < 0.5 && (cn_rect.y - 20.0).abs() < 0.5);
-    assert!((fr_rect.x - 116.0).abs() < 0.5 && (fr_rect.y - 20.0).abs() < 0.5);
-    assert!((fc_rect.x - 16.0).abs() < 0.5 && (fc_rect.y - 50.0).abs() < 0.5);
-
-    // Overlay bands pass pointer events through; actual cells accept pointer events.
+    // Bands pass pointer events through; actual cells accept pointer events.
     assert_eq!(
         h.surface.store().try_row::<Interaction>(fr_band).and_then(|r| r.pointer_events()),
         Some(PointerEvents::None)
@@ -385,15 +383,13 @@ fn virtual_grid2d_frozen_padding_clip_pointer_events_small_counts_and_migration(
         Some(PointerEvents::Auto)
     );
 
-    // 2. Scroll to (50, 100) (> padding): corner pins to (0, 0), fr_band pins to (100, 0), fc_band pins to (0, 30)!
+    // 2. Scrolled past the padding, each band stays at the edge it is frozen to and scrolls along the other one.
     let scroller = h.find("pad-sheet");
+    h.backend.set_scroll_offset(scroller, 50.0, 100.0);
     h.dispatch_scroll(scroller, 50.0, 100.0);
-    let fr_rect2 = h.backend.scene().layout_of(fr_band).expect("fr_band scrolled");
-    let fc_rect2 = h.backend.scene().layout_of(fc_band).expect("fc_band scrolled");
-    let cn_rect2 = h.backend.scene().layout_of(corner_band).expect("corner scrolled");
-    assert!(cn_rect2.x.abs() < 0.5 && cn_rect2.y.abs() < 0.5);
-    assert!((fr_rect2.x - 100.0).abs() < 0.5 && fr_rect2.y.abs() < 0.5);
-    assert!(fc_rect2.x.abs() < 0.5 && (fc_rect2.y - 30.0).abs() < 0.5);
+    assert_eq!(on_screen(&h, corner_band), [0.0, 0.0, 100.0, 30.0]);
+    assert_eq!(on_screen(&h, fr_band), [-50.0, 0.0, width, 30.0]);
+    assert_eq!(on_screen(&h, fc_band), [0.0, -100.0, 100.0, height]);
 
     // 3. scroll_to_cell echo suppression: echoing back emitted (x, y) must NOT bump requested_scroll_seq.
     h.surface.in_root_scope(|| {
@@ -418,8 +414,11 @@ fn virtual_grid2d_frozen_padding_clip_pointer_events_small_counts_and_migration(
     h.surface.in_root_scope(|| ctrl.set_dimensions(1, 1));
     h.render();
     assert!(h.surface.in_root_scope(|| ctrl.requested_scroll_seq()) > seq_before_shrink);
-    assert_eq!(h.surface.store().try_row::<Layout>(fr_band).map(|l| l.display()), Some(Display::None));
-    assert_eq!(h.surface.store().try_row::<Layout>(fc_band).map(|l| l.display()), Some(Display::None));
+    for band in [fr_band, fc_band] {
+        let store = h.surface.store();
+        let around = store.parent(band).expect("the box of a band");
+        assert_eq!(store.row::<Layout>(around).display(), Display::None);
+    }
 
     // 5. Restore dimensions and verify set_frozen band migration keeps cell (0, 1) live & responsive!
     h.surface.in_root_scope(|| {

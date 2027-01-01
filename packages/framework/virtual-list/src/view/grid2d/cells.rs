@@ -1,14 +1,12 @@
-//! Scrollable body and frozen header/column/corner cell builders for [`super::VirtualGrid2D`].
+//! The cells of a [`super::VirtualGrid2D`]: those that scroll, and the bands of those that stay in view.
 
 use std::sync::Arc;
 
-use nativeview_abi::{FlexAlign, InteractionEvent};
+use nativeview_abi::FlexAlign;
 use nativeview_accessibility::{AriaTableIndex, TableSemantics};
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{
-    AriaRole, AriaTriState, Display, Interaction, Overflow, PointerEvents, Position, Transform,
-};
+use nativeview_tables::tables::{AriaRole, AriaTriState, Display, Interaction, PointerEvents, Position};
 use nativeview_view::{
     AnyView, AriaProps, ForKeyed, IntoAnyView, ModifierList, Node, table_effect,
 };
@@ -16,6 +14,7 @@ use nativeview_view::{
 use crate::layout::{CellCoord, CellPin, InlineDirection};
 use crate::recycle::SlotId;
 use crate::view::aria::AriaConfig;
+use crate::view::below_pinned;
 use crate::view::grid2d::controller::VirtualGrid2DController;
 use crate::view::grid2d::engine::{CellBand, CellSignals};
 use crate::view::grid2d::rows::CellSlot;
@@ -183,227 +182,81 @@ fn build_cell(
     node.child(content).into_any_view()
 }
 
-/// Scrolls the grid when a wheel turns over its frozen cells. They lie beside the scroller, so the host does not.
-fn scrolls_by_wheel(band: Node, ctrl: VirtualGrid2DController) -> Node {
-    band.on_pointer(InteractionEvent::Wheel, move |cx| {
-        let ev = cx.event();
-        // With one of these keys, people zoom.
-        if ev.ctrl() || ev.meta() {
-            return;
-        }
-        let dx = if ctrl.direction() == InlineDirection::Rtl { -ev.delta_x() } else { ev.delta_x() };
-        let offset = || untrack(|| (ctrl.scroll_x().get(), ctrl.scroll_y().get()));
-        let before = offset();
-        ctrl.scroll_to_offset(before.0 + f64::from(dx), before.1 + f64::from(ev.delta_y()));
-        // At the end, whatever is around the grid scrolls on.
-        if offset() != before {
-            cx.prevent_default();
-        }
-    })
-}
-
-pub(crate) fn build_frozen_overlays(
+/// Puts the cells of a band where they belong in the canvas.
+///
+/// A frozen band is a sticky box with its place in the canvas like all other cells. The host keeps it in view while it
+/// scrolls: it is never a frame behind, it goes along when people pull the content past its end, and a finger or a wheel
+/// on it scrolls the grid.
+pub(crate) fn place_band(
+    band: CellBand,
     ctx: CellRenderContext,
-    aria: &AriaConfig,
-    base_id: Option<Arc<str>>,
+    cells: AnyView,
+    base_id: Option<&Arc<str>>,
 ) -> AnyView {
-    let signals = ctx.ctrl.signals();
-    let pad_t = ctx.ctrl.padding_top_px();
-    let pad_l = ctx.ctrl.padding_left_px();
-    let is_rtl = ctx.ctrl.direction() == InlineDirection::Rtl;
-
-    let fr_cells = build_cell_band(
-        CellBand::FrozenRow,
-        ctx,
-        aria,
-        base_id.clone(),
-    );
-    let fc_cells = build_cell_band(
-        CellBand::FrozenCol,
-        ctx,
-        aria,
-        base_id.clone(),
-    );
-    let corner_cells = build_cell_band(
-        CellBand::FrozenCorner,
-        ctx,
-        aria,
-        base_id.clone(),
-    );
-
-    // Frozen row overlay: pinned vertically at top, clipped past frozen columns so scrolled
-    // headers never bleed behind the corner.
-    let fr_inner = Node::new()
-        .style(
-            TypedStyle::new()
-                .position(Position::Relative)
-                .width_pct(100.0)
-                .height_pct(100.0)
-                .pointer_events(PointerEvents::None),
-        )
-        .with(table_effect(
-            move || {
-                let sx = signals.scroll_x.get() as f32;
-                if is_rtl {
-                    let vp_w = signals.viewport_width.get();
-                    if vp_w > 0.0 {
-                        (signals.scroll_x.get() - signals.total_width.get() + f64::from(vp_w))
-                            as f32
-                    } else {
-                        0.0
-                    }
-                } else {
-                    let fc_ext = signals.frozen_cols_extent.get();
-                    let clip_left = if fc_ext > 0.0 {
-                        (pad_l - sx).max(0.0) + fc_ext
-                    } else {
-                        0.0
-                    };
-                    -(sx + clip_left)
-                }
-            },
-            |tx, node, &tx_px| {
-                tx.edit::<Transform>(node).translate_x(tx_px);
-            },
-        ))
-        .child(fr_cells);
-    let mut fr_band = scrolls_by_wheel(Node::new(), ctx.ctrl);
-    if let Some(ref base) = base_id {
-        fr_band = fr_band.test_id(format!("{base}-frozen-rows"));
-    }
-    fr_band = fr_band
-        .style(move || {
-            let h = signals.frozen_rows_extent.get();
-            let fc_ext = signals.frozen_cols_extent.get();
-            let sx = signals.scroll_x.get() as f32;
-            let sy = signals.scroll_y.get() as f32;
-            let vp_w = signals.viewport_width.get();
-            let has_fr = signals.occupied[CellBand::FrozenRow as usize].get();
-            let band_top = (pad_t - sy).max(0.0);
-            let clip_start = if fc_ext > 0.0 {
-                (pad_l - sx).max(0.0) + fc_ext
-            } else {
-                0.0
-            };
-            let base = TypedStyle::new()
+    let (is_top, is_start, name) = match band {
+        // Held cells have such a box already.
+        CellBand::Body if ctx.ctrl.signals().placed.is_some() => return cells,
+        CellBand::Body => {
+            let canvas = TypedStyle::new()
                 .position(Position::Absolute)
-                .inset_top_px(band_top)
-                .inset_left_px(if is_rtl { 0.0 } else { clip_start })
-                .inset_right_px(if is_rtl { clip_start } else { 0.0 })
-                .height_px(h)
-                .overflow(Overflow::Clip)
-                .z_index(2)
-                .pointer_events(PointerEvents::None);
-            if h > 0.0 && has_fr && (vp_w <= 0.0 || clip_start < vp_w) {
-                base
-            } else {
-                base.display(Display::None)
-            }
-        })
-        .child(fr_inner);
-
-    // Frozen column overlay: pinned horizontally at inline-start (left in LTR, right in RTL),
-    // clipped below frozen rows so scrolled columns never bleed behind the corner, translated
-    // vertically by `-(scroll_y + clip_top)`.
-    let fc_inner = Node::new()
-        .style(
-            TypedStyle::new()
-                .position(Position::Relative)
-                .width_pct(100.0)
-                .height_pct(100.0)
-                .pointer_events(PointerEvents::None),
-        )
-        .with(table_effect(
-            move || {
-                let sy = signals.scroll_y.get() as f32;
-                let fr_ext = signals.frozen_rows_extent.get();
-                let clip_top = if fr_ext > 0.0 {
-                    (pad_t - sy).max(0.0) + fr_ext
-                } else {
-                    0.0
-                };
-                -(sy + clip_top)
-            },
-            |tx, node, &ty_px| {
-                tx.edit::<Transform>(node).translate_y(ty_px);
-            },
-        ))
-        .child(fc_cells);
-    let mut fc_band = scrolls_by_wheel(Node::new(), ctx.ctrl);
-    if let Some(ref base) = base_id {
-        fc_band = fc_band.test_id(format!("{base}-frozen-cols"));
-    }
-    fc_band = fc_band
-        .style(move || {
-            let w = signals.frozen_cols_extent.get();
-            let fr_ext = signals.frozen_rows_extent.get();
-            let sx = signals.scroll_x.get() as f32;
-            let sy = signals.scroll_y.get() as f32;
-            let vp_h = signals.viewport_height.get();
-            let has_fc = signals.occupied[CellBand::FrozenCol as usize].get();
-            let band_start = (pad_l - sx).max(0.0);
-            let clip_top = if fr_ext > 0.0 {
-                (pad_t - sy).max(0.0) + fr_ext
-            } else {
-                0.0
-            };
-            let base = TypedStyle::new()
-                .position(Position::Absolute)
-                .inset_top_px(clip_top)
+                .inset_top_px(0.0)
                 .inset_bottom_px(0.0)
-                .width_px(w)
-                .overflow(Overflow::Clip)
-                .z_index(2)
+                .inset_left_px(0.0)
+                .inset_right_px(0.0)
                 .pointer_events(PointerEvents::None);
-            let base = if is_rtl {
-                base.inset_right_px(band_start)
-            } else {
-                base.inset_left_px(band_start)
-            };
-            if w > 0.0 && has_fc && (vp_h <= 0.0 || clip_top < vp_h) {
-                base
-            } else {
-                base.display(Display::None)
+            let mut body = Node::new();
+            if let Some(base) = base_id {
+                body = body.test_id(format!("{base}-body"));
             }
-        })
-        .child(fc_inner);
-
-    // Frozen corner overlay: pinned on both axes above both bands.
-    let mut corner_band = scrolls_by_wheel(Node::new(), ctx.ctrl);
-    if let Some(ref base) = base_id {
-        corner_band = corner_band.test_id(format!("{base}-frozen-corner"));
+            return body.style(below_pinned(canvas)).child(cells).into_any_view();
+        }
+        CellBand::FrozenRow => (true, false, "rows"),
+        CellBand::FrozenCol => (false, true, "cols"),
+        CellBand::FrozenCorner => (true, true, "corner"),
+    };
+    let (ctrl, signals) = (ctx.ctrl, ctx.ctrl.signals());
+    let is_rtl = ctrl.direction() == InlineDirection::Rtl;
+    let mut frozen = Node::new();
+    if let Some(base) = base_id {
+        frozen = frozen.test_id(format!("{base}-frozen-{name}"));
     }
-    corner_band = corner_band
+    let frozen = frozen
         .style(move || {
-            let w = signals.frozen_cols_extent.get();
-            let h = signals.frozen_rows_extent.get();
-            let sx = signals.scroll_x.get() as f32;
-            let sy = signals.scroll_y.get() as f32;
-            let has_corner = signals.occupied[CellBand::FrozenCorner as usize].get();
-            let band_top = (pad_t - sy).max(0.0);
-            let band_start = (pad_l - sx).max(0.0);
-            let base = TypedStyle::new()
-                .position(Position::Absolute)
-                .inset_top_px(band_top)
-                .width_px(w)
-                .height_px(h)
-                .overflow(Overflow::Clip)
-                .z_index(3)
-                .pointer_events(PointerEvents::None);
-            let base = if is_rtl {
-                base.inset_right_px(band_start)
-            } else {
-                base.inset_left_px(band_start)
+            let style = TypedStyle::new()
+                .position(Position::Sticky)
+                .flex_shrink(0.0)
+                .pointer_events(PointerEvents::None)
+                // The corner is over both others.
+                .z_index(if is_top && is_start { 3 } else { 2 });
+            let style = match (is_start, is_rtl) {
+                (false, _) => style.width_pct(100.0),
+                (true, false) => style.width_px(signals.frozen_cols_extent.get()).inset_left_px(0.0),
+                (true, true) => style.width_px(signals.frozen_cols_extent.get()).inset_right_px(0.0),
             };
-            if w > 0.0 && h > 0.0 && has_corner {
-                base
+            if is_top {
+                style.height_px(signals.frozen_rows_extent.get()).inset_top_px(0.0)
             } else {
-                base.display(Display::None)
+                style.height_pct(100.0)
             }
         })
-        .child(corner_cells);
-
-    (fr_band, fc_band, corner_band).into_any_view()
+        .child(cells);
+    // A sticky box stays inside the one around it, so that is the whole canvas after the padding.
+    let start = if is_start { ctrl.padding_left_px() } else { 0.0 };
+    Node::new()
+        .style(move || {
+            let style = TypedStyle::new()
+                .position(Position::Absolute)
+                .inset_top_px(if is_top { ctrl.padding_top_px() } else { 0.0 })
+                .inset_bottom_px(0.0)
+                .inset_left_px(if is_rtl { 0.0 } else { start })
+                .inset_right_px(if is_rtl { start } else { 0.0 })
+                .flex_row()
+                .align_items(FlexAlign::FlexStart)
+                .pointer_events(PointerEvents::None);
+            if signals.occupied[band as usize].get() { style } else { style.display(Display::None) }
+        })
+        .child(frozen)
+        .into_any_view()
 }
 
 fn build_cell_aria(

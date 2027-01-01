@@ -48,6 +48,8 @@ pub use sliver::{
 pub use sticky::sticky_specs_from_indices;
 
 use nativeview_reactive::{LocalSignal, StoredValue, untrack};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::Isolation;
 
 /// Engine hook for dispatching `ScrollEvent::Prepare` speculative overscan rects.
 pub(crate) trait PrepareRectEngine<S> {
@@ -62,6 +64,23 @@ pub(crate) fn dispatch_prepare_rect<E: PrepareRectEngine<S> + 'static, S: Copy>(
     now_ms: u64,
 ) {
     engine.with_mut(|eng| eng.prepare_rect(signals, rect[0], rect[1], rect[2], rect[3], now_ms));
+}
+
+/// Gives a scroller the size that the app says, or that of its parent.
+pub(crate) fn sized(style: TypedStyle, width: Option<f32>, height: Option<f32>) -> TypedStyle {
+    let style = match width {
+        Some(width) => style.width_px(width),
+        None => style.width_pct(100.0),
+    };
+    match height {
+        Some(height) => style.height_px(height),
+        None => style.height_pct(100.0),
+    }
+}
+
+/// For the box of the rows or cells that scroll: whatever is raised in one of them stays below what is pinned over them.
+pub(crate) fn below_pinned(style: TypedStyle) -> TypedStyle {
+    style.isolation(Isolation::Isolate)
 }
 
 /// Filters an optional `f32` dimension to strictly positive, finite values.

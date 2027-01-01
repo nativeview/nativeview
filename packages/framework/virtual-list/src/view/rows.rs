@@ -15,6 +15,7 @@ use crate::layout::{Axis, InlineDirection, NavDirection, PositioningMode};
 use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
 use crate::view::aria::{AriaConfig, build_item_aria_modifiers};
+use crate::view::below_pinned;
 use crate::view::controller::VirtualListController;
 use crate::view::measure::{LayoutMark, measured};
 use crate::view::recycled::{RecycledSlot, SlotSignals};
@@ -163,7 +164,7 @@ pub(crate) fn build_items_box(
     if let Some(id) = base_id {
         items_box = items_box.test_id(format!("{id}-items"));
     }
-    let mut style = match axis {
+    let mut style = below_pinned(match axis {
         Axis::Vertical => TypedStyle::new()
             .width_pct(100.0)
             .flex_col()
@@ -172,7 +173,7 @@ pub(crate) fn build_items_box(
             .height_pct(100.0)
             .flex_row()
             .flex_shrink(0.0),
-    };
+    });
     if gap.is_finite() && gap > 0.0 {
         style = style.gap(gap);
     }
@@ -227,9 +228,7 @@ pub(crate) fn build_positioned_canvas_body(
     canvas
         .style(move || {
             let total = signals.spacers.get().visual_total_px;
-            let base = TypedStyle::new()
-                .position(Position::Relative)
-                .flex_shrink(0.0);
+            let base = below_pinned(TypedStyle::new().position(Position::Relative).flex_shrink(0.0));
             match axis {
                 Axis::Vertical => base.width_pct(100.0).height_px(total),
                 Axis::Horizontal => base.height_pct(100.0).width_px(total),

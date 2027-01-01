@@ -407,19 +407,19 @@ fn grid(cost_us: u64, frozen: usize) -> (Host, NodeId, NodeId) {
             })
             .build()
     });
-    let (scroller, canvas) = (host.find("grid"), host.find("grid-canvas"));
-    (host, scroller, canvas)
+    let (scroller, body) = (host.find("grid"), host.find("grid-body"));
+    (host, scroller, body)
 }
 
 #[test]
 fn grid_cells_stay_in_their_column_while_stale_and_catch_up() {
-    let (mut host, scroller, canvas) = grid(500, 1);
+    let (mut host, scroller, body) = grid(500, 1);
     for (x, y) in [(0.0, 3_000.0), (0.0, 9_000.0), (0.0, 400.0), (2_000.0, 400.0), (0.0, 0.0), (1_500.0, 90_000.0)] {
         let vertical = x == 0.0 && y > 0.0;
         host.scroll(scroller, x, y);
         let store = host.surface.store();
         let mut shown = 0;
-        for &slot in store.children(canvas) {
+        for &slot in store.children(body) {
             let layout = store.try_row::<Layout>(slot).expect("layout");
             if layout.display() == Display::None {
                 continue;
@@ -435,7 +435,7 @@ fn grid_cells_stay_in_their_column_while_stale_and_catch_up() {
         assert!(shown >= 9 * 3, "{shown} cells cover the viewport");
         host.settle();
         let store = host.surface.store();
-        for band in ["grid-canvas", "grid-frozen-rows", "grid-frozen-cols", "grid-frozen-corner"] {
+        for band in ["grid-body", "grid-frozen-rows", "grid-frozen-cols", "grid-frozen-corner"] {
             assert_cells_match(store, host.find(band));
         }
     }
@@ -456,16 +456,16 @@ fn assert_cells_match(store: &nativeview_store::NodeStore, node: NodeId) {
 
 #[test]
 fn steady_grid_scrolling_creates_no_wrapper_nodes() {
-    let (mut host, scroller, canvas) = grid(0, 0);
+    let (mut host, scroller, body) = grid(0, 0);
     for step in 0..6 {
         host.scroll(scroller, 0.0, step as f32 * 90.0);
     }
-    let mut before: Vec<NodeId> = host.surface.store().children(canvas).to_vec();
+    let mut before: Vec<NodeId> = host.surface.store().children(body).to_vec();
     before.sort_unstable();
     for step in (6..80).chain((6..80).rev()) {
         host.scroll(scroller, 0.0, step as f32 * 90.0);
     }
-    let mut after: Vec<NodeId> = host.surface.store().children(canvas).to_vec();
+    let mut after: Vec<NodeId> = host.surface.store().children(body).to_vec();
     after.sort_unstable();
     assert_eq!(before, after, "the same wrappers show every row");
 }

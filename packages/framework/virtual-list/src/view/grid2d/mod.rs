@@ -16,7 +16,7 @@ use nativeview_reactive::{Callback, LocalSignal, ReadSignal, create_effect, untr
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
-    AriaRole, Interaction, Overflow, OverflowAnchor, Position, Scroll, ScrollAxes,
+    AriaRole, Interaction, OverflowAnchor, Position, Scroll, ScrollAxes,
 };
 use nativeview_view::{
     AnyView, AriaProps, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps, component,
@@ -27,13 +27,13 @@ use crate::anchor::UserScrollState;
 use crate::layout::{Axis, CellCoord, CellPin, InlineDirection, NavDirection, ScrollAlign};
 use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::engine::types::ScrollCommand;
-use crate::view::grid2d::cells::{CellRenderContext, build_cell_band, build_frozen_overlays};
+use crate::view::grid2d::cells::{CellRenderContext, build_cell_band, place_band};
 use crate::view::grid2d::engine::CellBand;
-use crate::view::hold::{FrozenBand, HoldAxis, hold};
+use crate::view::hold::{HoldAxis, hold};
 use crate::view::measure::LayoutMark;
 use crate::view::recycled::RecycledCell;
 use crate::view::rendering::{RowContent, ScrollEdge};
-use crate::view::pos_finite;
+use crate::view::{pos_finite, sized};
 use crate::view::rows::key_to_nav_direction;
 use crate::view::slot::on_scroll_settled;
 
@@ -279,27 +279,27 @@ pub fn VirtualGrid2D(
         has_rows,
     };
 
-    let body_cells = build_cell_band(
-        CellBand::Body,
-        ctx,
-        &aria,
-        base_id.clone(),
-    );
-    let body_cells = if let Some(placed) = signals.placed {
-        let (cols, rows) = (signals.frozen_cols_extent, signals.frozen_rows_extent);
-        let axis = |axis, placed, viewport, covers, beside| HoldAxis {
-            axis,
-            direction: eff_dir,
-            placed,
-            viewport,
-            frozen: Some(FrozenBand { covers, beside }),
+    let hold_axes = signals.placed.map(|[x, y]| {
+        let axis = |axis, placed, viewport, covered| {
+            HoldAxis { axis, direction: eff_dir, placed, viewport, covered: Some(covered) }
         };
-        let x = axis(Axis::Horizontal, placed[0], signals.viewport_width, cols, rows);
-        let y = axis(Axis::Vertical, placed[1], signals.viewport_height, rows, cols);
-        hold(body_cells, &[x, y])
-    } else {
-        body_cells
-    };
+        (
+            axis(Axis::Horizontal, x, signals.viewport_width, signals.frozen_cols_extent),
+            axis(Axis::Vertical, y, signals.viewport_height, signals.frozen_rows_extent),
+        )
+    });
+    let bands = CellBand::ALL.into_iter().map(|band| {
+        let cells = build_cell_band(band, ctx, &aria, base_id.clone());
+        // A band is held along the axes on which it scrolls, all by the same amount.
+        let cells = match (hold_axes, band) {
+            (None, _) | (_, CellBand::FrozenCorner) => cells,
+            (Some((x, y)), CellBand::Body) => hold(cells, &[x, y]),
+            (Some((x, _)), CellBand::FrozenRow) => hold(cells, &[x]),
+            (Some((_, y)), CellBand::FrozenCol) => hold(cells, &[y]),
+        };
+        place_band(band, ctx, cells, base_id.as_ref())
+    });
+    let bands: Vec<AnyView> = bands.collect();
     let mut canvas = Node::new();
     if let Some(ref id) = base_id {
         canvas = canvas.test_id(format!("{id}-canvas"));
@@ -312,7 +312,7 @@ pub fn VirtualGrid2D(
                 .width_px(signals.total_width.get() as f32)
                 .height_px(signals.total_height.get() as f32)
         })
-        .child(body_cells);
+        .child(bands);
 
     let scrolled = on_scroll_settled(move || {
         // A finger resting on the content has not let go.
@@ -375,14 +375,10 @@ pub fn VirtualGrid2D(
         ))
         .with(with)
         .style(move || {
-            let mut s = TypedStyle::new()
-                .width_pct(100.0)
-                .height_pct(100.0)
-                .overflow_anchor(OverflowAnchor::None);
-            if eff_dir == InlineDirection::Rtl {
-                s = s.direction(LayoutDirection::Rtl);
-            }
-            s
+            let style = TypedStyle::new().min_width_px(0.0).min_height_px(0.0).overflow_anchor(OverflowAnchor::None);
+            let style = sized(style, pos_finite(vp_w_ov.get()), pos_finite(vp_h_ov.get()));
+            let style = if eff_dir == InlineDirection::Rtl { style.direction(LayoutDirection::Rtl) } else { style };
+            nv_style.with(|extra| style.merge_opt(extra.as_ref()))
         })
         .with(on_dispatch_batch_end(
             move |id| ctrl.set_post_dispatch_hook(id),
@@ -455,32 +451,6 @@ pub fn VirtualGrid2D(
             }
         });
     }
-    let rows = base_id.clone().filter(|_| has_rows).map(|base| rows::rows(ctrl, base, row_semantics));
-    scroll_node = scroll_node.child((canvas, rows, ctx.measure.map(LayoutMark::node)));
-
-    let frozen_overlays = build_frozen_overlays(ctx, &aria, base_id.clone());
-
-    let mut wrapper = Node::new();
-    if let Some(ref id) = base_id {
-        wrapper = wrapper.test_id(format!("{id}-wrapper"));
-    }
-    wrapper
-        .style(move || {
-            let mut base = TypedStyle::new()
-                .position(Position::Relative)
-                .min_width_px(0.0)
-                .min_height_px(0.0)
-                .overflow(Overflow::Clip);
-            base = match pos_finite(vp_w_ov.get()) {
-                Some(w) => base.width_px(w),
-                None => base.width_pct(100.0),
-            };
-            base = match pos_finite(vp_h_ov.get()) {
-                Some(h) => base.height_px(h),
-                None => base.height_pct(100.0),
-            };
-            nv_style.with(|extra| base.merge_opt(extra.as_ref()))
-        })
-        .child((scroll_node, frozen_overlays))
-        .into_any_view()
+    let rows = base_id.filter(|_| has_rows).map(|base| rows::rows(ctrl, base, row_semantics));
+    scroll_node.child((canvas, rows, ctx.measure.map(LayoutMark::node))).into_any_view()
 }

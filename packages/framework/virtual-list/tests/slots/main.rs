@@ -5,9 +5,11 @@
 nativeview_test_support::install_counting_allocator!();
 
 mod columns;
+mod frozen;
 mod grid;
 mod hold;
 mod kept;
+mod pinned;
 mod placeholder;
 mod replaced;
 mod rows;

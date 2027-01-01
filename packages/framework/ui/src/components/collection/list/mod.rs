@@ -352,7 +352,6 @@ impl List {
                 specs.collect::<Vec<_>>()
             })
         });
-        // The box around a list with headings at its top has no size of its own.
         Node::new()
             .with(self.cards.and_then(|cards| {
                 let headings = move || {

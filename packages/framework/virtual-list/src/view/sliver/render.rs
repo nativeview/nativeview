@@ -16,6 +16,7 @@ use crate::view::measure::{LayoutMark, measured};
 use crate::view::sliver::controller::SliverController;
 use crate::view::sliver::engine::{BoxSliverSignals, SliverItemKey, SliverItemSignals};
 use crate::view::slot::SlotContent;
+use crate::view::sticky::shelf;
 
 pub(crate) fn build_sliver_boxes(
     ctrl: SliverController,
@@ -161,7 +162,8 @@ fn sliver_item_style(axis: Axis, slot: SliverItemSignals) -> TypedStyle {
     }
 }
 
-pub(crate) fn build_sliver_sticky_overlay(
+/// The pinned headers of slivers, on their [`shelf`].
+pub(crate) fn pinned_headers(
     ctrl: SliverController,
     base_id: Option<Arc<str>>,
 ) -> AnyView {
@@ -265,27 +267,6 @@ pub(crate) fn build_sliver_sticky_overlay(
         },
     );
 
-    let mut overlay = Node::new();
-    if let Some(ref base) = base_id {
-        overlay = overlay.test_id(format!("{base}-sticky-overlay"));
-    }
-    overlay
-        .style(move || {
-            let has_any = placements_sig.with(|l| !l.is_empty());
-            let base = TypedStyle::new()
-                .position(Position::Absolute)
-                .inset_top_px(0.0)
-                .inset_left_px(0.0)
-                .inset_right_px(0.0)
-                .inset_bottom_px(0.0)
-                .z_index(2)
-                .pointer_events(PointerEvents::None);
-            if has_any {
-                base
-            } else {
-                base.display(Display::None)
-            }
-        })
-        .child(headers)
-        .into_any_view()
+    let is_used = move || placements_sig.with(|list| !list.is_empty());
+    shelf(axis, direction, base_id.as_deref(), 2, is_used, headers.into_any_view())
 }

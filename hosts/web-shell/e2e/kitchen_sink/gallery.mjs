@@ -30,13 +30,18 @@ export async function runGallerySuite(ctx) {
   const { cdp, waitForCondition, clickElement, evalJs, qaDir } = ctx;
   await clickElement(cdp, findByTestId("ks-deals-layout-option-gallery"), "Show the deals as a gallery");
   await clickElement(cdp, findByTestId("ks-deals-logos-option-cover"), "With their logos");
-  // It opens where people were on the board.
-  await evalJs(cdp, `document.querySelector('[data-testid="ks-deals-grid"]').scrollTop = 0`);
-  await waitForCondition(cdp, "The first group", () => Boolean(document.querySelector('[data-testid="ks-deals-line-0"]')));
   await waitForCondition(cdp, "The pictures", () => {
     const pictures = [...document.querySelectorAll('[data-slot="collection-cover"] img')];
     return pictures.length > 2 && pictures.every((picture) => picture.complete && picture.naturalWidth > 0);
   });
+  // It opens where people were on the board, and the pictures make its cards higher. Then it goes to its beginning, with
+  // whole cards in the window for the mouse.
+  await evalJs(cdp, `(() => {
+    const grid = document.querySelector('[data-testid="ks-deals-grid"]');
+    grid.scrollIntoView({ block: 'center' });
+    grid.scrollTop = 0;
+  })()`);
+  await waitForCondition(cdp, "The first group", () => Boolean(document.querySelector('[data-testid="ks-deals-line-0"]')));
   await wait(200);
   const { root, cards, headings } = await shown(evalJs, cdp);
   const row = inRow(cards);

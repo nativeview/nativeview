@@ -60,9 +60,8 @@ frame is ready:
 - `ScrollEdge::Free` scrolls the rows with the page and leaves the space behind them empty. This is
   the default.
 - `ScrollEdge::Hold` keeps the last rendered rows in the viewport until the next frame. The scroll
-  position, the scrollbar, and momentum are not affected. In a grid with frozen rows or columns,
-  the cells move together with the frozen ones in the app's frames. `Hold` has an effect on the web
-  only; other platforms scroll and render in the same frame.
+  position, the scrollbar, and momentum are not affected. `Hold` has an effect on the web only;
+  other platforms scroll and render in the same frame.
 
 ```rust
 use nativeview_virtual_list::{RowContent, ScrollEdge, VirtualListControllerConfig};
