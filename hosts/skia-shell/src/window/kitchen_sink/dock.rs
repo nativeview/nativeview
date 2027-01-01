@@ -103,12 +103,15 @@ fn kitchen_sink_skia_dock_with_the_pointer() {
     save(&mut s, "start");
     let body = rect(&s, "-panel-2-0").expect("message");
     let center = (body.x + body.width * 0.5, body.y + body.height * 0.5);
+    let dock = rect(&s, "").expect("dock");
     let sides = [
         ("left", (body.x + 10.0, center.1)),
-        ("right", (body.x + body.width - 10.0, center.1)),
+        ("right", (body.x + body.width - 24.0, center.1)),
         ("top", (center.0, body.y + 10.0)),
         ("bottom", (center.0, body.y + body.height - 10.0)),
         ("center", center),
+        ("swap", (center.0, body.y + body.height * 0.68)),
+        ("edge", (dock.x + dock.width * 0.5, dock.y + dock.height - 6.0)),
     ];
     for (name, place) in sides {
         let tab = middle(&s, "-tab-3-0");

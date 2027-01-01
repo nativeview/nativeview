@@ -9,8 +9,15 @@ use nativeview_primitives::{SplitMetrics, SplitPlace};
 use crate::focus::Orientation;
 
 use super::config::DockSizeConstraints;
-use super::node::{DockGroup, DockGroupId, DockNode, DockSplit, DockSplitId, DockZone, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, clamp_ratio, hit_test_drop_zone};
+use super::node::{DockEdge, DockGroup, DockGroupId, DockNode, DockSplit, DockSplitId, DockZone, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, clamp_ratio, hit_test_drop_zone};
 use super::state::DockTreeState;
+
+/// How far within the dock a pointer is at its edge, and not at the edge of a group.
+const EDGE_INSIDE_PX: f32 = 16.0;
+/// How far outside of the dock a pointer still is at its edge.
+const EDGE_OUTSIDE_PX: f32 = 24.0;
+/// Least height of the place for a swap in the middle of a panel, if there is enough space.
+const SWAP_MIN_PX: f32 = 28.0;
 
 /// Rectangle in logical pixels relative to the [`super::DockLayout`], `x` from where lines of text begin.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -117,6 +124,16 @@ impl DockGroupLayout {
     pub fn header_rect(&self) -> DockRect {
         DockRect { height: self.body_rect.y - self.rect.y, ..self.rect }
     }
+
+    /// The two places in the middle of the panel with [`DockCenterDrop::TabAndSwap`](super::DockCenterDrop::TabAndSwap):
+    /// the one for a tab, and below it the one for a swap. Together they are [`DockZone::Center`].
+    #[must_use]
+    pub fn center_rects(&self) -> [DockRect; 2] {
+        let DockRect { x, y, width, height } = self.body_rect;
+        let swap = (height / 6.0).max(SWAP_MIN_PX).min(height / 4.0);
+        let middle = DockRect { x: x + width / 4.0, width: width / 2.0, y: y + height / 4.0, height: height / 2.0 - swap };
+        [middle, DockRect { y: middle.y + middle.height, height: swap, ..middle }]
+    }
 }
 
 /// Where one [`DockNode::Split`] and its divider are.
@@ -221,18 +238,53 @@ impl DockLayoutGeometry {
         Some((group.group_id, zone))
     }
 
-    /// The nearest group in the direction of `zone`, seen from `from`.
-    pub(super) fn neighbour(&self, from: DockGroupId, zone: DockZone) -> Option<DockGroupId> {
+    /// The edge of the dock at `(x, y)`. It reaches a little further in and out, but not over the tabs of a header.
+    #[must_use]
+    pub fn edge_at(&self, x: f32, y: f32) -> Option<DockEdge> {
+        let DockViewport { width, height, header, .. } = self.viewport;
+        let inside = |extent: f32| EDGE_INSIDE_PX.min(extent / 8.0);
+        let top = if header > 0.0 { inside(height).min(header / 4.0) } else { inside(height) };
+        let edges = [
+            (DockEdge::Left, x, inside(width)),
+            (DockEdge::Right, width - x, inside(width)),
+            (DockEdge::Top, y, top),
+            (DockEdge::Bottom, height - y, inside(height)),
+        ];
+        if !edges.iter().all(|&(_, away, _)| away >= -EDGE_OUTSIDE_PX) {
+            return None;
+        }
+        let near = edges.into_iter().filter(|&(_, away, reach)| away < reach);
+        near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(edge, ..)| edge)
+    }
+
+    /// The group in the middle of the edge of the dock at `edge`.
+    pub(super) fn group_at_edge(&self, edge: DockEdge) -> Option<DockGroupId> {
+        let DockViewport { width, height, .. } = self.viewport;
+        let away = |rect: DockRect| match edge {
+            DockEdge::Left => rect.x,
+            DockEdge::Right => width - rect.x - rect.width,
+            DockEdge::Top => rect.y,
+            DockEdge::Bottom => height - rect.y - rect.height,
+        };
+        let off_middle = |rect: DockRect| match edge.axis() {
+            Orientation::Horizontal => (rect.center().1 - height * 0.5).abs(),
+            Orientation::Vertical => (rect.center().0 - width * 0.5).abs(),
+        };
+        let at_edge = self.groups.iter().filter(|group| group.visible && away(group.rect) < 0.5);
+        at_edge.min_by(|a, b| off_middle(a.rect).total_cmp(&off_middle(b.rect))).map(|group| group.group_id)
+    }
+
+    /// The nearest group in the direction of `edge`, seen from `from`.
+    pub(super) fn neighbour(&self, from: DockGroupId, edge: DockEdge) -> Option<DockGroupId> {
         let from = self.group(from)?;
         let (x, y) = from.rect.center();
         let away = |to: &DockGroupLayout| {
             let (to_x, to_y) = to.rect.center();
-            let (along, across) = match zone {
-                DockZone::Left => (x - to_x, to_y - y),
-                DockZone::Right => (to_x - x, to_y - y),
-                DockZone::Top => (y - to_y, to_x - x),
-                DockZone::Bottom => (to_y - y, to_x - x),
-                DockZone::Center => return None,
+            let (along, across) = match edge {
+                DockEdge::Left => (x - to_x, to_y - y),
+                DockEdge::Right => (to_x - x, to_y - y),
+                DockEdge::Top => (y - to_y, to_x - x),
+                DockEdge::Bottom => (to_y - y, to_x - x),
             };
             // Beside is nearer than behind: a group straight ahead wins over one at a slant.
             (along > 0.5).then_some(along + across.abs() * 2.0)

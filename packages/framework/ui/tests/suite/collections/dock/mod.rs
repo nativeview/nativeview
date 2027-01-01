@@ -7,6 +7,7 @@ mod divider;
 mod geometry;
 mod held;
 mod panels;
+mod places;
 mod tree;
 
 use std::cell::{Cell, RefCell};
@@ -66,6 +67,7 @@ pub struct Options {
     pub labels: DockLabels,
     pub detents: Option<Vec<f32>>,
     pub steps: ResizeSteps,
+    pub center_drop: DockCenterDrop,
 }
 
 /// A dock of `WIDTH` × `HEIGHT` on the screen.
@@ -106,6 +108,7 @@ impl Dock {
                 .labels(options.labels)
                 .snap_detents(options.detents)
                 .keyboard_steps(options.steps)
+                .center_drop(options.center_drop)
                 .render_panel(move |panel: String| {
                     *counts.borrow_mut().entry(panel.clone()).or_insert(0) += 1;
                     let draft = LocalSignal::new(0u32);

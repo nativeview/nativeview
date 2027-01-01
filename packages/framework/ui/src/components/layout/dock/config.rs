@@ -8,7 +8,8 @@ use nativeview_abi::num::finite_non_neg_f32;
 use crate::focus::Orientation;
 use crate::theme::Theme;
 
-use super::node::{DockGroupId, DockZone};
+use super::drag::DockDropTarget;
+use super::node::{DockEdge, DockGroupId, DockZone};
 
 /// Deterministic logical pixel height of a dock group's header bar for `mode` and `theme`,
 /// for the header and the panel below it, at every `TextScale`.
@@ -107,6 +108,22 @@ pub enum DockHeaderMode {
     Hidden,
 }
 
+/// What a drop in the middle of another panel is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DockCenterDrop {
+    /// The panel becomes a tab of that group.
+    Tab,
+    /// The middle is for a tab, and a place below it swaps the panel with the one in front. People have both choices with a
+    /// mouse, a finger and the keyboard. A header and a spine take a tab.
+    #[default]
+    TabAndSwap,
+    /// The panel changes places with the one in front, also over a header or a spine.
+    ///
+    /// For a dock where every group has one panel: nothing that people do gives a group another tab. A group that has
+    /// several already, from a saved layout or from the app, keeps them until people take them to other places.
+    Swap,
+}
+
 /// Localizable UI and ARIA strings used across [`super::DockLayout`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DockLabels {
@@ -140,6 +157,16 @@ pub struct DockLabels {
     pub drop_bottom_label: Cow<'static, str>,
     /// Shown and read for a drop into the center tab-merge zone.
     pub drop_center_label: Cow<'static, str>,
+    /// Shown and read for a drop that swaps two panels.
+    pub drop_swap_label: Cow<'static, str>,
+    /// Shown and read for a drop that gives the panel the whole left side of the dock.
+    pub drop_left_edge_label: Cow<'static, str>,
+    /// Shown and read for a drop that gives the panel the whole right side of the dock.
+    pub drop_right_edge_label: Cow<'static, str>,
+    /// Shown and read for a drop that gives the panel the whole upper side of the dock.
+    pub drop_top_edge_label: Cow<'static, str>,
+    /// Shown and read for a drop that gives the panel the whole lower side of the dock.
+    pub drop_bottom_edge_label: Cow<'static, str>,
 }
 
 impl Default for DockLabels {
@@ -160,6 +187,11 @@ impl Default for DockLabels {
             drop_top_label: Cow::Borrowed("Dock top"),
             drop_bottom_label: Cow::Borrowed("Dock bottom"),
             drop_center_label: Cow::Borrowed("Dock as tab"),
+            drop_swap_label: Cow::Borrowed("Swap"),
+            drop_left_edge_label: Cow::Borrowed("Dock left, full height"),
+            drop_right_edge_label: Cow::Borrowed("Dock right, full height"),
+            drop_top_edge_label: Cow::Borrowed("Dock top, full width"),
+            drop_bottom_edge_label: Cow::Borrowed("Dock bottom, full width"),
         }
     }
 }
@@ -206,16 +238,22 @@ impl DockLabels {
         }
     }
 
-    /// Returns the label of the drop preview for `zone`, as it is on the screen.
-    #[inline]
+    /// Returns the label of the drop preview for `target`, as it is on the screen.
     #[must_use]
-    pub fn drop_zone_label(&self, zone: DockZone) -> &str {
-        match zone {
-            DockZone::Left => &self.drop_left_label,
-            DockZone::Right => &self.drop_right_label,
-            DockZone::Top => &self.drop_top_label,
-            DockZone::Bottom => &self.drop_bottom_label,
-            DockZone::Center => &self.drop_center_label,
+    pub fn drop_label(&self, target: DockDropTarget) -> &str {
+        match target {
+            DockDropTarget::Swap { .. } => &self.drop_swap_label,
+            DockDropTarget::Edge(DockEdge::Left) => &self.drop_left_edge_label,
+            DockDropTarget::Edge(DockEdge::Right) => &self.drop_right_edge_label,
+            DockDropTarget::Edge(DockEdge::Top) => &self.drop_top_edge_label,
+            DockDropTarget::Edge(DockEdge::Bottom) => &self.drop_bottom_edge_label,
+            DockDropTarget::Zone { zone, .. } => match zone {
+                DockZone::Left => &self.drop_left_label,
+                DockZone::Right => &self.drop_right_label,
+                DockZone::Top => &self.drop_top_label,
+                DockZone::Bottom => &self.drop_bottom_label,
+                DockZone::Center => &self.drop_center_label,
+            },
         }
     }
 }

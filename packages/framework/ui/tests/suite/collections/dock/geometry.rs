@@ -145,6 +145,53 @@ fn a_header_or_a_spine_takes_a_tab_and_the_edges_of_a_panel_split_it() {
 }
 
 #[test]
+fn the_edge_of_the_dock_reaches_in_and_out_but_not_over_the_tabs() {
+    let geometry = solve(&two());
+    let at = |x, y| geometry.edge_at(x, y);
+    for (x, y, edge) in [
+        (15.0, 300.0, DockEdge::Left),
+        (-24.0, 300.0, DockEdge::Left),
+        (WIDTH - 15.0, 300.0, DockEdge::Right),
+        (WIDTH + 24.0, 300.0, DockEdge::Right),
+        (500.0, 7.0, DockEdge::Top),
+        (500.0, -24.0, DockEdge::Top),
+        (500.0, HEIGHT - 15.0, DockEdge::Bottom),
+        (500.0, HEIGHT + 24.0, DockEdge::Bottom),
+        // In a corner, the nearer one.
+        (3.0, HEIGHT - 9.0, DockEdge::Left),
+        (9.0, HEIGHT - 3.0, DockEdge::Bottom),
+    ] {
+        assert_eq!(at(x, y), Some(edge), "{x}, {y}");
+    }
+    for (x, y) in [
+        (16.0, 300.0), (500.0, 8.0), (500.0, 300.0), (-25.0, 300.0), (500.0, HEIGHT + 25.0), (-5.0, -30.0),
+        (f32::NAN, 300.0), (500.0, f32::INFINITY),
+    ] {
+        assert_eq!(at(x, y), None, "{x}, {y}");
+    }
+    let bare = DockLayoutGeometry::of(&two(), DockViewport { header: 0.0, ..viewport() });
+    assert_eq!(bare.edge_at(500.0, 15.0), Some(DockEdge::Top));
+    let small = DockLayoutGeometry::of(&two(), DockViewport { width: 80.0, height: 80.0, ..viewport() });
+    assert_eq!(small.edge_at(11.0, 40.0), None, "the edge leaves space for the groups");
+}
+
+#[test]
+fn the_two_places_in_the_middle_fill_it() {
+    for height in [60.0, 150.0, 606.0] {
+        let geometry = DockLayoutGeometry::of(&two(), DockViewport { height, ..viewport() });
+        let group = geometry.group(DockGroupId(1)).expect("group 1");
+        let [middle, other] = group.center_rects();
+        assert!((middle.y + middle.height - other.y).abs() < 1e-3);
+        assert!((other.y + other.height - group.body_rect.y - group.body_rect.height * 0.75).abs() < 1e-3);
+        assert!(middle.height >= other.height - 1e-3, "{height}");
+        for rect in [middle, other] {
+            let hit = geometry.hit_test(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+            assert_eq!(hit, Some((DockGroupId(1), DockZone::Center)), "{height}");
+        }
+    }
+}
+
+#[test]
 fn sizes_that_are_no_sizes_do_no_harm() {
     let tree = collapsed(two(), &[1]);
     for size in [0.0, -5.0, f32::NAN, f32::INFINITY, 3.0, 20.0] {
@@ -154,6 +201,7 @@ fn sizes_that_are_no_sizes_do_no_harm() {
             let DockRect { x, y, width, height } = group.rect;
             assert!([x, y, width, height].iter().all(|v| v.is_finite() && *v >= 0.0), "{size}: {:?}", group.rect);
             assert!(group.body_rect.height >= 0.0);
+            assert!(group.center_rects().iter().all(|rect| rect.height >= 0.0 && rect.width >= 0.0));
         }
     }
 }

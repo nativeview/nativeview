@@ -139,6 +139,11 @@ fn header_modes_and_labels_of_the_app() {
         drop_top_label: Cow::Borrowed("Oben"),
         drop_bottom_label: Cow::Borrowed("Unten"),
         drop_center_label: Cow::Borrowed("Als Tab"),
+        drop_swap_label: Cow::Borrowed("Tauschen"),
+        drop_left_edge_label: Cow::Borrowed("Ganz links"),
+        drop_right_edge_label: Cow::Borrowed("Ganz rechts"),
+        drop_top_edge_label: Cow::Borrowed("Ganz oben"),
+        drop_bottom_edge_label: Cow::Borrowed("Ganz unten"),
     };
     let options = |header_mode| Options { header_mode, labels: labels.clone(), ..Options::default() };
     let tree = || split(LEFT, 0.5, group(&["a"]), split(DOWN, 0.5, group(&["b", "c"]), group(&["e"])));
@@ -149,15 +154,21 @@ fn header_modes_and_labels_of_the_app() {
     page += &html(&d);
     d.press("d-maximize-2", 1);
     page += &html(&d);
+    d.press("d-maximize-2", 1);
+    d.press("d-spine-1", 1);
     for zone in ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Tab"] {
         d.key("d-tab-2-0", " ");
-        d.key("d-tab-2-0", zone);
-        page += &html(&d);
+        // As far as it goes: to the edge of the dock.
+        for _ in 0..8 {
+            d.key("d-tab-2-0", zone);
+            page += &html(&d);
+        }
         d.key("d-tab-2-0", "Escape");
     }
     for word in [
         "\"Bereich 2\"", "Schließen: B", "Bereich vergrößern", "Bereich verkleinern", "Bereich einklappen",
         "Bereich ausklappen: A", "Eingeklappt: A", "Breite ändern", "Höhe ändern", "Links", "Rechts", "Oben", "Unten",
+        "Als Tab", "Tauschen", "Ganz links", "Ganz rechts", "Ganz oben", "Ganz unten",
     ] {
         assert!(page.contains(word), "{word} is missing");
     }

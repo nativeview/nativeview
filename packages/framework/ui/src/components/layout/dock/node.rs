@@ -40,14 +40,39 @@ pub enum DockZone {
 }
 
 impl DockZone {
-    /// The zone on the other side, from left to right. The others stay.
+    /// The side of the group that the zone is at. `None` for the middle.
+    #[must_use]
+    pub fn edge(self) -> Option<DockEdge> {
+        DockEdge::ALL.into_iter().find(|&edge| Self::from(edge) == self)
+    }
+}
+
+/// One of the four sides of a group or of the whole dock.
+///
+/// [`Self::Left`] is the leading side and [`Self::Right`] the trailing one, as in [`DockZone`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DockEdge {
+    /// The leading side.
+    Left,
+    /// The trailing side.
+    Right,
+    /// The upper side.
+    Top,
+    /// The lower side.
+    Bottom,
+}
+
+impl DockEdge {
+    const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Top, Self::Bottom];
+
+    /// The side on the other hand, from left to right. The others stay.
     #[inline]
     #[must_use]
     pub const fn mirrored(self) -> Self {
         match self {
             Self::Left => Self::Right,
             Self::Right => Self::Left,
-            zone => zone,
+            edge => edge,
         }
     }
 
@@ -55,7 +80,34 @@ impl DockZone {
         match self {
             Self::Top => Self::Bottom,
             Self::Bottom => Self::Top,
-            zone => zone.mirrored(),
+            edge => edge.mirrored(),
+        }
+    }
+
+    /// The axis of a split that has a side here.
+    pub(super) const fn axis(self) -> Orientation {
+        match self {
+            Self::Left | Self::Right => Orientation::Horizontal,
+            Self::Top | Self::Bottom => Orientation::Vertical,
+        }
+    }
+
+    /// The side of such a split.
+    pub(super) const fn side(self) -> SplitSide {
+        match self {
+            Self::Left | Self::Top => SplitSide::First,
+            Self::Right | Self::Bottom => SplitSide::Second,
+        }
+    }
+}
+
+impl From<DockEdge> for DockZone {
+    fn from(edge: DockEdge) -> Self {
+        match edge {
+            DockEdge::Left => Self::Left,
+            DockEdge::Right => Self::Right,
+            DockEdge::Top => Self::Top,
+            DockEdge::Bottom => Self::Bottom,
         }
     }
 }
@@ -189,6 +241,20 @@ pub enum DockAction<K> {
         target_group: DockGroupId,
         /// Drop zone applied.
         zone: DockZone,
+    },
+    /// `panel` got the place of `with` in another group, and `with` the place that `panel` had.
+    Swapped {
+        /// The panel that people took there.
+        panel: K,
+        /// The panel that was there.
+        with: K,
+    },
+    /// `panel` got a whole side of the dock.
+    MovedToEdge {
+        /// Moved panel id.
+        panel: K,
+        /// That side.
+        edge: DockEdge,
     },
     /// Tab within `group` was reordered from `from` to `to`.
     Reordered {

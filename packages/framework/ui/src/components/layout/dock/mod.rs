@@ -17,14 +17,14 @@ pub mod node;
 mod ops;
 pub mod state;
 
-pub use config::{DockHeaderMode, DockLabels, DockSizeConstraints};
+pub use config::{DockCenterDrop, DockHeaderMode, DockLabels, DockSizeConstraints};
 pub use drag::{DockDragSession, DockDropTarget};
 pub use handle::{DockHandle, use_dock_state};
 pub use layout::{
     DockGroupLayout, DockLayoutGeometry, DockRect, DockSplitLayout, DockViewport,
 };
 pub use node::{
-    DockAction, DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, DockZone,
+    DockAction, DockEdge, DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, DockZone,
     MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, hit_test_drop_zone,
 };
 pub use state::DockTreeState;
@@ -75,6 +75,7 @@ struct DockCx<K: Clone + Eq + 'static> {
     base_id: StoredValue<String>,
     rtl: Memo<bool>,
     header_mode: CopyProp<DockHeaderMode>,
+    center_drop: CopyProp<DockCenterDrop>,
     labels: CopyProp<DockLabels>,
     divider: SplitDividerOptions,
     on_action: Option<Callback<DockAction<K>>>,
@@ -134,7 +135,7 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
     }
 
     fn commit(self) {
-        let target = self.dock.drag.with_untracked(|drag| drag.as_ref()?.target.map(|target| target.group));
+        let target = self.dock.drag.with_untracked(|drag| drag.as_ref()?.target?.group());
         let folded = target.filter(|&group| self.dock.is_group_collapsed(group));
         if let Some(action) = self.dock.commit_arrange() {
             self.emit(action);
@@ -201,8 +202,10 @@ impl<K: Clone + Eq + 'static> DockCx<K> {
 
 /// IDE-style docking workspace: nested splits with resizable dividers, and groups of tabs.
 ///
-/// People drag a tab to the sides of a group to split it, or to its middle or its header to add the panel to it. An
-/// overlay shows the place that the panel gets. With the keyboard, `Space` on a tab lifts its panel, arrows and `Tab`
+/// People drag a tab to the sides of a group to split it, or to its middle or its header to add the panel to it. The
+/// lower part of the middle swaps the panel with the one that is there. `center_drop` leaves one of these two: with
+/// [`DockCenterDrop::Swap`], nothing that people do gives a group another tab. At the edge of the whole dock, the panel
+/// gets that side. An overlay shows the place that the panel gets. With the keyboard, `Space` on a tab lifts its panel, arrows and `Tab`
 /// choose the place, `Enter` lets it go, and `Escape` leaves it where it was. `Shift` with an arrow moves a tab within
 /// its row.
 ///
@@ -220,6 +223,7 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
     dock: DockHandle<K>,
     #[prop(into)] render_panel: DockPanelRenderer<K>,
     #[prop(default = DockHeaderMode::Tabs)] header_mode: Prop<DockHeaderMode>,
+    #[prop(default = DockCenterDrop::TabAndSwap)] center_drop: Prop<DockCenterDrop>,
     #[prop(default)] labels: Prop<DockLabels>,
     #[prop(default = 6.0f32)] divider_size: Prop<f32>,
     #[prop(default = DEFAULT_SPINE_WIDTH_PX)] spine_size: Prop<f32>,
@@ -233,6 +237,7 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let header_mode = header_mode.into_copy();
+    let center_drop = center_drop.into_copy();
     let divider_size = divider_size.into_copy();
     let spine_size = spine_size.into_copy();
     let direction = direction.into_copy();
@@ -245,6 +250,7 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
         base_id: StoredValue::new(base_id.clone()),
         rtl: Memo::new(move || use_reading_direction(direction.get()).is_rtl()),
         header_mode,
+        center_drop,
         labels: labels.into_copy(),
         divider: SplitDividerOptions::new(keyboard_steps.into_copy(), snap_detents, snap_tolerance_px.into_copy()),
         on_action,
@@ -273,6 +279,7 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
     });
     dock.set_viewport(untrack(|| viewport.get()));
     create_effect(move || dock.set_viewport(viewport.get()));
+    create_effect(move || dock.set_center_drop(center_drop.get()));
     on_cleanup(move || {
         dock.let_go();
         dock.forget_focus_request();
@@ -317,7 +324,7 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
         })
     });
 
-    let (preview, announcement) = drag::drop_preview(cx);
+    let (preview, choices, announcement) = drag::drop_preview(cx);
     Node::new()
         .node_ref(root)
         .debug_id(base_id.clone())
@@ -378,6 +385,7 @@ pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
             self::panel(cx, panel.peek(), render_panel)
         }))
         .child(preview)
+        .child(choices)
         .child(announcement)
 }
 

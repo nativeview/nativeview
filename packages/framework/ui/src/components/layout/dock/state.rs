@@ -9,6 +9,7 @@
 //!   leaves or single-child splits can ever exist.
 
 use std::hash::Hash;
+use std::mem;
 
 use nativeview_abi::hash::HashSet;
 use nativeview_primitives::SplitSide;
@@ -16,8 +17,11 @@ use nativeview_primitives::SplitSide;
 use crate::focus::Orientation;
 
 use super::config::DockSizeConstraints;
-use super::node::{DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, DockZone, MAX_DOCK_DEPTH, clamp_ratio};
+use super::node::{DockEdge, DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, DockZone, MAX_DOCK_DEPTH, clamp_ratio};
 use super::ops::Taken;
+
+/// What a panel gets of the dock that takes a whole side of it.
+const EDGE_SHARE: f32 = 0.25;
 
 /// Complete binary docking tree state with auto-collapsing invariants and binary persistence.
 #[derive(Debug, Clone, PartialEq)]
@@ -352,7 +356,7 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
             self.root = Some(DockNode::Group(DockGroup::new(id, vec![panel])));
             return Some(id);
         }
-        if zone == DockZone::Center {
+        let Some(edge) = zone.edge() else {
             let group = self.group_mut(target_group)?;
             group.panels.push(panel);
             group.active = group.panels.len() - 1;
@@ -361,7 +365,7 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
                 self.maximized_group = None;
             }
             return Some(target_group);
-        }
+        };
         if self.root.as_ref()?.depth_of(target_group)? >= MAX_DOCK_DEPTH {
             return None;
         }
@@ -369,22 +373,7 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
         self.maximized_group = None;
         let is_added = self.root.as_mut()?.split_group(target_group, |existing| {
             let incoming = DockNode::Group(DockGroup::new(group_id, vec![panel]));
-            let orientation = match zone {
-                DockZone::Top | DockZone::Bottom => Orientation::Vertical,
-                DockZone::Left | DockZone::Right | DockZone::Center => Orientation::Horizontal,
-            };
-            let (first, second) = match zone {
-                DockZone::Left | DockZone::Top => (incoming, existing),
-                DockZone::Right | DockZone::Bottom | DockZone::Center => (existing, incoming),
-            };
-            DockSplit {
-                id: split_id,
-                orientation,
-                ratio: 0.5,
-                default_ratio: 0.5,
-                first: Box::new(first),
-                second: Box::new(second),
-            }
+            incoming.beside(edge, existing, split_id, 0.5)
         });
         is_added.then_some(group_id)
     }
@@ -413,6 +402,65 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
         }
         self.take_panel(panel_id)
             .is_some_and(|panel| self.add_panel(target_group, panel, zone).is_some())
+    }
+
+    /// Lets `panel_id` and `with` change places. Each one is in front in its new group, and the group that `panel_id` gets
+    /// into opens. Sizes stay with the places, and the minimums of a panel go along with it. Returns `false` for two
+    /// panels of one group: [`Self::reorder_tab`] is for these.
+    pub fn swap_panels(&mut self, panel_id: &K, with: &K) -> bool {
+        let (Some((from, at)), Some((to, to_at))) = (self.find_panel(panel_id), self.find_panel(with)) else {
+            return false;
+        };
+        if from == to {
+            return false;
+        }
+        let Some(panel) = self.group(from).and_then(|group| group.panels.get(at)).cloned() else {
+            return false;
+        };
+        let Some(target) = self.group_mut(to) else {
+            return false;
+        };
+        let other = mem::replace(&mut target.panels[to_at], panel);
+        (target.active, target.collapsed) = (to_at, false);
+        if let Some(source) = self.group_mut(from) {
+            source.panels[at] = other;
+            source.active = at;
+        }
+        self.maximized_group = self.maximized_group.filter(|&id| id == to);
+        true
+    }
+
+    /// Gives `panel_id` the whole side of the dock at `edge`: a quarter of it. Changes nothing and returns `false` for
+    /// the only panel, for one that has this side already, and where the tree would get deeper than
+    /// [`MAX_DOCK_DEPTH`].
+    pub fn move_panel_to_edge(&mut self, panel_id: &K, edge: DockEdge) -> bool {
+        if self.has_edge(panel_id, edge) {
+            return false;
+        }
+        let mut next = self.clone();
+        let Some(panel) = next.take_panel(panel_id) else {
+            return false;
+        };
+        let (group_id, split_id) = (next.alloc_group_id(), next.alloc_split_id());
+        let Some(rest) = next.root.take().filter(|rest| rest.depth() < MAX_DOCK_DEPTH) else {
+            return false;
+        };
+        let group = DockNode::Group(DockGroup::new(group_id, vec![panel]));
+        next.root = Some(group.beside(edge, rest, split_id, EDGE_SHARE));
+        next.maximized_group = None;
+        *self = next;
+        true
+    }
+
+    /// Whether `panel_id` alone has the side of the dock at `edge`.
+    fn has_edge(&self, panel_id: &K, edge: DockEdge) -> bool {
+        let Some(DockNode::Split(split)) = &self.root else {
+            return false;
+        };
+        let DockNode::Group(group) = split.side(edge.side()) else {
+            return false;
+        };
+        split.orientation == edge.axis() && matches!(&*group.panels, [only] if only.id == *panel_id)
     }
 
     /// Closes `panel_id` if it exists and `panel.closable == true`, removing a group that has no more

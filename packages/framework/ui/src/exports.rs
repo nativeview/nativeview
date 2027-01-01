@@ -158,7 +158,7 @@ pub use crate::components::{
     CardContent, CardDescription, CardFooter, CardHeader, CardTitle, CardVariant, Col, Collapsible,
     CollapsibleTriggerPlacement, ComponentWorkbench, ControlAction, DEFAULT_MAX_TIMELINE_FRAMES,
     DEFAULT_MIN_FOLDABLE_PANE_DP, DiffSpan, DiffSpanKind, DisplayCornerRadii, DisplayCutout,
-    DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, DisplayFeature, DockAction, DockDragSession, DockDropTarget, DockGroup, DockGroupId, DockGroupLayout, DockHandle, DockHeaderMode, DockLabels, DockLayout, DockLayoutGeometry, DockNode, DockPanel, DockPanelRenderer, DockRect, DockSizeConstraints, DockSplit, DockSplitId, DockSplitLayout, DockTreeState, DockViewport, DockZone, DocumentBlock, DocumentSpec, Draggable, DropZone, FoldKind,
+    DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, DisplayFeature, DockAction, DockCenterDrop, DockDragSession, DockDropTarget, DockEdge, DockGroup, DockGroupId, DockGroupLayout, DockHandle, DockHeaderMode, DockLabels, DockLayout, DockLayoutGeometry, DockNode, DockPanel, DockPanelRenderer, DockRect, DockSizeConstraints, DockSplit, DockSplitId, DockSplitLayout, DockTreeState, DockViewport, DockZone, DocumentBlock, DocumentSpec, Draggable, DropZone, FoldKind,
     FoldOrientation, FoldPosture, FoldableDisplayMode, FoldablePanes, FoldableProvider,
     FoldableRect, Form, FormSubmitMethod, FormSubmitPayload, IndicatorBadge, IndicatorTone,
     KeyboardAccessoryInset, KeyboardAccessoryView, KeyboardAvoidingView, KeyboardInsetFlags,

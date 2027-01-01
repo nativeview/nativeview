@@ -4,8 +4,9 @@ use std::hash::Hash;
 use std::mem;
 
 use nativeview_abi::hash::HashSet;
+use nativeview_primitives::SplitSide;
 
-use super::node::{DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId};
+use super::node::{DockEdge, DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId};
 
 impl<K> DockNode<K> {
     /// Calls `visit` for each group, from the leading to the trailing one.
@@ -154,17 +155,33 @@ impl<K> DockNode<K> {
         }
     }
 
+    /// Puts `self` at `edge` of `other`, in a new split where it has `share` of the space.
+    pub(super) fn beside(self, edge: DockEdge, other: Self, id: DockSplitId, share: f32) -> Self {
+        let (ratio, first, second) = match edge.side() {
+            SplitSide::First => (share, self, other),
+            SplitSide::Second => (1.0 - share, other, self),
+        };
+        Self::Split(DockSplit {
+            id,
+            orientation: edge.axis(),
+            ratio,
+            default_ratio: ratio,
+            first: Box::new(first),
+            second: Box::new(second),
+        })
+    }
+
     /// Replaces the group `target` with the split that `make` builds from it.
     pub(super) fn split_group(
         &mut self,
         target: DockGroupId,
-        make: impl FnOnce(Self) -> DockSplit<K>,
+        make: impl FnOnce(Self) -> Self,
     ) -> bool {
         let Some(node) = self.group_node_mut(target) else {
             return false;
         };
         let group = mem::replace(node, Self::vacant());
-        *node = Self::Split(make(group));
+        *node = make(group);
         true
     }
 

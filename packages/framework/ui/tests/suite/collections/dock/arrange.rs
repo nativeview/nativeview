@@ -9,22 +9,28 @@ const NONE: EventFlags = EventFlags::EMPTY;
 
 impl Dock {
     /// Drags the tab along `at` without letting go.
-    fn lift(&mut self, tab: &str, at: &[(f32, f32)]) {
+    pub(super) fn lift(&mut self, tab: &str, at: &[(f32, f32)]) {
         self.pointer(tab, PointerDown, 550.0, 10.0, NONE);
         for &(x, y) in at {
             self.pointer(tab, PointerMove, x, y, NONE);
         }
     }
 
+    /// Where the panel goes, if that is in or beside a group.
     fn target(&mut self) -> Option<(u32, DockZone)> {
-        self.run(|dock| dock.drag_session()?.target).map(|target| (target.group.0, target.zone))
+        let zone = |target| if let DockDropTarget::Zone { group, zone } = target { Some((group.0, zone)) } else { None };
+        self.aim().map(|target| zone(target).expect("a zone of a group"))
     }
 
-    fn preview(&self) -> Option<DockRect> {
+    pub(super) fn aim(&mut self) -> Option<DockDropTarget> {
+        self.run(|dock| dock.drag_session()?.target)
+    }
+
+    pub(super) fn preview(&self) -> Option<DockRect> {
         self.h.maybe_find("d-drop-preview").and_then(|_| self.rect("d-drop-preview"))
     }
 
-    fn group_of(&mut self, panel: &str) -> u32 {
+    pub(super) fn group_of(&mut self, panel: &str) -> u32 {
         self.run(|dock| dock.find_panel(&id(panel))).expect("docked").0.0
     }
 }
@@ -147,9 +153,9 @@ fn space_lifts_arrows_and_tab_choose_enter_drops_and_the_focus_follows() {
     assert_eq!(d.target(), Some((1, DockZone::Center)));
     assert!(d.key_with("d-tab-2-1", " ", EventFlags::from_modifiers(false, false, false, false, true)), "a key that is held down drops nothing");
     assert!(d.preview().is_some());
-    assert!(d.key("d-tab-2-1", "ArrowDown"));
-    assert_eq!(d.target(), Some((1, DockZone::Bottom)));
     assert!(d.key("d-tab-2-1", "ArrowUp"));
+    assert_eq!(d.target(), Some((1, DockZone::Top)));
+    assert!(d.key("d-tab-2-1", "ArrowDown"));
     assert_eq!(d.target(), Some((1, DockZone::Center)));
     assert!(d.key("d-tab-2-1", "ArrowRight"));
     assert_eq!(d.target(), Some((1, DockZone::Right)));
@@ -158,7 +164,9 @@ fn space_lifts_arrows_and_tab_choose_enter_drops_and_the_focus_follows() {
     assert!(d.key("d-tab-2-1", "ArrowRight"));
     assert_eq!(d.target(), Some((2, DockZone::Right)), "the middle of its own group is no place");
     assert!(d.key("d-tab-2-1", "ArrowRight"));
-    assert_eq!(d.target(), Some((2, DockZone::Right)), "nothing is further right");
+    assert_eq!(d.aim(), Some(DockDropTarget::Edge(DockEdge::Right)));
+    assert!(d.key("d-tab-2-1", "ArrowRight"));
+    assert_eq!(d.aim(), Some(DockDropTarget::Edge(DockEdge::Right)), "nothing is further right");
     assert!(d.key("d-tab-2-1", "Tab"));
     assert_eq!(d.target(), Some((1, DockZone::Center)));
     assert_eq!(d.run(|dock| dock.active_panel(DockGroupId(2))), Some(id("b")), "the tabs stay meanwhile");

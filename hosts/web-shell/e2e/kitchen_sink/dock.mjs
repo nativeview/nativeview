@@ -90,10 +90,12 @@ export async function runDockSuite(ctx) {
   const header = await rect("-group-2");
   const zones = {
     left: { x: target.x + 12, y: target.cy },
-    right: { x: target.x + target.w - 12, y: target.cy },
+    right: { x: target.x + target.w - 24, y: target.cy },
     top: { x: target.cx, y: target.y + 12 },
     bottom: { x: target.cx, y: target.y + target.h - 12 },
     center: { x: target.cx, y: target.cy },
+    swap: { x: target.cx, y: target.y + target.h * 0.68 },
+    edge: { x: room0.x + room0.w / 2, y: room0.y + room0.h - 6 },
     header: { x: header.cx, y: header.cy },
   };
   let at = await hold("-tab-3-0");
@@ -129,6 +131,45 @@ export async function runDockSuite(ctx) {
   check("the panel is where the preview was", same(preview, landed), { preview, landed });
   await shot("dropped-right");
   await kept("a move");
+
+  // Two panels change places.
+  await reset();
+  at = await hold("-tab-3-0");
+  await move(at, zones.swap);
+  const [swapMiddle, swapBelow] = [await rect("-drop-middle"), await rect("-drop-below-middle")];
+  check("both choices are on the screen", swapMiddle && swapBelow && near(swapMiddle.y + swapMiddle.h, swapBelow.y), { swapMiddle, swapBelow });
+  await letGo(zones.swap);
+  const titles = await js(`["2-0", "3-0"].map((at) => document.querySelector('[data-testid="ks-dock-tab-' + at + '"]').textContent)`);
+  check("they have changed places", titles[0].includes("Notes") && titles[1].includes("Message"), titles);
+  await shot("swapped");
+  await kept("a swap");
+
+  // Without tabs, a header swaps as well.
+  await reset();
+  await clickElement(cdp, findByTestId("ks-dock-swap"), "Swap only");
+  await toMiddle();
+  at = await hold("-tab-3-0");
+  const title = await rect("-group-2");
+  const overHeader = { x: title.x + title.w - 120, y: title.cy };
+  await move(at, overHeader);
+  check("one choice, and no place for another", Boolean(await rect("-drop-preview")) && !(await rect("-drop-below-middle")), null);
+  await shot("swap-only");
+  await letGo(overHeader);
+  check("a header swaps", Boolean(await rect("-tab-2-2")) && !(await rect("-tab-2-3")), null);
+  await clickElement(cdp, findByTestId("ks-dock-swap"), "Tabs again");
+
+  // The whole side of the dock, also a little outside of it.
+  await reset();
+  at = await hold("-tab-3-0");
+  const below = { x: room0.x + room0.w / 2, y: room0.y + room0.h + 12 };
+  await move(at, below);
+  const whole = await rect("-drop-preview");
+  check("the edge of the dock is the whole side", near(whole.w, room0.w, 3), { whole, room0 });
+  await letGo(below);
+  const edgePanel = await rect("-panel-4-0");
+  check("and the panel gets it", edgePanel && near(edgePanel.w, whole.w, 3) && near(edgePanel.y + edgePanel.h, whole.y + whole.h, 3), { edgePanel, whole });
+  await shot("dropped-edge");
+  await kept("a move to the edge");
 
   // The layout changes under a pointer that rests: the target is what is under it now.
   await reset();
@@ -248,6 +289,8 @@ export async function runDockSuite(ctx) {
   check("Escape lets go", !(await rect("-drop-preview")), null);
   await key(" ");
   await key("Tab");
+  await key("ArrowDown");
+  check("below the middle is the swap", Boolean(await rect("-drop-below-middle")), null);
   await key("ArrowDown");
   const place = await rect("-drop-preview");
   await key("Enter");

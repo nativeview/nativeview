@@ -4,10 +4,10 @@ use nativeview_codec::CodecError;
 use nativeview_primitives::{SplitMetrics, SplitSide};
 use nativeview_reactive::{LocalSignal, Signal, StoredValue, batch};
 
-use super::config::DockSizeConstraints;
-use super::drag::{DockDragSession, DockDropTarget};
+use super::config::{DockCenterDrop, DockSizeConstraints};
+use super::drag::{DockDragSession, DockDropTarget, Hit};
 use super::layout::{DockLayoutGeometry, DockRect, DockViewport};
-use super::node::{DockAction, DockGroupId, DockPanel, DockSplitId, DockZone};
+use super::node::{DockAction, DockEdge, DockGroupId, DockPanel, DockSplitId, DockZone};
 use super::state::DockTreeState;
 
 /// Copyable reactive handle owning a [`DockTreeState<K>`] with one revision signal per kind of change, for one
@@ -23,6 +23,8 @@ pub struct DockHandle<K: Clone + Eq + 'static> {
     /// Where the pointer is that drags a panel, in the coordinates of the geometry. Beside `drag`, because nobody has to
     /// hear of a move within a zone.
     pointer: StoredValue<(f32, f32)>,
+    /// What the [`super::DockLayout`] does with a panel in the middle of another one.
+    center_drop: StoredValue<DockCenterDrop>,
     /// The divider that a pointer holds, as it was when the pointer went down.
     pub(super) divider: StoredValue<Option<(DockSplitId, SplitMetrics)>>,
     /// The panel that is to have the focus after the next commit.
@@ -52,6 +54,7 @@ pub fn use_dock_state<K: Clone + Eq + 'static>(initial: DockTreeState<K>) -> Doc
         state: StoredValue::new(initial),
         drag: LocalSignal::new(None),
         pointer: StoredValue::new((f32::NAN, f32::NAN)),
+        center_drop: StoredValue::new(DockCenterDrop::default()),
         divider: StoredValue::new(None),
         focus_wish: StoredValue::new(None),
         focus_requests: LocalSignal::new(0),
@@ -99,7 +102,7 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         self.geometry.with_mut(|geometry| self.state.with(|state| geometry.solve(state)));
         if let Some(drag) = self.drag.peek() {
             let carried = self.geometry.with_untracked(|geometry| {
-                self.with_state(|state| drag.carried_over(state, geometry, self.pointer.get()))
+                self.with_state(|state| drag.carried_over(state, geometry, self.pointer.get(), self.center_drop.get()))
             });
             self.drag.set(carried);
         }
@@ -113,6 +116,11 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
             self.geometry.with_mut(|geometry| geometry.resize(viewport));
             self.solve();
         });
+    }
+
+    pub(super) fn set_center_drop(&self, center_drop: DockCenterDrop) {
+        self.center_drop.set(center_drop);
+        batch(|| self.solve());
     }
 
     /// Ends what people hold. The layout may be gone already, and the handle with it.
@@ -252,6 +260,19 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         self.put_into(target_group, |s| s.move_panel(panel_id, target_group, zone))
     }
 
+    /// Lets `panel_id` and `with` change places. See [`DockTreeState::swap_panels`].
+    pub fn swap_panels(&self, panel_id: &K, with: &K) -> bool {
+        let Some((target, _)) = self.find_panel(with) else {
+            return false;
+        };
+        self.put_into(target, |s| s.swap_panels(panel_id, with))
+    }
+
+    /// Gives `panel_id` the whole side of the dock at `edge`. See [`DockTreeState::move_panel_to_edge`].
+    pub fn move_panel_to_edge(&self, panel_id: &K, edge: DockEdge) -> bool {
+        self.change(self.structure_rev, |s| s.move_panel_to_edge(panel_id, edge))
+    }
+
     /// A change that puts a panel into or beside `group`, and tells when the group opens for it.
     fn put_into(&self, group: DockGroupId, f: impl FnOnce(&mut DockTreeState<K>) -> bool) -> bool {
         batch(|| {
@@ -331,16 +352,16 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         self.drag.set(Some(DockDragSession::new(panel_id, None, false)));
     }
 
-    /// Takes the dragged panel to `at` in the coordinates of the geometry. Nobody hears of it within the same zone.
+    /// Takes the dragged panel to `at` in the coordinates of the geometry. Nobody hears of it within the same place.
     pub(super) fn drag_to(&self, at: (f32, f32)) {
         self.pointer.set(at);
-        let hit = self.geometry.with_untracked(|geometry| geometry.hit_test(at.0, at.1));
+        let hit = self.geometry.with_untracked(|geometry| Hit::at(geometry, at, self.center_drop.get()));
         // The pointer may still be down when the keyboard has lifted another panel.
-        let is_new = |drag: &DockDragSession<K>| !drag.is_keyboard && drag.hit != hit;
+        let is_new = |drag: &DockDragSession<K>| !drag.is_keyboard && drag.hit != Some(hit);
         if self.drag.with_untracked(|drag| drag.as_ref().is_some_and(is_new)) {
             self.drag.with_mut(|drag| {
                 if let Some(drag) = drag {
-                    self.with_state(|state| drag.aim(state, hit));
+                    self.with_state(|state| drag.aim(state, hit, self.center_drop.get()));
                 }
             });
         }
@@ -349,7 +370,7 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
     /// Lifts `panel_id` for the keyboard and offers a first place for it. Returns `false` when there is no other place.
     pub fn start_keyboard_arrange(&self, panel_id: &K) -> bool {
         let first = self.geometry.with_untracked(|geometry| {
-            self.with_state(|s| DockDropTarget::first(s, geometry, panel_id))
+            self.with_state(|s| DockDropTarget::first(s, geometry, panel_id, self.center_drop.get()))
         });
         if first.is_some() {
             let panel_id = panel_id.clone();
@@ -359,12 +380,14 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
     }
 
     /// Goes to the next place for the panel that the keyboard moves: with an arrow key, where `ArrowLeft` is the leading
-    /// side, or through the groups with `Tab`, `backward` for the previous one. Returns `false` if there is none.
+    /// side, or through the groups with `Tab`, `backward` for the previous one. Beyond the last group is the edge of the
+    /// dock. Returns `false` if there is none.
     pub fn step_keyboard_arrange(&self, key: &str, backward: bool) -> bool {
         let next = self.drag.with_untracked(|drag| {
             let drag = drag.as_ref().filter(|drag| drag.is_keyboard)?;
             self.geometry.with_untracked(|geometry| {
-                self.with_state(|s| drag.target?.step(s, geometry, &drag.panel_id, key, backward))
+                let center = self.center_drop.get();
+                self.with_state(|s| drag.target?.step(s, geometry, &drag.panel_id, key, backward, center))
             })
         });
         if next.is_some() {
@@ -382,11 +405,22 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         let DockDragSession { panel_id: panel, target, .. } = self.drag.peek()?;
         batch(|| {
             self.drag.set(None);
-            let DockDropTarget { group: target_group, zone, .. } = target?;
-            self.move_panel(&panel, target_group, zone).then(|| {
-                self.request_focus(panel.clone());
-                DockAction::Moved { panel, target_group, zone }
-            })
+            let action = match target? {
+                DockDropTarget::Zone { group: target_group, zone } => self
+                    .move_panel(&panel, target_group, zone)
+                    .then(|| DockAction::Moved { panel: panel.clone(), target_group, zone }),
+                DockDropTarget::Swap { group } => {
+                    let with = self.active_panel(group)?;
+                    self.swap_panels(&panel, &with).then(|| DockAction::Swapped { panel: panel.clone(), with })
+                }
+                DockDropTarget::Edge(edge) => self
+                    .move_panel_to_edge(&panel, edge)
+                    .then(|| DockAction::MovedToEdge { panel: panel.clone(), edge }),
+            };
+            if action.is_some() {
+                self.request_focus(panel);
+            }
+            action
         })
     }
 

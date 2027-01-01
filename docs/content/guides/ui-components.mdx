@@ -534,7 +534,7 @@ On `SplitPane`, `snap_detents` replaces these positions. Pass `vec![1.0 / 3.0, 2
 
 ## Dock panels in a workspace
 
-`DockLayout` arranges panels like a code editor. Drag a tab to the side of a group to split it, or to its middle or its header to add the panel there. An overlay shows the place that the panel gets. The dock mounts each panel once: moving it, switching tabs, and folding or maximizing a group keep its scroll position and its state.
+`DockLayout` arranges panels like a code editor. Drag a tab to the side of a group to split it, or to its middle or its header to add the panel there. A bit below the middle, the panel changes places with the one that is there. At the edge of the whole dock, it gets that entire side. An overlay shows the place that the panel gets, and in the middle of a group also the names of both choices. The dock mounts each panel once: moving it, switching tabs, and folding or maximizing a group keep its scroll position and its state.
 
 <LiveDemo id="dock-layout" hydrate="interaction" height={420} />
 
@@ -552,11 +552,23 @@ Set the least size of a panel in logical pixels with `min_width_px` and `min_hei
 | Left, Right, Home, End on a tab | Go to another tab |
 | Shift with Left or Right on a tab | Move the tab within its row |
 | Delete on a tab | Close the panel |
-| Space on a tab | Lift the panel. Arrows and Tab choose a place, Enter drops it there, and Escape leaves it where it was |
+| Space on a tab | Lift the panel. Arrows go through the places of a group, to the next group, and at the end to the edge of the dock. Tab goes to the next group. Enter drops the panel, and Escape leaves it where it was |
 | Arrows on a divider | Resize by 16 logical pixels. With Shift, by 64 |
 | Home, End on a divider | Go to the limits |
 | Enter or Space on a divider | Fold the smaller side, or open what is folded |
 | Delete on a divider | Bring back the ratio that the split began with |
+
+`center_drop` sets what the middle of a group is for:
+
+| Value | What a drop in the middle does |
+|---|---|
+| `DockCenterDrop::TabAndSwap` | Add a tab, or swap the two panels a bit below the middle. This is the default |
+| `DockCenterDrop::Tab` | Add a tab |
+| `DockCenterDrop::Swap` | Swap the two panels, also over a header or a folded group |
+
+Use `Swap` for a dashboard without tabs: nothing that people do then gives a group another tab. The dock does not change a layout that it loads. A group with several tabs in a saved layout keeps them, and people can switch between them, swap them, or drag them to other places. To have one panel per group from the start, load a layout without such groups.
+
+The dock handle does the same from code. `swap_panels` exchanges two panels, and `move_panel_to_edge` gives one an entire side. `move_panel` takes a panel to a zone of a group. With `DockZone::Center` it adds a tab, whatever `center_drop` says.
 
 `header_mode` replaces the tabs with the title of the panel in front, or removes the headers. `labels` translates every text of the dock. The layout has a binary form that includes sizes, folded groups, and the maximized group:
 

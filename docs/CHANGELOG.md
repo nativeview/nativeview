@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## More Places for a Panel (`DockLayout`)
+
+- **Swap**: a panel that people let go a bit below the middle of another one changes places with it. The middle itself still adds a tab. While the panel is over the middle, both choices are on the screen. `center_drop` can leave one of the two: `DockCenterDrop::Tab`, or `DockCenterDrop::Swap` for a dock without tabs, where a header and a folded group swap as well. Tabs that a saved layout has stay. Sizes stay with the places, and the minimums of a panel go along with it.
+- **The edge of the whole dock**: a panel that people let go there gets that entire side, a quarter of the dock. The edge reaches 16 logical pixels in, less at the top so that tabs stay free, and 24 out.
+- **Keyboard**: after `Space`, arrows go through the same places in the same order: the sides, the middle, the place below it, the next group, and at the end the edge of the dock. Right-to-left layouts, `Escape`, touch and screen readers work as for the other places.
+- **From code**: `swap_panels` and `move_panel_to_edge` on `DockHandle` and `DockTreeState`. Saved layouts keep their form.
+- **Changed**: `DockDropTarget` is an enum (`Zone`, `Swap`, `Edge`), and `DockAction` has `Swapped` and `MovedToEdge`. `DockLabels::drop_label` replaces `drop_zone_label` and there are labels for the new places. `DockZone::mirrored` is now `DockEdge::mirrored`.
+
 ## Dividers in Logical Pixels, and a Click That Does Nothing (`SplitPane`, `DockLayout`)
 
 - **Keys**: an arrow moves a divider by 16 logical pixels, with `Shift` by 64, on a split of any size. `keyboard_steps: ResizeSteps` sets both distances. `Home` and `End` go to the limits, `Delete` brings the first ratio back. A key that makes a folded side larger opens it.

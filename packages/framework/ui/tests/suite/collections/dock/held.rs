@@ -41,7 +41,14 @@ impl Dock {
         let (viewport, session, mut tree) =
             self.run(|dock| (dock.geometry().viewport, dock.drag_session().expect("session"), dock.snapshot()));
         let target = session.target.expect("target");
-        assert!(tree.move_panel(&session.panel_id, target.group, target.zone));
+        assert!(match target {
+            DockDropTarget::Zone { group, zone } => tree.move_panel(&session.panel_id, group, zone),
+            DockDropTarget::Swap { group } => {
+                let with = tree.active_panel(group).expect("in front").clone();
+                tree.swap_panels(&session.panel_id, &with)
+            }
+            DockDropTarget::Edge(edge) => tree.move_panel_to_edge(&session.panel_id, edge),
+        });
         let (now_in, _) = tree.find_panel(&session.panel_id).expect("docked");
         let geometry = DockLayoutGeometry::of(&tree, viewport);
         assert_eq!(preview, geometry.group(now_in).expect("group").rect);
@@ -145,13 +152,14 @@ fn the_preview_follows_the_size_and_the_tree() {
         d.assert_preview_is_true();
         d.run(|dock| dock.collapse_group(DockGroupId(1)));
         d.assert_preview_is_true();
-        assert_eq!(d.run(|dock| dock.drag_session()?.target).expect("target").zone, DockZone::Center, "a spine has no sides");
+        let spine = DockDropTarget::Zone { group: DockGroupId(1), zone: DockZone::Center };
+        assert_eq!(d.aim(), Some(spine), "a spine has no sides");
         // Another panel goes, and with it the group that is the target.
         assert!(d.run(|dock| dock.close_panel(&id("a"))));
         if keyboard {
             d.assert_preview_is_true();
         }
-        assert!(d.run(|dock| dock.drag_session()?.target).is_none_or(|target| target.group != DockGroupId(1)));
+        assert!(d.aim().is_none_or(|target| target.group() != Some(DockGroupId(1))));
     }
 }
 
@@ -264,8 +272,8 @@ fn the_target_is_under_the_pointer_and_not_where_it_came_into_the_zone() {
     d.pointer("d-tab-2-1", PointerMove, 130.0, 300.0, NONE);
     d.pointer("d-tab-2-1", PointerMove, 370.0, 300.0, NONE);
     d.run(|dock| dock.set_split_ratio(DockSplitId(1), 0.3));
-    let target = d.run(|dock| dock.drag_session()?.target).map(|target| (target.group, target.zone));
-    assert_eq!(target, d.run(|dock| dock.geometry().hit_test(370.0, 300.0)));
+    let under = d.run(|dock| dock.geometry().hit_test(370.0, 300.0));
+    assert_eq!(d.aim(), under.map(|(group, zone)| DockDropTarget::Zone { group, zone }));
     d.assert_preview_is_true();
 }
 

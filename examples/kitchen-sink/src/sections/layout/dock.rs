@@ -5,7 +5,7 @@ use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::FlexWrap;
-use nativeview_ui::components::dock::{DockHeaderMode, DockSizeConstraints};
+use nativeview_ui::components::dock::{DockCenterDrop, DockHeaderMode, DockSizeConstraints};
 use nativeview_ui::{
     use_dock_state, use_theme, Button, ButtonSize, ButtonVariant, DockLayout, DockPanel, DockTreeState, Input,
     Orientation,
@@ -73,6 +73,7 @@ pub fn DockShowcase(pseudo: Prop<bool>) -> impl View {
     let pseudo = pseudo.into_copy();
     let mode = LocalSignal::new(DockHeaderMode::Tabs);
     let is_rtl = LocalSignal::new(false);
+    let is_swap = LocalSignal::new(false);
     let dock = use_dock_state(workspace());
     let mut controls = Node::new().style(TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(6.0));
     for (at, (choice, label)) in MODES.into_iter().enumerate() {
@@ -98,6 +99,15 @@ pub fn DockShowcase(pseudo: Prop<bool>) -> impl View {
         })
         .child(view! {
             Button(
+                test_id: "ks-dock-swap",
+                label: "Swap only",
+                size: ButtonSize::Sm,
+                variant: move || if is_swap.get() { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                on_press: move |()| is_swap.set(!is_swap.peek()),
+            )
+        })
+        .child(view! {
+            Button(
                 test_id: "ks-dock-reset",
                 label: "Start again",
                 size: ButtonSize::Sm,
@@ -111,7 +121,7 @@ pub fn DockShowcase(pseudo: Prop<bool>) -> impl View {
             title: move || Some(copy("Docking workspace", pseudo.get())),
         ) {
             Text(
-                "Drag a tab to a side of a group, or press Space on it and use the arrow keys.",
+                "Drag a tab to a side or the middle of a group, or to the edge of the whole dock. From the keyboard, press Space on it and use the arrow keys.",
                 style: caption_muted_style,
             )
             Node(style: TypedStyle::new().width_pct(100.0)) {
@@ -130,6 +140,7 @@ pub fn DockShowcase(pseudo: Prop<bool>) -> impl View {
                     dock: dock,
                     test_id: "ks-dock",
                     header_mode: move || mode.get(),
+                    center_drop: move || if is_swap.get() { DockCenterDrop::Swap } else { DockCenterDrop::TabAndSwap },
                     direction: move || Some(if is_rtl.get() { LayoutDirection::Rtl } else { LayoutDirection::Ltr }),
                     render_panel: content,
                 )
