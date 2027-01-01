@@ -9,6 +9,8 @@ mod charts;
 mod collection;
 #[path = "../snippets/cutouts_and_concentric.rs"]
 mod cutouts_and_concentric;
+#[path = "../snippets/dock.rs"]
+mod dock;
 #[path = "../snippets/media_header.rs"]
 mod media_header;
 #[path = "../snippets/primitives.rs"]
@@ -73,6 +75,19 @@ fn ui_components_snippets_compile_and_mount() {
         .commit_to(FrameId(1), &mut backend)
         .expect("mount ui_components snippets");
     assert!(surface.store().live_nodes().count() > 10);
+}
+
+#[test]
+fn dock_snippets_mount_and_a_saved_layout_comes_back() {
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || view! { UiProvider { dock::EditorWorkspace() } });
+    surface.commit_to(FrameId(1), &mut HeadlessBackend::new()).expect("mount the workspace");
+
+    surface.in_root_scope(|| {
+        let tree = DockTreeState::single(vec![DockPanel::new("files".to_owned(), "Files")]);
+        let saved = dock::save(use_dock_state(tree.clone())).expect("saved");
+        assert_eq!(dock::restore(&saved, DockTreeState::empty()), tree);
+        assert_eq!(dock::restore(b"broken", tree.clone()), tree);
+    });
 }
 
 #[test]

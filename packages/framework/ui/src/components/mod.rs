@@ -59,8 +59,7 @@ pub use date::{
 };
 pub use date::{grid as date_picker_grid, input as date_picker_input};
 pub use dock::{
-    DockAction, DockGroupId, DockHandle, DockLayout, DockNode, DockPanel, DockPanelRenderer,
-    DockSplitId, DockTreeState, DockZone, MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
+    DockAction, DockDragSession, DockDropTarget, DockGroup, DockGroupId, DockGroupLayout, DockHandle, DockHeaderMode, DockLabels, DockLayout, DockLayoutGeometry, DockNode, DockPanel, DockPanelRenderer, DockRect, DockSide, DockSizeConstraints, DockSplit, DockSplitId, DockSplitLayout, DockTreeState, DockViewport, DockZone, MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
     hit_test_drop_zone, use_dock_state,
 };
 pub use document::{

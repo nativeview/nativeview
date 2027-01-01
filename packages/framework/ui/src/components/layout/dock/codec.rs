@@ -5,16 +5,16 @@ use nativeview_codec::{ByteReader, ByteWriter, CodecError};
 
 use crate::focus::Orientation;
 
-use super::ops::find_group_in;
-use super::state::{
-    clamp_ratio, DockGroupId, DockNode, DockPanel, DockSplitId, DockTreeState, MAX_DOCK_DEPTH,
-};
+use super::config::DockSizeConstraints;
+use super::node::{DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId, MAX_DOCK_DEPTH, clamp_ratio};
+use super::state::DockTreeState;
 
 const MAX_DECODE_PANELS: usize = 4_096;
 const MAX_DECODE_STRING_BYTES: usize = 4_096;
-const MIN_PANEL_ENCODED_BYTES: usize = 9; // u32 id len + u32 title len + u8 closable
+// u32 id len + u32 title len + u8 closable + 3 f32 constraints
+const MIN_PANEL_ENCODED_BYTES: usize = 21;
 const DOCK_MAGIC: [u8; 4] = *b"NVDK";
-const DOCK_FORMAT_VERSION: u8 = 1;
+const DOCK_FORMAT_VERSION: u8 = 2;
 
 const TAG_EMPTY: u8 = 0;
 const TAG_GROUP: u8 = 1;
@@ -54,7 +54,7 @@ impl DockTreeState<String> {
             None
         } else {
             let gid = DockGroupId(max_raw);
-            if root.as_ref().and_then(|n| find_group_in(n, gid)).is_some() {
+            if root.as_ref().and_then(|n| n.group(gid)).is_some() {
                 Some(gid)
             } else {
                 None
@@ -74,6 +74,17 @@ impl DockTreeState<String> {
     }
 }
 
+fn write_constraints(w: &mut ByteWriter, constraints: DockSizeConstraints) {
+    w.write_f32(constraints.min_width_px);
+    w.write_f32(constraints.min_height_px);
+    w.write_f32(constraints.collapse_threshold_px);
+}
+
+fn read_constraints(r: &mut ByteReader<'_>) -> Result<DockSizeConstraints, CodecError> {
+    let (width, height, threshold) = (r.read_f32()?, r.read_f32()?, r.read_f32()?);
+    Ok(DockSizeConstraints::min_size(width, height).with_collapse_threshold_px(threshold))
+}
+
 fn encode_node<K: AsRef<str>>(
     w: &mut ByteWriter,
     node: &DockNode<K>,
@@ -85,33 +96,31 @@ fn encode_node<K: AsRef<str>>(
         });
     }
     match node {
-        DockNode::Group { id, panels, active } => {
+        DockNode::Group(group) => {
             w.write_u8(TAG_GROUP);
-            w.write_u32(id.0);
-            w.write_u32(*active as u32);
-            w.write_u32(panels.len() as u32);
-            for p in panels {
+            w.write_u32(group.id.0);
+            w.write_u32(group.active as u32);
+            w.write_bool(group.collapsed);
+            write_constraints(w, group.constraints);
+            w.write_u32(group.panels.len() as u32);
+            for p in &group.panels {
                 w.write_str(p.id.as_ref())?;
                 w.write_str(&p.title)?;
                 w.write_bool(p.closable);
+                write_constraints(w, p.constraints);
             }
         }
-        DockNode::Split {
-            id,
-            orientation,
-            ratio,
-            first,
-            second,
-        } => {
+        DockNode::Split(split) => {
             w.write_u8(TAG_SPLIT);
-            w.write_u32(id.0);
-            w.write_u8(match orientation {
+            w.write_u32(split.id.0);
+            w.write_u8(match split.orientation {
                 Orientation::Horizontal => 0,
                 Orientation::Vertical => 1,
             });
-            w.write_f32(clamp_ratio(*ratio));
-            encode_node(w, first, depth + 1)?;
-            encode_node(w, second, depth + 1)?;
+            w.write_f32(clamp_ratio(split.ratio));
+            w.write_f32(clamp_ratio(split.default_ratio));
+            encode_node(w, &split.first, depth + 1)?;
+            encode_node(w, &split.second, depth + 1)?;
         }
     }
     Ok(())
@@ -149,6 +158,8 @@ fn decode_node(
             }
             seen.max_g = seen.max_g.max(raw_id);
             let active = r.read_u32()? as usize;
+            let collapsed = r.read_bool()?;
+            let constraints = read_constraints(r)?;
             let remaining_budget = MAX_DECODE_PANELS.saturating_sub(seen.panels.len());
             let count = r.read_len(remaining_budget, MIN_PANEL_ENCODED_BYTES)?;
             if count == 0 {
@@ -162,6 +173,7 @@ fn decode_node(
                 let id = r.read_str(MAX_DECODE_STRING_BYTES)?.to_owned();
                 let title = r.read_str(MAX_DECODE_STRING_BYTES)?.to_owned();
                 let closable = r.read_bool()?;
+                let constraints = read_constraints(r)?;
                 if !seen.panels.insert(id.clone()) {
                     return Err(CodecError::BadEnum {
                         ty: "DockPanelDuplicateId",
@@ -172,13 +184,16 @@ fn decode_node(
                     id,
                     title,
                     closable,
+                    constraints,
                 });
             }
-            Ok(Some(DockNode::Group {
+            Ok(Some(DockNode::Group(DockGroup {
                 id: DockGroupId(raw_id),
                 active: active.min(panels.len() - 1),
                 panels,
-            }))
+                collapsed,
+                constraints,
+            })))
         }
         TAG_SPLIT => {
             let raw_id = r.read_u32()?;
@@ -201,6 +216,7 @@ fn decode_node(
                 }
             };
             let ratio = clamp_ratio(r.read_f32()?);
+            let default_ratio = clamp_ratio(r.read_f32()?);
             let first = decode_node(r, depth + 1, seen)?.ok_or(CodecError::BadEnum {
                 ty: "DockSplitChild",
                 raw: 0,
@@ -209,13 +225,14 @@ fn decode_node(
                 ty: "DockSplitChild",
                 raw: 0,
             })?;
-            Ok(Some(DockNode::Split {
+            Ok(Some(DockNode::Split(DockSplit {
                 id: DockSplitId(raw_id),
                 orientation,
                 ratio,
+                default_ratio,
                 first: Box::new(first),
                 second: Box::new(second),
-            }))
+            })))
         }
         _ => Err(CodecError::BadEnum {
             ty: "DockNodeTag",

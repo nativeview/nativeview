@@ -19,7 +19,7 @@ use nativeview_view::{
 use nativeview_view::table_effect;
 
 use crate::components::interactive::{InteractionProps, hover_bg};
-use crate::theme::use_theme;
+use crate::theme::{Theme, use_theme};
 
 use super::layout::SpineAccent;
 
@@ -52,6 +52,67 @@ pub fn spine_accessible_label(title: &str, status_label: Option<&str>) -> String
         Some(status) => format!("{title}, {status}"),
         None => title.to_owned(),
     }
+}
+
+/// What every spine looks like, here and in [`crate::components::dock::DockLayout`].
+pub(crate) fn spine_surface(theme: &Theme) -> TypedStyle {
+    let background = theme.surface.sunken;
+    let hover = hover_bg(theme, background);
+    let focus = theme.border.focus;
+    TypedStyle::new()
+        .flex_shrink(0.0)
+        .align_items(FlexAlign::Center)
+        .overflow(Overflow::Hidden)
+        .user_select(UserSelect::None)
+        .cursor(CursorKind::Pointer)
+        .bg(background)
+        .on_hover_with(|p| p.bg(hover))
+        .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(-2.0))
+}
+
+/// An upright spine of width `w`, with a line towards the panes.
+fn upright_spine(w: f32, trailing: bool, rtl: bool) -> TypedStyle {
+    let theme = use_theme();
+    let line = theme.border.subtle;
+    let s = spine_surface(&theme).flex_col().width_px(w).min_width_px(w).height_pct(100.0);
+    if trailing == rtl {
+        s.border_right_width(1.0).border_right_color(line)
+    } else {
+        s.border_left_width(1.0).border_left_color(line)
+    }
+}
+
+/// The title along a spine, turned by `degrees`.
+pub(crate) fn spine_title(
+    title: impl Fn() -> Cow<'static, str> + 'static,
+    degrees: impl Fn() -> f32 + 'static,
+) -> Node {
+    Node::new()
+        .data_slot("sliding-pane-spine-title-wrap")
+        .aria(AriaProps::new().hidden(true))
+        .style(|| {
+            TypedStyle::col()
+                .flex_grow(1.0)
+                .min_height_px(0.0)
+                .width_pct(100.0)
+                .align_items(FlexAlign::Center)
+                .justify_content(FlexJustify::Center)
+                .overflow(Overflow::Hidden)
+        })
+        .child(
+            Node::new()
+                .data_slot("sliding-pane-spine-title")
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .white_space(WhiteSpace::NoWrap)
+                        .font_size(theme.typography.body.size)
+                        .font_weight(500)
+                        .color(theme.text.primary)
+                        .transform(Transform2D::rotate(degrees()))
+                })
+                .child(Text(title)),
+        )
 }
 
 /// Builds a clickable, keyboard-focusable vertical spine for one collapsed pane.
@@ -120,33 +181,10 @@ pub fn build_spine_view(
             }))
     });
 
-    let rotated_title = Node::new()
-        .data_slot("sliding-pane-spine-title-wrap")
-        .aria(AriaProps::new().hidden(true))
-        .style(move || {
-            TypedStyle::col()
-                .flex_grow(1.0)
-                .min_height_px(0.0)
-                .width_pct(100.0)
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::Center)
-                .overflow(Overflow::Hidden)
-        })
-        .child(
-            Node::new()
-                .data_slot("sliding-pane-spine-title")
-                .style(move || {
-                    let theme = use_theme();
-                    let deg = if is_rtl() { 90.0 } else { -90.0 };
-                    TypedStyle::new()
-                        .white_space(WhiteSpace::NoWrap)
-                        .font_size(theme.typography.body.size)
-                        .font_weight(500)
-                        .color(theme.text.primary)
-                        .transform(Transform2D::rotate(deg))
-                })
-                .child(Text(move || item.with(|d| d.title.clone()))),
-        );
+    let rotated_title = spine_title(
+        move || item.with(|d| d.title.clone()),
+        move || if is_rtl() { 90.0 } else { -90.0 },
+    );
 
     let status_dot = Show::new(has_status, move || {
         Node::new()
@@ -204,40 +242,9 @@ pub fn build_spine_view(
             .aria(AriaProps::new().role(role_prop).label(aria_label))
             .with(mods)
             .style(move || {
-                let theme = use_theme();
-                let w = spine_width_px();
-                let trailing = item.with(|d| d.trailing);
-                let rtl = is_rtl();
-                let border_on_right = trailing == rtl;
-                let base_bg = theme.surface.sunken;
-                let hover = hover_bg(&theme, base_bg);
-                let focus_color = theme.border.focus;
-                let mut s = TypedStyle::col()
+                upright_spine(spine_width_px(), item.with(|d| d.trailing), is_rtl())
                     .position_relative()
-                    .width_px(w)
-                    .min_width_px(w)
-                    .height_pct(100.0)
-                    .flex_shrink(0.0)
-                    .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)
-                    .overflow(Overflow::Hidden)
-                    .user_select(UserSelect::None)
-                    .cursor(CursorKind::Pointer)
-                    .bg(base_bg)
-                    .on_hover_with(|p| p.bg(hover))
-                    .on_focus_visible_with(|p| {
-                        p.outline(2.0, focus_color).outline_offset(-2.0)
-                    });
-                if border_on_right {
-                    s = s
-                        .border_right_width(1.0)
-                        .border_right_color(theme.border.subtle);
-                } else {
-                    s = s
-                        .border_left_width(1.0)
-                        .border_left_color(theme.border.subtle);
-                }
-                s
             })
             .on_press(move |cx| {
                 cx.prevent_default();
@@ -288,37 +295,7 @@ pub fn build_overflow_spine_view(
             .aria(AriaProps::new().role(AriaRole::Button).label(label))
             .with(InteractionProps::new().focusable(true).tab_index(0i16))
             .style(move || {
-                let theme = use_theme();
-                let w = spine_width_px();
-                let rtl = is_rtl();
-                let border_on_right = trailing == rtl;
-                let base_bg = theme.surface.sunken;
-                let hover = hover_bg(&theme, base_bg);
-                let focus_color = theme.border.focus;
-                let mut s = TypedStyle::col()
-                    .width_px(w)
-                    .min_width_px(w)
-                    .height_pct(100.0)
-                    .flex_shrink(0.0)
-                    .align_items(FlexAlign::Center)
-                    .justify_content(FlexJustify::Center)
-                    .user_select(UserSelect::None)
-                    .cursor(CursorKind::Pointer)
-                    .bg(base_bg)
-                    .on_hover_with(|p| p.bg(hover))
-                    .on_focus_visible_with(|p| {
-                        p.outline(2.0, focus_color).outline_offset(-2.0)
-                    });
-                if border_on_right {
-                    s = s
-                        .border_right_width(1.0)
-                        .border_right_color(theme.border.subtle);
-                } else {
-                    s = s
-                        .border_left_width(1.0)
-                        .border_left_color(theme.border.subtle);
-                }
-                s
+                upright_spine(spine_width_px(), trailing, is_rtl()).justify_content(FlexJustify::Center)
             })
             .on_press(move |cx| {
                 cx.stop_propagation();

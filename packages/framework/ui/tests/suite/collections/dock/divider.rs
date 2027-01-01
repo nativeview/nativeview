@@ -1,0 +1,194 @@
+//! Dividers: detents, pixel tolerance, Alt, the way back, folding by a drag, keys, and right-to-left.
+
+use nativeview_abi::InteractionEvent::{PointerCancel, PointerDown, PointerMove, PointerUp};
+
+use super::*;
+
+const ALT: EventFlags = EventFlags::from_modifiers(false, false, false, true, false);
+
+impl Dock {
+    /// Takes divider 1 along `xs` without letting go.
+    fn hold(&mut self, xs: &[f32]) {
+        self.pointer("d-divider-1", PointerDown, xs[0], 300.0, EventFlags::EMPTY);
+        for &x in &xs[1..] {
+            self.pointer("d-divider-1", PointerMove, x, 300.0, EventFlags::EMPTY);
+        }
+    }
+
+    fn drag(&mut self, xs: &[f32], release: EventFlags) {
+        self.hold(xs);
+        self.pointer("d-divider-1", PointerUp, xs[xs.len() - 1], 300.0, release);
+    }
+
+    #[track_caller]
+    fn assert_ratio(&mut self, ratio: f32) {
+        let now = self.ratio();
+        assert!((now - ratio).abs() < 1e-3, "{now} is not {ratio}");
+    }
+}
+
+fn folding() -> Dock {
+    let mut tree = two();
+    let constraints = DockSizeConstraints::min_size(200.0, 0.0).with_collapse_threshold_px(120.0);
+    tree.set_group_constraints(DockGroupId(1), constraints);
+    Dock::new(tree)
+}
+
+#[test]
+fn a_divider_follows_the_pointer_and_snaps_within_eight_pixels_when_it_is_let_go() {
+    let mut d = Dock::new(two());
+    d.hold(&[500.0, 560.0]);
+    d.assert_ratio(0.56);
+    d.pointer("d-divider-1", PointerMove, 743.0, 300.0, EventFlags::EMPTY);
+    d.assert_ratio(0.743);
+    d.pointer("d-divider-1", PointerUp, 743.0, 300.0, EventFlags::EMPTY);
+    d.assert_ratio(0.75);
+    assert_eq!(d.take_actions().last(), Some(&DockAction::Resized { split: DockSplitId(1), ratio: 0.75 }));
+    d.drag(&[500.0, 491.0], EventFlags::EMPTY);
+    d.assert_ratio(0.741);
+    d.drag(&[500.0, 505.0], ALT);
+    d.assert_ratio(0.746);
+    assert!(d.mounts.borrow().values().all(|&mounts| mounts == 1));
+}
+
+#[test]
+fn detents_of_the_app_replace_the_quarters_and_an_empty_list_has_none() {
+    let mut d = Dock::with(two(), Options { detents: Some(vec![0.6, f32::NAN, 0.3]), ..Options::default() });
+    d.drag(&[500.0, 595.0], EventFlags::EMPTY);
+    d.assert_ratio(0.6);
+    assert!(d.key_with("d-divider-1", "ArrowLeft", SHIFT));
+    d.assert_ratio(0.3);
+    let mut free = Dock::with(two(), Options { detents: Some(Vec::new()), ..Options::default() });
+    free.drag(&[500.0, 747.0], EventFlags::EMPTY);
+    free.assert_ratio(0.747);
+}
+
+#[test]
+fn a_double_click_and_delete_bring_back_the_first_ratio_but_not_after_a_drag() {
+    let mut d = Dock::new(split(LEFT, 0.3, group(&["a"]), group(&["b"])));
+    d.drag(&[300.0, 420.0], EventFlags::EMPTY);
+    d.assert_ratio(0.42);
+    d.press("d-divider-1", 2);
+    d.assert_ratio(0.42);
+    d.pointer("d-divider-1", PointerDown, 420.0, 300.0, EventFlags::EMPTY);
+    d.pointer("d-divider-1", PointerUp, 420.0, 300.0, EventFlags::EMPTY);
+    d.press("d-divider-1", 1);
+    d.assert_ratio(0.42);
+    d.press("d-divider-1", 2);
+    d.assert_ratio(0.3);
+    for key in ["Delete", "Backspace"] {
+        assert!(d.key("d-divider-1", "ArrowRight"));
+        d.assert_ratio(0.35);
+        assert!(d.key("d-divider-1", key));
+        d.assert_ratio(0.3);
+    }
+}
+
+#[test]
+fn escape_and_a_lost_pointer_put_a_held_divider_back() {
+    let mut d = folding();
+    d.hold(&[500.0, 700.0]);
+    assert!(d.key("d-divider-1", "Escape"));
+    d.assert_ratio(0.5);
+    d.pointer("d-divider-1", PointerMove, 650.0, 300.0, EventFlags::EMPTY);
+    d.assert_ratio(0.5);
+    d.pointer("d-divider-1", PointerUp, 650.0, 300.0, EventFlags::EMPTY);
+    d.assert_ratio(0.5);
+    d.hold(&[500.0, 50.0]);
+    assert!(d.run(|dock| dock.is_group_collapsed(DockGroupId(1))));
+    d.pointer("d-divider-1", PointerCancel, 50.0, 300.0, EventFlags::EMPTY);
+    assert!(!d.run(|dock| dock.is_group_collapsed(DockGroupId(1))));
+    d.assert_ratio(0.5);
+}
+
+#[test]
+fn below_the_threshold_a_drag_folds_the_side_and_on_the_way_back_opens_it() {
+    let mut d = folding();
+    d.hold(&[500.0, 250.0]);
+    d.assert_rect("d-panel-1-0", [0.0, d.header(), 250.0, HEIGHT - d.header()]);
+    d.pointer("d-divider-1", PointerMove, 130.0, 300.0, EventFlags::EMPTY);
+    d.assert_rect("d-panel-1-0", [0.0, d.header(), 200.0, HEIGHT - d.header()]);
+    d.pointer("d-divider-1", PointerMove, 110.0, 300.0, EventFlags::EMPTY);
+    assert_eq!(d.rect("d-panel-1-0"), None);
+    d.assert_rect("d-group-1", [0.0, 0.0, SPINE, HEIGHT]);
+    d.pointer("d-divider-1", PointerMove, 300.0, 300.0, EventFlags::EMPTY);
+    d.assert_rect("d-panel-1-0", [0.0, d.header(), 300.0, HEIGHT - d.header()]);
+    d.pointer("d-divider-1", PointerMove, 60.0, 300.0, EventFlags::EMPTY);
+    d.pointer("d-divider-1", PointerUp, 60.0, 300.0, EventFlags::EMPTY);
+    let folds: Vec<_> = d.take_actions().into_iter().filter(|a| matches!(a, DockAction::Collapsed { .. })).collect();
+    let fold = |collapsed| DockAction::Collapsed { group: DockGroupId(1), collapsed };
+    assert_eq!(folds, [fold(true), fold(false), fold(true)]);
+
+    // Opened by its spine, it has the size from before the drag.
+    d.press("d-spine-1", 1);
+    d.assert_rect("d-panel-1-0", [0.0, d.header(), 500.0, HEIGHT - d.header()]);
+    assert_eq!(d.mounts.borrow()["a"], 1);
+}
+
+#[test]
+fn a_drag_opens_a_folded_side_and_keys_do_too() {
+    let mut d = Dock::new(two());
+    assert!(d.run(|dock| dock.collapse_group(DockGroupId(1))));
+    d.hold(&[47.0, 55.0]);
+    assert!(d.run(|dock| dock.is_group_collapsed(DockGroupId(1))), "not from a touch");
+    d.pointer("d-divider-1", PointerMove, 353.0, 300.0, EventFlags::EMPTY);
+    d.assert_ratio(0.35);
+    d.pointer("d-divider-1", PointerUp, 353.0, 300.0, EventFlags::EMPTY);
+
+    assert!(d.run(|dock| dock.collapse_group(DockGroupId(2))));
+    assert!(d.key("d-divider-1", "ArrowRight"));
+    assert!(d.run(|dock| dock.is_group_collapsed(DockGroupId(2))), "it cannot get smaller");
+    assert!(d.key("d-divider-1", "ArrowLeft"));
+    assert!(!d.run(|dock| dock.is_group_collapsed(DockGroupId(2))));
+    d.assert_ratio(0.35);
+
+    // From two spines, the one that the drag makes larger opens.
+    d.run(|dock| (dock.collapse_group(DockGroupId(1)), dock.collapse_group(DockGroupId(2))));
+    d.hold(&[47.0, 300.0]);
+    let folded = d.run(|dock| [1, 2].map(|group| dock.is_group_collapsed(DockGroupId(group))));
+    assert_eq!(folded, [false, true]);
+}
+
+#[test]
+fn keys_step_and_stop_at_the_minimums() {
+    let mut d = folding();
+    assert!(d.key("d-divider-1", "ArrowRight"));
+    d.assert_ratio(0.55);
+    assert!(d.key_with("d-divider-1", "ArrowRight", SHIFT));
+    d.assert_ratio(0.75);
+    assert!(d.key("d-divider-1", "Home"));
+    d.assert_ratio(0.2);
+    assert!(d.key("d-divider-1", "ArrowLeft"));
+    d.assert_ratio(0.2);
+    assert!(d.key("d-divider-1", "End"));
+    d.assert_ratio(0.9);
+    assert!(!d.key_with("d-divider-1", "ArrowLeft", ALT));
+    assert!(!d.key("d-divider-1", "ArrowUp"), "the other axis");
+}
+
+#[test]
+fn from_right_to_left_the_first_side_is_on_the_right_and_grows_to_the_left() {
+    let mut d = Dock::with(split(LEFT, 0.3, group(&["a"]), group(&["b"])), Options { rtl: true, ..Options::default() });
+    d.assert_rect("d-panel-1-0", [706.0, d.header(), 300.0, HEIGHT - d.header()]);
+    d.assert_rect("d-divider-1", [700.0, 0.0, 6.0, HEIGHT]);
+    d.assert_rect("d-panel-2-0", [0.0, d.header(), 700.0, HEIGHT - d.header()]);
+    d.drag(&[700.0, 600.0], EventFlags::EMPTY);
+    d.assert_ratio(0.4);
+    assert!(d.key("d-divider-1", "ArrowRight"));
+    d.assert_ratio(0.35);
+    assert!(d.run(|dock| dock.collapse_group(DockGroupId(1))));
+    d.assert_rect("d-group-1", [WIDTH - SPINE, 0.0, SPINE, HEIGHT]);
+}
+
+#[test]
+fn a_dock_that_changes_its_size_during_a_drag_does_not_jump() {
+    let mut d = Dock::new(two());
+    d.hold(&[500.0, 600.0]);
+    d.assert_ratio(0.6);
+    d.resize(506.0, HEIGHT);
+    d.pointer("d-divider-1", PointerMove, 600.0, 300.0, EventFlags::EMPTY);
+    d.assert_ratio(0.7);
+    d.resize(0.0, 0.0);
+    d.pointer("d-divider-1", PointerMove, 610.0, 300.0, EventFlags::EMPTY);
+    d.assert_ratio(0.7);
+}

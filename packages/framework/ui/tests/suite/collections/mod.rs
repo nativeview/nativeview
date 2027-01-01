@@ -5,7 +5,7 @@ mod collection_view;
 #[cfg(feature = "virtual-list")]
 mod data_table;
 mod diff_view;
-mod dock_layout;
+mod dock;
 mod document_pdf;
 mod filter_bar;
 mod infinite_canvas;

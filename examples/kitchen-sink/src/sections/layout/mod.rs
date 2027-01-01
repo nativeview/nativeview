@@ -1,6 +1,7 @@
 //! Section 5: Layout & Virtualization — resizable `SplitPane`, `TabsRoot`/`TabList`/`TabTrigger`/
 //! `TabPanel`, `nativeview-virtual-list` showcase, and `KeyboardAvoidingView` preview.
 
+pub mod dock;
 pub mod observer;
 pub mod scroll_snap;
 pub mod sidebar_glide;
@@ -20,6 +21,7 @@ use nativeview_view::{component, use_node_rect, use_node_ref, view, AnyView, Chi
 
 use crate::i18n_copy::copy;
 use crate::sections::drag_drop::DragDropShowcase;
+use dock::DockShowcase;
 use observer::LayoutObserverShowcase;
 use scroll_snap::ScrollSnapShowcase;
 use sidebar_glide::SidebarGlideShowcase;
@@ -363,6 +365,8 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                     )
                 }
             }
+
+            DockShowcase(pseudo: pseudo)
 
             // Virtualization Showcase (`nativeview-virtual-list`)
             VirtualizationShowcase(pseudo: pseudo)

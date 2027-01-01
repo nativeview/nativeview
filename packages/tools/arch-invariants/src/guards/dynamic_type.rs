@@ -25,7 +25,8 @@ const RULE_MAX_PX: f64 = 4.0;
 /// `(file, function or "" for the whole file, why)`: audited geometry, never a text box.
 pub const GEOMETRY: &[(&str, &str, &str)] = &[
     ("packages/framework/ui/src/components/layout/split_pane.rs", "", "viewport and divider geometry"),
-    ("packages/framework/ui/src/components/layout/dock/view.rs", "render_split", "splitter thickness"),
+    ("packages/framework/ui/src/components/layout/dock/mod.rs", "place", "where the dock places its parts"),
+    ("packages/framework/ui/src/components/layout/dock/group.rs", "square", "the picture of a button, as large as the scaled text"),
     ("packages/framework/ui/src/components/layout/foldable.rs", "TwoPaneFoldable", "pane and hinge sizes reported by the device posture"),
     ("packages/framework/ui/src/components/document/preview.rs", "render_sheet", "page and shape boxes in document coordinates"),
     ("packages/framework/ui/src/components/canvas_viewport/mod.rs", "InfiniteCanvas", "viewport size and item bounds in canvas coordinates"),
@@ -389,13 +390,13 @@ mod tests {
 
         // Audited geometry is scoped to its function: the same file's text boxes still count.
         let dock_src = r#"
-            fn render_split() { let sb = TypedStyle::new().height_px(ds); }
+            fn place() { let sb = TypedStyle::new().height_px(ds); }
             fn render_tab_strip() { let tab = TypedStyle::new().height_px(28.0); }
         "#;
         let ast = syn::parse_file(dock_src).expect("parse synthetic dock");
         let mut out = Vec::new();
         scan_dynamic_type_fixed_height(
-            "packages/framework/ui/src/components/layout/dock/view.rs",
+            "packages/framework/ui/src/components/layout/dock/mod.rs",
             dock_src,
             &ast,
             &mut out,

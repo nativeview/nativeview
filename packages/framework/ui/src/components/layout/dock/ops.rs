@@ -1,445 +1,285 @@
 //! Recursive internal tree operations for [`super::state::DockTreeState`].
 
 use std::hash::Hash;
+use std::mem;
 
 use nativeview_abi::hash::HashSet;
 
-use crate::focus::Orientation;
+use super::node::{DockGroup, DockGroupId, DockNode, DockPanel, DockSplit, DockSplitId};
 
-use super::state::{DockGroupId, DockNode, DockPanel, DockSplitId, DockZone};
-
-pub(super) fn collect_panel_ids<K: Clone + Eq + Hash>(node: &DockNode<K>, out: &mut HashSet<K>) {
-    match node {
-        DockNode::Group { panels, .. } => {
-            for p in panels {
-                out.insert(p.id.clone());
+impl<K> DockNode<K> {
+    /// Calls `visit` for each group, from the leading to the trailing one.
+    pub(super) fn each_group<'a>(&'a self, visit: &mut impl FnMut(&'a DockGroup<K>)) {
+        match self {
+            Self::Group(group) => visit(group),
+            Self::Split(split) => {
+                split.first.each_group(visit);
+                split.second.each_group(visit);
             }
         }
-        DockNode::Split { first, second, .. } => {
-            collect_panel_ids(first, out);
-            collect_panel_ids(second, out);
+    }
+
+    pub(super) fn each_group_mut(&mut self, visit: &mut impl FnMut(&mut DockGroup<K>)) {
+        match self {
+            Self::Group(group) => visit(group),
+            Self::Split(split) => {
+                split.first.each_group_mut(visit);
+                split.second.each_group_mut(visit);
+            }
         }
     }
-}
 
-pub(super) fn collect_group_ids<K>(node: &DockNode<K>, out: &mut Vec<DockGroupId>) {
-    match node {
-        DockNode::Group { id, .. } => out.push(*id),
-        DockNode::Split { first, second, .. } => {
-            collect_group_ids(first, out);
-            collect_group_ids(second, out);
+    /// Calls `visit` for each split, an outer one before those inside it.
+    pub(super) fn each_split<'a>(&'a self, visit: &mut impl FnMut(&'a DockSplit<K>)) {
+        if let Self::Split(split) = self {
+            visit(split);
+            split.first.each_split(visit);
+            split.second.each_split(visit);
         }
     }
-}
 
-pub(super) fn strip_duplicate_panels<K: Clone + Eq + Hash>(
-    node: DockNode<K>,
-    seen: &mut HashSet<K>,
-) -> Option<DockNode<K>> {
-    match node {
-        DockNode::Group {
-            id,
-            panels,
-            active,
-        } => {
-            let mut kept = Vec::with_capacity(panels.len());
-            for p in panels {
-                if seen.insert(p.id.clone()) {
-                    kept.push(p);
+    /// The leading group.
+    pub(super) fn first_group(&self) -> &DockGroup<K> {
+        match self {
+            Self::Group(group) => group,
+            Self::Split(split) => split.first.first_group(),
+        }
+    }
+
+    pub(super) fn is_collapsed(&self) -> bool {
+        match self {
+            Self::Group(group) => group.collapsed,
+            Self::Split(split) => split.first.is_collapsed() && split.second.is_collapsed(),
+        }
+    }
+
+    pub(super) fn depth(&self) -> usize {
+        match self {
+            Self::Group(_) => 0,
+            Self::Split(split) => 1 + split.first.depth().max(split.second.depth()),
+        }
+    }
+
+    pub(super) fn depth_of(&self, target: DockGroupId) -> Option<usize> {
+        match self {
+            Self::Group(group) => (group.id == target).then_some(0),
+            Self::Split(split) => {
+                let inner = split.first.depth_of(target).or_else(|| split.second.depth_of(target));
+                inner.map(|depth| depth + 1)
+            }
+        }
+    }
+
+    /// How deep `target` is once the group `removed` is gone.
+    pub(super) fn depth_without(&self, removed: DockGroupId, target: DockGroupId) -> Option<usize> {
+        match self {
+            Self::Group(group) => (group.id == target).then_some(0),
+            Self::Split(split) => {
+                let is_removed =
+                    |node: &Self| matches!(node, Self::Group(group) if group.id == removed);
+                if is_removed(&split.first) {
+                    return split.second.depth_without(removed, target);
+                }
+                if is_removed(&split.second) {
+                    return split.first.depth_without(removed, target);
+                }
+                let first = split.first.depth_without(removed, target);
+                first.or_else(|| split.second.depth_without(removed, target)).map(|depth| depth + 1)
+            }
+        }
+    }
+
+    pub(super) fn group(&self, id: DockGroupId) -> Option<&DockGroup<K>> {
+        match self {
+            Self::Group(group) => (group.id == id).then_some(group),
+            Self::Split(split) => split.first.group(id).or_else(|| split.second.group(id)),
+        }
+    }
+
+    pub(super) fn group_mut(&mut self, id: DockGroupId) -> Option<&mut DockGroup<K>> {
+        match self.group_node_mut(id)? {
+            Self::Group(group) => Some(group),
+            Self::Split(_) => None,
+        }
+    }
+
+    fn group_node_mut(&mut self, id: DockGroupId) -> Option<&mut Self> {
+        if let Self::Group(group) = &*self {
+            return (group.id == id).then_some(self);
+        }
+        let Self::Split(split) = self else {
+            return None;
+        };
+        match split.first.group_node_mut(id) {
+            Some(node) => Some(node),
+            None => split.second.group_node_mut(id),
+        }
+    }
+
+    pub(super) fn split(&self, id: DockSplitId) -> Option<&DockSplit<K>> {
+        let Self::Split(split) = self else {
+            return None;
+        };
+        if split.id == id {
+            return Some(split);
+        }
+        split.first.split(id).or_else(|| split.second.split(id))
+    }
+
+    pub(super) fn split_mut(&mut self, id: DockSplitId) -> Option<&mut DockSplit<K>> {
+        let Self::Split(split) = self else {
+            return None;
+        };
+        if split.id == id {
+            return Some(split);
+        }
+        match split.first.split_mut(id) {
+            Some(found) => Some(found),
+            None => split.second.split_mut(id),
+        }
+    }
+
+    pub(super) fn find_panel(&self, panel: &K) -> Option<(DockGroupId, usize)>
+    where
+        K: Eq,
+    {
+        match self {
+            Self::Group(group) => {
+                let at = group.panels.iter().position(|p| p.id == *panel)?;
+                Some((group.id, at))
+            }
+            Self::Split(split) => {
+                split.first.find_panel(panel).or_else(|| split.second.find_panel(panel))
+            }
+        }
+    }
+
+    /// Replaces the group `target` with the split that `make` builds from it.
+    pub(super) fn split_group(
+        &mut self,
+        target: DockGroupId,
+        make: impl FnOnce(Self) -> DockSplit<K>,
+    ) -> bool {
+        let Some(node) = self.group_node_mut(target) else {
+            return false;
+        };
+        let group = mem::replace(node, Self::vacant());
+        *node = Self::Split(make(group));
+        true
+    }
+
+    /// Takes `panel` out of its group. A group without panels goes, and its neighbour gets its place.
+    pub(super) fn take_panel(&mut self, panel: &K) -> Option<Taken<K>>
+    where
+        K: Eq,
+    {
+        let split = match self {
+            Self::Group(group) => {
+                let at = group.panels.iter().position(|p| p.id == *panel)?;
+                let taken = group.panels.remove(at);
+                if group.panels.is_empty() {
+                    return Some(Taken::Last(taken));
+                }
+                if group.active > at || group.active == group.panels.len() {
+                    group.active -= 1;
+                }
+                return Some(Taken::One(taken));
+            }
+            Self::Split(split) => split,
+        };
+        let (taken, neighbour) = match split.first.take_panel(panel) {
+            Some(taken) => (taken, &mut split.second),
+            None => (split.second.take_panel(panel)?, &mut split.first),
+        };
+        if let Taken::Last(taken) = taken {
+            let neighbour = mem::replace(&mut **neighbour, Self::vacant());
+            *self = neighbour;
+            return Some(Taken::One(taken));
+        }
+        Some(taken)
+    }
+
+    /// Stands in for a node while it moves within the tree.
+    const fn vacant() -> Self {
+        Self::Group(DockGroup::new(DockGroupId(0), Vec::new()))
+    }
+
+    /// Leaves out panels that are in `seen` already.
+    pub(super) fn without_duplicates(self, seen: &mut HashSet<K>) -> Option<Self>
+    where
+        K: Clone + Eq + Hash,
+    {
+        match self {
+            Self::Group(mut group) => {
+                group.panels.retain(|panel| seen.insert(panel.id.clone()));
+                let last = group.panels.len().checked_sub(1)?;
+                group.active = group.active.min(last);
+                Some(Self::Group(group))
+            }
+            Self::Split(split) => {
+                let first = split.first.without_duplicates(seen);
+                let second = split.second.without_duplicates(seen);
+                match (first, second) {
+                    (Some(first), Some(second)) => Some(Self::Split(DockSplit {
+                        first: Box::new(first),
+                        second: Box::new(second),
+                        ..split
+                    })),
+                    (only, None) | (None, only) => only,
                 }
             }
-            if kept.is_empty() {
-                None
-            } else {
-                Some(DockNode::Group {
-                    id,
-                    active: active.min(kept.len() - 1),
-                    panels: kept,
-                })
-            }
-        }
-        DockNode::Split {
-            id,
-            orientation,
-            ratio,
-            first,
-            second,
-        } => {
-            let l = strip_duplicate_panels(*first, seen);
-            let r = strip_duplicate_panels(*second, seen);
-            match (l, r) {
-                (Some(f), Some(s)) => Some(DockNode::Split {
-                    id,
-                    orientation,
-                    ratio,
-                    first: Box::new(f),
-                    second: Box::new(s),
-                }),
-                (Some(only), None) | (None, Some(only)) => Some(only),
-                (None, None) => None,
-            }
         }
     }
-}
 
-pub(super) fn max_depth<K>(node: &DockNode<K>) -> usize {
-    match node {
-        DockNode::Group { .. } => 0,
-        DockNode::Split { first, second, .. } => 1 + max_depth(first).max(max_depth(second)),
-    }
-}
-
-pub(super) fn group_depth<K>(node: &DockNode<K>, target: DockGroupId) -> Option<usize> {
-    match node {
-        DockNode::Group { id, .. } => (*id == target).then_some(0),
-        DockNode::Split { first, second, .. } => group_depth(first, target)
-            .or_else(|| group_depth(second, target))
-            .map(|d| d + 1),
-    }
-}
-
-/// Computes `target`'s depth after collapsing `removed_group` (assuming `removed_group` is a
-/// single-panel group being emptied). Returns `(removed_found, target_depth)`.
-pub(super) fn projected_depth_after_group_collapse<K>(
-    node: &DockNode<K>,
-    removed_group: DockGroupId,
-    target: DockGroupId,
-) -> (bool, Option<usize>) {
-    match node {
-        DockNode::Group { id, .. } => {
-            if *id == removed_group {
-                (true, None)
-            } else if *id == target {
-                (false, Some(0))
-            } else {
-                (false, None)
-            }
+    /// Turns what is deeper than `max_depth` into one group with all of its panels.
+    pub(super) fn with_max_depth(self, max_depth: usize) -> Self {
+        if self.depth() <= max_depth {
+            return self;
         }
-        DockNode::Split { first, second, .. } => {
-            let (l_rem, l_tgt) =
-                projected_depth_after_group_collapse(first, removed_group, target);
-            let (r_rem, r_tgt) =
-                projected_depth_after_group_collapse(second, removed_group, target);
-            let l_is_leaf_removed = matches!(
-                first.as_ref(),
-                DockNode::Group { id, .. } if *id == removed_group
-            );
-            let r_is_leaf_removed = matches!(
-                second.as_ref(),
-                DockNode::Group { id, .. } if *id == removed_group
-            );
-            let tgt = if l_is_leaf_removed {
-                r_tgt
-            } else if r_is_leaf_removed {
-                l_tgt
-            } else {
-                l_tgt.or(r_tgt).map(|d| d + 1)
-            };
-            (l_rem || r_rem, tgt)
-        }
-    }
-}
-
-fn collect_all_panels<K>(node: DockNode<K>, out: &mut Vec<DockPanel<K>>) {
-    match node {
-        DockNode::Group { panels, .. } => out.extend(panels),
-        DockNode::Split { first, second, .. } => {
-            collect_all_panels(*first, out);
-            collect_all_panels(*second, out);
-        }
-    }
-}
-
-/// Collapses any subtree exceeding `max_allowed_depth` into a single leaf `Group`, preserving
-/// every panel without loss.
-pub(super) fn clamp_tree_depth<K>(node: DockNode<K>, max_allowed_depth: usize) -> DockNode<K> {
-    if max_depth(&node) <= max_allowed_depth {
-        return node;
-    }
-    match node {
-        g @ DockNode::Group { .. } => g,
-        DockNode::Split {
-            id,
-            orientation,
-            ratio,
-            first,
-            second,
-        } => {
-            if max_allowed_depth == 0 {
+        match self {
+            Self::Split(split) if max_depth > 0 => Self::Split(DockSplit {
+                first: Box::new(split.first.with_max_depth(max_depth - 1)),
+                second: Box::new(split.second.with_max_depth(max_depth - 1)),
+                ..split
+            }),
+            node => {
                 let mut panels = Vec::new();
-                collect_all_panels(*first, &mut panels);
-                collect_all_panels(*second, &mut panels);
-                DockNode::Group {
-                    id: DockGroupId(1),
-                    panels,
-                    active: 0,
-                }
-            } else {
-                DockNode::Split {
-                    id,
-                    orientation,
-                    ratio,
-                    first: Box::new(clamp_tree_depth(*first, max_allowed_depth - 1)),
-                    second: Box::new(clamp_tree_depth(*second, max_allowed_depth - 1)),
-                }
+                node.into_panels(&mut panels);
+                Self::Group(DockGroup::new(DockGroupId(1), panels))
+            }
+        }
+    }
+
+    fn into_panels(self, out: &mut Vec<DockPanel<K>>) {
+        match self {
+            Self::Group(group) => out.extend(group.panels),
+            Self::Split(split) => {
+                split.first.into_panels(out);
+                split.second.into_panels(out);
+            }
+        }
+    }
+
+    pub(super) fn renumber(&mut self, next_group: &mut u32, next_split: &mut u32) {
+        match self {
+            Self::Group(group) => {
+                group.id = DockGroupId(*next_group);
+                *next_group += 1;
+            }
+            Self::Split(split) => {
+                split.id = DockSplitId(*next_split);
+                *next_split += 1;
+                split.first.renumber(next_group, next_split);
+                split.second.renumber(next_group, next_split);
             }
         }
     }
 }
 
-pub(super) fn renumber_node<K>(node: &mut DockNode<K>, next_g: &mut u32, next_s: &mut u32) {
-    match node {
-        DockNode::Group { id, .. } => {
-            *id = DockGroupId(*next_g);
-            *next_g += 1;
-        }
-        DockNode::Split {
-            id, first, second, ..
-        } => {
-            *id = DockSplitId(*next_s);
-            *next_s += 1;
-            renumber_node(first, next_g, next_s);
-            renumber_node(second, next_g, next_s);
-        }
-    }
-}
-
-pub(super) fn count_groups<K>(node: &DockNode<K>) -> usize {
-    match node {
-        DockNode::Group { .. } => 1,
-        DockNode::Split { first, second, .. } => count_groups(first) + count_groups(second),
-    }
-}
-
-pub(super) fn count_panels<K>(node: &DockNode<K>) -> usize {
-    match node {
-        DockNode::Group { panels, .. } => panels.len(),
-        DockNode::Split { first, second, .. } => count_panels(first) + count_panels(second),
-    }
-}
-
-pub(super) fn find_panel_in<K: Eq>(node: &DockNode<K>, panel_id: &K) -> Option<(DockGroupId, usize)> {
-    match node {
-        DockNode::Group { id, panels, .. } => panels
-            .iter()
-            .position(|p| &p.id == panel_id)
-            .map(|idx| (*id, idx)),
-        DockNode::Split { first, second, .. } => {
-            find_panel_in(first, panel_id).or_else(|| find_panel_in(second, panel_id))
-        }
-    }
-}
-
-pub(super) fn find_group_in<K>(
-    node: &DockNode<K>,
-    group_id: DockGroupId,
-) -> Option<(&[DockPanel<K>], usize)> {
-    match node {
-        DockNode::Group { id, panels, active } if *id == group_id => Some((panels, *active)),
-        DockNode::Group { .. } => None,
-        DockNode::Split { first, second, .. } => {
-            find_group_in(first, group_id).or_else(|| find_group_in(second, group_id))
-        }
-    }
-}
-
-pub(super) fn find_group_mut<K>(
-    node: &mut DockNode<K>,
-    group_id: DockGroupId,
-) -> Option<(&mut Vec<DockPanel<K>>, &mut usize)> {
-    match node {
-        DockNode::Group { id, panels, active } if *id == group_id => Some((panels, active)),
-        DockNode::Group { .. } => None,
-        DockNode::Split { first, second, .. } => {
-            if let Some(hit) = find_group_mut(first, group_id) {
-                Some(hit)
-            } else {
-                find_group_mut(second, group_id)
-            }
-        }
-    }
-}
-
-pub(super) fn find_split_ratio<K>(node: &DockNode<K>, split_id: DockSplitId) -> Option<f32> {
-    match node {
-        DockNode::Group { .. } => None,
-        DockNode::Split {
-            id,
-            ratio,
-            first,
-            second,
-            ..
-        } => {
-            if *id == split_id {
-                Some(*ratio)
-            } else {
-                find_split_ratio(first, split_id).or_else(|| find_split_ratio(second, split_id))
-            }
-        }
-    }
-}
-
-pub(super) fn find_split_ratio_mut<K>(
-    node: &mut DockNode<K>,
-    split_id: DockSplitId,
-) -> Option<&mut f32> {
-    match node {
-        DockNode::Group { .. } => None,
-        DockNode::Split {
-            id,
-            ratio,
-            first,
-            second,
-            ..
-        } => {
-            if *id == split_id {
-                Some(ratio)
-            } else if let Some(hit) = find_split_ratio_mut(first, split_id) {
-                Some(hit)
-            } else {
-                find_split_ratio_mut(second, split_id)
-            }
-        }
-    }
-}
-
-pub(super) fn insert_split_at<K>(
-    node: DockNode<K>,
-    target_group: DockGroupId,
-    new_gid: DockGroupId,
-    new_sid: DockSplitId,
-    panel: &mut Option<DockPanel<K>>,
-    zone: DockZone,
-) -> (DockNode<K>, bool) {
-    match node {
-        DockNode::Group { id, panels, active } if id == target_group => {
-            let Some(p) = panel.take() else {
-                return (DockNode::Group { id, panels, active }, false);
-            };
-            let existing = DockNode::Group { id, panels, active };
-            let incoming = DockNode::Group {
-                id: new_gid,
-                panels: vec![p],
-                active: 0,
-            };
-            let (orientation, first, second) = match zone {
-                DockZone::Left => (Orientation::Horizontal, incoming, existing),
-                DockZone::Right | DockZone::Center => (Orientation::Horizontal, existing, incoming),
-                DockZone::Top => (Orientation::Vertical, incoming, existing),
-                DockZone::Bottom => (Orientation::Vertical, existing, incoming),
-            };
-            (
-                DockNode::Split {
-                    id: new_sid,
-                    orientation,
-                    ratio: 0.5,
-                    first: Box::new(first),
-                    second: Box::new(second),
-                },
-                true,
-            )
-        }
-        other @ DockNode::Group { .. } => (other, false),
-        DockNode::Split {
-            id,
-            orientation,
-            ratio,
-            first,
-            second,
-        } => {
-            let (first_node, done) =
-                insert_split_at(*first, target_group, new_gid, new_sid, panel, zone);
-            if done {
-                return (
-                    DockNode::Split {
-                        id,
-                        orientation,
-                        ratio,
-                        first: Box::new(first_node),
-                        second,
-                    },
-                    true,
-                );
-            }
-            let (second_node, done_right) =
-                insert_split_at(*second, target_group, new_gid, new_sid, panel, zone);
-            (
-                DockNode::Split {
-                    id,
-                    orientation,
-                    ratio,
-                    first: Box::new(first_node),
-                    second: Box::new(second_node),
-                },
-                done_right,
-            )
-        }
-    }
-}
-
-pub(super) fn remove_panel_node<K: Eq>(
-    node: DockNode<K>,
-    panel_id: &K,
-    require_closable: bool,
-) -> (Option<DockNode<K>>, Option<DockPanel<K>>) {
-    match node {
-        DockNode::Group {
-            id,
-            mut panels,
-            mut active,
-        } => {
-            let Some(pos) = panels.iter().position(|p| &p.id == panel_id) else {
-                return (Some(DockNode::Group { id, panels, active }), None);
-            };
-            if require_closable && !panels[pos].closable {
-                return (Some(DockNode::Group { id, panels, active }), None);
-            }
-            let removed = panels.remove(pos);
-            if panels.is_empty() {
-                (None, Some(removed))
-            } else {
-                if active >= panels.len() {
-                    active = panels.len() - 1;
-                } else if pos < active {
-                    active -= 1;
-                }
-                (Some(DockNode::Group { id, panels, active }), Some(removed))
-            }
-        }
-        DockNode::Split {
-            id,
-            orientation,
-            ratio,
-            first,
-            second,
-        } => {
-            let (first_opt, removed) = remove_panel_node(*first, panel_id, require_closable);
-            if removed.is_some() {
-                let next = match first_opt {
-                    Some(f) => Some(DockNode::Split {
-                        id,
-                        orientation,
-                        ratio,
-                        first: Box::new(f),
-                        second,
-                    }),
-                    None => Some(*second),
-                };
-                return (next, removed);
-            }
-            let (second_opt, removed) = remove_panel_node(*second, panel_id, require_closable);
-            let next = match (first_opt, second_opt) {
-                (Some(f), Some(s)) => Some(DockNode::Split {
-                    id,
-                    orientation,
-                    ratio,
-                    first: Box::new(f),
-                    second: Box::new(s),
-                }),
-                (Some(only), None) | (None, Some(only)) => Some(only),
-                (None, None) => None,
-            };
-            (next, removed)
-        }
-    }
+/// A panel that [`DockNode::take_panel`] took out.
+pub(super) enum Taken<K> {
+    /// The place it was in is valid.
+    One(DockPanel<K>),
+    /// It was the last one of the group, which has to go.
+    Last(DockPanel<K>),
 }

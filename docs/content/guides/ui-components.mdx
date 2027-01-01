@@ -512,7 +512,7 @@ Use `Skeleton` and `Spinner` for loading states that pause under reduced motion.
 
 Use `ScrollArea` for scrollable regions with thin overlay pill thumbs drawn over a transparent track outside fading edge masks. Thumbs expand on pointer hover or drag, fade while idle, flip to the left edge in right-to-left layouts, and contain horizontal overscroll to avoid browser back-swipe gestures. Set `scrollable` on `TabList` for a single-line overflowing tab bar with fading edges. Enable the same prop on `Breadcrumb`, or pass `fading_edge_length` to wide tables. Pair `ScrollArea` with `SplitPane` to build master-detail layouts that measure container size dynamically and snap a divider to 25%, 50%, or 75% when it is let go near one of them.
 
-On `SplitPane`, `snap_detents` replaces these positions, for example with `vec![1.0 / 3.0, 2.0 / 3.0]`, and `snap_tolerance_px` sets how near counts (8 logical pixels by default). Holding Alt or Option while letting go keeps the divider where it is. `Delete` or `Backspace` on the focused divider restores `initial_ratio`. A click on the divider collapses the primary pane; with `collapsible(false)`, a double click restores `initial_ratio`.
+On `SplitPane`, `snap_detents` replaces these positions. Pass `vec![1.0 / 3.0, 2.0 / 3.0]` to snap at thirds. `snap_tolerance_px` sets how near counts (8 logical pixels by default). Holding Alt or Option while letting go keeps the divider where it is. Delete or Backspace on the focused divider restores `initial_ratio`. A click on the divider collapses the primary pane; with `collapsible(false)`, a double click restores `initial_ratio`.
 
 <LiveDemo id="fading-scroll-edges" hydrate="interaction" height={420} />
 
@@ -523,11 +523,44 @@ On `SplitPane`, `snap_detents` replaces these positions, for example with `vec![
 
 </LangOnly>
 
+## Dock panels in a workspace
+
+`DockLayout` arranges panels like a code editor. Drag a tab to the side of a group to split it, or to its middle or its header to add the panel there. An overlay shows the place that the panel gets. The dock mounts each panel once: moving it, switching tabs, and folding or maximizing a group keep its scroll position and its state.
+
+<LiveDemo id="dock-layout" hydrate="interaction" height={420} />
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/dock.rs region=dock_layout
+```
+
+</LangOnly>
+
+Set the least size of a panel in logical pixels with `min_width_px` and `min_height_px`. With `collapse_threshold_px`, dragging a divider below that size folds the group to a spine, and pressing the spine opens it with the size it had before. A divider snaps to `snap_detents` like the one of `SplitPane`, and a double click brings back the ratio that the split began with.
+
+| Keys | What they do |
+|---|---|
+| Left, Right, Home, End on a tab | Go to another tab |
+| Shift with Left or Right on a tab | Move the tab within its row |
+| Delete on a tab | Close the panel |
+| Space on a tab | Lift the panel. Arrows and Tab choose a place, Enter drops it there, and Escape leaves it where it was |
+| Arrows on a divider | Resize. With Shift, go to the next detent |
+| Delete on a divider | Bring back the ratio that the split began with |
+
+`header_mode` replaces the tabs with the title of the panel in front, or removes the headers. `labels` translates every text of the dock. The layout has a binary form that includes sizes, folded groups, and the maximized group:
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/dock.rs region=dock_save
+```
+
+</LangOnly>
+
 ## All components
 
 | Group | Components |
 |---|---|
-| Layout | [Stack](/api/nativeview-ui/struct.Stack), [Row](/api/nativeview-ui/struct.Row), [Col](/api/nativeview-ui/struct.Col), [Card](/api/nativeview-ui/struct.Card), [Separator](/api/nativeview-ui/struct.Separator), [ScrollArea](/api/nativeview-ui/struct.ScrollArea), [SplitPane](/api/nativeview-ui/struct.SplitPane), [RoundedScreen](/api/nativeview-ui/struct.RoundedScreen), [EmptyState](/api/nativeview-ui/struct.EmptyState) |
+| Layout | [Stack](/api/nativeview-ui/struct.Stack), [Row](/api/nativeview-ui/struct.Row), [Col](/api/nativeview-ui/struct.Col), [Card](/api/nativeview-ui/struct.Card), [Separator](/api/nativeview-ui/struct.Separator), [ScrollArea](/api/nativeview-ui/struct.ScrollArea), [SplitPane](/api/nativeview-ui/struct.SplitPane), [DockLayout](/api/nativeview-ui/struct.DockLayout), [RoundedScreen](/api/nativeview-ui/struct.RoundedScreen), [EmptyState](/api/nativeview-ui/struct.EmptyState) |
 | Actions | [Button](/api/nativeview-ui/struct.Button), [IconButton](/api/nativeview-ui/struct.IconButton), [Toggle](/api/nativeview-ui/struct.Toggle), [ToggleGroup](/api/nativeview-ui/struct.ToggleGroup), [HoldToConfirm](/api/nativeview-ui/struct.HoldToConfirm), [Badge](/api/nativeview-ui/struct.Badge), [Progress](/api/nativeview-ui/struct.Progress), [Spinner](/api/nativeview-ui/struct.Spinner), [Skeleton](/api/nativeview-ui/struct.Skeleton) |
 | Forms | [Input](/api/nativeview-ui/struct.Input), [PasswordInput](/api/nativeview-ui/struct.PasswordInput), [PinInput](/api/nativeview-ui/struct.PinInput), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
 | Navigation | [SkipLink](/api/nativeview-ui/struct.SkipLink), [Breadcrumb](/api/nativeview-ui/struct.Breadcrumb), [Pagination](/api/nativeview-ui/struct.Pagination), [SidebarLayout](/api/nativeview-ui/struct.SidebarLayout), [Sidebar](/api/nativeview-ui/struct.Sidebar), [GlideScope](/api/nativeview-ui/struct.GlideScope), [ScrollAway](/api/nativeview-ui/struct.ScrollAway), [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |

@@ -13,6 +13,7 @@ import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "./confor
 import { runContextMenuScrubSuite } from "./kitchen_sink/context_menu_scrub.mjs";
 import { runCollectionSuite } from "./kitchen_sink/collection.mjs";
 import { runContainerQuerySuite } from "./kitchen_sink/container_query.mjs";
+import { runDockSuite } from "./kitchen_sink/dock.mjs";
 import { runGridScrollSuite } from "./kitchen_sink/grid_scroll.mjs";
 import { runLayoutAndDndSection, runLayoutObserverCheck } from "./kitchen_sink/layout_dnd.mjs";
 import { runCoreControlsSuite } from "./controls/core.mjs";
@@ -47,6 +48,10 @@ const ONLY_SUITES = {
       await setViewport(ctx.cdp, 1280, 840, false);
       await runOverlaysSection({ ...ctx, qaDir: process.env.NV_KS_QA_DIR || ctx.qaDir });
     },
+  },
+  dock: {
+    ...KITCHEN_SINK,
+    run: (ctx) => runDockSuite({ ...ctx, qaDir: process.env.NV_KS_QA_DIR || ctx.qaDir }),
   },
   "context-menu-scrub": {
     ...KITCHEN_SINK,

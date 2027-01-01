@@ -3,7 +3,7 @@
 //! `accessible_text_of` and every crate's headless tests read text through it.
 
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Accessibility, Display, Layout, TextContent};
+use nativeview_tables::tables::{Accessibility, Display, Layout, TextContent, Visibility, Visual};
 use nativeview_tables::TestIdExt;
 
 /// Which subtrees a text read includes.
@@ -13,7 +13,7 @@ pub enum TextScope {
     All,
     /// What assistive technology reads: skips `aria-hidden` subtrees.
     Accessible,
-    /// What is painted: skips `display: none` subtrees.
+    /// What is painted: skips `display: none` subtrees, and nodes that are, or inherit, `visibility: hidden`.
     Visible,
 }
 
@@ -38,14 +38,30 @@ pub fn for_each_subtree_text<'s>(
     scope: TextScope,
     f: &mut impl FnMut(&'s str),
 ) {
+    walk(store, id, scope, false, f);
+}
+
+/// `is_hidden` is the `visibility` that `id` inherits.
+fn walk<'s>(
+    store: &'s NodeStore,
+    id: NodeId,
+    scope: TextScope,
+    is_hidden: bool,
+    f: &mut impl FnMut(&'s str),
+) {
     if scope.excludes(store, id) {
         return;
     }
-    if let Some(text) = store.try_row::<TextContent>(id) {
+    let is_hidden = match store.try_row::<Visual>(id).map(|visual| visual.visibility()) {
+        Some(Visibility::Hidden) => scope == TextScope::Visible,
+        Some(Visibility::Visible) => false,
+        _ => is_hidden,
+    };
+    if let Some(text) = store.try_row::<TextContent>(id).filter(|_| !is_hidden) {
         f(text.text());
     }
     for &child in store.children(id) {
-        for_each_subtree_text(store, child, scope, f);
+        walk(store, child, scope, is_hidden, f);
     }
 }
 
@@ -90,4 +106,33 @@ pub fn has_live_text(store: &NodeStore, expected: &str) -> bool {
     store
         .live_nodes()
         .any(|id| store.try_row::<TextContent>(id).is_some_and(|t| t.text() == expected))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_hidden_is_not_visible_and_a_visible_child_of_it_is() {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let mut node = |parent: NodeId, text: &str| {
+            let id = tx.create();
+            tx.append_child(parent, id);
+            tx.edit::<TextContent>(id).text(text);
+            id
+        };
+        let a = node(NodeId::ROOT, "a");
+        let hidden = node(a, "b");
+        let _ = node(hidden, "c");
+        let back = node(hidden, "d");
+        let gone = node(a, "e");
+        let _ = node(gone, "f");
+        tx.edit::<Visual>(hidden).visibility(Visibility::Hidden);
+        tx.edit::<Visual>(back).visibility(Visibility::Visible);
+        tx.edit::<Layout>(gone).display(Display::None);
+        tx.commit_into(&mut nativeview_store::ChangeSet::default());
+        assert_eq!(subtree_text(&store, a, TextScope::Visible), "ad");
+        assert_eq!(subtree_text(&store, a, TextScope::All), "abcdef");
+    }
 }

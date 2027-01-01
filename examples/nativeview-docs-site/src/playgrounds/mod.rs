@@ -11,6 +11,7 @@ pub mod context_menu;
 pub mod crdt_simulator;
 #[cfg(feature = "devtools")]
 pub mod devtools_sandbox;
+pub mod dock_layout;
 pub mod docked_sheet;
 pub mod fading_scroll_edges;
 pub mod headless_forms;
@@ -38,6 +39,7 @@ use collection::{CollectionDemo, collection_source};
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
 #[cfg(feature = "devtools")]
 use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
+use dock_layout::{DockLayoutDemo, dock_layout_source};
 use docked_sheet::{DockedSheetDemo, docked_sheet_source};
 use fading_scroll_edges::{FadingScrollEdgesDemo, fading_scroll_edges_source};
 use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
@@ -97,6 +99,7 @@ pub(crate) const PG_SYS_FADING_SCROLL_EDGES: u8 = 10;
 pub(crate) const PG_SYS_COLLECTION: u8 = 11;
 pub(crate) const PG_SYS_MEDIA_HEADER: u8 = 12;
 pub(crate) const PG_SYS_ROUNDED_BORDERS: u8 = 13;
+pub(crate) const PG_SYS_DOCK_LAYOUT: u8 = 14;
 
 #[cfg(feature = "devtools")]
 define_split_view!(pg_devtools_split, "pg_devtools", || {
@@ -121,6 +124,7 @@ define_split_view!(
         PG_SYS_COLLECTION => AnyView::new(CollectionDemo::new()),
         PG_SYS_MEDIA_HEADER => AnyView::new(MediaHeaderDemo::new()),
         PG_SYS_ROUNDED_BORDERS => AnyView::new(RoundedBordersDemo::new()),
+        PG_SYS_DOCK_LAYOUT => AnyView::new(DockLayoutDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -177,6 +181,13 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
         )
         .with_default_height(420),
         || pg_systems_split(PG_SYS_FADING_SCROLL_EDGES),
+    );
+
+    reg.register_split(
+        PlaygroundMeta::new("dock-layout", "Docking workspace", dock_layout_source())
+            .with_description("Panels that people drag beside each other, resize, fold to a spine, and maximize.")
+            .with_default_height(420),
+        || pg_systems_split(PG_SYS_DOCK_LAYOUT),
     );
 
     reg.register_split(

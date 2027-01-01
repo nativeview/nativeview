@@ -1,320 +1,434 @@
 //! Accessible recursive docking layout ([`DockLayout`]) and reactive controller ([`DockHandle`],
-//! [`use_dock_state`]) supporting arbitrarily nested horizontal/vertical resizable splits,
-//! multi-tabbed panel groups, tab close/reorder, group maximize/restore without sibling teardown,
-//! geometric drop-zone hit-testing, and zero-serde binary layout persistence.
+//! [`use_dock_state`]): nested splits with resizable dividers, groups of tabs that fold to a spine or fill the whole
+//! dock, panels that people take to another place, and binary persistence without serde.
+//!
+//! A panel is mounted once and stays where it is in the tree of nodes: a flat layer of panels lies over the headers, and
+//! [`DockLayoutGeometry`] says where each one is. So nothing that people do to the layout costs a panel its scroll
+//! position, its caret, or its state.
 
 mod codec;
-mod group;
+pub mod config;
+pub mod divider;
+pub mod drag;
+pub mod group;
+pub mod handle;
+pub mod layout;
+pub mod node;
 mod ops;
 pub mod state;
-pub mod view;
 
-pub use state::{
-    DockAction, DockGroupId, DockNode, DockPanel, DockSplitId, DockTreeState, DockZone,
+pub use config::{DockHeaderMode, DockLabels, DockSizeConstraints};
+pub use drag::{DockDragSession, DockDropTarget};
+pub use handle::{DockHandle, use_dock_state};
+pub use layout::{
+    DockGroupLayout, DockLayoutGeometry, DockRect, DockSplitLayout, DockViewport,
+};
+pub use node::{
+    DockAction, DockGroup, DockGroupId, DockNode, DockPanel, DockSide, DockSplit, DockSplitId, DockZone,
     MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, hit_test_drop_zone,
 };
+pub use state::DockTreeState;
 
-use nativeview_codec::CodecError;
-use nativeview_reactive::{Callback, Memo, Signal, StoredValue, batch, untrack};
+use std::fmt;
+use std::hash::Hash;
+
+use nativeview_abi::InteractionEvent;
+use nativeview_interop::traits::{ContainerSize, use_trait};
+use nativeview_reactive::{Callback, CopyProp, Memo, ReadSignal, StoredValue, create_effect, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::Overflow;
+use nativeview_tables::{LayoutDirection, StylePatchExt};
+use nativeview_tables::tables::{AriaRole, CursorKind, Display, Overflow, Visibility};
 use nativeview_view::{
-    AnyView, Match, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
+    AnyView, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
+    use_node_rect, use_node_ref,
 };
 
-use crate::components::interactive::use_instance_id;
-use crate::theme::use_theme;
+use crate::components::interactive::{InteractionProps, use_instance_id};
+use crate::components::pan::{PanEvent, PanNodeExt, PanPhase};
+use crate::components::sliding_panes::DEFAULT_SPINE_WIDTH_PX;
+use crate::components::split_pane_state::{
+    DEFAULT_SNAP_TOLERANCE_PX, SplitPaneState, sanitize_snap_detents,
+};
+use crate::focus::Orientation;
+use crate::parts::use_reading_direction;
+use crate::theme::{Theme, use_theme};
 
-use view::{DockRenderCtx, render_node};
+use config::dock_header_height_px;
+use divider::DividerDrag;
+use group::GroupRow;
 
-/// Copyable reactive handle owning a [`DockTreeState<K>`] with fine-grained revision signals
-/// (`structure_rev`, `ratio_rev`, `tab_rev`, `maximize_rev`) so divider drags, tab switches, and
-/// group maximize/restore never remount sibling panels.
-pub struct DockHandle<K: Clone + Eq + 'static> {
-    state: StoredValue<DockTreeState<K>>,
-    structure_rev: Signal<u64>,
-    ratio_rev: Signal<u64>,
-    tab_rev: Signal<u64>,
-    maximize_rev: Signal<u64>,
+/// Callback rendering the body view of a docked panel identified by `K`.
+pub type DockPanelRenderer<K> = Callback<K, AnyView>;
+
+/// What the pointer that is down on a tab does.
+#[derive(Clone, PartialEq)]
+enum Grab<K> {
+    None,
+    /// It may still be a click, or a finger that scrolls the tabs.
+    /// `is_new` until the dock has heard of the pointer.
+    Held { panel: K, is_touch: bool, is_new: bool },
+    /// It took the panel along. Stays until the next pointer goes down.
+    Dragged,
 }
 
-impl<K: Clone + Eq + 'static> Copy for DockHandle<K> {}
+/// Everything that the parts of one [`DockLayout`] share.
+struct DockCx<K: Clone + Eq + 'static> {
+    dock: DockHandle<K>,
+    base_id: StoredValue<String>,
+    rtl: Memo<bool>,
+    header_mode: CopyProp<DockHeaderMode>,
+    labels: CopyProp<DockLabels>,
+    keyboard_step_ratio: CopyProp<f32>,
+    detents: Memo<Vec<f32>>,
+    snap_tolerance_px: CopyProp<f32>,
+    on_action: Option<Callback<DockAction<K>>>,
+    grab: StoredValue<Grab<K>>,
+    divider: StoredValue<Option<DividerDrag>>,
+}
 
-impl<K: Clone + Eq + 'static> Clone for DockHandle<K> {
+impl<K: Clone + Eq + 'static> Copy for DockCx<K> {}
+
+impl<K: Clone + Eq + 'static> Clone for DockCx<K> {
     #[inline]
     fn clone(&self) -> Self {
         *self
     }
 }
 
-/// Allocates a scope-owned [`DockHandle<K>`] initialized from `initial`.
-pub fn use_dock_state<K: Clone + Eq + 'static>(initial: DockTreeState<K>) -> DockHandle<K> {
-    DockHandle {
-        state: StoredValue::new(initial),
-        structure_rev: Signal::new(0),
-        ratio_rev: Signal::new(0),
-        tab_rev: Signal::new(0),
-        maximize_rev: Signal::new(0),
-    }
-}
-
-impl<K: Clone + Eq + 'static> DockHandle<K> {
-    #[inline]
-    fn with_state<Out>(&self, f: impl FnOnce(&DockTreeState<K>) -> Out) -> Out {
-        self.state.with(f)
-    }
-
-    #[inline]
-    fn with_state_mut<Out>(&self, f: impl FnOnce(&mut DockTreeState<K>) -> Out) -> Out {
-        self.state.with_mut(f)
-    }
-
-    fn bump_structure(&self) {
-        self.structure_rev
-            .set(self.structure_rev.peek().wrapping_add(1));
-    }
-
-    fn bump_ratio(&self) {
-        self.ratio_rev.set(self.ratio_rev.peek().wrapping_add(1));
-    }
-
-    fn bump_tab(&self) {
-        self.tab_rev.set(self.tab_rev.peek().wrapping_add(1));
-    }
-
-    fn bump_maximize(&self) {
-        self.maximize_rev
-            .set(self.maximize_rev.peek().wrapping_add(1));
-    }
-
-    /// Revision signal bumped on structural mutations (split/merge/add/move/close/replace).
-    #[inline]
-    pub fn structure_rev_signal(&self) -> Signal<u64> {
-        self.structure_rev
-    }
-
-    /// Revision signal bumped on split divider ratio updates.
-    #[inline]
-    pub fn ratio_rev_signal(&self) -> Signal<u64> {
-        self.ratio_rev
-    }
-
-    /// Revision signal bumped on active-tab changes.
-    #[inline]
-    pub fn tab_rev_signal(&self) -> Signal<u64> {
-        self.tab_rev
-    }
-
-    /// Revision signal bumped on group maximize/restore toggles (zero panel teardown).
-    #[inline]
-    pub fn maximize_rev_signal(&self) -> Signal<u64> {
-        self.maximize_rev
-    }
-
-    /// Returns a cloned snapshot of the current [`DockTreeState<K>`].
-    pub fn snapshot(&self) -> DockTreeState<K> {
-        self.with_state(Clone::clone)
-    }
-
-    /// Replaces the entire layout tree cleanly (e.g. after [`DockTreeState::decode_binary`]).
-    pub fn replace_layout(&self, next: DockTreeState<K>) {
-        self.with_state_mut(|s| *s = next);
-        self.bump_structure();
-    }
-
-    /// Returns the total number of tab groups.
-    pub fn group_count(&self) -> usize {
-        self.with_state(DockTreeState::group_count)
-    }
-
-    /// Returns the total number of docked panels.
-    pub fn panel_count(&self) -> usize {
-        self.with_state(DockTreeState::panel_count)
-    }
-
-    /// Returns the currently maximized group, if any.
-    pub fn maximized_group(&self) -> Option<DockGroupId> {
-        self.with_state(DockTreeState::maximized_group)
-    }
-
-    /// Returns the active panel id of `group_id`.
-    pub fn active_panel(&self, group_id: DockGroupId) -> Option<K> {
-        self.with_state(|s| s.active_panel(group_id).cloned())
-    }
-
-    /// Returns the active tab index of `group_id`.
-    pub fn active_tab_index(&self, group_id: DockGroupId) -> usize {
-        self.with_state(|s| s.group(group_id).map(|(_, active)| active).unwrap_or(0))
-    }
-
-    /// Returns the ratio of `split_id`.
-    pub fn split_ratio(&self, split_id: DockSplitId) -> Option<f32> {
-        self.with_state(|s| s.split_ratio(split_id))
-    }
-
-    /// Selects tab `index` inside `group_id`, bumping only `tab_rev`.
-    pub fn select_tab(&self, group_id: DockGroupId, index: usize) -> bool {
-        let changed = self.with_state_mut(|s| s.select_tab(group_id, index));
-        if changed {
-            self.bump_tab();
+impl<K: Clone + Eq + 'static> DockCx<K> {
+    fn emit(self, action: DockAction<K>) {
+        if let Some(cb) = self.on_action {
+            let _ = cb.try_call(action);
         }
-        changed
     }
 
-    /// Activates the tab owning `panel_id`, bumping only `tab_rev`.
-    pub fn activate_panel(&self, panel_id: &K) -> bool {
-        let changed = self.with_state_mut(|s| s.activate_panel(panel_id));
-        if changed {
-            self.bump_tab();
+    fn id(self, part: fmt::Arguments<'_>) -> String {
+        self.base_id.with(|base| format!("{base}-{part}"))
+    }
+
+    /// Puts a node at `rect`, as it is on the screen.
+    fn place(self, rect: DockRect) -> TypedStyle {
+        let rect = if self.rtl.get() {
+            rect.mirrored(self.dock.geometry.with(|geometry| geometry.viewport.width))
+        } else {
+            rect
+        };
+        TypedStyle::new()
+            .position_absolute()
+            .inset_left_px(rect.x)
+            .inset_top_px(rect.y)
+            .width_px(rect.width)
+            .height_px(rect.height)
+    }
+
+    /// `key` as it is where people read from left to right.
+    fn logical_key(self, key: &str) -> &str {
+        match key {
+            "ArrowLeft" if untrack(|| self.rtl.get()) => "ArrowRight",
+            "ArrowRight" if untrack(|| self.rtl.get()) => "ArrowLeft",
+            key => key,
         }
-        changed
     }
 
-    /// Reorders a tab within `group_id` from `from` to `to`.
-    pub fn reorder_tab(&self, group_id: DockGroupId, from: usize, to: usize) -> bool {
-        let changed = self.with_state_mut(|s| s.reorder_tab(group_id, from, to));
-        if changed {
-            self.bump_structure();
+    /// Whether a panel is on its way to another place.
+    fn is_arranging(self) -> bool {
+        self.dock.drag.with_untracked(Option::is_some)
+    }
+
+    fn commit(self) {
+        if let Some(action) = self.dock.commit_arrange() {
+            self.emit(action);
         }
-        changed
     }
 
-    /// Adds a new unique `panel` into `target_group` at `zone`.
-    pub fn add_panel(
-        &self,
-        target_group: DockGroupId,
-        panel: DockPanel<K>,
-        zone: DockZone,
-    ) -> Option<DockGroupId> {
-        let res = self.with_state_mut(|s| s.add_panel(target_group, panel, zone));
-        if res.is_some() {
-            self.bump_structure();
+    /// The keys while something is dragged. Returns `false` for the others.
+    fn arrange_key(self, key: &str, shift: bool, repeat: bool) -> bool {
+        if key == "Escape" {
+            return self.cancel_divider() || self.dock.cancel_arrange();
         }
-        res
+        if !self.dock.drag.with_untracked(|drag| drag.as_ref().is_some_and(|drag| drag.is_keyboard)) {
+            return false;
+        }
+        match key {
+            "Enter" | " " | "Space" if repeat => {}
+            "Enter" | " " | "Space" => self.commit(),
+            "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Tab" => {
+                self.dock.step_keyboard_arrange(self.logical_key(key), shift);
+            }
+            _ => return false,
+        }
+        true
     }
 
-    fn mutate_structure_tracking_max(&self, f: impl FnOnce(&mut DockTreeState<K>) -> bool) -> bool {
-        let (changed, max_changed) = self.with_state_mut(|s| {
-            let before = s.maximized_group();
-            let c = f(s);
-            (c, s.maximized_group() != before)
-        });
-        if changed {
-            batch(|| {
-                self.bump_structure();
-                if max_changed {
-                    self.bump_maximize();
+    /// Follows the pointer that went down on a tab. `origin` is where the dock is.
+    fn drag_tab(self, pan: PanEvent, origin: (f32, f32)) {
+        let follow = || {
+            let viewport = self.dock.geometry.with_untracked(|geometry| geometry.viewport);
+            let x = pan.norm_x.map_or(pan.x - origin.0, |x| x * viewport.width);
+            let y = pan.norm_y.map_or(pan.y - origin.1, |y| y * viewport.height);
+            self.dock.drag_to(if untrack(|| self.rtl.get()) { viewport.width - x } else { x }, y);
+        };
+        match pan.phase {
+            PanPhase::Start => {}
+            PanPhase::Move => {
+                let held = self.grab.with(|grab| match grab {
+                    // A finger that goes sideways scrolls the tabs. Out of the row, it takes the tab along.
+                    Grab::Held { is_touch: true, .. } if pan.total_dx.abs() >= pan.total_dy.abs() => None,
+                    Grab::Held { panel, .. } => Some(panel.clone()),
+                    Grab::None | Grab::Dragged => None,
+                });
+                if let Some(panel) = held {
+                    self.grab.set(Grab::Dragged);
+                    self.dock.start_drag(panel);
                 }
-            });
+                follow();
+            }
+            PanPhase::End => {
+                follow();
+                if self.dock.drag.with_untracked(|drag| drag.as_ref().is_some_and(|drag| !drag.is_keyboard)) {
+                    self.commit();
+                }
+            }
+            PanPhase::Cancel => {
+                self.dock.cancel_arrange();
+            }
         }
-        changed
-    }
-
-    /// Moves `panel_id` into `target_group` at `zone`, collapsing any emptied source group.
-    pub fn move_panel(&self, panel_id: &K, target_group: DockGroupId, zone: DockZone) -> bool {
-        self.mutate_structure_tracking_max(|s| s.move_panel(panel_id, target_group, zone))
-    }
-
-    /// Closes a closable panel, collapsing any emptied group and parent split.
-    pub fn close_panel(&self, panel_id: &K) -> bool {
-        self.mutate_structure_tracking_max(|s| s.close_panel(panel_id))
-    }
-
-    /// Sets `split_id`'s ratio (clamped), bumping only `ratio_rev` (zero panel remounts).
-    pub fn set_split_ratio(&self, split_id: DockSplitId, ratio: f32) -> bool {
-        let changed = self.with_state_mut(|s| s.set_split_ratio(split_id, ratio));
-        if changed {
-            self.bump_ratio();
-        }
-        changed
-    }
-
-    /// Resizes `split_id` by pointer delta `delta_px` inside `container_px`, bumping only `ratio_rev`.
-    pub fn resize_split_delta(
-        &self,
-        split_id: DockSplitId,
-        delta_px: f32,
-        container_px: f32,
-    ) -> bool {
-        let changed =
-            self.with_state_mut(|s| s.resize_split_delta(split_id, delta_px, container_px));
-        if changed {
-            self.bump_ratio();
-        }
-        changed
-    }
-
-    /// Toggles maximized state for `group_id`, bumping only `maximize_rev` (zero sibling teardown).
-    pub fn toggle_maximize(&self, group_id: DockGroupId) -> bool {
-        let changed = self.with_state_mut(|s| s.toggle_maximize(group_id));
-        if changed {
-            self.bump_maximize();
-        }
-        changed
     }
 }
 
-impl<K: AsRef<str> + Clone + Eq + 'static> DockHandle<K> {
-    /// Serializes the current dock layout into a deterministic binary snapshot.
-    pub fn encode_binary(&self) -> Result<Vec<u8>, CodecError> {
-        self.with_state(DockTreeState::encode_binary)
-    }
-}
-
-/// Callback rendering the body view of a docked panel identified by `K`.
-pub type DockPanelRenderer<K> = Callback<K, AnyView>;
-
-/// Recursive IDE-style docking workspace rendering arbitrarily nested horizontal/vertical
-/// resizable split panes and accessible tabbed panel groups (`tablist`/`tab`/`tabpanel` +
-/// `separator` dividers + close & maximize controls).
+/// IDE-style docking workspace: nested splits with resizable dividers, and groups of tabs.
+///
+/// People drag a tab to the sides of a group to split it, or to its middle or its header to add the panel to it. An
+/// overlay shows the place that the panel gets. With the keyboard, `Space` on a tab lifts its panel, arrows and `Tab`
+/// choose the place, `Enter` lets it go, and `Escape` leaves it where it was. `Shift` with an arrow moves a tab within
+/// its row.
+///
+/// A divider snaps to `snap_detents` (25%, 50% and 75% by default, none with an empty list) within `snap_tolerance_px`
+/// when it is let go, unless Alt or Option is held. Arrows move it, with `Shift` from detent to detent. `Delete` or a
+/// double click brings back the ratio that the split began with. Dragged below the
+/// [`collapse_threshold_px`](DockSizeConstraints::collapse_threshold_px) of a group, it folds the group to a spine.
 #[component]
 #[allow(clippy::too_many_arguments)]
-pub fn DockLayout<K: Clone + Eq + 'static>(
+pub fn DockLayout<K: Clone + Eq + Hash + 'static>(
     dock: DockHandle<K>,
     #[prop(into)] render_panel: DockPanelRenderer<K>,
+    #[prop(default = DockHeaderMode::Tabs)] header_mode: Prop<DockHeaderMode>,
+    #[prop(default)] labels: Prop<DockLabels>,
     #[prop(default = 6.0f32)] divider_size: Prop<f32>,
+    #[prop(default = DEFAULT_SPINE_WIDTH_PX)] spine_size: Prop<f32>,
     #[prop(default = 0.05f32)] keyboard_step_ratio: Prop<f32>,
+    #[prop(default)] snap_detents: OptProp<Vec<f32>>,
+    #[prop(default = DEFAULT_SNAP_TOLERANCE_PX)] snap_tolerance_px: Prop<f32>,
+    #[prop(default)] direction: OptProp<LayoutDirection>,
     #[prop(optional, strip_option, into)] on_action: Option<Callback<DockAction<K>>>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
+    let header_mode = header_mode.into_copy();
     let divider_size = divider_size.into_copy();
-    let keyboard_step_ratio = keyboard_step_ratio.into_copy();
+    let spine_size = spine_size.into_copy();
+    let snap_detents = snap_detents.into_copy();
+    let direction = direction.into_copy();
     let nv_style = nv_style.into_copy();
     let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
     let base_id = use_instance_id("nv-dock", tid_str.as_deref());
 
-    let ctx = DockRenderCtx {
+    let cx = DockCx {
         dock,
-        render_panel,
-        divider_size,
-        keyboard_step_ratio,
+        base_id: StoredValue::new(base_id.clone()),
+        rtl: Memo::new(move || use_reading_direction(direction.get()).is_rtl()),
+        header_mode,
+        labels: labels.into_copy(),
+        keyboard_step_ratio: keyboard_step_ratio.into_copy(),
+        detents: Memo::new(move || {
+            snap_detents.get().map_or_else(|| SplitPaneState::SNAP_POINTS.to_vec(), sanitize_snap_detents)
+        }),
+        snap_tolerance_px: snap_tolerance_px.into_copy(),
         on_action,
+        grab: StoredValue::new(Grab::None),
+        divider: StoredValue::new(None),
     };
 
-    let structure_memo = Memo::new(move || dock.structure_rev_signal().get());
-    let base_for_tree = base_id.clone();
+    let root = use_node_ref();
+    let rect = use_node_rect(root);
+    let viewport = Memo::new(move || {
+        // Until the dock is laid out, the space that the app has is the best guess.
+        let (width, height) = rect.get().map_or_else(
+            || {
+                let space = use_trait::<ContainerSize>();
+                (space.width, space.height)
+            },
+            |rect| (rect.width, rect.height),
+        );
+        DockViewport {
+            width,
+            height,
+            divider: divider_size.get(),
+            header: dock_header_height_px(header_mode.get(), &use_theme()),
+            spine: spine_size.get(),
+        }
+    });
+    dock.set_viewport(untrack(|| viewport.get()));
+    create_effect(move || dock.set_viewport(viewport.get()));
 
+    let groups = Memo::new(move || {
+        dock.structure_rev_signal().get();
+        dock.with_state(|state| {
+            let mut rows = Vec::new();
+            if let Some(root) = state.root() {
+                root.each_group(&mut |group| {
+                    rows.push(GroupRow { id: group.id, panels: group.panels.clone() });
+                });
+            }
+            rows
+        })
+    });
+    let splits = Memo::new(move || {
+        dock.structure_rev_signal().get();
+        dock.with_state(|state| {
+            let mut rows = Vec::new();
+            if let Some(root) = state.root() {
+                root.each_split(&mut |split| rows.push((split.id, split.orientation)));
+            }
+            rows
+        })
+    });
+    // In the order in which they came: a node that moves among its siblings loses its place on the web.
+    let mounted = StoredValue::new(Vec::<K>::new());
+    let panels = Memo::new(move || {
+        groups.with(|groups| {
+            let docked = || groups.iter().flat_map(|group| group.panels.iter().map(|panel| &panel.id));
+            mounted.with_mut(|mounted| {
+                mounted.retain(|panel| docked().any(|docked| docked == panel));
+                for panel in docked() {
+                    if !mounted.contains(panel) {
+                        mounted.push(panel.clone());
+                    }
+                }
+                mounted.clone()
+            })
+        })
+    });
+
+    let (preview, announcement) = drag::drop_preview(cx);
     Node::new()
+        .node_ref(root)
         .debug_id(base_id.clone())
         .test_id(base_id)
+        .data_slot("dock")
         .with(with)
         .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
+            let style = TypedStyle::new()
+                .position_relative()
+                .direction(use_reading_direction(direction.get()))
                 .width_pct(100.0)
                 .height_pct(100.0)
                 .overflow_mode(Overflow::Hidden)
-                .background(theme.surface.base)
-                .merge_opt(nv_style.get().as_ref())
+                .background(use_theme().surface.base);
+            let is_dragged = dock.drag.with(|drag| drag.as_ref().is_some_and(|drag| !drag.is_keyboard));
+            let style = if is_dragged { style.cursor(CursorKind::Grabbing) } else { style };
+            style.merge_opt(nv_style.get().as_ref())
         })
-        .child(Match::new(structure_memo, move |_: &u64| {
-            let snap = ctx.dock.snapshot();
-            match snap.root() {
-                Some(root) => render_node(ctx, &base_for_tree, root, 0),
-                None => AnyView::empty(),
+        .on_key(InteractionEvent::KeyDown, move |ev_cx| {
+            let ev = ev_cx.event();
+            if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+                return;
             }
+            if cx.arrange_key(ev.key(), ev.shift(), ev.repeat()) {
+                ev_cx.prevent_default();
+                ev_cx.stop_propagation();
+            }
+        })
+        .on_pan_in_scroller(
+            // The tab that is under the pointer has said so before the event gets here.
+            move |_| {
+                cx.grab.with_mut(|grab| match grab {
+                    Grab::Held { is_new, .. } => std::mem::take(is_new),
+                    Grab::None | Grab::Dragged => false,
+                })
+            },
+            move |pan| {
+                let origin = untrack(|| rect.get()).map_or((0.0, 0.0), |rect| (rect.x, rect.y));
+                cx.drag_tab(pan, origin);
+            },
+        )
+        .child(For::new(
+            groups,
+            |row: &GroupRow<K>| row.id,
+            move |row: ReadSignal<GroupRow<K>>| group::group(cx, row),
+        ))
+        .child(For::new(
+            splits,
+            |&(id, _): &(DockSplitId, Orientation)| id,
+            move |at: ReadSignal<(DockSplitId, Orientation)>| divider::divider(cx, at),
+        ))
+        .child(For::new(panels, K::clone, move |panel: ReadSignal<K>| {
+            self::panel(cx, panel.peek(), render_panel)
         }))
+        .child(preview)
+        .child(announcement)
+}
+
+/// Shows the focus within the edges: what is next to a part of the dock would cover a ring around it.
+fn with_inner_ring(style: TypedStyle, theme: &Theme) -> TypedStyle {
+    let focus = theme.border.focus;
+    style.on_focus_visible_with(move |p| p.outline(2.0, focus).outline_offset(-2.0))
+}
+
+/// The content of one panel, over the place that its group has for it.
+fn panel<K: Clone + Eq + 'static>(
+    cx: DockCx<K>,
+    panel: K,
+    render: DockPanelRenderer<K>,
+) -> impl View {
+    let of = panel.clone();
+    let at = Memo::new(move || {
+        cx.dock.structure_rev_signal().get();
+        cx.dock.find_panel(&of)
+    });
+    let place = Memo::new(move || {
+        cx.dock.tab_rev_signal().get();
+        let (group, index) = at.get()?;
+        let layout = cx.dock.geometry.with(|geometry| geometry.group(group).copied())?;
+        let is_seen = layout.visible && layout.spine.is_none();
+        (is_seen && cx.dock.active_tab_index(group) == index).then_some(layout.body_rect)
+    });
+    let last = StoredValue::new(None);
+    let part = move |name: &str| {
+        at.get().map(|(group, index)| cx.id(format_args!("{name}-{}-{index}", group.0)))
+    };
+    let title = move || {
+        let (group, index) = at.get()?;
+        cx.dock.with_state(|state| Some(state.group(group)?.panels.get(index)?.title.clone()))
+    };
+    let has_tabs = move || cx.header_mode.get() == DockHeaderMode::Tabs;
+    Node::new()
+        .debug_id(move || part("panel"))
+        .test_id(move || part("panel"))
+        .data_slot("dock-panel")
+        .aria(
+            AriaProps::new()
+                .role(move || Some(if has_tabs() { AriaRole::TabPanel } else { AriaRole::Region }))
+                .labelled_by(move || part("tab").filter(|_| has_tabs()))
+                .label(move || title().filter(|_| !has_tabs())),
+        )
+        .with(InteractionProps::new().focusable(true).tab_index(0i16))
+        .style(move || {
+            // Hidden, not unmounted: the panel keeps what people did in it. And hidden where it was, not taken out of
+            // the layout: a browser moves the scroll position when lines break anew, and only moves it back in a box
+            // that is laid out.
+            let is_seen = place.with(Option::is_some);
+            if is_seen {
+                last.set(place.get());
+            }
+            let Some(rect) = last.get() else {
+                return TypedStyle::new().display(Display::None);
+            };
+            let theme = use_theme();
+            let style = cx.place(rect).flex_col().overflow_mode(Overflow::Hidden);
+            let style = if is_seen { style } else { style.visibility(Visibility::Hidden) };
+            with_inner_ring(style.background(theme.surface.base), &theme)
+        })
+        .child(render.render(panel))
 }

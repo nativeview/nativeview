@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Panels That People Arrange (`DockLayout`)
+
+- **A panel is mounted once** (`packages/framework/ui/src/components/layout/dock/`): splitting, moving, closing a neighbour, folding, maximizing and loading a layout keep its node, scroll position, caret and state. `DockLayoutGeometry` computes where everything is, and a flat layer of panels follows it. The nested flex boxes, which mounted every panel again after a change of structure, are gone.
+- **Drag and drop**: people drag a tab to a side of a group, to its middle, its header or its spine. The preview is the exact place that the panel then has. `Escape` cancels. The same works from the keyboard: `Space`, arrows, `Tab`, `Enter`.
+- **Sizes**: least sizes in pixels per panel and group. Below `collapse_threshold_px` a drag folds a group to a spine, which lies or stands as the side it was folded from, and opens with the size it had. Dividers have the detents of `SplitPane`, a tolerance in pixels, Alt, and a way back with `Delete` or a double click.
+- **Also new**: `header_mode` (`Tabs`, `SingleTitle`, `Hidden`), `DockLabels`, right-to-left layouts, `DockAction::Collapsed`. The binary form is version 2 and the only one: layouts saved by version 1 are rejected as `BadVersion`.
+- **Changed**: `DockNode::{Group, Split}` hold a `DockGroup` and a `DockSplit`, `DockLayout` needs `K: Hash`, and `resize_split_delta` is gone (`set_split_ratio`). A test id names each panel (`<id>-panel-<group>-<tab>`).
+
 ## Borders on One Edge of a Rounded Box
 
 - **Straight borders**: a border on one edge of a rounded box, or on two opposite edges, is a straight bar that the corners cut off, on every host. It used to bend around the corners and end in thin points. `border-follow-curve` brings that shape back, `border-flat-clip` is the default.
