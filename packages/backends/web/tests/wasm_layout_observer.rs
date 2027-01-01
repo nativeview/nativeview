@@ -27,6 +27,8 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 #[path = "wasm_layout_observer/scroll_and_coords.rs"]
 mod scroll_and_coords;
+#[path = "wasm_layout_observer/top_layer.rs"]
+mod top_layer;
 
 fn make_mount_container(id: &str) -> web_sys::Element {
     register_core_tables();

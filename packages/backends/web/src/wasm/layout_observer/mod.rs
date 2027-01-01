@@ -9,6 +9,7 @@
 //! `getBoundingClientRect()` **only** for `LayoutEvent::Layout` subscribers (`LayoutEvent::Resize`
 //! and `LayoutEvent::Visibility` perform zero `getBoundingClientRect` calls).
 
+mod origins;
 mod visibility;
 
 use std::cell::{Cell, RefCell};
@@ -26,8 +27,8 @@ use crate::events::layout_tracker::{
 };
 use crate::events::{EventSinks, WebEventState};
 use crate::wasm::held_scroll::ScrollMetrics;
-use crate::wasm::scroll_dom::read_scroll_xy_f64;
 
+use origins::ContentOrigins;
 use visibility::VisibilityDomObserver;
 
 #[derive(Default)]
@@ -371,7 +372,7 @@ fn handle_resize_entries(
     // nodes read `(w, h)` directly from `borderBoxSize` with zero calls.
     scratch.positioned.retain(|(_, el, _)| el.is_connected());
     if !scratch.positioned.is_empty() {
-        let mut origins = ContentOrigins::new(mount_root);
+        let origins = ContentOrigins::new(mount_root);
         for (id, el, size) in scratch.positioned.drain(..) {
             scratch.measured.push((id, origins.of(&el), size));
         }
@@ -419,80 +420,5 @@ fn handle_resize_entries(
             flush_flag.set(false);
             crate::events::notify_event(&on_event);
         });
-    }
-}
-
-/// Pre-transform, pre-scroll layout origins relative to the mount root, matching native
-/// `LaidOutScene` (`LayoutEvent::Layout`) coordinates identically. Uses CSSOM `offsetLeft`/
-/// `offsetTop` (which by spec ignore CSS `transform` and ancestor scroll), falling back to
-/// `getBoundingClientRect` only for non-HTML or `position: fixed` elements.
-struct ContentOrigins<'a> {
-    mount_root: &'a web_sys::Element,
-    doc_root: Option<(f32, f32)>,
-    viewport_root: (f32, f32),
-    /// The last parent and how far everything in it is scrolled (fallback path).
-    last_parent: Option<(web_sys::Element, (f32, f32))>,
-}
-
-fn pre_transform_doc_origin(el: &web_sys::Element, is_mount_root: bool) -> Option<(f32, f32)> {
-    let mut cur = el.dyn_ref::<web_sys::HtmlElement>()?.clone();
-    if !is_mount_root && cur.offset_parent().is_none() {
-        return None;
-    }
-    let (mut x, mut y) = (0.0f32, 0.0f32);
-    for _ in 0..256 {
-        x += cur.offset_left() as f32;
-        y += cur.offset_top() as f32;
-        let Some(parent) = cur.offset_parent() else { break; };
-        x += parent.client_left() as f32;
-        y += parent.client_top() as f32;
-        let Ok(next) = parent.dyn_into::<web_sys::HtmlElement>() else { break; };
-        cur = next;
-    }
-    Some((x, y))
-}
-
-impl<'a> ContentOrigins<'a> {
-    fn new(mount_root: &'a web_sys::Element) -> Self {
-        let rect = mount_root.get_bounding_client_rect();
-        Self {
-            mount_root,
-            doc_root: pre_transform_doc_origin(mount_root, true),
-            viewport_root: sanitize_layout_origin(rect.left() as f32, rect.top() as f32),
-            last_parent: None,
-        }
-    }
-
-    fn of(&mut self, el: &web_sys::Element) -> (f32, f32) {
-        if let (Some((rx, ry)), Some((ex, ey))) = (
-            self.doc_root,
-            pre_transform_doc_origin(el, el.is_same_node(Some(self.mount_root))),
-        ) {
-            return (ex - rx, ey - ry);
-        }
-        let rect = el.get_bounding_client_rect();
-        let (scroll_x, scroll_y) = el.parent_element().map_or((0.0, 0.0), |p| self.scrolled(p));
-        (rect.left() as f32 - self.viewport_root.0 + scroll_x, rect.top() as f32 - self.viewport_root.1 + scroll_y)
-    }
-
-    fn scrolled(&mut self, parent: web_sys::Element) -> (f32, f32) {
-        if let Some((last, offset)) = &self.last_parent
-            && last.is_same_node(Some(&parent))
-        {
-            return *offset;
-        }
-        let mut offset = (0.0, 0.0);
-        let mut next = Some(parent.clone());
-        while let Some(el) = next {
-            let (x, y) = read_scroll_xy_f64(&el);
-            offset.0 += x as f32;
-            offset.1 += y as f32;
-            if el.is_same_node(Some(self.mount_root)) {
-                break;
-            }
-            next = el.parent_element();
-        }
-        self.last_parent = Some((parent, offset));
-        offset
     }
 }
