@@ -6,6 +6,7 @@
 //! `wasm-bindgen`, `web-sys`, `js-sys`, or `serde_json` dependencies.
 
 mod hooks;
+mod memory;
 mod runtime;
 
 use nativeview_abi::{

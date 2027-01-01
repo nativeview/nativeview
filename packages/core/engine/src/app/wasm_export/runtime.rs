@@ -22,6 +22,7 @@ use nativeview_abi::{
 };
 
 use super::hooks::{registrar_add_guest_hook, GuestOverrides};
+use super::memory::{linear_memory_bytes, MemoryWatch};
 
 use crate::app::raw_tick_hook::{tick_hook_priority, RawTickHook};
 use crate::app::tick_hooks::TickHookRegistrar;
@@ -144,6 +145,7 @@ pub struct WasmGuestApp<A: NvApp> {
     overrides: GuestOverrides,
     event_scratch: EventBatchBuf,
     emitted_buf: Vec<u8>,
+    memory: MemoryWatch,
     app: A,
     ctx_transport: PinnedTransport,
 }
@@ -257,6 +259,7 @@ impl<A: NvApp> WasmGuestApp<A> {
             overrides: GuestOverrides::default(),
             event_scratch: EventBatchBuf::new(),
             emitted_buf: Vec::new(),
+            memory: MemoryWatch::default(),
             app,
             ctx_transport,
         }
@@ -283,7 +286,12 @@ impl<A: NvApp> WasmGuestApp<A> {
     /// Renders `frame` into the app's reusable `NV02` slice (`&[]` = `Clean`).
     #[inline]
     pub fn render(&mut self, frame: FrameId) -> &[u8] {
-        self.app.render(frame)
+        let ops = self.app.render(frame);
+        // A frame is what makes memory grow. The next tick gives some back.
+        if self.memory.observe(linear_memory_bytes()) {
+            self.ctx_transport.as_ref().wake();
+        }
+        ops
     }
 
     /// Decodes an `NV0V` v2 event batch and dispatches it, returning `DispatchResult::bits()`.
@@ -369,6 +377,10 @@ impl<A: NvApp> WasmGuestApp<A> {
         let run_poll = (phase_flags & NV_GUEST_TICK_PHASE_POLL_ASYNC) != 0;
         let run_frame = (phase_flags & NV_GUEST_TICK_PHASE_FRAME) != 0;
         let mut dirty = false;
+
+        if let Some(level) = self.memory.take() {
+            self.app.notify_memory_pressure(level);
+        }
 
         // Poll due guest timers BEFORE polling async tasks so waking futures run in this tick.
         if run_frame || run_poll {

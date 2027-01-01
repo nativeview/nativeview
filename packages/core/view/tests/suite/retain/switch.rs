@@ -164,3 +164,66 @@ fn keep_alive_switch_visibility_hidden_mode() {
         Some(true)
     );
 }
+
+/// The view that goes makes room for the one that comes. If both existed at once, a large page
+/// would need twice its memory on every change.
+#[test]
+fn what_is_not_kept_is_gone_before_the_next_view_is_built() {
+    for (max_hidden, alive_while_built) in [(0, [1, 1, 1, 1]), (1, [1, 2, 2, 2])] {
+        let tab_sig = Rc::new(Cell::new(None::<Signal<u32>>));
+        let alive = Rc::new(Cell::new(0u32));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let (ts, al, sn) = (Rc::clone(&tab_sig), Rc::clone(&alive), Rc::clone(&seen));
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let tab = Signal::new(0u32);
+            ts.set(Some(tab));
+            let (al, sn) = (Rc::clone(&al), Rc::clone(&sn));
+            Node::new().child(
+                KeepAliveSwitch::new(tab, move |&k: &u32| {
+                    al.set(al.get() + 1);
+                    sn.borrow_mut().push(al.get());
+                    let al = Rc::clone(&al);
+                    on_cleanup(move || al.set(al.get() - 1));
+                    Node::new().test_id(format!("tab-{k}"))
+                })
+                .retain(RetainPolicy::new(max_hidden)),
+            )
+        });
+        surface.reconcile(FrameId(1));
+        let tab = tab_sig.get().unwrap();
+        for next in 1..4u32 {
+            surface.run_in_runtime(|| tab.set(next));
+            surface.reconcile(FrameId(u64::from(next) + 1));
+            assert!(surface.store().find_by_test_id(&format!("tab-{next}")).is_some());
+        }
+        assert_eq!(*seen.borrow(), alive_while_built, "{max_hidden} kept");
+    }
+}
+
+/// A view that comes back is not one of the kept ones any more, so it is not evicted to make room
+/// for the view that goes.
+#[test]
+fn a_view_that_returns_is_not_evicted_by_the_one_that_goes() {
+    let tab_sig = Rc::new(Cell::new(None::<Signal<u32>>));
+    let mounts = Rc::new(Cell::new(0u32));
+    let (ts, m) = (Rc::clone(&tab_sig), Rc::clone(&mounts));
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let tab = Signal::new(0u32);
+        ts.set(Some(tab));
+        let m = Rc::clone(&m);
+        Node::new().child(
+            KeepAliveSwitch::new(tab, move |&k: &u32| {
+                m.set(m.get() + 1);
+                Node::new().test_id(format!("tab-{k}"))
+            })
+            .retain(RetainPolicy::new(1)),
+        )
+    });
+    surface.reconcile(FrameId(1));
+    let tab = tab_sig.get().unwrap();
+    for (frame, next) in [1u32, 0, 1, 0].into_iter().enumerate() {
+        surface.run_in_runtime(|| tab.set(next));
+        surface.reconcile(FrameId(frame as u64 + 2));
+    }
+    assert_eq!(mounts.get(), 2, "each view is built once");
+}

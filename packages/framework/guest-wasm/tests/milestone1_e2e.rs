@@ -24,7 +24,7 @@ use std::thread;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use nativeview_abi::{
-    encode_host_environment, EventBatchBuf, EventFlags, HostServiceId, Key64, KeyEventInput,
+    encode_host_environment, DEFAULT_GUEST_MEMORY_BYTES, EventBatchBuf, EventFlags, HostServiceId, Key64, KeyEventInput,
     NodeId, NvLayoutRect, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId, TimestampUs,
     NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_SKIA,
     NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_GUEST_ABI_VERSION,
@@ -540,4 +540,70 @@ fn primed_docs_guest_follows_the_host_environment() {
         let rows = published_rows(&rt, "nv.select");
         assert_eq!(rows >= 1, native, "toolkit {toolkit}: nv.select rows {rows}");
     }
+}
+
+/// The pages that take the most memory come first, so that all of them are kept at the same time
+/// if nothing gives memory back.
+const LONG_TOUR: &[&str] = &[
+    "/",
+    "/docs/modules/camera",
+    "/demos",
+    "/docs/guides/styling",
+    "/benchmarks",
+    "/demos/tactile-controls",
+    "/docs/guides/ui-components",
+    "/progress",
+    "/demos/crm",
+    "/docs/guides/primitives",
+    "/demos/motion-catalog",
+    "/docs/modules/document-extract",
+    "/examples",
+    "/docs/guides/motion",
+    "/download",
+    "/demos/mobile-craft",
+    "/docs/guides/routing",
+    "/demos/like-burst",
+];
+
+#[test]
+fn the_docs_guest_survives_a_long_tour_within_its_memory() {
+    let surface = SurfaceId::new(4, 0);
+    let perms = Arc::new(PermissionStore::in_memory());
+    let mut cfg = WasmGuestConfig::new(surface, "http://127.0.0.1:8787", perms);
+    cfg.sanitizer.allow_local_dev = true;
+    let guest = WasmGuestApp::load(published::docs_site(), cfg).expect("load docs-site");
+    let telemetry = guest.telemetry();
+    assert_eq!(telemetry.max_memory_bytes(), DEFAULT_GUEST_MEMORY_BYTES);
+
+    let mut rt =
+        SurfaceRuntime::new(surface, Viewport { width: 1280.0, height: 800.0, scale_factor: 2.0 });
+    rt.attach_app(Box::new(guest)).expect("attach docs guest");
+    let mut now_ms = 0;
+    let mut first_tour = 0;
+    for tour in 0..3 {
+        for path in LONG_TOUR {
+            let route = [NvMapEntry {
+                key: NvStrSlice::from_str("route"),
+                value: NvValue::from_str(path),
+            }];
+            // SAFETY: the strings of `route` live for this synchronous call.
+            rt.set_props(unsafe { NvPropsRef::from_slice(&route) }).expect("set the route");
+            for _ in 0..12 {
+                now_ms += 16;
+                rt.tick_ex(1.0 / 60.0, now_ms).expect("tick the page");
+            }
+            let used = telemetry.memory_bytes();
+            assert!(
+                telemetry.trap_state().is_none(),
+                "the guest ended on {path} (tour {tour}, {used} bytes): {:?}",
+                telemetry.trap_state()
+            );
+        }
+        if tour == 0 {
+            first_tour = telemetry.memory_bytes();
+        }
+    }
+    // What grows with every tour would end the guest in the end, however slowly.
+    let used = telemetry.memory_bytes();
+    assert!(used <= first_tour + 4 * 1024 * 1024, "{first_tour} bytes after one tour, {used} after three");
 }

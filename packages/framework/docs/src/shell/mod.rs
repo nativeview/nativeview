@@ -53,6 +53,14 @@ use crate::render::{html_data_attrs_reactive, scroll_y, DocsMarkdownHostProvider
 use crate::route::DocsRoute;
 use crate::state::{provide_stage_context, use_docs_state, DocsState, StageContext};
 
+/// Keeps up to `count` hidden views, and none in a guest: its memory is fixed, never shrinks, and
+/// has to hold the largest page. A page that returns is built again with its state, as in the
+/// router ([`nativeview_router::RetentionPolicy::default_for_router`]).
+fn kept_views(count: usize) -> RetainPolicy {
+    let guest = cfg!(all(target_arch = "wasm32", not(feature = "web-dom")));
+    RetainPolicy::new(if guest { 0 } else { count })
+}
+
 /// The mounted page entry's live `(scroll y, viewport height)` signal, once it mounts.
 type ActiveScrollMetrics = Rc<Cell<Option<Signal<(f32, f32)>>>>;
 /// Non-reactive mirror of the active entry's `(scroll y, viewport height)` updated on every scroll
@@ -359,7 +367,7 @@ fn DocsShellRoot(#[prop(default)] options: DocsShellOptions) -> impl View {
                                 .child(rendered)
                         },
                     )
-                    .retain(RetainPolicy::new(5)),
+                    .retain(kept_views(5)),
                 )
             } else {
                 let container_style = article_container_style;
@@ -457,7 +465,7 @@ fn DocsShellRoot(#[prop(default)] options: DocsShellOptions) -> impl View {
             }
         },
     )
-    .retain(RetainPolicy::new(1));
+    .retain(kept_views(1));
 
     Node::new()
         .test_id("docs-root")

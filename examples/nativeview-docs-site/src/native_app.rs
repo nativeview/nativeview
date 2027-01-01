@@ -153,6 +153,10 @@ impl NvApp for DocsSiteModule {
         self.app.poll_work(waker)
     }
 
+    fn notify_memory_pressure(&mut self, level: nativeview_abi::MemoryPressureLevel) {
+        self.app.notify_memory_pressure(level);
+    }
+
     fn tick(&mut self, now_ms: u64) -> bool {
         self.app.tick(now_ms)
     }

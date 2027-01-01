@@ -52,7 +52,7 @@ pub use policy::{
 pub use runner::{
     validate_guest_artifact, GuestEngineKind, GuestExecutionMode, WasmGuestApp, WasmGuestConfig,
     WasmGuestLimits, WasmGuestTelemetry, DEFAULT_CALL_FUEL, DEFAULT_CREATE_FUEL,
-    DEFAULT_MAX_MEMORY_BYTES, DEFAULT_MAX_TABLE_ELEMENTS, MAX_CONFIGURABLE_MEMORY_BYTES,
+    DEFAULT_MAX_TABLE_ELEMENTS, MAX_CONFIGURABLE_MEMORY_BYTES,
 };
 pub use sanitize::{
     Nv02Sanitizer, Nv02SanitizerConfig, DEFAULT_MAX_DATA_URI_BYTES,

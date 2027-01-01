@@ -1,5 +1,6 @@
 //! Static checks on the final Companion guest bytes and bounds used by the JSC rewriter.
 
+use nativeview_abi::DEFAULT_GUEST_MEMORY_BYTES;
 use wasmparser::{BinaryReaderError, Encoding, MemoryType, Parser, Payload, TableType, TypeRef};
 
 use crate::error::GuestLoadError;
@@ -13,9 +14,6 @@ pub const DEFAULT_CREATE_FUEL: u64 = 500_000_000;
 /// `set_props` / `direct_msg` call (250M ops; large enough for full-page in-app navigation and
 /// theme switches on complex apps while still catching runaway loops quickly).
 pub const DEFAULT_CALL_FUEL: u64 = 250_000_000;
-
-/// Default linear memory cap (64 MiB).
-pub const DEFAULT_MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 
 /// Default Wasmtime epoch watchdog budget for `nv_guest_create` and instantiation (2,000 ms).
 pub const DEFAULT_EPOCH_CREATE_MS: u64 = 2_000;
@@ -55,7 +53,7 @@ impl Default for WasmGuestLimits {
         Self {
             create_fuel: DEFAULT_CREATE_FUEL,
             call_fuel: DEFAULT_CALL_FUEL,
-            max_memory_bytes: DEFAULT_MAX_MEMORY_BYTES,
+            max_memory_bytes: DEFAULT_GUEST_MEMORY_BYTES,
             max_table_elements: DEFAULT_MAX_TABLE_ELEMENTS,
             jsc_fuel_instrumentation: true,
             epoch_create_ms: DEFAULT_EPOCH_CREATE_MS,

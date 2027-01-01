@@ -5,7 +5,7 @@
 //! column while the live stage stays mounted uninterrupted.
 
 use nativeview_reactive::{on_cleanup, provide_context};
-use nativeview_view::{KeepAliveSwitch, RetainPolicy};
+use nativeview_view::KeepAliveSwitch;
 use nativeview_style::TypedStyle;
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, Match, Node, Show, Text, View, component};
@@ -98,7 +98,7 @@ fn reading_column_view(state: DocsState) -> AnyView {
             }
         },
     )
-    .retain(RetainPolicy::new(5));
+    .retain(super::kept_views(5));
 
     AnyView::new((
         article_view,

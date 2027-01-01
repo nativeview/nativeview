@@ -155,31 +155,33 @@ where
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {
                     if shown.as_ref().is_none_or(|(key, _)| *key != next) {
+                        // What goes, goes before the next view is built: it takes the place of the
+                        // old one, and both never need memory at the same time.
+                        let returning = hidden.show(&next);
                         if let Some((key, slot)) = shown.take() {
                             let keep = keep_alive_for
                                 .as_ref()
                                 .map_or(KeepAlive::Inherit, |f| f(&key));
                             hidden.hide(cx, key, slot, keep);
                         }
-                        let slot = match hidden.show(&next) {
-                            Some(slot) => Some(slot),
-                            None => {
-                                let snapshot = hidden.take_snapshot(&next);
-                                mount_slot(
-                                    cx,
-                                    palette,
-                                    container,
-                                    switch_scope,
-                                    &next,
-                                    hide_mode,
-                                    snapshot,
-                                    &render,
-                                )
-                            }
-                        };
+                        hidden.trim(cx, pressure);
+                        let slot = returning.or_else(|| {
+                            let snapshot = hidden.take_snapshot(&next);
+                            mount_slot(
+                                cx,
+                                palette,
+                                container,
+                                switch_scope,
+                                &next,
+                                hide_mode,
+                                snapshot,
+                                &render,
+                            )
+                        });
                         shown = slot.map(|slot| (next, slot));
+                    } else {
+                        hidden.trim(cx, pressure);
                     }
-                    hidden.trim(cx, pressure);
 
                     order.clear();
                     order.extend(

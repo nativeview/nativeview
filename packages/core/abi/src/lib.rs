@@ -220,7 +220,7 @@ pub use guest::{
     set_runtime_color_scheme, set_runtime_dpr, set_runtime_platform_kind_raw,
     set_runtime_platform_os_raw, set_thread_platform_kind_raw, set_thread_platform_os_raw,
     unpack_wasm_slice, GuestPublishOverridesBatch, GuestResourceOverride, GuestTickDemand, GuestTickResult, ResourceOverrideSlice,
-    GuestTimerDriver, NvGuestAbiInfo, MAX_GUEST_WASM_BYTES, MAX_HOST_RPC_PAYLOAD_BYTES, NV_GUEST_ABI_INFO_BYTES,
+    GuestTimerDriver, NvGuestAbiInfo, DEFAULT_GUEST_MEMORY_BYTES, MAX_GUEST_WASM_BYTES, MAX_HOST_RPC_PAYLOAD_BYTES, NV_GUEST_ABI_INFO_BYTES,
     NV_GUEST_ABI_VERSION, NV_GUEST_DIRECT_MSG_COMPLETION, NV_GUEST_DIRECT_MSG_EVENT,
     NV_GUEST_DIRECT_MSG_HOST_BATCH, NV_GUEST_POINTER_CAPTURE_RECORD_BYTES, NV_GUEST_PROPS_BIN_MAP,
     NV_GUEST_PROPS_COLOR_SCHEME, NV_GUEST_PROPS_RESTORE_STATE, NV_GUEST_STATUS_BUFFER_TOO_SMALL,

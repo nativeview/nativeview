@@ -38,7 +38,7 @@ pub use backend::GuestEngineKind;
 pub use config::{GuestExecutionMode, WasmGuestConfig};
 pub use sandbox::{
     validate_guest_artifact, WasmGuestLimits, DEFAULT_CALL_FUEL, DEFAULT_CREATE_FUEL,
-    DEFAULT_MAX_MEMORY_BYTES, DEFAULT_MAX_TABLE_ELEMENTS, MAX_CONFIGURABLE_MEMORY_BYTES,
+    DEFAULT_MAX_TABLE_ELEMENTS, MAX_CONFIGURABLE_MEMORY_BYTES,
 };
 pub use telemetry::WasmGuestTelemetry;
 

@@ -45,6 +45,10 @@ pub const MAX_HOST_RPC_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 /// unknown origin can make the app decompress, keep and compile.
 pub const MAX_GUEST_WASM_BYTES: usize = 16 * 1024 * 1024;
 
+/// Linear memory a guest gets (64 MiB) unless the host is told otherwise. Growing above it fails,
+/// which ends the guest, so a guest gives memory back before (`WasmGuestApp` in `nativeview-engine`).
+pub const DEFAULT_GUEST_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+
 /// Distinct positive status code returned by `nv_host_call` when a synchronous reply exceeds the
 /// guest's scratch buffer capacity (`resp_cap`).
 ///
