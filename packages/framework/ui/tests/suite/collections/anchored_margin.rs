@@ -29,6 +29,9 @@ struct Page {
     note_height: LocalSignal<f32>,
     /// What stands above the first block.
     heading: LocalSignal<f32>,
+    /// What stands above the text and the margin.
+    above: LocalSignal<f32>,
+    block_height: LocalSignal<f32>,
     /// Without one, the text is as high as its content and does not scroll.
     text_height: LocalSignal<Option<f32>>,
 }
@@ -42,16 +45,18 @@ fn page(keys: &'static [&'static str], rule: MarginListRule, out: Rc<std::cell::
         part: LocalSignal::new(None),
         note_height: LocalSignal::new(40.0),
         heading: LocalSignal::new(50.0),
+        above: LocalSignal::new(0.0),
+        block_height: LocalSignal::new(100.0),
         text_height: LocalSignal::new(Some(600.0)),
     };
     let _ = out.set(page);
     let links = page.links;
-    let block = |height: f32| Node::new().style(TypedStyle::new().width_pct(100.0).height_px(height).flex_shrink(0.0));
-    let mut text = Node::new().style(TypedStyle::col().flex_1()).child(
-        Node::new().style(move || TypedStyle::new().width_pct(100.0).height_px(page.heading.get()).flex_shrink(0.0)),
-    );
+    let block = |height: LocalSignal<f32>| {
+        Node::new().style(move || TypedStyle::new().width_pct(100.0).height_px(height.get()).flex_shrink(0.0))
+    };
+    let mut text = Node::new().style(TypedStyle::col().flex_1()).child(block(page.heading));
     for i in 0..30 {
-        let row = links.passage(LinkSide::Start, format!("b{i}"), block(100.0).test_id(format!("b{i}")));
+        let row = links.passage(LinkSide::Start, format!("b{i}"), block(page.block_height).test_id(format!("b{i}")));
         text = text.child(if i == 3 { links.passage_part(LinkSide::Start, "words", row, page.part.read_only()) } else { row });
     }
     let entries: Vec<_> = keys
@@ -73,6 +78,7 @@ fn page(keys: &'static [&'static str], rule: MarginListRule, out: Rc<std::cell::
         .test_id("margin")
         .build();
     let row = Node::new().style(TypedStyle::row().width_pct(100.0)).child(text).child(margin);
+    let all = Node::new().test_id("content").style(TypedStyle::col().width_pct(100.0)).child(block(page.above)).child(row);
     links.surface(
         LinkSide::Start,
         Node::new()
@@ -81,7 +87,7 @@ fn page(keys: &'static [&'static str], rule: MarginListRule, out: Rc<std::cell::
                 let style = TypedStyle::col().width_px(800.0).flex_shrink(0.0);
                 page.text_height.get().map_or(style.clone(), |height| style.height_px(height))
             })
-            .child(links.content(LinkSide::Start, row)),
+            .child(links.content(LinkSide::Start, all)),
     )
 }
 
@@ -242,6 +248,53 @@ fn a_margin_that_rests_in_a_text_without_a_height_of_its_own_does_not_make_it_lo
         settle(&mut h);
     }
     assert_eq!(rect(&h, "text").height, height);
+}
+
+#[test]
+fn a_margin_that_rests_never_makes_the_text_longer() {
+    let content = |h: &UiHarness| rect(h, "content").height;
+    for block_height in [0.0, 10.0, 18.0, 19.0, 20.0] {
+        let (mut h, page) = mount(&["b0", "b0", "b0", "b0"], never());
+        act(&mut h, || {
+            page.block_height.set(block_height);
+            page.note_height.set(200.0);
+            page.rest_at_top.set(true);
+        });
+        for _ in 0..4 {
+            assert_eq!(content(&h), 50.0 + 30.0 * block_height, "the text alone, with blocks of {block_height}");
+            settle(&mut h);
+        }
+        assert_eq!(tops(&h, 4), [50.0, 258.0, 466.0, 674.0]);
+        h.render();
+        assert!(h.surface.last_changes().is_empty(), "it came to rest");
+    }
+}
+
+#[test]
+fn a_text_that_became_shorter_keeps_nothing_of_its_height() {
+    let (mut h, page) = mount(&["b2", "b20"], never());
+    act(&mut h, || page.rest_at_top.set(true));
+    for block_height in [10.0, 100.0, 19.0, 10.0] {
+        act(&mut h, || page.block_height.set(block_height));
+        assert_eq!(rect(&h, "content").height, 50.0 + 30.0 * block_height);
+    }
+}
+
+#[test]
+fn the_first_note_rests_at_the_same_place_when_something_stands_above_the_text() {
+    let (mut h, page) = mount(&["b0", "b20"], never());
+    act(&mut h, || {
+        page.above.set(120.0);
+        page.rest_at_top.set(true);
+    });
+    let shown = |h: &UiHarness, id: &str| h.backend.scene().visual_rect_of(h.surface.store(), h.find(id)).expect("shown").y;
+    for (scroll, top) in [(0.0, 170.0), (100.0, 70.0), (154.0, 16.0), (155.0, 16.0), (2_570.0, 16.0)] {
+        scroll_to(&mut h, scroll);
+        assert_eq!(shown(&h, "margin-item-n0"), top, "scrolled by {scroll}");
+    }
+    scroll_to(&mut h, 2_000.0);
+    act(&mut h, || page.active.set(Some("b20".into())));
+    assert_eq!(shown(&h, "margin-item-n1"), shown(&h, "b20"));
 }
 
 #[test]

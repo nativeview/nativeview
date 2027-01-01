@@ -159,6 +159,19 @@ impl AnchoredMarginEntry {
     }
 }
 
+/// The margin that rests at the top of the surface.
+#[derive(Clone, Copy, PartialEq)]
+struct Rest {
+    /// How far the text is scrolled when it comes to rest.
+    from: f32,
+    /// What of it has left the surface at the top then.
+    above: f32,
+    /// How high the part is in which the notes scroll: down to the end of the surface, or of the text if that comes first.
+    height: f32,
+    /// How high the text beside it is.
+    text: f32,
+}
+
 /// Notes beside the passages of one side of `links`. See the [module](self).
 ///
 /// Put it in the same row as the text, inside of what [`PassageLinks::content`] binds. Which passage is active stays with the
@@ -175,6 +188,7 @@ pub fn AnchoredMargin(
     #[prop(default = DEFAULT_MARGIN_GAP_PX)] min_gap_px: Prop<f32>,
     #[prop(default = DEFAULT_MARGIN_WIDTH_PX)] width_px: Prop<f32>,
     /// The margin moves with the text until its first note reaches the top, and rests there. People scroll it by hand then.
+    /// It never makes the text longer: notes that go on below its end, or below the surface, scroll in the margin.
     #[prop(default = false)] rest_at_top: Prop<bool>,
     #[prop(default)] list_when: MarginListRule,
     #[prop(default = true)] hide_when_empty: Prop<bool>,
@@ -231,13 +245,22 @@ pub fn AnchoredMargin(
         Some((places, end))
     });
     let is_resolved = Memo::new(move || (active.get().is_some() || rest_at_top.get()) && resolved.with(Option::is_some));
-    // How far the text scrolls until the margin rests. A text that is as high as its content does not scroll.
+    // How the margin rests. Nothing of it depends on the height of the notes, and a resting margin adds nothing to the text, so
+    // the content is as high as the text alone.
     let rest = Memo::new(move || {
         let first = resolved.with(|r| r.as_ref().and_then(|(places, _)| places.first().map(|place| place.top)))?;
         let surface = links.frame(side);
-        let rest = (column_top.get()? - surface.top + first - REST_PADDING).max(0.0);
-        (rest_at_top.get() && surface.height > 0.0 && surface.content > surface.height).then_some((rest, surface.height))
+        let begin = column_top.get()? - surface.top;
+        let above = (first - REST_PADDING).max(0.0);
+        (rest_at_top.get() && surface.height > 0.0).then(|| Rest {
+            from: begin + above,
+            above,
+            height: (above + surface.height).min(surface.content.max(surface.height) - begin).max(0.0),
+            text: surface.content - begin,
+        })
     });
+
+    let is_resting = move || rest.get().filter(|_| is_resolved.get());
 
     // Picking another note is shown as a movement. The first placement and a new layout are not: the notes stay with the text.
     let moves = LocalSignal::new(false);
@@ -257,8 +280,8 @@ pub fn AnchoredMargin(
         if active.get().is_none() {
             return;
         }
-        let Some((rest, _)) = untrack(|| rest.get()) else { return };
-        let offset = (untrack(|| links.scrolled(side)) - rest).max(0.0);
+        let Some(rest) = untrack(|| rest.get()) else { return };
+        let offset = (untrack(|| links.scrolled(side)) - rest.from).max(0.0);
         let sequence = untrack(|| brought.get()).1;
         brought.set((offset, sequence.wrapping_add(1).max(1)));
     });
@@ -313,12 +336,11 @@ pub fn AnchoredMargin(
 
         // Positioned only once the places count from here: before, the notes need a box around the text and themselves.
         let notes = Node::new().data_slot("anchored-margin-notes").child(items).style(move || {
-            let content = links.frame(side).content;
             let end = resolved.with(|r| r.as_ref().map_or(0.0, |(_, end)| *end));
             let mut style = TypedStyle::col().width_pct(100.0).flex_shrink(0.0);
             if is_resolved.get() {
                 // As high as the text while it rests, so that the last note can come level with the last words.
-                style = style.position_relative().min_height_px(if rest.get().is_some() { end.max(content) } else { end });
+                style = style.position_relative().min_height_px(rest.get().map_or(end, |rest| end.max(rest.text)));
             } else {
                 style = style.min_height_px(end);
             }
@@ -334,14 +356,25 @@ pub fn AnchoredMargin(
             }))
             .style(move || {
                 let style = TypedStyle::col().width_pct(100.0);
-                let Some((rest, height)) = rest.get().filter(|_| is_resolved.get()) else {
+                let Some(rest) = is_resting() else {
                     return style.overflow(Overflow::Visible);
                 };
-                let style = style.position_sticky().inset_top_px(-rest).height_px(rest + height).overflow_y(Overflow::Auto);
+                let style = style.position_sticky().inset_top_px(-rest.above).height_px(rest.height).overflow_y(Overflow::Auto);
                 let in_list = RowPatch::new().position(Position::Static).height(Dimension::Auto).overflow_y(Overflow::Visible);
                 list_when.apply(style, in_list)
             })
             .child(notes);
+        // As high as the text beside it, without a height of its own.
+        let track = Node::new()
+            .data_slot("anchored-margin-track")
+            .style(move || {
+                let style = TypedStyle::col().width_pct(100.0);
+                if is_resting().is_none() {
+                    return style;
+                }
+                list_when.apply(style.position_absolute().inset_top_px(0.0).inset_bottom_px(0.0).inset_left_px(0.0), RowPatch::new().position(Position::Static))
+            })
+            .child(resting);
 
         let label = OptTextProp::Derived(Box::new(move || Some(label.get().unwrap_or(Cow::Borrowed("Margin notes")))));
         Node::new()
@@ -353,11 +386,14 @@ pub fn AnchoredMargin(
                 column_top.set_if_changed(Some(cx.event().y()));
             })
             .style(move || {
-                let style = TypedStyle::col().width_px(width.get()).flex_shrink(0.0);
+                let mut style = TypedStyle::col().width_px(width.get()).flex_shrink(0.0);
+                if is_resting().is_some() {
+                    style = style.position_relative();
+                }
                 let in_list = RowPatch::new().width(Dimension::Percent(100.0));
                 list_when.apply(style, in_list).merge_opt(nv_style.get().as_ref())
             })
-            .child(resting)
+            .child(track)
     });
 
     if with.is_empty() {
