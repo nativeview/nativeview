@@ -6,7 +6,7 @@ use nativeview_view::{Node, View, component};
 use super::source::file_region;
 
 #[allow(dead_code)]
-#[path = "../../snippets/dock.rs"]
+#[path = "../../../snippets/dock.rs"]
 mod snippet;
 
 /// The `Code` tab: the compiled `dock_layout` region of `snippets/dock.rs`.

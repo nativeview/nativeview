@@ -9,13 +9,29 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     AnchoredMargin, AnchoredMarginEntry, Badge, BadgeVariant, BottomSheet, Button, ButtonSize,
-    ButtonVariant, Input, MarginSelectSource, SheetDetent, SlidingPaneItem, SlidingPanes,
+    ButtonVariant, Input, MarginSelectSource, ScrollArea, SheetDetent, SlidingPaneItem, SlidingPanes,
     use_anchored_margin, use_sheet_obstruction_height, use_theme,
 };
-use nativeview_view::{IntoAnyView, Node, Prop, View, component, view};
+use nativeview_view::{AnyView, IntoAnyView, Node, Prop, View, component, view};
 
 use crate::i18n_copy::copy;
 use crate::sections::DemoStage;
+
+/// A pane of text. It scrolls, because larger text is higher than the stack of panes.
+fn chapter(is_active: bool, text: &'static str) -> AnyView {
+    view! {
+        ScrollArea(nv_style: TypedStyle::new().flex_1().min_height_px(0.0)) {
+            Node(style: TypedStyle::new().flex_col().gap(8.0).padding(12.0)) {
+                Badge(
+                    label: if is_active { "Active Pane" } else { "Reference Pane" },
+                    variant: if is_active { BadgeVariant::Accent } else { BadgeVariant::Neutral },
+                )
+                Text(text, class: "text-xs text-muted-foreground")
+            }
+        }
+    }
+    .into_any_view()
+}
 
 #[component]
 pub(super) fn ReadingWorkspaceShowcaseCard(pseudo: Prop<bool>) -> impl View {
@@ -128,36 +144,12 @@ pub(super) fn ReadingWorkspaceShowcaseCard(pseudo: Prop<bool>) -> impl View {
                 .into_any_view()
             })
             .with_kicker("01"),
-            SlidingPaneItem::new("chapter-2", "Chapter 2", move |is_active| {
-                view! {
-                    Node(style: TypedStyle::new().flex_col().gap(8.0).padding(12.0)) {
-                        Badge(
-                            label: if is_active { "Active Pane" } else { "Reference Pane" },
-                            variant: if is_active { BadgeVariant::Accent } else { BadgeVariant::Neutral },
-                        )
-                        Text(
-                            "Click any collapsed spine or press Prev/Next to shift focus across stacked panes.",
-                            class: "text-xs text-muted-foreground",
-                        )
-                    }
-                }
-                .into_any_view()
+            SlidingPaneItem::new("chapter-2", "Chapter 2", |is_active| {
+                chapter(is_active, "Click any collapsed spine or press Prev/Next to shift focus across stacked panes.")
             })
             .with_kicker("02"),
-            SlidingPaneItem::new("chapter-3", "Chapter 3", move |is_active| {
-                view! {
-                    Node(style: TypedStyle::new().flex_col().gap(8.0).padding(12.0)) {
-                        Badge(
-                            label: if is_active { "Active Pane" } else { "Reference Pane" },
-                            variant: if is_active { BadgeVariant::Accent } else { BadgeVariant::Neutral },
-                        )
-                        Text(
-                            "Overflowed ancestor panes collapse into clickable vertical spines.",
-                            class: "text-xs text-muted-foreground",
-                        )
-                    }
-                }
-                .into_any_view()
+            SlidingPaneItem::new("chapter-3", "Chapter 3", |is_active| {
+                chapter(is_active, "Overflowed ancestor panes collapse into clickable vertical spines.")
             })
             .with_kicker("03"),
         ]

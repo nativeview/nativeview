@@ -35,6 +35,9 @@ pub struct SlidingPaneItem {
     /// Optional explicit test ID for this pane container.
     pub test_id: Option<Cow<'static, str>>,
     /// Pane content factory receiving `is_active: bool` (`false` when shown as a reference pane).
+    ///
+    /// A pane is as high as the stack and cuts off what does not fit: content that can be higher, also with a larger
+    /// text size, brings its own [`crate::ScrollArea`].
     pub render: Rc<dyn Fn(bool) -> AnyView>,
 }
 
