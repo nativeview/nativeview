@@ -92,11 +92,11 @@ pub use crate::components::qr_code::{
     QrMatrix, QrMode,
 };
 pub use crate::components::reading::{
-    AnchoredMargin, AnchoredMarginEntry, AnchoredMarginHandle, BleedTable, BleedTableOptions,
-    DEFAULT_MARGIN_ESTIMATED_HEIGHT_PX, DEFAULT_MARGIN_GAP_PX, FootnoteEntry, FootnoteList,
-    FootnoteRef, MarginAnchorItem, MarginSelectSource, ResolvedMarginItem, bleed_table_modifier,
+    AnchoredMargin, AnchoredMarginEntry, BleedTable, BleedTableOptions,
+    DEFAULT_MARGIN_GAP_PX, DEFAULT_MARGIN_WIDTH_PX, FootnoteEntry, FootnoteList,
+    FootnoteRef, MarginAnchorItem, MarginListRule, ResolvedMarginItem, bleed_table_modifier,
     footnote_item_modifier, footnote_ref_modifier, hard_nav, persist_region,
-    persist_region_with_active_class, resolve_margin_positions, use_anchored_margin,
+    persist_region_with_active_class, resolve_margin_positions,
 };
 #[cfg(feature = "button")]
 pub use crate::components::roles::button_colors;

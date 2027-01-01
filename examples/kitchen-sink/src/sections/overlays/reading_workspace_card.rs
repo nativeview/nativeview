@@ -6,11 +6,15 @@
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::FlexWrap;
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::tables::FlexDirection;
+use nativeview_tables::{FlexWrap, RowPatch, StylePatchExt};
+use nativeview_ui::components::passage_links::{LinkSide, use_passage_links};
+use nativeview_ui::components::reading::MarginListRule;
 use nativeview_ui::{
     AnchoredMargin, AnchoredMarginEntry, Badge, BadgeVariant, BottomSheet, Button, ButtonSize,
-    ButtonVariant, Input, MarginSelectSource, ScrollArea, SheetDetent, SlidingPaneItem, SlidingPanes,
-    use_anchored_margin, use_sheet_obstruction_height, use_theme,
+    ButtonVariant, Input, ScrollArea, SheetDetent, SlidingPaneItem, SlidingPanes,
+    use_sheet_obstruction_height, use_theme,
 };
 use nativeview_view::{AnyView, IntoAnyView, Node, Prop, View, component, view};
 
@@ -43,10 +47,10 @@ pub(super) fn ReadingWorkspaceShowcaseCard(pseudo: Prop<bool>) -> impl View {
     let last_submitted = LocalSignal::new(String::from("none"));
     let blur_gen = LocalSignal::new(0u32);
 
-    let margin = use_anchored_margin();
+    let links = use_passage_links();
+    let selected = LocalSignal::new(None::<&'static str>);
 
     let panes = move || {
-        let m = margin;
         vec![
             SlidingPaneItem::new("chapter-1", "Chapter 1", move |_is_active| {
                 let blocks = [
@@ -54,13 +58,13 @@ pub(super) fn ReadingWorkspaceShowcaseCard(pseudo: Prop<bool>) -> impl View {
                     ("sec-2", "2. Architecture", "Sibling panes stay readable alongside the active pane."),
                     ("sec-3", "3. References", "Selecting a block aligns the companion margin cleanly."),
                 ];
-                let mut content = Node::new().style(TypedStyle::new().flex_col().gap(8.0).width_pct(100.0));
+                let mut content = Node::new().style(TypedStyle::new().flex_col().gap(8.0).flex_1().min_width_px(0.0));
                 for (key, heading, body) in blocks {
                     let block = Node::new()
                         .test_id(format!("ks-rw-block-{key}"))
                         .style(move || {
                             let t = use_theme();
-                            let selected = m.active_key().as_deref() == Some(key);
+                            let selected = selected.get() == Some(key);
                             TypedStyle::new()
                                 .flex_col()
                                 .gap(4.0)
@@ -69,20 +73,15 @@ pub(super) fn ReadingWorkspaceShowcaseCard(pseudo: Prop<bool>) -> impl View {
                                 .bg(if selected { t.surface.subtle } else { t.surface.canvas })
                                 .border(1.0, if selected { t.border.focus } else { t.border.subtle })
                         })
-                        .on_press(move |_| m.select(Some(key), MarginSelectSource::Primary))
+                        .on_press(move |_| selected.set(Some(key)))
                         .child(view! {
                             Node(style: TypedStyle::new().flex_col().gap(2.0)) {
                                 Text(heading, class: "text-sm font-medium text-foreground")
                                 Text(body, class: "text-xs text-muted-foreground")
                             }
                         });
-                    content = content.child(m.target_block(key, block));
+                    content = content.child(links.passage(LinkSide::Start, key, block));
                 }
-                let primary = m.primary_surface(
-                    Node::new()
-                        .style(TypedStyle::new().flex_1().height_px(210.0))
-                        .child(m.primary_content(content)),
-                );
                 let entries = vec![
                     AnchoredMarginEntry::new("note-1", "sec-1", |active| {
                         view! {
@@ -130,18 +129,33 @@ pub(super) fn ReadingWorkspaceShowcaseCard(pseudo: Prop<bool>) -> impl View {
                         .into_any_view()
                     }),
                 ];
-                view! {
-                    Node(style: TypedStyle::new().flex_row().gap(10.0).padding(12.0).width_pct(100.0)) {
-                        { primary }
-                        AnchoredMargin(
-                            handle: m,
-                            entries: entries,
-                            width_px: Some(150.0),
-                            test_id: "ks-rw-margin",
-                        )
-                    }
-                }
-                .into_any_view()
+                // The pane can be narrow in a wide window, so the rule asks for the pane.
+                let narrow = ContainerQuery::max_width(360);
+                let margin = AnchoredMargin::builder()
+                    .links(links)
+                    .entries(entries)
+                    .active(move || selected.get())
+                    .width_px(150.0)
+                    .list_when(MarginListRule::Container(narrow))
+                    .test_id("ks-rw-margin")
+                    .build();
+                let row = Node::new()
+                    .style(
+                        TypedStyle::new()
+                            .flex_row()
+                            .gap(10.0)
+                            .padding(12.0)
+                            .width_pct(100.0)
+                            .at_container(narrow, RowPatch::new().flex_direction(FlexDirection::Column)),
+                    )
+                    .child(content)
+                    .child(margin);
+                AnyView::new(links.surface(
+                    LinkSide::Start,
+                    Node::new()
+                        .style(TypedStyle::new().width_pct(100.0).height_px(210.0).container_inline_size())
+                        .child(links.content(LinkSide::Start, row)),
+                ))
             })
             .with_kicker("01"),
             SlidingPaneItem::new("chapter-2", "Chapter 2", |is_active| {

@@ -16,11 +16,13 @@ pub use geometry::{align, attachment, in_sight, Alignment, Attachment, PassageBo
 #[cfg(feature = "svg")]
 pub use gutter::{ConnectorStyle, PassageGutter};
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use nativeview_reactive::{create_effect, on_cleanup, untrack, LocalSignal, ReadSignal, StoredValue};
-use nativeview_tables::tables::ScrollAxes;
+use nativeview_reactive::{create_effect, on_cleanup, untrack, LocalSignal, Memo, ReadSignal, StoredValue};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AnchorPlacement, ScrollAxes};
 use nativeview_view::{scroll_to, table_effect, Node, ScrollProps};
 
 /// One of the two surfaces a [`PassageLinks`] connects.
@@ -50,6 +52,17 @@ impl LinkSide {
     }
 }
 
+/// Where a surface stands, from [`PassageLinks::frame`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceFrame {
+    /// Its top edge in the window.
+    pub top: f32,
+    /// How high it is.
+    pub height: f32,
+    /// How high the content is that it scrolls.
+    pub content: f32,
+}
+
 /// A passage as laid out: its top edge in the window as if nothing were scrolled, and its height.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct LaidOut {
@@ -61,15 +74,14 @@ struct LaidOut {
 struct Surface {
     top: f32,
     height: f32,
-    scroll: f32,
     content: f32,
     /// Every binding of a key by its number. A passage may run over several nodes.
     passages: HashMap<Rc<str>, Vec<(u32, LaidOut)>>,
 }
 
 impl Surface {
-    fn seen(&self) -> SurfaceBox {
-        SurfaceBox { top: self.top, height: self.height, scroll: self.scroll }
+    fn seen(&self, scroll: f32) -> SurfaceBox {
+        SurfaceBox { top: self.top, height: self.height, scroll }
     }
 
     fn passage(&self, key: &str) -> Option<PassageBox> {
@@ -96,24 +108,67 @@ impl Surface {
     }
 }
 
+/// The name by which a note finds the node of the passage `key`. A hash, because a key may hold any text and a name not.
+fn anchor_name(key: &str) -> String {
+    format!("passage-{:x}", nativeview_abi::xxh64(key.as_bytes(), 0))
+}
+
 /// Handle of [`use_passage_links`]. `Copy`: hand it to every row.
 #[derive(Clone, Copy)]
 pub struct PassageLinks {
+    /// What layout says. Scrolling changes none of it, so whoever only places things does no work while it goes on.
     surfaces: [LocalSignal<Surface>; 2],
+    scrolls: [LocalSignal<f32>; 2],
+    /// The bindings of every key, in the order in which they were made. The first one is the anchor of the passage.
+    bound: [LocalSignal<HashMap<Rc<str>, Vec<u32>>>; 2],
     /// `(offset, sequence number)`; a new number scrolls once, also to the same offset.
     requests: [LocalSignal<(f32, u32)>; 2],
     /// A passage to bring up as soon as both of its places are known; `true` keeps still what is in sight.
     pending: LocalSignal<Option<(LinkSide, Rc<str>, bool)>>,
+    /// How far a part begins below the top of its node, for the first binding of a key.
+    insides: [LocalSignal<HashMap<Rc<str>, f32>>; 2],
     bindings: StoredValue<u32>,
 }
+
+/// The name of a node as an anchor, `None` while another node of the same passage has it.
+type AnchorName = Memo<Option<Cow<'static, str>>>;
+
+mod node {
+    use super::AnchorName;
+
+    /// What [`super::PassageLinks::passage`] can bind: a box, or words as a `Text`, also in an `AttributedText`.
+    pub trait PassageNode: Sized {
+        /// Gives the node `name` as an anchor, and tells `place` its top edge and its height after every layout.
+        #[doc(hidden)]
+        fn measured(self, name: AnchorName, place: impl Fn(f32, f32) + 'static) -> Self;
+    }
+
+    macro_rules! impl_passage_node {
+        ($($ty:ty),*) => {$(
+            impl PassageNode for $ty {
+                fn measured(self, name: AnchorName, place: impl Fn(f32, f32) + 'static) -> Self {
+                    self.anchor_name(move || name.get()).on_layout(move |cx| {
+                        let event = cx.event();
+                        place(event.y(), event.height());
+                    })
+                }
+            }
+        )*};
+    }
+    impl_passage_node!(nativeview_view::Node, nativeview_view::TextView);
+}
+pub use node::PassageNode;
 
 /// Connects two scrolling surfaces. Call once in the component that holds both.
 #[must_use]
 pub fn use_passage_links() -> PassageLinks {
     PassageLinks {
         surfaces: [LocalSignal::new(Surface::default()), LocalSignal::new(Surface::default())],
+        scrolls: [LocalSignal::new(0.0), LocalSignal::new(0.0)],
+        bound: [LocalSignal::new(HashMap::new()), LocalSignal::new(HashMap::new())],
         requests: [LocalSignal::new((0.0, 0)), LocalSignal::new((0.0, 0))],
         pending: LocalSignal::new(None),
+        insides: [LocalSignal::new(HashMap::new()), LocalSignal::new(HashMap::new())],
         bindings: StoredValue::new(0),
     }
 }
@@ -125,7 +180,7 @@ impl PassageLinks {
     #[must_use]
     pub fn surface(self, side: LinkSide, node: Node) -> Node {
         let surface = self.surfaces[side.index()];
-        let request = self.requests[side.index()];
+        let (request, scrolled) = (self.requests[side.index()], self.scrolls[side.index()]);
         node.with(ScrollProps::new().axes(ScrollAxes::Vertical))
             .with(table_effect(
                 move || request.get(),
@@ -147,35 +202,38 @@ impl PassageLinks {
             .on_scroll(move |cx| {
                 let event = cx.event();
                 let (scroll, content) = (event.y(), event.height());
-                surface.with_mut(|s| {
-                    s.scroll = scroll;
-                    s.content = content;
-                });
+                scrolled.set_if_changed(scroll);
+                if untrack(|| surface.with(|s| s.content != content)) {
+                    surface.with_mut(|s| s.content = content);
+                }
             })
     }
 
-    /// Binds the one child of the surface on `side` that holds its content.
+    /// Binds what the surface on `side` scrolls.
+    ///
+    /// It gets a box of its own, in which notes find the passages of this side by name.
     #[must_use]
     pub fn content(self, side: LinkSide, node: Node) -> Node {
         let surface = self.surfaces[side.index()];
-        node.on_layout(move |cx| {
-            let height = cx.event().height();
-            surface.with_mut(|s| s.content = height);
-            self.settle();
-        })
+        Node::new()
+            .anchor_scope_all()
+            .style(TypedStyle::col().position_relative().width_pct(100.0).flex_shrink(0.0))
+            .on_layout(move |cx| {
+                let height = cx.event().height();
+                surface.with_mut(|s| s.content = height);
+                self.settle();
+            })
+            .child(node)
     }
 
     /// Binds `node` as the passage `key` on `side`, until the calling scope ends.
     ///
     /// Several nodes may bind the same key: the passage then reaches from the top of the first to
-    /// the bottom of the last.
+    /// the bottom of the last. A node can also be some words inside of a text, a `Text` in an `AttributedText`.
     #[must_use]
-    pub fn passage(self, side: LinkSide, key: impl Into<Rc<str>>, node: Node) -> Node {
-        let place = self.bind(side, key.into());
-        node.on_layout(move |cx| {
-            let event = cx.event();
-            place(Some(LaidOut { top: event.y(), height: event.height() }));
-        })
+    pub fn passage<N: PassageNode>(self, side: LinkSide, key: impl Into<Rc<str>>, node: N) -> N {
+        let (place, name) = self.bind(side, key.into());
+        node.measured(name, move |top, height| place(Some(LaidOut { top, height })))
     }
 
     /// Binds a part of `node`, for example some words of a text field, as the passage `key` on
@@ -191,35 +249,59 @@ impl PassageLinks {
         node: Node,
         part: ReadSignal<Option<PassageBox>>,
     ) -> Node {
-        let place = self.bind(side, key.into());
+        let key = key.into();
+        let (place, name) = self.bind(side, Rc::clone(&key));
+        let insides = self.insides[side.index()];
+        create_effect(move || {
+            let inside = part.get().map_or(0.0, |part| part.top);
+            if name.with(Option::is_some) && untrack(|| insides.with(|i| i.get(&key).copied().unwrap_or(0.0) != inside)) {
+                insides.with_mut(|i| i.insert(Rc::clone(&key), inside));
+            }
+        });
         let top = LocalSignal::new(None::<f32>);
         create_effect(move || {
             let inside = top.get().zip(part.get());
             place(inside.map(|(top, part)| LaidOut { top: top + part.top, height: part.height }));
         });
-        node.on_layout(move |cx| {
+        node.anchor_name(move || name.get()).on_layout(move |cx| {
             let y = cx.event().y();
             top.set_if_changed(Some(y));
         })
     }
 
-    /// A new binding of `key`: what to call with its place, and with `None` while it has none.
-    fn bind(self, side: LinkSide, key: Rc<str>) -> impl Fn(Option<LaidOut>) + 'static {
-        let surface = self.surfaces[side.index()];
+    /// A new binding of `key`: what to call with its place, and with `None` while it has none, and the name of its node.
+    fn bind(self, side: LinkSide, key: Rc<str>) -> (impl Fn(Option<LaidOut>) + 'static, AnchorName) {
+        let (surface, bound) = (self.surfaces[side.index()], self.bound[side.index()]);
         let binding = self.bindings.with_mut(|last| {
             *last += 1;
             *last
         });
+        bound.with_mut(|b| b.entry(Rc::clone(&key)).or_default().push(binding));
         let gone = Rc::clone(&key);
         on_cleanup(move || {
             if surface.is_alive() {
                 surface.with_mut(|s| s.put(&gone, binding, None));
             }
+            if bound.is_alive() {
+                bound.with_mut(|b| {
+                    let others = b.entry(Rc::clone(&gone)).or_default();
+                    others.retain(|other| *other != binding);
+                    if others.is_empty() {
+                        b.remove(&gone);
+                    }
+                });
+            }
         });
-        move |place| {
+        let named = Rc::clone(&key);
+        let name = Memo::new(move || {
+            let is_first = bound.with(|b| b.get(&named).and_then(|all| all.first()) == Some(&binding));
+            is_first.then(|| Cow::Owned(anchor_name(&named)))
+        });
+        let place = move |place| {
             surface.with_mut(|s| s.put(&key, binding, place));
             self.settle();
-        }
+        };
+        (place, name)
     }
 
     /// Brings the counterpart of `key` to the height of the passage picked on `from`.
@@ -242,7 +324,54 @@ impl PassageLinks {
     /// and scrolling; `None` until the passage is laid out.
     #[must_use]
     pub fn attachment(self, side: LinkSide, key: &str) -> Option<Attachment> {
-        self.surfaces[side.index()].with(|s| Some(attachment(s.seen(), s.passage(key)?)))
+        let scroll = self.scrolls[side.index()].get();
+        self.surfaces[side.index()].with(|s| Some(attachment(s.seen(scroll), s.passage(key)?)))
+    }
+
+    /// Brings the passage `key` on `side` into view, and moves nothing when it is in sight already.
+    pub fn show(self, side: LinkSide, key: &str) {
+        let index = side.index();
+        let place = untrack(|| {
+            let scroll = self.scrolls[index].get();
+            self.surfaces[index].with(|s| Some((s.seen(scroll), s.passage(key)?)))
+        });
+        if let Some((surface, passage)) = place.filter(|&(surface, passage)| !in_sight(surface, passage)) {
+            self.scroll_to(side, align(surface, passage, surface, passage).other);
+        }
+    }
+
+    /// Places `node` level with the passage of the key on `side`, and below the sibling before it that is placed like this too.
+    ///
+    /// Layout does that alone, so it also holds in a page from the server. Both have to be inside of what [`Self::content`]
+    /// binds. The node has to have `position_absolute` and a width; it stands where its parent begins horizontally, and that
+    /// parent must not be positioned itself. While `key` gives `None` the node is not placed.
+    #[must_use]
+    pub fn beside(self, side: LinkSide, key: impl Fn() -> Option<Cow<'static, str>> + 'static, node: Node) -> Node {
+        let insides = self.insides[side.index()];
+        let key = Memo::new(key);
+        node.anchor_target(move || key.with(|key| key.as_deref().map(|key| Cow::Owned(anchor_name(key)))))
+            .anchor_placement(AnchorPlacement::Stack)
+            .anchor_offset(move || {
+                key.with(|key| insides.with(|insides| key.as_deref().and_then(|key| insides.get(key).copied()).unwrap_or(0.0)))
+            })
+    }
+
+    /// The top of the passage `key` on `side` in the window as if nothing were scrolled. Tracks layout, not scrolling.
+    #[must_use]
+    pub fn laid_out_top(self, side: LinkSide, key: &str) -> Option<f32> {
+        self.surfaces[side.index()].with(|s| Some(s.top + s.passage(key)?.top))
+    }
+
+    /// The size of the surface on `side`. Tracks layout, not scrolling.
+    #[must_use]
+    pub fn frame(self, side: LinkSide) -> SurfaceFrame {
+        self.surfaces[side.index()].with(|s| SurfaceFrame { top: s.top, height: s.height, content: s.content })
+    }
+
+    /// How far the surface on `side` is scrolled.
+    #[must_use]
+    pub fn scrolled(self, side: LinkSide) -> f32 {
+        self.scrolls[side.index()].get()
     }
 
     fn settle(self) {
@@ -251,9 +380,10 @@ impl PassageLinks {
         };
         let place = |side: LinkSide| {
             untrack(|| {
+                let scroll = self.scrolls[side.index()].get();
                 self.surfaces[side.index()].with(|s| {
                     (s.height > 0.0).then_some(())?;
-                    Some((s.seen(), s.passage(&key)?))
+                    Some((s.seen(scroll), s.passage(&key)?))
                 })
             })
         };
@@ -276,7 +406,7 @@ impl PassageLinks {
         let surface = self.surfaces[side.index()];
         let offset = untrack(|| surface.with(|s| s.reachable(offset)));
         // Hosts may not echo a programmatic scroll, so the target counts at once.
-        surface.with_mut(|s| s.scroll = offset);
+        self.scrolls[side.index()].set_if_changed(offset);
         let request = self.requests[side.index()];
         let sequence = untrack(|| request.get()).1;
         request.set((offset, sequence.wrapping_add(1).max(1)));

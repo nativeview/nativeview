@@ -1,3 +1,4 @@
+mod anchored_margin;
 #[cfg(feature = "virtual-list")]
 mod code_editor;
 #[cfg(feature = "collections")]

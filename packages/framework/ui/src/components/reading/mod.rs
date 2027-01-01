@@ -15,9 +15,9 @@ pub mod footnotes;
 pub mod persist_region;
 
 pub use anchored_margin::{
-    AnchoredMargin, AnchoredMarginEntry, AnchoredMarginHandle, DEFAULT_MARGIN_ESTIMATED_HEIGHT_PX,
-    DEFAULT_MARGIN_GAP_PX, MarginAnchorItem, MarginSelectSource, ResolvedMarginItem,
-    resolve_margin_positions, use_anchored_margin,
+    AnchoredMargin, AnchoredMarginEntry,
+    DEFAULT_MARGIN_GAP_PX, DEFAULT_MARGIN_WIDTH_PX, MarginAnchorItem, MarginListRule, ResolvedMarginItem,
+    resolve_margin_positions,
 };
 pub use bleed_table::{BleedTable, BleedTableOptions, bleed_table_modifier};
 pub use footnotes::{
