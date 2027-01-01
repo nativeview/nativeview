@@ -11,7 +11,7 @@ use nativeview_layout::{
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{
-    AnchorFlags, Display, Layout as NvLayout, Position as NvPosition, Responsive, TopLayerState,
+    AnchorFlags, AnchorPlacement, Display, Layout as NvLayout, Position as NvPosition, Responsive, TopLayerState,
 };
 
 use crate::real::YogaLayoutEngine;
@@ -182,7 +182,7 @@ impl YogaLayoutEngine {
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
-        fixed_visual_rects: &[(NodeId, LayoutRect)],
+        scene_rects: &[(NodeId, LayoutRect)],
     ) -> bool {
         if !self.has_live_in_tree_anchors(store) {
             self.has_in_tree_anchors = false;
@@ -205,6 +205,7 @@ impl YogaLayoutEngine {
         }
         let mut index = core::mem::take(&mut self.anchor_index);
         index.rebuild_named(store);
+        index.order_stacks(store, &mut list);
         let mut marks = vec![0u8; store.capacity()];
         let mut any_updated = false;
         for &id in &list {
@@ -213,7 +214,7 @@ impl YogaLayoutEngine {
                 viewport,
                 interaction,
                 scroll_offset,
-                fixed_visual_rects,
+                scene_rects,
                 &mut index,
                 &mut marks,
                 id,
@@ -231,7 +232,7 @@ impl YogaLayoutEngine {
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
-        fixed_visual_rects: &[(NodeId, LayoutRect)],
+        scene_rects: &[(NodeId, LayoutRect)],
         index: &mut nativeview_layout::AnchorIndex,
         marks: &mut [u8],
         id: NodeId,
@@ -250,7 +251,10 @@ impl YogaLayoutEngine {
             marks[idx] = 2;
             return false;
         };
-        let Some(anchor_id) = index.lookup_scoped(store, id, resp.anchor_target(), true) else {
+        let is_stacked = resp.anchor_placement() == AnchorPlacement::Stack;
+        let Some(anchor_id) = index.lookup_scoped(store, id, resp.anchor_target(), true).or_else(|| {
+            is_stacked.then(|| store.parent(id)).flatten().filter(|parent| self.computed_rects.contains_key(parent))
+        }) else {
             marks[idx] = 2;
             return false;
         };
@@ -265,28 +269,25 @@ impl YogaLayoutEngine {
                 viewport,
                 interaction,
                 scroll_offset,
-                fixed_visual_rects,
+                scene_rects,
                 index,
                 marks,
                 anchor_id,
                 depth + 1,
             );
         }
-        if !self.is_anchor_visible(store, anchor_id) {
+        let from_scene = scene_rects.iter().find(|&&(node, _)| node == id).map(|&(_, rect)| rect);
+        let is_known = if store.is_inline(anchor_id) { from_scene.is_some() } else { self.is_anchor_visible(store, anchor_id) };
+        if !is_known {
             marks[idx] = 2;
             return updated;
         }
         let is_fixed = store
             .try_row::<NvLayout>(id)
             .is_some_and(|l| l.position() == NvPosition::Fixed);
-        let ar = if is_fixed {
-            fixed_visual_rects
-                .iter()
-                .find(|&&(nid, _)| nid == anchor_id)
-                .map_or(self.computed_rects[&anchor_id], |&(_, r)| r)
-        } else {
-            self.computed_rects[&anchor_id]
-        };
+        let ar = from_scene
+            .filter(|_| is_fixed || store.is_inline(anchor_id))
+            .unwrap_or_else(|| self.computed_rects[&anchor_id]);
         let cur = self.computed_rects[&id];
         let size_match = resp.anchor_size_match();
         let kw = size_match.matches_width().then_some(ar.width);
@@ -338,6 +339,12 @@ impl YogaLayoutEngine {
         };
 
         let (new_x, new_y) = match resp.anchor_placement().adjacent() {
+            None if is_stacked => {
+                let offset = resp.anchor_offset_px();
+                let level = ar.y + if offset.is_finite() { offset } else { 0.0 };
+                let above = index.above(id).and_then(|above| self.computed_rects.get(&above));
+                (cur.x, above.map_or(level, |rect| level.max(rect.y + rect.height)))
+            }
             None => (ar.x, ar.y),
             Some(ov_pl) => {
                 let flags = resp.anchor_flags();

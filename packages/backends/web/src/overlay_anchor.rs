@@ -14,6 +14,8 @@ use nativeview_tables::tables::{
 
 use crate::css::write_px;
 
+pub mod stacked;
+
 /// Result of synchronizing a node with the Web JS anchor fallback manager.
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,16 +279,19 @@ pub fn write_overlay_anchor_css_scoped(
         .try_row::<DebugId>(id)
         .map(|d| d.id())
         .filter(|dom_id| !dom_id.is_empty() && *dom_id != aname && is_referenced_overlay_anchor(store, dom_id));
-    if !aname.is_empty() || dom_anchor.is_some() {
+    let is_stacked = resp.as_ref().is_some_and(|r| r.has_anchor_target())
+        && stacked::is_stacked(store, id)
+        && !store.has::<Overlay>(id);
+    if !aname.is_empty() || dom_anchor.is_some() || is_stacked {
         out.push_str("anchor-name:");
-        if !aname.is_empty() {
-            write_anchor_ident_scoped(id_scope, aname, out);
-            if dom_anchor.is_some() {
-                out.push(',');
-            }
+        for name in [Some(aname).filter(|name| !name.is_empty()), dom_anchor].into_iter().flatten() {
+            write_anchor_ident_scoped(id_scope, name, out);
+            out.push(',');
         }
-        if let Some(dom_id) = dom_anchor {
-            write_anchor_ident_scoped(id_scope, dom_id, out);
+        if is_stacked {
+            stacked::write_name(id, out);
+        } else {
+            out.pop();
         }
         out.push(';');
     }
@@ -301,6 +306,7 @@ pub fn write_overlay_anchor_css_scoped(
             write_anchor_ident_scoped(id_scope, r.anchor_target(), out);
             out.push(';');
             match r.anchor_placement().adjacent() {
+                None if is_stacked => stacked::write_top(store, id, r.anchor_offset_px(), out),
                 None => {
                     // Align top-left identically to Native & Web JS even when `size_match != Both`.
                     out.push_str("top:anchor(top);left:anchor(left);");

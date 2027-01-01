@@ -356,6 +356,50 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         emitted
     }
 
+    /// The box of `id` in its surface, or where the words of an inline node stand in their paragraph.
+    fn box_or_words(&self, store: &NodeStore, id: NodeId) -> Option<LayoutRect> {
+        self.resolve_box_and_target_rect_with_rect(store, id, &|_, rect| rect).map(|(_, rect, _)| rect)
+    }
+
+    /// `LayoutEvent::Layout` for the words inside of every paragraph that layout has moved or sized, or whose text has changed:
+    /// words can move inside of a paragraph that keeps its box.
+    fn push_words_layout_events(
+        &mut self, store: &NodeStore, surface: SurfaceId, timestamp: TimestampUs, out: &mut EventBatchBuf,
+    ) -> usize {
+        if !self.layout_listeners.has_active_of::<NvLayout>(LayoutEvent::Layout) {
+            return 0;
+        }
+        let mut words = std::mem::take(&mut self.layout_dfs_scratch);
+        words.clear();
+        let changed = match self.commit_changed_override {
+            None => self.layout.changed_rects(),
+            Some(true) => Some(self.commit_changed_rects.as_slice()),
+            Some(false) => None,
+        };
+        let paragraph = |id: &NodeId| store.is_live(*id) && store.is_inline_context_root(*id);
+        words.extend(self.changed_paragraphs().iter().copied().filter(paragraph));
+        match changed {
+            _ if !self.last_layout_ran => {}
+            Some(changed) => words.extend(changed.iter().copied().filter(paragraph)),
+            None => words.extend(store.live_nodes().filter(paragraph)),
+        }
+        words.sort_unstable();
+        words.dedup();
+        let mut emitted = 0usize;
+        while let Some(id) = words.pop() {
+            words.extend_from_slice(store.children(id));
+            if store.is_inline(id)
+                && layout_listener_set(store, id).contains(LayoutEvent::Layout)
+                && let Some(r) = listener_rect(store, &self.overlays, |n| self.box_or_words(store, n), id)
+            {
+                out.push_layout(LayoutEventInput { surface, node: id, timestamp, x: r.x, y: r.y, width: r.width, height: r.height });
+                emitted += 1;
+            }
+        }
+        self.layout_dfs_scratch = words;
+        emitted
+    }
+
     /// Appends `LayoutEvent::{Layout, Resize, Visibility}` events using live [`super::hit::HitOverrides`].
     pub fn push_changed_layout_events_with_overrides(
         &mut self, store: &NodeStore, changes: &ChangeSet, surface: SurfaceId,
@@ -376,6 +420,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
             }
         });
+        let emitted = emitted + self.push_words_layout_events(store, surface, timestamp, out);
         let scrolled = self.push_commit_scroll_events(store, changes, &resized_scrollers, surface, timestamp, out);
         resized_scrollers.clear();
         self.resized_scrollers_scratch = resized_scrollers;

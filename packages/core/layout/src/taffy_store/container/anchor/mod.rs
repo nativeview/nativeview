@@ -8,7 +8,7 @@ mod relayout;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{
-    AnchorFlags, Display, Layout as NvLayout, Position as NvPosition, ResolvedAnchorFallback,
+    AnchorFlags, AnchorPlacement, Display, Layout as NvLayout, Position as NvPosition, ResolvedAnchorFallback,
     Responsive,
 };
 
@@ -217,7 +217,7 @@ impl TaffyStoreLayout {
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
-        fixed_visual_rects: &[(NodeId, LayoutRect)],
+        scene_rects: &[(NodeId, LayoutRect)],
     ) -> bool {
         if self.anchored_node_count == 0 && self.active_in_tree_anchors.is_empty() {
             return false;
@@ -246,6 +246,9 @@ impl TaffyStoreLayout {
 
         if !index.anchored_list.is_empty() {
             index.rebuild_named(store);
+            let mut anchored = core::mem::take(&mut index.anchored_list);
+            index.order_stacks(store, &mut anchored);
+            index.anchored_list = anchored;
             self.anchor_fallbacks.ensure_len(store.capacity());
             self.resolved_container_scope.ensure_len(store.capacity());
             let (visiting_mark, done_mark) = index.begin_resolve_pass(store.capacity());
@@ -259,7 +262,7 @@ impl TaffyStoreLayout {
                     viewport,
                     interaction,
                     scroll_offset,
-                    fixed_visual_rects,
+                    scene_rects,
                     &mut index,
                     id,
                     visiting_mark,
@@ -279,7 +282,7 @@ impl TaffyStoreLayout {
                     viewport,
                     interaction,
                     scroll_offset,
-                    fixed_visual_rects,
+                    scene_rects,
                     &mut index,
                     child,
                     visiting_mark,
@@ -344,7 +347,7 @@ impl TaffyStoreLayout {
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
-        fixed_visual_rects: &[(NodeId, LayoutRect)],
+        scene_rects: &[(NodeId, LayoutRect)],
         index: &mut AnchorIndex,
         id: NodeId,
         visiting_mark: u32,
@@ -372,7 +375,11 @@ impl TaffyStoreLayout {
         let offset = resp.anchor_offset_px();
         let flags = resp.anchor_flags();
 
-        let Some(anchor_id) = index.lookup_scoped(store, id, target, true) else {
+        let is_stacked = placement == AnchorPlacement::Stack;
+        let Some(anchor_id) = index.lookup_scoped(store, id, target, true).or_else(|| {
+            // Without an anchor a stacked node stands below the one before it, or at the top of its parent.
+            is_stacked.then(|| store.parent(id)).flatten().filter(|&parent| self.has_valid_rect(parent))
+        }) else {
             index.resolved_marks[idx] = done_mark;
             return;
         };
@@ -390,7 +397,7 @@ impl TaffyStoreLayout {
                 viewport,
                 interaction,
                 scroll_offset,
-                fixed_visual_rects,
+                scene_rects,
                 index,
                 anchor_id,
                 visiting_mark,
@@ -399,7 +406,9 @@ impl TaffyStoreLayout {
             );
         }
 
-        if !self.is_anchor_visible(store, anchor_id, interaction) {
+        let from_scene = scene_rects.iter().find(|&&(node, _)| node == id).map(|&(_, rect)| rect);
+        let is_known = if store.is_inline(anchor_id) { from_scene.is_some() } else { self.is_anchor_visible(store, anchor_id, interaction) };
+        if !is_known {
             index.resolved_marks[idx] = done_mark;
             return;
         }
@@ -407,14 +416,13 @@ impl TaffyStoreLayout {
         let (own_pos, _) = self.effective_pos_display(store, id, interaction);
         let is_viewport_fixed =
             own_pos == NvPosition::Fixed && !self.has_transformed_ancestor(store, id);
-        let ar = if is_viewport_fixed {
-            fixed_visual_rects
-                .iter()
-                .find(|&&(nid, _)| nid == anchor_id)
-                .map_or(self.rects[anchor_id.index()], |&(_, r)| r)
-        } else {
-            self.rects[anchor_id.index()]
-        };
+        let ar = from_scene
+            .filter(|_| is_viewport_fixed || store.is_inline(anchor_id))
+            .unwrap_or_else(|| self.rects[anchor_id.index()]);
+        let above_end = index.above(id).filter(|&above| self.has_valid_rect(above)).map(|above| {
+            let rect = self.rects[above.index()];
+            rect.y + rect.height
+        });
         let cur = self.rects[idx];
 
         let (known_w, known_h) = self.clamp_matched_size(
@@ -452,6 +460,10 @@ impl TaffyStoreLayout {
             self.in_tree_collision_bounds(store, id, is_viewport_fixed, viewport, scroll_offset);
         let scale = self.last_scale_factor;
         let compute_pos = |w: f32, h: f32| match placement.adjacent() {
+            None if is_stacked => {
+                let level = ar.y + if offset.is_finite() { offset } else { 0.0 };
+                (cur.x, above_end.map_or(level, |end| level.max(end)), ResolvedAnchorFallback::inset())
+            }
             None => (ar.x, ar.y, ResolvedAnchorFallback::inset()),
             Some(ov_placement) => {
                 let opts = PositionOptions {

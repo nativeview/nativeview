@@ -20,4 +20,5 @@ mod pixels;
 mod s7_borders_corners;
 mod top_layer_focus_rehoist;
 mod unicode_shaping_emoji;
+mod words_in_place;
 mod zero_alloc;

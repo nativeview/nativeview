@@ -16,6 +16,7 @@ mod paragraph;
 mod parity;
 mod parity_units;
 mod responsive_parity;
+mod stack_parity;
 mod top_layer_portal_parity;
 mod typography;
 mod zero_alloc;

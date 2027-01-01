@@ -9,7 +9,7 @@ use nativeview_store::{NodeId, NodeStore, NvTable, RowPatchView, TableStorage};
 use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::tables::{
-    DebugId, GridItem, GridLayout, Layout as NvLayout, Overflow, Overlay, Responsive, Scroll,
+    AnchorPlacement, DebugId, GridItem, GridLayout, Layout as NvLayout, Overflow, Overlay, Responsive, Scroll,
     Transform as TransformTable, Typography, Visual,
 };
 
@@ -167,6 +167,10 @@ pub struct AnchorIndex {
     /// `(owning_scope, xxh64(DebugId::id)) -> last-in-tree-order anchor NodeId` (built lazily).
     debug_ids: HashMap<(NodeId, u64), NodeId>,
     debug_ids_built: bool,
+    /// The stacked sibling before each node with [`AnchorPlacement::Stack`].
+    above: HashMap<NodeId, NodeId>,
+    /// Reusable list of one stack in document order.
+    order: Vec<NodeId>,
     /// Reusable list of in-tree anchored nodes for the current layout pass.
     #[cfg(feature = "taffy")]
     pub(crate) anchored_list: Vec<NodeId>,
@@ -195,6 +199,7 @@ impl AnchorIndex {
         self.named.clear();
         self.debug_ids.clear();
         self.debug_ids_built = false;
+        self.above.clear();
         #[cfg(feature = "taffy")]
         {
             self.anchored_list.clear();
@@ -240,6 +245,43 @@ impl AnchorIndex {
                 }
             }
         }
+    }
+
+    /// Puts the nodes of `anchored` with [`AnchorPlacement::Stack`] last, each after the stacked sibling before it, so that
+    /// one pass in this order places every stack from its top. O(n log n), 0 steady-state allocations.
+    pub fn order_stacks(&mut self, store: &NodeStore, anchored: &mut [NodeId]) {
+        self.above.clear();
+        let is_stacked = |id: NodeId| {
+            store.try_row::<Responsive>(id).is_some_and(|r| r.anchor_placement() == AnchorPlacement::Stack)
+        };
+        anchored.sort_unstable_by_key(|&id| is_stacked(id));
+        let first = anchored.partition_point(|&id| !is_stacked(id));
+        let stacked = &mut anchored[first..];
+        stacked.sort_unstable_by_key(|&id| store.parent(id));
+        let mut rest = stacked;
+        while let Some(&head) = rest.first() {
+            let parent = store.parent(head);
+            let (stack, after) = rest.split_at_mut(rest.partition_point(|&id| store.parent(id) <= parent));
+            rest = after;
+            // `children` is the order of the document; the sorted ids tell which of them belong to the stack.
+            stack.sort_unstable();
+            let children = parent.map_or(&[][..], |parent| store.children(parent));
+            let mut above = None;
+            self.order.clear();
+            for &child in children.iter().filter(|child| stack.binary_search(child).is_ok()) {
+                if let Some(above) = above.replace(child) {
+                    self.above.insert(child, above);
+                }
+                self.order.push(child);
+            }
+            stack.copy_from_slice(&self.order);
+        }
+    }
+
+    /// The stacked sibling before `id`, of the last [`Self::order_stacks`].
+    #[inline]
+    pub fn above(&self, id: NodeId) -> Option<NodeId> {
+        self.above.get(&id).copied()
     }
 
     /// Lazily rebuilds the scoped `DebugId::id` index only when needed (0 steady-state allocs).

@@ -349,6 +349,10 @@ pub enum AnchorPlacement {
     RightStart = 11,
     /// To the right of the anchor, aligned to its end edge.
     RightEnd = 12,
+    /// Level with the top of the anchor, `anchor_offset_px` further down, but never above the end of the sibling before it
+    /// that has this placement too. The horizontal place stays the one of its own layout. When nothing has the name of the
+    /// anchor, the node stands directly below that sibling. For notes beside a text.
+    Stack = 13,
 }
 
 impl AnchorPlacement {
@@ -367,11 +371,11 @@ impl AnchorPlacement {
         OverlayPlacement::RightEnd,
     ];
 
-    /// Returns the adjacent [`OverlayPlacement`], or `None` for [`Self::Inset`].
+    /// Returns the adjacent [`OverlayPlacement`], or `None` for [`Self::Inset`] and [`Self::Stack`].
     #[inline]
     pub const fn adjacent(self) -> Option<OverlayPlacement> {
         let idx = self as usize;
-        if idx == 0 {
+        if idx == 0 || idx > Self::OVERLAY_BY_IDX.len() {
             None
         } else {
             Some(Self::OVERLAY_BY_IDX[idx - 1])

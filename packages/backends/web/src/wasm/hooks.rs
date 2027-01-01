@@ -13,6 +13,7 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{Overlay, Responsive};
 
 use crate::events::{EventSinks, WebEventState};
+use crate::overlay_anchor::stacked::Stacks;
 use crate::overlay_anchor::{
     FallbackSyncState, OverlayAnchorFallbackManager, should_reposition_overlay_anchors,
 };
@@ -52,12 +53,14 @@ pub(crate) trait AnchorFallbackHook {
 struct AnchorFallbackState {
     manager: OverlayAnchorFallbackManager,
     targets: HashMap<NodeId, NodeId>,
+    stacks: Stacks,
 }
 
 impl AnchorFallbackHook for AnchorFallbackState {
     fn clear(&mut self) {
         self.manager.clear();
         self.targets.clear();
+        self.stacks.clear();
     }
 
     fn remove(&mut self, id: NodeId) -> FallbackSyncState {
@@ -96,7 +99,9 @@ impl AnchorFallbackHook for AnchorFallbackState {
         changes: &ChangeSet,
         created: &HashSet<NodeId>,
     ) -> Vec<NodeId> {
-        reconcile_anchor_targets_inner(&mut self.targets, store, changes, created)
+        let mut resync = reconcile_anchor_targets_inner(&mut self.targets, store, changes, created);
+        self.stacks.reconcile(store, changes, &mut resync);
+        resync
     }
 
     fn post_commit_reposition(

@@ -17,7 +17,7 @@ pub(super) const CONSTANTS: &[&[Function]] = functions! {
     AlignSelf { const: Auto Stretch FlexStart Center FlexEnd Baseline; }
     AnchorPlacement {
         const: Inset Top TopStart TopEnd Bottom BottomStart BottomEnd Left LeftStart LeftEnd Right
-            RightStart RightEnd;
+            RightStart RightEnd Stack;
     }
     AnchorSizeMatch { const: None Width Height Both; }
     AnchoredFallbackQuery {

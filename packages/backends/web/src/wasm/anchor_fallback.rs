@@ -18,7 +18,7 @@ use nativeview_layout::{
 };
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
-    AnchorFallbackKind, AnchorFlags, AnchorSizeMatch, Display, Layout, Overlay, OverlayFlags,
+    AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch, Display, Layout, Overlay, OverlayFlags,
     OverlayPlacement, Position, Responsive,
 };
 use wasm_bindgen::JsCast;
@@ -239,6 +239,8 @@ impl OverlayAnchorFallbackManager {
             ))
         } else if let Some(r) = store.try_row::<Responsive>(id)
             && r.has_anchor_target()
+            // Without anchor positioning these are a list.
+            && r.anchor_placement() != AnchorPlacement::Stack
             && matches!(pos, Position::Absolute | Position::Fixed)
         {
             let flags = r.anchor_flags();

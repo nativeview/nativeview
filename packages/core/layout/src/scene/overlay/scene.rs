@@ -34,7 +34,7 @@ pub struct OverlayState {
     /// Reusable buffer forwarding `(overlay_node, ResolvedAnchorFallback)` to the layout engine.
     pub(crate) fallback_scratch: Vec<(NodeId, ResolvedAnchorFallback)>,
     /// Reusable buffer of `(anchor_node, visual_rect)` for `position: fixed` in-tree anchors.
-    pub(crate) fixed_anchor_rects: Vec<(NodeId, LayoutRect)>,
+    pub(crate) scene_anchor_rects: Vec<(NodeId, LayoutRect)>,
     /// Set by `reconcile_overlays_with_transform` when a layout-affecting anchored-fallback rule
     /// flipped on an overlay descendant, or something outside of an overlay has to follow its new
     /// size: the commit runs another layout pass.
@@ -112,7 +112,7 @@ impl OverlayState {
         self.top_layer_generation = u64::MAX;
         self.anchor_index.clear();
         self.fallback_scratch.clear();
-        self.fixed_anchor_rects.clear();
+        self.scene_anchor_rects.clear();
         self.needs_layout = false;
         self.anchored_nodes.clear();
         self.bump_generation();
@@ -379,7 +379,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Re-resolves in-tree anchored elements (`Responsive::anchor_target`) against live scene
-    /// scroll offsets and transform-aware anchor visual rects (`position: fixed` anchors).
+    /// scroll offsets and the anchor rects that only the scene knows: where an anchor is shown, for a
+    /// `position: fixed` node, and where the words of an inline anchor stand in their paragraph.
     /// O(1) no-op when no in-tree anchors exist.
     pub fn reconcile_in_tree_anchors_with_transform(
         &mut self,
@@ -389,8 +390,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if !self.layout.has_in_tree_anchors() {
             return;
         }
-        let mut fixed_rects = core::mem::take(&mut self.overlays.fixed_anchor_rects);
-        fixed_rects.clear();
+        let mut scene_rects = core::mem::take(&mut self.overlays.scene_anchor_rects);
+        scene_rects.clear();
         let mut anchor_index = core::mem::take(&mut self.overlays.anchor_index);
         let mut rebuilt = false;
         if let Some(TableStorage {
@@ -407,7 +408,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
                 let effective = self.style_cascade().effective_box(store, nid);
                 if effective.is_out_of_flow()
-                    && effective.position == NvPosition::Fixed
                     && let Some(resp) = store.try_row::<Responsive>(nid)
                     && resp.has_anchor_target()
                 {
@@ -417,11 +417,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     }
                     if let Some(aid) =
                         anchor_index.lookup_scoped(store, nid, resp.anchor_target(), true)
-                        && !fixed_rects.iter().any(|&(k, _)| k == aid)
-                        && let Some(vr) =
-                            self.visual_rect_of_with_transform(store, aid, &resolve_transform)
                     {
-                        fixed_rects.push((aid, vr));
+                        let rect = if effective.position == NvPosition::Fixed {
+                            self.visual_rect_of_with_transform(store, aid, &resolve_transform)
+                        } else if store.is_inline(aid) {
+                            self.resolve_box_and_target_rect_with_rect(store, aid, &|_, rect| rect)
+                                .map(|(_, rect, _)| rect)
+                        } else {
+                            None
+                        };
+                        scene_rects.extend(rect.map(|rect| (nid, rect)));
                     }
                 }
             }
@@ -435,9 +440,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.viewport,
             Some(interaction),
             &|nid| scroll.get(nid),
-            &fixed_rects,
+            &scene_rects,
         );
-        self.overlays.fixed_anchor_rects = fixed_rects;
+        self.overlays.scene_anchor_rects = scene_rects;
         if updated {
             self.layout_epoch = self.layout_epoch.wrapping_add(1);
             self.scroll_bounds_cache.get_mut().invalidate_all();
