@@ -355,11 +355,47 @@ fn capture_eviction_does_not_move_explicit_state_to_another_pointer() {
             node: NodeId::ROOT,
             explicit: index % 2 == 0,
             requested: false,
+            taken: false,
         });
     }
     assert!(mirror.get(PointerKey::new(PointerType::Touch, 0)).is_none());
     for index in 1..=MAX_ACTIVE_POINTERS {
         let key = PointerKey::new(PointerType::Touch, index as u32);
         assert_eq!(mirror.get(key).map(|c| c.explicit), Some(index % 2 == 0));
+    }
+}
+
+/// A gesture on the handle of an item tells that it is active before the item, which it serves, claims the pointer.
+#[test]
+fn a_recognizer_gives_its_pointer_to_the_node_it_serves() {
+    let mut store = NodeStore::new();
+    let (mut page, mut item, mut handle, mut knob) = Default::default();
+    let mut tx = store.tx();
+    for node in [&mut page, &mut item, &mut handle, &mut knob] {
+        *node = tx.create();
+    }
+    tx.set_children(NodeId::ROOT, &[page]);
+    tx.set_children(page, &[item]);
+    tx.set_children(item, &[handle]);
+    tx.set_children(handle, &[knob]);
+    tx.commit_into(&mut Default::default());
+    for kind in [PointerType::Mouse, PointerType::Touch] {
+        let key = PointerKey::new(kind, 1);
+        let taken = |before| Taken { key, node: handle, before, after_down: true };
+        let (mut captures, mut requests) = (CaptureMirror::default(), PointerCaptureRequests::default());
+        assert!(claim(&store, &mut captures, &mut requests, taken(None)));
+        assert!(claim_kept(&store, &mut captures, &mut requests, key, item), "{kind:?}");
+        assert_eq!(captures.claimant(key), Some(item));
+        assert!(!claim(&store, &mut captures, &mut requests, taken(None)), "{kind:?}: the item claimed it since");
+        // The page had it before, and gives way.
+        request(&mut captures, &mut requests, key, page, true, true);
+        assert!(claim(&store, &mut captures, &mut requests, taken(Some(page))), "{kind:?}");
+        // What the app claimed by itself stays, in the node and around it.
+        for owner in [knob, handle, page] {
+            request(&mut captures, &mut requests, key, owner, true, true);
+            assert!(!claim_kept(&store, &mut captures, &mut requests, key, item), "{kind:?} {owner:?}");
+        }
+        request(&mut captures, &mut requests, key, knob, true, true);
+        assert!(!claim(&store, &mut captures, &mut requests, taken(Some(knob))), "{kind:?}: a control in the node");
     }
 }
