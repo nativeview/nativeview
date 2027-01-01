@@ -43,7 +43,7 @@ fn places((store, changes, notes): &(NodeStore, ChangeSet, Vec<NodeId>)) -> Vec<
     let mut layout = TaffyStoreLayout::new();
     layout.sync_changes(store, changes);
     assert!(layout.compute_layout(store, NodeId::ROOT, VP));
-    notes.iter().map(|&id| layout.layout_of(id).map(|r| (r.x, r.y)).unwrap()).collect()
+    notes.iter().map(|&id| layout.layout_of(id).map(|r| (r.x, r.y)).expect("laid out")).collect()
 }
 
 #[test]
