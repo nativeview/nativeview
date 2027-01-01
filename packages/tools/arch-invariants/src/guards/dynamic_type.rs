@@ -44,6 +44,7 @@ pub const GEOMETRY: &[(&str, &str, &str)] = &[
     ("packages/framework/ui/src/components/collection/list/mod.rs", "place_in_page", "an empty box where a row is, for the page around it to scroll to"),
     ("packages/framework/ui/src/components/collection/list/card.rs", "card", "the surface behind a card, as high as the measured row"),
     ("packages/framework/ui/src/components/collection/list/card.rs", "mark", "the line where a card is dropped, as high as the measured row"),
+    ("packages/framework/ui/src/components/reading/anchored_margin.rs", "viewport", "scroll viewport, as high as the measured surface"),
     ("packages/framework/ui/src/components/collection/picture.rs", "cover", "a picture, not higher than a part of the page"),
 ];
 

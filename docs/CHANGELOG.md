@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Margin Notes Stand Level with Words, and a Ribbon Connects Two Blocks
+
+- **`AnchoredMargin`** (`nativeview-ui`): a note stands beside the words it belongs to, not only at the top of their paragraph. The notes lie in what the text scrolls, so they move with it.
+  - The page from the server already has every note in its place, without JavaScript too. Browsers without anchor positioning (before Chrome 131, Safari 26 and Firefox 147) show a list that covers nothing until the page has started.
+  - The active note stands level with its passage. The ones before it move up no further than they have to.
+  - `rest_at_top` keeps the first note at the top while the text goes on. The margin then scrolls by itself and never makes the text longer.
+  - `list_when` names the media or container rule by which the notes are an ordinary list, by default on phones.
+- **Changed**: `AnchoredMargin` takes `links` from `use_passage_links` and finds the passages by their keys. `use_anchored_margin`, `AnchoredMarginHandle`, `MarginSelectSource` and `estimated_height_px` are gone.
+- **`PassageLinks`**: `passage` also takes a `Text` inside of an `AttributedText`. `beside` places a node level with a passage, and `show` brings a passage into view.
+- **`AnchorPlacement::Stack`** (`nativeview-tables`): level with an anchor, and never above the end of the sibling before it. Layout does it alone, on every host.
+- **`on_layout` of words in a paragraph** (`nativeview-layout`) tells their place on every native host.
+- **`Ribbon`** (`nativeview-ui`): an area from the edge of one block to the edge of another one in a second scrolling surface. It lies below the text. A block out of view leaves a stub at the edge of its surface. `ribbon_path` gives the outline for a drawing of your own. In a browser the ribbon is about one frame behind while somebody scrolls.
+- **`PassageGutter`** can draw ribbons too. **Changed**: `ConnectorStyle::shape` replaces `across`. Write `ConnectorShape::Line` for `across: true` and `ConnectorShape::Tick` for `across: false`.
+- **`SlidingPanes`**: the active pane is no wider than the spines leave room for.
+
 ## A Press Says Which Modifier Keys Were Held
 
 - **`cx.event().alt()`, `ctrl()`, `shift()` and `meta()` in `on_press`**: they were false for every press. They now say what was held when the button was let go, on the web and on Skia desktops. A press that core makes from a key has the modifiers of the key.

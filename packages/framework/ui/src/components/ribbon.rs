@@ -118,7 +118,7 @@ pub fn ribbon_path(start: RibbonEnd, end: RibbonEnd, least: f32) -> Option<Vec<V
 /// ribbon then lies above the background and below the text. It takes no pointer events and is hidden from assistive technology.
 ///
 /// A browser scrolls before it tells the page, so there the ribbon is about one frame behind its blocks while somebody scrolls.
-/// On native hosts it moves in the same frame.
+/// A host that draws everything itself, like the desktop one, moves both in the same frame.
 #[component]
 pub fn Ribbon(
     ends: Prop<Option<[RibbonEnd; 2]>>,

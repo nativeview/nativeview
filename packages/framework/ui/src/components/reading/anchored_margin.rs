@@ -8,6 +8,7 @@
 //! - [`resolve_margin_positions`], from what was measured, once a note is active and the ones before it have to move up, or
 //!   once the margin comes to rest at the top. Without an active note both give the same places.
 
+use nativeview_abi::num::finite_non_neg_f32;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -56,11 +57,6 @@ pub struct ResolvedMarginItem {
     pub height: f32,
 }
 
-#[inline]
-fn sanitize_non_neg(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
-}
-
 /// Resolves non-overlapping vertical positions for `items` into `out` and returns the total
 /// required margin content height in dp.
 ///
@@ -78,14 +74,14 @@ pub fn resolve_margin_positions(
 ) -> f32 {
     out.clear();
     out.reserve(items.len());
-    let gap = sanitize_non_neg(min_gap_px);
+    let gap = finite_non_neg_f32(min_gap_px);
     let active = items.iter().position(|it| it.active && it.anchor_y.is_finite());
 
     // `free` is where the next entry may begin, `packed` where it would if all stood close together.
     let (mut free, mut packed) = (0.0f32, 0.0f32);
     for (i, it) in items.iter().enumerate() {
-        let height = sanitize_non_neg(it.height);
-        let anchor = sanitize_non_neg(it.anchor_y);
+        let height = finite_non_neg_f32(it.height);
+        let anchor = finite_non_neg_f32(it.anchor_y);
         let top = if active == Some(i) { anchor.max(packed) } else { anchor.max(free) };
         out.push(ResolvedMarginItem { top, height });
         free = top + height + gap;
@@ -172,6 +168,13 @@ struct Rest {
     text: f32,
 }
 
+impl Rest {
+    /// The notes scroll in it, so it may cut them.
+    fn viewport(self, style: TypedStyle) -> TypedStyle {
+        style.height_px(self.height)
+    }
+}
+
 /// Notes beside the passages of one side of `links`. See the [module](self).
 ///
 /// Put it in the same row as the text, inside of what [`PassageLinks::content`] binds. Which passage is active stays with the
@@ -215,7 +218,7 @@ pub fn AnchoredMargin(
 
     // Where the passage of every note is, and how high the note: all that layout says. `None` until everything is measured.
     let measured = Memo::new(move || {
-        let (column_top, gap) = (column_top.get()?, sanitize_non_neg(gap.get()));
+        let (column_top, gap) = (column_top.get()?, finite_non_neg_f32(gap.get()));
         entries.with(|list| {
             heights.with(|heights| {
                 let measure = |entry: &AnchoredMarginEntry| {
@@ -326,7 +329,7 @@ pub fn AnchoredMargin(
                         let mut style = TypedStyle::col()
                             .position_absolute()
                             .width_px(width.get())
-                            .padding_bottom(sanitize_non_neg(gap.get()));
+                            .padding_bottom(finite_non_neg_f32(gap.get()));
                         if is_resolved.get() {
                             let index = row.with(|(index, _)| *index);
                             let top = resolved.with(|r| r.as_ref().and_then(|(places, _)| places.get(index).map(|place| place.top)));
@@ -339,7 +342,7 @@ pub fn AnchoredMargin(
                         list_when.apply(style, in_list)
                     })
                     .on_layout(move |cx| {
-                        let height = sanitize_non_neg(cx.event().height());
+                        let height = finite_non_neg_f32(cx.event().height());
                         let known = untrack(|| heights.with(|heights| heights.get(&entry_id).copied()));
                         if known.is_none_or(|known| (known - height).abs() > 0.5) {
                             heights.with_mut(|heights| heights.insert(entry_id.clone(), height));
@@ -375,7 +378,7 @@ pub fn AnchoredMargin(
                 let Some(rest) = is_resting() else {
                     return style.overflow(Overflow::Visible);
                 };
-                let style = style.position_sticky().inset_top_px(-rest.above).height_px(rest.height).flex_shrink(0.0).overflow_y(Overflow::Auto);
+                let style = rest.viewport(style).position_sticky().inset_top_px(-rest.above).flex_shrink(0.0).overflow_y(Overflow::Auto);
                 let in_list = RowPatch::new().position(Position::Static).height(Dimension::Auto).overflow_y(Overflow::Visible);
                 list_when.apply(style, in_list)
             })

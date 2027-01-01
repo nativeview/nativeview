@@ -77,6 +77,10 @@ struct Surface {
 }
 
 impl Surface {
+    fn displayed(&self) -> Option<&Self> {
+        (self.width > 0.0 && self.height > 0.0).then_some(self)
+    }
+
     fn seen(&self, scroll: f32) -> SurfaceBox {
         SurfaceBox { top: self.top, height: self.height, scroll }
     }
@@ -144,24 +148,29 @@ mod node {
 
     /// What [`super::PassageLinks::passage`] can bind: a box, or words as a `Text`, also in an `AttributedText`.
     pub trait PassageNode: Sized {
-        /// Gives the node `name` as an anchor, and tells `place` where it is after every layout.
+        /// Gives the node `name` as an anchor, and tells `place` where it is after every layout, `None` while it is not displayed.
         #[doc(hidden)]
-        fn measured(self, name: AnchorName, place: impl Fn(LayoutRect) + 'static) -> Self;
+        fn measured(self, name: AnchorName, place: impl Fn(Option<LayoutRect>) + 'static) -> Self;
     }
 
     macro_rules! impl_passage_node {
-        ($($ty:ty),*) => {$(
+        ($($ty:ty: $is_shown:expr),*) => {$(
             impl PassageNode for $ty {
-                fn measured(self, name: AnchorName, place: impl Fn(LayoutRect) + 'static) -> Self {
+                fn measured(self, name: AnchorName, place: impl Fn(Option<LayoutRect>) + 'static) -> Self {
                     self.anchor_name(move || name.get()).on_layout(move |cx| {
                         let event = cx.event();
-                        place(LayoutRect { x: event.x(), y: event.y(), width: event.width(), height: event.height() });
+                        let rect = LayoutRect { x: event.x(), y: event.y(), width: event.width(), height: event.height() };
+                        place(Some(rect).filter($is_shown));
                     })
                 }
             }
         )*};
     }
-    impl_passage_node!(nativeview_view::Node, nativeview_view::TextView);
+    // A node that is not displayed has no size. Browsers do not tell the size of words in a line, only where they are.
+    impl_passage_node!(
+        nativeview_view::Node: |rect| rect.width > 0.0 || rect.height > 0.0,
+        nativeview_view::TextView: |rect| *rect != LayoutRect::default()
+    );
 }
 pub use node::PassageNode;
 
@@ -241,7 +250,7 @@ impl PassageLinks {
     #[must_use]
     pub fn passage<N: PassageNode>(self, side: LinkSide, key: impl Into<Rc<str>>, node: N) -> N {
         let (place, name) = self.bind(side, key.into());
-        node.measured(name, move |rect| place(Some(rect)))
+        node.measured(name, place)
     }
 
     /// Binds a part of `node`, for example some words of a text field, as the passage `key` on
@@ -271,9 +280,8 @@ impl PassageLinks {
             let inside = whole.get().zip(part.get());
             place(inside.map(|(whole, part)| LayoutRect { y: whole.y + part.top, height: part.height, ..whole }));
         });
-        node.anchor_name(move || name.get()).on_layout(move |cx| {
-            let event = cx.event();
-            whole.set_if_changed(Some(LayoutRect { x: event.x(), y: event.y(), width: event.width(), height: event.height() }));
+        node.measured(name, move |rect| {
+            whole.set_if_changed(rect);
         })
     }
 
@@ -329,11 +337,11 @@ impl PassageLinks {
     }
 
     /// Where a connector meets the passage `key` on `side`, in window coordinates. Tracks layout
-    /// and scrolling; `None` until the passage is laid out.
+    /// and scrolling; `None` while the passage or its surface is not displayed, and until both are laid out.
     #[must_use]
     pub fn attachment(self, side: LinkSide, key: &str) -> Option<Attachment> {
         let scroll = self.scrolls[side.index()].get();
-        self.surfaces[side.index()].with(|s| Some(attachment(s.seen(scroll), s.passage(key)?)))
+        self.surfaces[side.index()].with(|s| Some(attachment(s.displayed()?.seen(scroll), s.passage(key)?)))
     }
 
     /// Brings the passage `key` on `side` into view, and moves nothing when it is in sight already.
@@ -389,14 +397,15 @@ impl PassageLinks {
         start <= end
     }
 
-    /// The passage `key` on `side` as one end of a [`crate::components::ribbon::Ribbon`], in window coordinates. Tracks layout and scrolling.
+    /// The passage `key` on `side` as one end of a [`crate::components::ribbon::Ribbon`], in window coordinates. Tracks layout
+    /// and scrolling; `None` while the passage or its surface is not displayed.
     #[must_use]
     #[cfg(feature = "svg")]
     pub fn ribbon_end(self, side: LinkSide, key: &str) -> Option<crate::components::ribbon::RibbonEnd> {
         use crate::components::ribbon::RibbonEnd;
         let scroll = self.scrolls[side.index()].get();
         self.surfaces[side.index()].with(|s| {
-            let (place, (left, right)) = (s.passage(key)?, s.sides(key)?);
+            let (place, (left, right)) = (s.displayed()?.passage(key)?, s.sides(key)?);
             Some(RibbonEnd {
                 area: LayoutRect { x: s.left, y: s.top, width: s.width, height: s.height },
                 block: LayoutRect { x: left, y: s.top + place.top - scroll, width: right - left, height: place.height },

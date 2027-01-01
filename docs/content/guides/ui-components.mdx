@@ -268,7 +268,10 @@ Pass `footer` for a pinned action bar. Set `floating: false` when you want a flu
 
 - `reveal` does the same as `align`, but moves nothing when both passages are already in sight. Use it for a page that opens at a passage.
 - `passage_part` binds some words inside of a node.
-- `PassageGutter` between the two texts draws a line from each passage to its counterpart. It needs the `svg` feature. The line is decoration, so tell assistive technology which passage is selected, for example with `aria_pressed`.
+- `PassageGutter` between the two texts connects each passage with its counterpart. `ConnectorStyle::shape` says how: with a short tick, with a line, or with a ribbon as high as the two passages.
+- `Ribbon` connects two blocks of texts that have no gutter between them. Get both ends from `ribbon_end`, and give `None` while there is nothing to connect, for example when the texts stand one above the other.
+- Lines and ribbons need the `svg` feature. They are decoration, so tell assistive technology which passage is selected, for example with `aria_pressed`.
+- In a browser, lines and ribbons are about one frame behind while somebody scrolls: the browser moves the text before it tells the page.
 
 </LangOnly>
 

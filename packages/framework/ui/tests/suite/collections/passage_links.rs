@@ -7,6 +7,7 @@ use nativeview_engine::StoreBackend;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_svg::{Svg, SvgPicture, VectorPathCmd};
+use nativeview_tables::tables::Display;
 use nativeview_ui::components::passage_links::{
     use_passage_links, ConnectorShape, ConnectorStyle, LinkSide, PassageBox, PassageGutter, PassageLinks,
 };
@@ -26,6 +27,14 @@ struct Probe {
     selected: LocalSignal<usize>,
     /// What the selected passage is drawn with.
     shape: LocalSignal<ConnectorShape>,
+    /// A block or a surface that is not displayed.
+    hidden: LocalSignal<&'static str>,
+}
+
+impl Probe {
+    fn shown(self, name: &str, style: TypedStyle) -> TypedStyle {
+        if self.hidden.get() == name { style.display(Display::None) } else { style }
+    }
 }
 
 fn side(probe: Probe, side: LinkSide) -> impl View {
@@ -37,9 +46,10 @@ fn side(probe: Probe, side: LinkSide) -> impl View {
         move |key| {
             let key = nativeview_reactive::untrack(|| key.get());
             let height = move || if side == LinkSide::Start { 80.0 } else { probe.end_height.get() };
+            let id = format!("{name}-{key}");
             let block = Node::new()
-                .test_id(format!("{name}-{key}"))
-                .style(move || TypedStyle::new().width_pct(100.0).height_px(height()).flex_shrink(0.0));
+                .test_id(id.clone())
+                .style(move || probe.shown(&id, TypedStyle::new().width_pct(100.0).height_px(height()).flex_shrink(0.0)));
             probe.links.passage(side, format!("p{key}"), block)
         },
     ));
@@ -47,7 +57,7 @@ fn side(probe: Probe, side: LinkSide) -> impl View {
         side,
         Node::new()
             .test_id(name)
-            .style(TypedStyle::new().flex_col().width_px(300.0).height_px(600.0))
+            .style(move || probe.shown(name, TypedStyle::new().flex_col().width_px(300.0).height_px(600.0)))
             .child(probe.links.content(side, content)),
     )
 }
@@ -62,6 +72,7 @@ fn mount() -> (UiHarness, Probe) {
             end_keys: LocalSignal::new((0..COUNT).collect()),
             selected: LocalSignal::new(0),
             shape: LocalSignal::new(ConnectorShape::Line),
+            hidden: LocalSignal::new(""),
         };
         let _ = filled.set(probe);
         let keys: Vec<Rc<str>> = (0..COUNT).map(|key| Rc::from(format!("p{key}"))).collect();
@@ -215,6 +226,22 @@ fn a_ribbon_follows_both_surfaces_and_ends_when_both_passages_are_out_of_view() 
     settle(&mut h);
     assert_eq!(ends(&h, "p2"), None, "nothing to point at");
     assert_eq!(ends(&h, "no such passage"), None);
+}
+
+#[test]
+fn nothing_is_connected_with_a_passage_or_a_surface_that_is_not_displayed() {
+    for hidden in ["end-2", "end"] {
+        let (mut h, probe) = mount();
+        let ends = |h: &UiHarness| {
+            h.surface.in_root_scope(|| (probe.links.ribbon_end(LinkSide::End, "p2"), probe.links.attachment(LinkSide::End, "p2")))
+        };
+        let before = ends(&h);
+        assert!(before.0.is_some() && before.1.is_some());
+        act(&mut h, || probe.hidden.set(hidden));
+        assert_eq!(ends(&h), (None, None), "{hidden} is hidden");
+        act(&mut h, || probe.hidden.set(""));
+        assert_eq!(ends(&h), before, "{hidden} is back");
+    }
 }
 
 /// The links, the part of a node they mark, and whether the last node is there.
