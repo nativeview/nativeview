@@ -18,7 +18,7 @@ use nativeview_tables::tables::{
 
 use crate::require::require_yoga_or_skip;
 
-const TREES: &str = include_str!("ratio_trees.txt");
+const TREES: &str = include_str!("ratio.txt");
 /// At this scale a position is rounded to an eighth, so the numbers of Chrome can be compared.
 const WINDOW: Viewport = Viewport { width: 400.0, height: 800.0, scale_factor: 8.0 };
 const TOLERANCE: f32 = 0.2;
