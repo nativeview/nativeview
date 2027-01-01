@@ -16,7 +16,7 @@ use nativeview_abi::xxh64;
 
 use crate::boundary::ErrorContext;
 use crate::ids::{
-    CallbackId, DerivedPropId, DrainHookSlotId, EffectSlotId, FieldId, InlineVec, LocalId, MemoId,
+    recycle, CallbackId, DerivedPropId, DrainHookSlotId, EffectSlotId, FieldId, InlineVec, LocalId, MemoId,
     RuntimeId, ScopeId, SlotId, StoredId, TaskSlotId, TriggerId,
 };
 use crate::runtime::{try_with_runtime, with_runtime};
@@ -147,32 +147,36 @@ impl ScopeRecord {
         self.depth = depth;
         self.path_hash = path_hash;
         self.old_path_hash = old_path_hash;
-        self.signal_callsites.clear();
-        self.child_callsites.clear();
-        self.children.clear();
         self.state = ScopeState::Alive;
         self.self_suspended = false;
         self.suspended_depth = suspended_depth;
         self.faulted = false;
         self.fault_epoch = 0;
         self.has_error_boundary = false;
-        self.contexts.clear();
-        self.cleanups.clear();
-        self.node_cleanups.clear();
-        self.activate_hooks.clear();
-        self.deactivate_hooks.clear();
         self.activity_signal = None;
-        self.owned_flat.clear();
-        self.owned_local.clear();
-        self.owned_stored.clear();
-        self.owned_triggers.clear();
-        self.owned_memos.clear();
-        self.owned_effects.clear();
-        self.owned_callbacks.clear();
-        self.owned_tasks.clear();
-        self.owned_drain_hooks.clear();
-        self.owned_derived_props.clear();
-        self.owned_fields.clear();
+    }
+
+    /// Empties every list when the scope is gone, for the scope that gets this record next.
+    pub(crate) fn recycle(&mut self) {
+        self.signal_callsites.clear();
+        self.child_callsites.clear();
+        recycle(&mut self.children);
+        recycle(&mut self.contexts);
+        recycle(&mut self.cleanups);
+        recycle(&mut self.node_cleanups);
+        recycle(&mut self.activate_hooks);
+        recycle(&mut self.deactivate_hooks);
+        recycle(&mut self.owned_flat);
+        recycle(&mut self.owned_local);
+        recycle(&mut self.owned_stored);
+        recycle(&mut self.owned_triggers);
+        recycle(&mut self.owned_memos);
+        recycle(&mut self.owned_effects);
+        recycle(&mut self.owned_callbacks);
+        recycle(&mut self.owned_tasks);
+        recycle(&mut self.owned_drain_hooks);
+        recycle(&mut self.owned_derived_props);
+        recycle(&mut self.owned_fields);
     }
 }
 

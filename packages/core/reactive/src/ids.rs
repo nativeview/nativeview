@@ -315,6 +315,20 @@ pub(crate) enum DepId {
 
 use rustc_hash::FxHashSet;
 
+/// Largest list that a recycled slot keeps, in bytes.
+const MAX_RECYCLED_BYTES: usize = 512;
+
+/// Empties `list` for the next owner of a slot. A small one keeps its memory, so that rows come and
+/// go without allocating. A large one gives it back: slots are handed out in turn, and would all
+/// grow to the size of the largest list there ever was.
+#[inline]
+pub(crate) fn recycle<T>(list: &mut Vec<T>) {
+    list.clear();
+    if list.capacity() * size_of::<T>() > MAX_RECYCLED_BYTES {
+        list.shrink_to_fit();
+    }
+}
+
 const SUBSET_SPILL_THRESHOLD: usize = 16;
 
 /// Overflow storage for [`InlineSubSet`] once more than 4 subscribers attach.
@@ -408,7 +422,7 @@ impl SubOverflow {
         match self {
             Self::None => {}
             Self::Small(v) => v.clear(),
-            Self::Large(s) => s.clear(),
+            Self::Large(_) => *self = Self::None,
         }
     }
 
@@ -488,7 +502,8 @@ impl InlineSubSet {
         self.overflow.remove(obs)
     }
 
-    /// Clears all subscribers while retaining any allocated overflow capacity.
+    /// Clears all subscribers, for the next owner of the slot. Keeps what a few of them need and gives
+    /// the set of many back.
     #[inline]
     pub(crate) fn clear(&mut self) {
         self.inline = [None; 4];

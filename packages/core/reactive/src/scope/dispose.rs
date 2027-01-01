@@ -272,6 +272,7 @@ pub(crate) fn dispose_scope_inner(
                 node.parent = None;
                 node.faulted = false;
                 node.has_error_boundary = false;
+                node.recycle();
                 if sid.index != 0 {
                     core.scopes.free_list.push_back(sid.index);
                 }

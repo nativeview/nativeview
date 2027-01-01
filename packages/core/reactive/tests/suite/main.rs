@@ -6,6 +6,7 @@ mod boundaries;
 mod executor;
 mod loops;
 mod reactivity;
+mod recycling;
 mod runtime_isolation;
 mod soundness;
 mod state_slab;

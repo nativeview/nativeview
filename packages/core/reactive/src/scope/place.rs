@@ -12,7 +12,7 @@ use core::panic::Location;
 
 use nativeview_abi::RemappedPlace;
 
-use crate::ids::ScopeId;
+use crate::ids::{recycle, ScopeId};
 use crate::runtime::{with_runtime, RuntimeInner};
 use crate::state_slab::callsite_fingerprint;
 
@@ -40,7 +40,7 @@ impl CallsiteOrdinals {
     #[inline]
     pub(crate) fn clear(&mut self) {
         self.inline_len = 0;
-        self.overflow.clear();
+        recycle(&mut self.overflow);
     }
 
     #[inline]
