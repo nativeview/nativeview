@@ -63,6 +63,8 @@ nativeview-reactive = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 nativeview-style = { workspace = true }
+nativeview-ui = { path = "../../framework/ui", default-features = false, features = ["web-dom"] }
+wasm-bindgen-futures = "0.4.80"
 wasm-bindgen-test = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

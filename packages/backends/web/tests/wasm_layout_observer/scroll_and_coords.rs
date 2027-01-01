@@ -60,9 +60,10 @@ async fn scroll_ancestor_seeds_already_scrolled_offset_without_layout_events_and
     assert_eq!(seeded.len(), 1, "expected 1 initial seed event, got {seeded:?}");
     assert!((seeded[0] - 40.0).abs() <= 1.0, "expected y=40, got {seeded:?}");
 
-    // 2. Whoever asks for a place knows it already, unless the container cannot go there.
+    // 2. Whoever asks for a place knows it already, unless the container cannot go there, or the app heard of another one
+    // in the events that the request answers.
     for (seq, asked, at, is_told) in [
-        (1, 110.0, 110, false),
+        (1, 110.0, 110, true),
         (2, 900.0, 300, true),
         (3, 900.0, 300, true),
         (4, 300.0, 300, false),
@@ -495,4 +496,55 @@ async fn non_origin_mount_transformed_node_reports_pre_transform_layout_and_surf
     assert!((ev.x() - 252.8).abs() <= 1.5 && (ev.y() - 118.0).abs() <= 1.5, "Web pointer must be mount-root surface space ~(252.8,118), got ({},{})", ev.x(), ev.y());
     drop(backend);
     container.remove();
+}
+
+/// An event says where the container was when it was queued. If the app asks for another place while it hears that, it also
+/// hears where the container went, once.
+#[wasm_bindgen_test]
+async fn the_last_place_an_app_hears_of_is_where_the_container_is() {
+    let ask = |page: &mut Waiting, y: f32| {
+        page.change(|tx, scroller, _| {
+            let seq = tx.store().try_row::<Scroll>(scroller).map_or(0, |row| row.requested_scroll_seq()) + 1;
+            tx.edit::<Scroll>(scroller).requested_scroll_y(Some(y)).requested_scroll_seq(seq);
+        });
+    };
+    let mut page = Waiting::new("nv-wasm-lo-last-place", (180.0, 400.0), |tx, scroller| {
+        tx.edit::<Scroll>(scroller).axes(ScrollAxes::Vertical).requested_scroll_y(Some(40.0));
+        tx.edit::<Layout>(scroller).listeners(EventSet::one(LayoutEvent::Layout));
+    });
+    wait_frames(3).await;
+    let _ = page.told();
+    let _ = page.told();
+
+    // It gets another size, and the app asks when it hears of that.
+    page.change(|tx, scroller, _| { tx.edit::<Layout>(scroller).width(Length::points(190.0)); });
+    wait_frames(3).await;
+    assert_eq!(page.told(), [(40.0, false)]);
+    ask(&mut page, 110.0);
+    assert_eq!((page.at().1, page.told()), (110, vec![(110.0, false)]));
+    // What answers a request is no reason to answer the next one: two containers that follow each other come to rest.
+    ask(&mut page, 90.0);
+    wait_frames(3).await;
+    assert_eq!((page.at().1, page.told()), (90, vec![]));
+
+    // People scroll, and the app asks in `on_scroll`: for another place, and for the one where it is.
+    for (people, asked, answer) in [(70, 30.0, vec![(30.0, false)]), (80, 80.0, vec![])] {
+        page.element().set_scroll_top(people);
+        wait_frames(3).await;
+        assert_eq!(page.told(), [(people as f32, false)]);
+        ask(&mut page, asked);
+        wait_frames(3).await;
+        assert_eq!((page.at().1 as f32, page.told()), (asked, answer));
+    }
+
+    // Two requests go out before the app hears of anything.
+    page.element().set_scroll_top(60);
+    wait_frames(3).await;
+    ask(&mut page, 20.0);
+    ask(&mut page, 50.0);
+    assert_eq!(page.told().last(), Some(&(50.0, false)));
+    // What the app has heard of is over with the next events, also if there are none.
+    let _ = page.told();
+    ask(&mut page, 10.0);
+    assert_eq!((page.at().1, page.told()), (10, vec![]));
 }

@@ -1,4 +1,5 @@
-//! Scroll requests that wait for their content to grow (`Scroll::requested_scroll_held_seq`).
+//! Scroll requests that wait for their content to grow (`Scroll::requested_scroll_held_seq`), and where the app was told that
+//! its containers are.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -87,16 +88,63 @@ impl ScrollMetrics {
         [x, y, content_width, content_height].iter().any(|&n| n != 0.0)
     }
 
+    /// Whether the offset is another one than `(x, y)`.
+    fn is_elsewhere(self, (x, y): (f32, f32)) -> bool {
+        (self.x - x).abs() > 1e-3 || (self.y - y).abs() > 1e-3
+    }
+
     pub(crate) fn event(self, surface: SurfaceId, node: NodeId, timestamp: TimestampUs) -> ScrollEventInput {
         let Self { x, y, content_width, content_height } = self;
         ScrollEventInput { surface, node, timestamp, x, y, content_width, content_height }
     }
 }
 
+/// Where `on_scroll` says that containers are. The app gets its events in a batch, and what it asks for while it handles them
+/// is carried out after the last one. So any of them can tell of a place that the container has left by then.
+#[derive(Default)]
+struct ToldScrolls {
+    /// Events that the app gets next. `true` for one that answers a request.
+    queued: Vec<(NodeId, (f32, f32), bool)>,
+    /// What the app got last. An answer is not in it, so no answer leads to another one.
+    heard: Vec<(NodeId, (f32, f32))>,
+}
+
+impl ToldScrolls {
+    fn queue(&mut self, node: NodeId, metrics: ScrollMetrics, is_answer: bool) {
+        self.queued.retain(|told| told.0 != node);
+        self.queued.push((node, (metrics.x, metrics.y), is_answer));
+    }
+
+    /// The last place of `node` that the app hears of, or has just heard of.
+    fn last(&self, node: NodeId) -> Option<(f32, f32)> {
+        let queued = self.queued.iter().find(|told| told.0 == node).map(|told| told.1);
+        queued.or_else(|| self.heard.iter().find(|told| told.0 == node).map(|told| told.1))
+    }
+
+    fn deliver(&mut self) {
+        self.heard.clear();
+        self.heard.extend(self.queued.drain(..).filter(|told| !told.2).map(|(node, at, _)| (node, at)));
+    }
+}
+
+/// What the events and the commits of a surface both know about its containers.
+#[derive(Default)]
+pub(crate) struct SharedScrolls {
+    held: RefCell<Vec<HeldScroll>>,
+    told: RefCell<ToldScrolls>,
+}
+
+impl SharedScrolls {
+    /// The app gets what is queued for it.
+    pub(crate) fn deliver(&self) {
+        self.told.borrow_mut().deliver();
+    }
+}
+
 impl EventSinks {
     /// The browser says that `node` was scrolled. If people did that, it waits for nothing any more.
     pub(crate) fn let_go_if_taken_over(&self, node: NodeId) {
-        if let Ok(mut held) = self.held_scrolls.try_borrow_mut() {
+        if let Ok(mut held) = self.held_scrolls.held.try_borrow_mut() {
             held.retain(|h| h.node != node || !h.is_taken_over());
         }
     }
@@ -110,11 +158,27 @@ impl EventSinks {
 
     /// Queues where `node` is for somebody who has not heard of it yet.
     fn queue_first_scroll(&self, node: NodeId, metrics: ScrollMetrics) {
-        let is_held = self.held_scrolls.borrow().iter().any(|h| h.node == node);
+        let is_held = self.held_scrolls.held.borrow().iter().any(|h| h.node == node);
         self.queue_scroll_held(node, metrics, is_held);
     }
 
+    /// Notes that an event is queued that says where `node` is.
+    pub(crate) fn note_scroll(&self, node: NodeId, metrics: ScrollMetrics) {
+        self.held_scrolls.told.borrow_mut().queue(node, metrics, false);
+    }
+
+    /// The app asked for a place, and `el` is there. It knows that, unless the last event about `node` says something else.
+    pub(crate) fn correct_scroll(&self, node: NodeId, el: &web_sys::Element) {
+        let Some(last) = self.held_scrolls.told.borrow().last(node) else { return };
+        let metrics = ScrollMetrics::of(el);
+        if metrics.is_elsewhere(last) && self.state.borrow().listens::<Scroll>(node, ScrollEvent::Scroll) {
+            self.queue_scroll(node, metrics);
+            self.held_scrolls.told.borrow_mut().queue(node, metrics, true);
+        }
+    }
+
     fn queue_scroll_held(&self, node: NodeId, metrics: ScrollMetrics, is_held: bool) {
+        self.note_scroll(node, metrics);
         self.queue(|q, surface, timestamp| q.push_scroll_held(metrics.event(surface, node, timestamp), is_held));
     }
 }
@@ -133,7 +197,7 @@ impl Drop for GrowthObserver {
 /// The held requests and initial-scroll-seed tracking of one surface.
 #[derive(Default)]
 pub(crate) struct HeldScrolls {
-    pub(crate) held: Rc<RefCell<Vec<HeldScroll>>>,
+    pub(crate) shared: Rc<SharedScrolls>,
     growth: Option<GrowthObserver>,
     seeded_gen: Vec<u32>,
 }
@@ -153,7 +217,7 @@ impl HeldScrolls {
         if (reached.0 - target.0).abs() <= 1.0 && (reached.1 - target.1).abs() <= 1.0 {
             return;
         }
-        self.held.borrow_mut().push(HeldScroll { node, el: el.clone(), target, reached });
+        self.shared.held.borrow_mut().push(HeldScroll { node, el: el.clone(), target, reached });
         self.follow_commit(guard, sinks);
     }
 
@@ -179,11 +243,12 @@ impl HeldScrolls {
     }
 
     pub(crate) fn release(&mut self, node: NodeId) {
-        self.held.borrow_mut().retain(|h| h.node != node);
+        self.shared.held.borrow_mut().retain(|h| h.node != node);
     }
 
     pub(crate) fn clear(&mut self) {
-        self.held.borrow_mut().clear();
+        self.shared.held.borrow_mut().clear();
+        *self.shared.told.borrow_mut() = ToldScrolls::default();
         self.growth = None;
         self.seeded_gen.clear();
     }
@@ -240,22 +305,22 @@ impl HeldScrolls {
         guard: &Rc<RefCell<ProgrammaticScrollGuard>>,
         sinks: &EventSinks,
     ) {
-        if self.held.borrow().is_empty() {
+        if self.shared.held.borrow().is_empty() {
             self.growth = None;
             return;
         }
         let mut queued = false;
-        self.held.borrow_mut().retain_mut(|h| h.follow(guard, sinks, &mut queued));
+        self.shared.held.borrow_mut().retain_mut(|h| h.follow(guard, sinks, &mut queued));
         let growth = match &mut self.growth {
             Some(growth) => growth,
             slot => {
-                let held = Rc::clone(&self.held);
+                let shared = Rc::clone(&self.shared);
                 let guard = Rc::clone(guard);
                 let sinks = sinks.clone();
                 let callback = Closure::<dyn FnMut(_, _)>::new(move |_: js_sys::Array, observer: web_sys::ResizeObserver| {
                     let mut any_queued = false;
                     {
-                        let Ok(mut list) = held.try_borrow_mut() else { return; };
+                        let Ok(mut list) = shared.held.try_borrow_mut() else { return; };
                         list.retain_mut(|h| h.follow(&guard, &sinks, &mut any_queued));
                         if list.is_empty() {
                             observer.disconnect();
@@ -272,7 +337,7 @@ impl HeldScrolls {
                 slot.insert(GrowthObserver { observer, _callback: callback })
             }
         };
-        for held in self.held.borrow().iter() {
+        for held in self.shared.held.borrow().iter() {
             let children = held.el.children();
             for child in (0..children.length()).filter_map(|i| children.item(i)) {
                 growth.observer.observe(&child);

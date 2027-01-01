@@ -165,6 +165,9 @@ fn emit_scroll_event(
     if !metrics.is_shown() {
         return;
     }
+    if snap.is_none() {
+        sinks.note_scroll(id, metrics);
+    }
     let item_idx = snap.map(|ev| resolve_dom_snap_index(t, ev));
     sinks.emit(|q, sid, ts| {
         let input = metrics.event(sid, id, ts);

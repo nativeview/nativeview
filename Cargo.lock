@@ -4959,10 +4959,12 @@ dependencies = [
  "nativeview-style-live",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-ui",
  "nativeview-view",
  "nativeview-wire-core",
  "nativeview-workspace-hack",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
 ]

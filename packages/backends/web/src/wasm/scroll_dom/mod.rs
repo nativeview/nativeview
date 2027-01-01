@@ -468,6 +468,8 @@ impl WebBackend {
         };
         if is_told {
             self.held_scrolls.queue_committed_scroll(id, el, &self.event_state.borrow(), &sinks);
+        } else {
+            sinks.correct_scroll(id, el);
         }
     }
 }

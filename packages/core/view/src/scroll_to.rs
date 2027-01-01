@@ -10,7 +10,9 @@ use smallvec::SmallVec;
 /// where it is, or goes where another part of the app has asked for before the same commit.
 ///
 /// Whoever asks knows already, so a host only tells `on_scroll` of it if the container could not go there: then it says where
-/// it is instead. What a view keeps about a container follows: the place that it comes back to,
+/// it is instead. A browser also tells if the events that the request answers said that the container was somewhere else.
+///
+/// What a view keeps about a container follows: the place that it comes back to,
 /// [`MountCx::last_scroll_offset`](crate::MountCx::last_scroll_offset) and
 /// [`use_scroll_around`](crate::use_scroll_around).
 pub fn scroll_to(tx: &mut Transaction<'_>, node: NodeId, x: Option<f32>, y: Option<f32>) {

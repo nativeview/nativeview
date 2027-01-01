@@ -218,6 +218,8 @@ impl StoreBackend for WebBackend {
     }
 
     fn drain_events(&mut self, out: &mut EventBatchBuf) {
+        #[cfg(target_arch = "wasm32")]
+        self.held_scrolls.shared.deliver();
         {
             let mut pending = self.pending_events.borrow_mut();
             if !pending.is_empty() {

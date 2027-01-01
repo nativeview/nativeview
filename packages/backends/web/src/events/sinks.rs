@@ -30,7 +30,7 @@ pub(crate) struct EventSinks {
     #[cfg(target_arch = "wasm32")]
     pub(crate) native_sweeps: Rc<RefCell<crate::native_events::NativeEventSweeps>>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) held_scrolls: Rc<RefCell<Vec<crate::wasm::held_scroll::HeldScroll>>>,
+    pub(crate) held_scrolls: Rc<crate::wasm::held_scroll::SharedScrolls>,
 }
 
 impl EventSinks {
