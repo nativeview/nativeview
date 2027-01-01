@@ -203,4 +203,30 @@ class NvScrollFollowTest : RendererTestBase() {
         }
         touch(MotionEvent.ACTION_CANCEL, 90f)
     }
+
+    /** A fling of Android gives the focus to whatever it ends at, and then the scroller around shows that from its start. */
+    @Test
+    fun aFlingMovesNeitherTheFocusNorTheOtherAxis() {
+        renderer.clear()
+        val s = TestScene(capacity = 6, frameId = ++frame).node(2, 1, 0f, 0f, 200f, 200f)
+            .node(3, 2, 0f, 0f, 4_000f, 400f).node(4, 3, 0f, 0f, 4_000f, 40f).node(5, 3, 3_900f, 300f, 50f, 50f)
+        s.set(s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.BOTH)
+        apply(s)
+        val outer = view(s, 2) as ScrollView
+        layout(outer, 200, 200)
+        val inner = outer.getChildAt(0) as HorizontalScrollView
+        val (wide, held) = listOf(4, 5).map { view(s, it) }
+        for (it in listOf(held, wide, inner)) it.isFocusableInTouchMode = true
+        for (velocity in intArrayOf(2_000, -2_000)) {
+            assertTrue("people and the app can give it the focus", held.requestFocus())
+            outer.scrollTo(0, 150)
+            inner.scrollTo(1_000, 0)
+            inner.fling(velocity)
+            repeat(20) { step(inner) }
+            assertTrue("$velocity: it goes on", abs(inner.scrollX - 1_000) > 50)
+            assertEquals("$velocity: the focus stays", held, outer.findFocus())
+            assertEquals("$velocity: the rows stay", 150, outer.scrollY)
+            assertTrue(inner.requestFocus() && wide.requestFocus())
+        }
+    }
 }

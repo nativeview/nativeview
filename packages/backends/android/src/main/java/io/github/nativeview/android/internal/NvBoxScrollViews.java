@@ -7,6 +7,7 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
 import android.graphics.Shader;
 import android.view.MotionEvent;
 import android.view.View;
@@ -275,6 +276,7 @@ final class NvBoxScrollViews {
         private IntUnaryOperator flingSnapTarget;
         private Runnable onNativeScrollIntercepted;
         private float downX, downY;
+        private boolean keepsFocus;
 
         NvHorizontalScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) {
@@ -302,9 +304,21 @@ final class NvBoxScrollViews {
             if (t >= 0) { smoothScrollTo(t, getScrollY()); settle.armSettle(); } else coast(velocityX);
             if (onFling != null) onFling.accept(velocityX);
         }
+        /**
+         * Android gives the focus to something in view at the end of a horizontal fling. Nobody asked for that, and the
+         * vertical scroller around this one then scrolls to what has it.
+         */
         private void coast(int velocity) {
+            final int focusability = getDescendantFocusability();
+            setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
+            keepsFocus = true;
             super.fling(velocity);
+            keepsFocus = false;
+            setDescendantFocusability(focusability);
             if (getChildCount() > 0) fling.start(getScrollX(), velocity, getChildAt(0).getWidth() - (getWidth() - getPaddingLeft() - getPaddingRight()));
+        }
+        @Override public boolean requestFocus(int direction, Rect previous) {
+            return !keepsFocus && super.requestFocus(direction, previous);
         }
         @Override public void moveTo(int x, int y) { fling.moveTo(x, y); }
         @Override public void stopFling() { fling.stop(); }
