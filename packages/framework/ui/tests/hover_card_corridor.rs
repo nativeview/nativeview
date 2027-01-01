@@ -1,5 +1,5 @@
 //! TDD integration test proving `HoverCard` tracks out-of-flow gap `PointerMove` events via
-//! `use_root_pointer_move` (bubbling from unrelated background siblings to `NodeId::ROOT`).
+//! `use_root_pointer` (bubbling from unrelated background siblings to `NodeId::ROOT`).
 
 #![cfg(feature = "overlays")]
 

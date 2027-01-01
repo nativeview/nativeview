@@ -8,6 +8,7 @@
 //! returning a `Copy` [`HoverIntentController`] whose `bind_*` methods attach the listeners.
 
 mod group;
+mod near;
 mod state;
 
 pub use group::{
@@ -18,6 +19,7 @@ pub use group::{
     reset_warm_group, suppress_focus_return, suppress_focus_return_for, suppress_focus_return_ms,
     use_hover_intent_group,
 };
+pub use near::{PointerNear, use_pointer_near};
 pub use state::{
     FOCUS_RETURN_SUPPRESS_MS, HoverGroupState, HoverIntent, HoverIntentAction, HoverIntentKind,
     HoverOpenKind, HoverReasons, WARM_GROUP_WINDOW_MS, WarmGroupSnapshot, is_hover_pointer,
@@ -30,7 +32,7 @@ use nativeview_reactive::{
     untrack,
 };
 use nativeview_store::ValidatedEvent;
-use nativeview_view::{EventCx, Node, NodeRef, use_node_rect, use_node_ref, use_root_pointer_move};
+use nativeview_view::{EventCx, Node, NodeRef, use_node_rect, use_node_ref, use_root_pointer};
 
 use crate::hover_corridor::{PointerSample, layout_to_rect};
 
@@ -167,7 +169,7 @@ pub fn use_hover_intent_with_kind(
         content_ref,
         content_rect: use_node_rect(content_ref),
     };
-    use_root_pointer_move(is_open, move |cx| {
+    use_root_pointer(InteractionEvent::PointerMove, is_open, move |cx| {
         let sample = PointerSample::from_event(cx.event());
         let (t, c) = hi.rects();
         if let Ok(Some(act)) = hi.state.try_write(|st| st.on_pointer_move(sample, t, c)) {

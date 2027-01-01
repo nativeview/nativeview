@@ -104,11 +104,11 @@ pub use hover_corridor::{
 #[cfg(feature = "overlays")]
 pub use hover_intent::{
     FOCUS_RETURN_SUPPRESS_MS, HoverGroupState, HoverIntent, HoverIntentAction,
-    HoverIntentController, HoverIntentGroup, HoverIntentGroupConfig, HoverIntentKind,
+    HoverIntentController, HoverIntentGroup, HoverIntentGroupConfig, HoverIntentKind, PointerNear,
     HoverOpenKind, WarmGroupSnapshot, clear_focus_return_suppression,
     is_focus_return_suppressed_at, provide_hover_intent_group, provide_hover_intent_group_for,
     suppress_focus_return, suppress_focus_return_ms, use_hover_intent, use_hover_intent_group,
-    use_hover_intent_with_kind,
+    use_hover_intent_with_kind, use_pointer_near,
 };
 pub use id::use_instance_id;
 pub use into_view::{

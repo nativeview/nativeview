@@ -4,15 +4,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nativeview_abi::{EventBatchBuf, FrameId, InteractionEvent, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, FrameId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{StoreBackend, Viewport as Window};
-use nativeview_interop::traits::reactive::ReactiveTraitStore;
-use nativeview_interop::traits::{PointerKind, TraitStore};
 use nativeview_style::TypedStyle;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::Position;
-use nativeview_view::{AnyView, LazyChildren, Node, OptProp, ReactiveSurface, Text, TraitProvider};
+use nativeview_tables::tables::{Interaction, Position};
+use nativeview_view::{AnyView, LazyChildren, Node, OptProp, ReactiveSurface, Show, Text};
 
 use super::*;
 
@@ -35,34 +33,32 @@ fn at(x: f32, y: f32, width: f32, height: f32) -> TypedStyle {
         .height_px(height)
 }
 
-fn card() -> TypedStyle {
-    TypedStyle::new().width_px(200.0).height_px(40.0)
-}
-
 impl Scene {
-    fn with_pointer(duration_ms: u64, card: TypedStyle, pointer: PointerKind) -> Self {
+    fn new(duration_ms: u64) -> Self {
         let slot: Rc<Cell<Option<ToastController>>> = Rc::default();
         let page_presses: Rc<Cell<u32>> = Rc::default();
         let (out, presses) = (Rc::clone(&slot), Rc::clone(&page_presses));
-        let traits = ReactiveTraitStore::new_root(TraitStore::new());
-        traits.set::<PointerKind>(pointer);
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-            let toasts = Provider::builder()
+            Provider::builder()
                 .children(AnyView::new(LazyChildren(move || {
                     let toasts = use_toast_controller().expect("provider");
                     out.set(Some(toasts));
                     let id = toasts.push("Saved", None, ToastPriority::Polite, Some(duration_ms));
-                    let close = Close::builder()
-                        .toast_id(id)
-                        .test_id("close")
-                        .nv_style(OptProp::Static(Some(at(188.0, -12.0, 24.0, 24.0))))
-                        .children(AnyView::new(Text("×")))
-                        .build();
-                    let root = Root::builder()
-                        .test_id("card")
-                        .nv_style(OptProp::Static(Some(card)))
-                        .children(AnyView::new(close))
-                        .build();
+                    let card = move || {
+                        let close = Close::builder()
+                            .toast_id(id)
+                            .test_id("close")
+                            .nv_style(OptProp::Static(Some(at(188.0, -12.0, 24.0, 24.0))))
+                            .children(AnyView::new(Text("×")))
+                            .build();
+                        Root::builder()
+                            .test_id("card")
+                            .nv_style(OptProp::Static(Some(
+                                TypedStyle::new().width_px(200.0).height_px(40.0),
+                            )))
+                            .children(AnyView::new(close))
+                            .build()
+                    };
                     (
                         Node::new().style(at(0.0, 0.0, 400.0, 300.0)).child(
                             Node::new()
@@ -78,12 +74,11 @@ impl Scene {
                                     .inset_left_px(100.0)
                                     .inset_top_px(100.0),
                             )))
-                            .children(AnyView::new(root))
+                            .children(AnyView::new(Show::new(move || !toasts.is_empty(), card)))
                             .build(),
                     )
                 })))
-                .build();
-            TraitProvider::new(traits, toasts)
+                .build()
         });
         let mut backend = HeadlessBackend::new();
         backend.set_viewport(
@@ -95,17 +90,15 @@ impl Scene {
             },
         );
         surface.commit_to(FrameId(1), &mut backend).expect("mount");
-        Self {
+        let mut scene = Self {
             surface,
             backend,
             toasts: slot.get().expect("captured"),
             page_presses,
             frame: 1,
-        }
-    }
-
-    fn standard(duration_ms: u64) -> Self {
-        Self::with_pointer(duration_ms, card(), PointerKind::Fine)
+        };
+        scene.render();
+        scene
     }
 
     fn render(&mut self) {
@@ -113,6 +106,10 @@ impl Scene {
         self.surface
             .commit_to(FrameId(self.frame), &mut self.backend)
             .expect("commit");
+        // The boxes reach the app as layout events.
+        let mut events = EventBatchBuf::new();
+        self.backend.drain_events(&mut events);
+        self.surface.dispatch_events(events.as_validated());
     }
 
     fn mouse(&mut self, kind: InteractionEvent, x: f32, y: f32) {
@@ -167,7 +164,7 @@ impl Scene {
 
 #[test]
 fn the_timer_is_held_up_to_eight_pixels_beside_the_card() {
-    let mut s = Scene::standard(1_000);
+    let mut s = Scene::new(1_000);
     assert!(s.held_at(200.0, 120.0), "over the card");
     for (x, y) in [(200.0, 147.0), (200.0, 93.0), (307.0, 130.0), (97.5, 120.0)] {
         assert!(s.held_at(x, y), "a few pixels beside the card at {x}, {y}");
@@ -179,12 +176,12 @@ fn the_timer_is_held_up_to_eight_pixels_beside_the_card() {
 
 #[test]
 fn the_timer_is_held_beside_a_close_button_that_sticks_out() {
-    let mut s = Scene::standard(1_000);
+    let mut s = Scene::new(1_000);
     assert!(
         s.held_at(311.0, 89.0),
         "over the button, outside of the card"
     );
-    for (x, y) in [(319.0, 95.0), (300.0, 81.0), (319.0, 81.0)] {
+    for (x, y) in [(319.0, 95.0), (300.0, 81.0), (317.0, 83.0)] {
         assert!(s.held_at(x, y), "beside the button at {x}, {y}");
     }
     for (x, y) in [(321.0, 95.0), (300.0, 79.0)] {
@@ -192,40 +189,62 @@ fn the_timer_is_held_beside_a_close_button_that_sticks_out() {
     }
 }
 
-/// The pointer can hold the timer or reach the page, not both: the mouse gives up the eight pixels
-/// and no more.
+/// The distance holds the timer. Nothing lies over the page, which keeps its clicks.
 #[test]
-fn a_mouse_presses_the_page_as_soon_as_it_no_longer_holds_the_timer() {
-    let mut s = Scene::standard(1_000);
-    for (x, held, presses) in [(94.0, true, 0), (90.0, false, 1)] {
-        assert_eq!(s.held_at(x, 120.0), held);
-        s.mouse(InteractionEvent::PointerDown, x, 120.0);
-        s.mouse(InteractionEvent::PointerUp, x, 120.0);
-        assert_eq!(s.page_presses.get(), presses, "at {x}");
-    }
+fn the_page_keeps_its_clicks_right_up_to_the_card() {
+    let mut s = Scene::new(1_000);
+    assert!(s.held_at(94.0, 120.0));
+    s.mouse(InteractionEvent::PointerDown, 94.0, 120.0);
+    s.mouse(InteractionEvent::PointerUp, 94.0, 120.0);
+    assert_eq!(s.page_presses.get(), 1);
+    assert!(s.held());
+    s.touch(InteractionEvent::PointerDown, 94.0, 120.0, 1_000);
+    s.touch(InteractionEvent::PointerUp, 94.0, 120.0, 60_000);
+    assert_eq!(s.page_presses.get(), 2);
     assert_eq!(s.open(), 1);
 }
 
-/// A finger does not hover, so it gives up nothing of the page.
+/// A finger does not hover: beside the card it holds nothing.
 #[test]
-fn a_finger_presses_the_page_right_up_to_the_card() {
-    let mut s = Scene::with_pointer(1_000, card(), PointerKind::Coarse);
+fn a_finger_beside_the_card_does_not_hold_the_timer() {
+    let mut s = Scene::new(1_000);
     s.touch(InteractionEvent::PointerDown, 94.0, 120.0, 1_000);
+    s.touch(InteractionEvent::PointerMove, 95.0, 120.0, 20_000);
     assert!(!s.held());
-    s.touch(InteractionEvent::PointerUp, 94.0, 120.0, 60_000);
-    assert_eq!(s.page_presses.get(), 1);
 }
 
 #[test]
-fn the_reach_is_a_default_that_a_style_replaces() {
-    let mut s = Scene::with_pointer(1_000, card().hit_outset(0.0), PointerKind::Fine);
-    assert!(!s.held_at(200.0, 147.0));
-    assert!(s.held_at(200.0, 138.0));
+fn leaving_the_window_from_beside_the_card_lets_go_of_the_timer() {
+    let mut s = Scene::new(1_000);
+    assert!(s.held_at(200.0, 147.0));
+    s.mouse(InteractionEvent::PointerLeave, 200.0, 147.0);
+    assert!(!s.held());
+}
+
+/// The pointer is only followed while there is a card.
+#[test]
+fn nothing_listens_to_the_pointer_without_a_card() {
+    let mut s = Scene::new(1_000);
+    let listens = |s: &Scene| {
+        s.surface
+            .store()
+            .try_row::<Interaction>(NodeId::ROOT)
+            .is_some_and(|i| i.listeners().contains(InteractionEvent::PointerMove))
+    };
+    assert!(listens(&s));
+    assert!(s.held_at(200.0, 147.0));
+    assert_eq!(s.tick(0), 0);
+    s.surface.run_in_runtime(|| {
+        s.toasts.clear();
+    });
+    s.render();
+    assert!(!listens(&s));
+    assert!(!s.held(), "a card that is gone holds nothing");
 }
 
 #[test]
 fn a_toast_that_had_almost_run_out_stays_a_second_after_the_pointer_leaves() {
-    let mut s = Scene::standard(4_000);
+    let mut s = Scene::new(4_000);
     assert_eq!(s.tick(3_990), 0);
     assert!(s.held_at(200.0, 120.0));
     assert_eq!(s.tick(60_000), 0, "held");
@@ -236,7 +255,7 @@ fn a_toast_that_had_almost_run_out_stays_a_second_after_the_pointer_leaves() {
 
 #[test]
 fn a_toast_that_had_almost_run_out_stays_a_second_after_the_focus_leaves() {
-    let mut s = Scene::standard(4_000);
+    let mut s = Scene::new(4_000);
     s.tick(3_990);
     s.focus("close", true);
     assert!(s.held());
@@ -254,7 +273,7 @@ fn a_toast_that_had_almost_run_out_stays_a_second_after_the_focus_leaves() {
 fn a_finger_holds_the_timer_and_lets_go_of_it() {
     use InteractionEvent::{PointerCancel, PointerDown, PointerUp};
     for end in [PointerUp, PointerCancel] {
-        let mut s = Scene::standard(4_000);
+        let mut s = Scene::new(4_000);
         s.tick(3_990);
         s.touch(PointerDown, 200.0, 120.0, 1_000);
         assert!(s.held(), "a finger on the card");

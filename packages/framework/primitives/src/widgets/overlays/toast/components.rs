@@ -5,39 +5,31 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{Callback, on_cleanup, provide_context, try_use_context, untrack};
+use nativeview_reactive::{
+    Callback, create_effect, on_cleanup, provide_context, try_use_context, untrack,
+};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
     AriaLive, AriaRole, Interaction, Overlay, OverlayFlags, OverlayLayer,
 };
 use nativeview_view::{
     AnyModifier, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop,
-    TypedEventModifier, View, component, table_effect, use_style_env,
+    TypedEventModifier, View, component, table_effect,
 };
 
 use super::{ToastController, ToastPriority};
+use crate::hover_intent::{PointerNear, use_pointer_near};
 use crate::pressable::Pressable;
 
-/// How far past a card and its buttons the pointer still holds the timer, in logical pixels.
+/// How far beside a card and its buttons the pointer still holds the timer, in logical pixels.
 ///
-/// [`Root`], [`Action`] and [`Close`] grow by it with `hit_outset`, so a `hit_outset` of your own
-/// replaces it. What lies behind the grown area gets no clicks, so a [`Root`] only grows for a
-/// pointer that can hover. On the web the area also lies over a neighbour that was painted before:
-/// keep cards and buttons this far apart, as `gap-2` does, or give them a smaller `hit_outset`.
+/// It is told by distance ([`crate::use_pointer_near`]): the page beside a toast keeps its clicks.
 pub const HOLD_REACH_PX: f32 = 8.0;
 
 /// Returns the nearest enclosing [`ToastController`], if mounted inside a [`Provider`].
 #[inline]
 pub fn use_toast_controller() -> Option<ToastController> {
     try_use_context::<ToastController>()
-}
-
-/// Puts the reach of `reach()` below `class`.
-fn with_hold_reach(class: Prop<StyleSpec>, reach: impl Fn() -> f32 + 'static) -> Prop<StyleSpec> {
-    let class = class.into_copy();
-    Prop::Derived(Box::new(move || {
-        StyleSpec::from_owned(TypedStyle::new().hit_outset(reach())).merge(class.get())
-    }))
 }
 
 /// Root provider installing a [`ToastController`] in context.
@@ -49,33 +41,35 @@ pub fn Provider(#[prop(default = 5)] max_visible: usize, children: AnyView) -> i
 
 #[derive(Clone)]
 struct ToastViewportPauseTracker {
+    /// The pointer or a finger is over the viewport.
     hovered: Rc<Cell<bool>>,
+    /// The pointer is beside a card or one of its buttons.
+    near: PointerNear,
     focus_count: Rc<Cell<u32>>,
-    sync: Rc<dyn Fn(bool)>,
+    report: Rc<dyn Fn(bool)>,
 }
 
 impl ToastViewportPauseTracker {
     fn set_hovered(&self, hovered: bool) {
         self.hovered.set(hovered);
-        (self.sync)(hovered || self.focus_count.get() > 0);
+        self.sync();
     }
 
     fn on_focus(&self) {
         self.focus_count
             .set(self.focus_count.get().saturating_add(1));
-        (self.sync)(true);
+        self.sync();
     }
 
     fn on_blur(&self) {
         self.focus_count
             .set(self.focus_count.get().saturating_sub(1));
-        (self.sync)(self.hovered.get() || self.focus_count.get() > 0);
+        self.sync();
     }
 
-    fn reset(&self) {
-        self.hovered.set(false);
-        self.focus_count.set(0);
-        (self.sync)(false);
+    fn sync(&self) {
+        let near = untrack(|| self.near.is_near());
+        (self.report)(self.hovered.get() || near || self.focus_count.get() > 0);
     }
 }
 
@@ -106,8 +100,9 @@ fn push_focus_pause_with_tracker(mods: &mut ModifierList, tracker: ToastViewport
     });
 }
 
-fn push_focus_pause_modifiers(mods: &mut ModifierList) {
+fn push_pause_modifiers(mods: &mut ModifierList) {
     if let Some(tracker) = try_use_context::<ToastViewportPauseTracker>() {
+        mods.push(tracker.near.watch());
         push_focus_pause_with_tracker(mods, tracker);
     }
 }
@@ -166,7 +161,7 @@ pub fn Viewport(
     )));
 
     if on_pause_change.is_some() || ctrl.is_some() {
-        let sync: Rc<dyn Fn(bool)> = Rc::new(move |paused| {
+        let report: Rc<dyn Fn(bool)> = Rc::new(move |paused| {
             if let Some(cb) = on_pause_change {
                 let _ = cb.try_call(paused);
             } else if let Some(c) = ctrl {
@@ -175,9 +170,17 @@ pub fn Viewport(
         });
         let tracker = ToastViewportPauseTracker {
             hovered: Rc::new(Cell::new(false)),
+            near: use_pointer_near(HOLD_REACH_PX),
             focus_count: Rc::new(Cell::new(0)),
-            sync,
+            report: Rc::clone(&report),
         };
+        let (t_near, was_near) = (tracker.clone(), Cell::new(false));
+        create_effect(move || {
+            let near = t_near.near.is_near();
+            if was_near.replace(near) != near {
+                t_near.sync();
+            }
+        });
         provide_context(tracker.clone());
 
         let t_enter = tracker.clone();
@@ -190,9 +193,9 @@ pub fn Viewport(
             event: InteractionEvent::PointerLeave,
             listener: Rc::new(move |_| t_leave.set_hovered(false)),
         }));
-        push_focus_pause_with_tracker(&mut mods, tracker.clone());
+        push_focus_pause_with_tracker(&mut mods, tracker);
         on_cleanup(move || {
-            tracker.reset();
+            report(false);
         });
     }
     mods.extend_list(with);
@@ -226,16 +229,8 @@ pub fn Root(
 ) -> impl View {
     let priority_copy = priority.into_copy();
     let nv_copy = nv_style.into_copy();
-    // A finger does not hover, so there the page keeps its touches right up to the card.
-    let class = with_hold_reach(class, || {
-        if use_style_env().coarse_pointer {
-            0.0
-        } else {
-            HOLD_REACH_PX
-        }
-    });
     let mut mods = ModifierList::new();
-    push_focus_pause_modifiers(&mut mods);
+    push_pause_modifiers(&mut mods);
     mods.extend_list(with);
     let mut node = Node::new()
         .test_id(test_id)
@@ -308,14 +303,14 @@ pub fn Action(
         }
     });
     let mut mods = ModifierList::new();
-    push_focus_pause_modifiers(&mut mods);
+    push_pause_modifiers(&mut mods);
     mods.extend_list(with);
     Pressable::builder()
         .test_id(test_id)
         .data_slot("toast-action")
         .accessibility_label(accessibility_label)
         .on_press(on_press)
-        .class(with_hold_reach(class, || HOLD_REACH_PX))
+        .class(class)
         .nv_style(nv_style)
         .with(mods)
         .children(children)
@@ -347,13 +342,13 @@ pub fn Close(
         })
     };
     let mut mods = ModifierList::new();
-    push_focus_pause_modifiers(&mut mods);
+    push_pause_modifiers(&mut mods);
     mods.extend_list(with);
     let mut b = Pressable::builder()
         .test_id(test_id)
         .data_slot("toast-close")
         .accessibility_label(accessibility_label)
-        .class(with_hold_reach(class, || HOLD_REACH_PX))
+        .class(class)
         .nv_style(nv_style)
         .with(mods)
         .children(children);

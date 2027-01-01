@@ -3,7 +3,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{EventBatchBuf, InteractionEvent};
+use nativeview_engine::StoreBackend;
 use nativeview_primitives::toast::{HOLD_REACH_PX, RESUME_MIN_MS};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_ui::components::toast::ToastController;
@@ -25,7 +26,7 @@ fn shown(sticks_out: f32) -> Shown {
     let slot: Rc<Cell<Option<(ToastController, u64)>>> = Rc::default();
     let out = Rc::clone(&slot);
     let mut h = UiHarness::new(move || {
-        let dismiss = StyleSpec::Owned(Box::new(TypedStyle::new().translate_x(sticks_out)));
+        let dismiss = StyleSpec::Owned(Box::new(TypedStyle::new().margin_inline_end(-sticks_out)));
         ThemeProvider::builder()
             .theme(Theme::LIGHT)
             .children(AnyView::new(
@@ -48,7 +49,9 @@ fn shown(sticks_out: f32) -> Shown {
     });
     h.press("show");
     let (toasts, id) = slot.get().expect("toast shown");
-    Shown { h, toasts, card: format!("tv-item-{id}"), dismiss: format!("tv-dismiss-{id}") }
+    let mut shown = Shown { h, toasts, card: format!("tv-item-{id}"), dismiss: format!("tv-dismiss-{id}") };
+    shown.render();
+    shown
 }
 
 impl Shown {
@@ -67,8 +70,17 @@ impl Shown {
         let (_, events) =
             self.h.backend.dispatch_mouse(self.h.surface.store(), InteractionEvent::PointerMove, x, y);
         self.h.dispatch_events(events.as_validated());
-        self.h.render();
+        self.render();
         self.held()
+    }
+
+    /// Commits, and hands the boxes to the app as a host does.
+    fn render(&mut self) {
+        self.h.render();
+        let mut events = EventBatchBuf::new();
+        self.h.backend.drain_events(&mut events);
+        self.h.dispatch_events(events.as_validated());
+        self.h.render();
     }
 
     fn held(&self) -> bool {
@@ -169,4 +181,35 @@ fn the_next_toast_runs_out_after_one_was_dismissed_by_a_press() {
     assert!(!s.held());
     s.h.advance_real_time(1_500);
     assert!(s.h.surface.run_in_runtime(|| toasts.is_empty()), "the next toast runs out");
+}
+
+/// The island clips its content, which does not matter to a distance.
+#[test]
+fn the_timer_is_held_beside_an_island() {
+    let slot: Rc<Cell<Option<ToastController>>> = Rc::default();
+    let out = Rc::clone(&slot);
+    let mut h = UiHarness::new(move || {
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                ToastProvider::builder()
+                    .presentation(ToastPresentation::Island)
+                    .test_id("island")
+                    .children(AnyView::new(Node::new().test_id("show").on_press(move |_| {
+                        let toasts = use_toast();
+                        toasts.push(ToastOptions::new("Saved").with_duration_ms(Some(4_000)));
+                        out.set(Some(toasts));
+                    })))
+                    .build(),
+            ))
+            .build()
+    });
+    h.press("show");
+    let toasts = slot.get().expect("toast shown");
+    let mut s = Shown { h, toasts, card: "island-shell".into(), dismiss: String::new() };
+    s.render();
+    let (left, _, right, bottom) = s.rect(&s.card.clone());
+    let middle = (left + right) / 2.0;
+    assert!(s.held_at(middle, bottom + HOLD_REACH_PX - 1.0));
+    assert!(!s.held_at(middle, bottom + HOLD_REACH_PX + 1.0));
 }

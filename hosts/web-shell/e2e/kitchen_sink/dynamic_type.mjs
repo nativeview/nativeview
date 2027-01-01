@@ -64,7 +64,7 @@ async function auditLayoutHealth(evalJs, cdp, sectionTid, label) {
           // Chrome counts the empty ::before touch target in scrollHeight. Check the
           // visible label itself and allow only the declared extent of that target.
           if (el.classList.contains('nv-ho') && cs.overflowY === 'visible') {
-            const outset = -parseFloat(getComputedStyle(el, '::before').bottom);
+            const outset = (parseFloat(cs.getPropertyValue('--nv-hob')) || 0) + parseFloat(cs.borderBottomWidth);
             const content = document.createRange();
             content.selectNodeContents(el);
             const box = content.getBoundingClientRect();

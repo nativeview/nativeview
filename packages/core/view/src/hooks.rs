@@ -129,13 +129,14 @@ pub fn use_node_rect(node_ref: NodeRef) -> ReadSignal<Option<LayoutRect>> {
     use_node_rect_when(node_ref, || true)
 }
 
-/// Subscribes to bubbling `InteractionEvent::PointerMove` events on the surface root
-/// (`NodeId::ROOT`) while `active` returns `true`, automatically detaching when `active`
+/// Subscribes to `event` on the surface root (`NodeId::ROOT`) while `active` returns `true`, automatically detaching when `active`
 /// becomes `false` or the calling scope disposes.
 ///
+/// `PointerMove` arrives there by bubbling, `PointerLeave` when the pointer leaves the surface.
 /// Enables out-of-flow overlays (`HoverCard`, `Tooltip`) to evaluate safe-polygon hover
 /// corridors across viewport gaps and background siblings without capturing pointer events.
-pub fn use_root_pointer_move(
+pub fn use_root_pointer(
+    event: nativeview_abi::InteractionEvent,
     active: impl Fn() -> bool + 'static,
     handler: impl Fn(&mut crate::EventCx<'_, nativeview_store::ValidatedEvent<'_>>) + 'static,
 ) {
@@ -157,7 +158,7 @@ pub fn use_root_pointer_move(
                     .add_typed_listener_with_rect_observer::<nativeview_tables::tables::Interaction>(
                         &mut cx.tx,
                         NodeId::ROOT,
-                        nativeview_abi::InteractionEvent::PointerMove,
+                        event,
                         l,
                         scope,
                         has_obs,

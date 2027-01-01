@@ -6,7 +6,8 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## A Toast Waits for a Pointer That Is Only Near It
 
-- **Reach** (`nativeview_primitives::toast`): the timer stands still up to 8 logical pixels beside a card and beside its buttons, also where a close button sticks out (`HOLD_REACH_PX`, set with `hit_outset`, so your own `hit_outset` replaces it). A press on those pixels beside a button presses the button. What lies behind them gets no mouse clicks. For a finger the card does not grow, and the page keeps its touches.
+- **Reach** (`nativeview_primitives::toast`): the timer stands still while the pointer is up to 8 logical pixels beside a card or one of its buttons (`HOLD_REACH_PX`), also where a close button sticks out, and beside an island. It goes by distance, so the page beside a toast keeps its clicks.
+- **`use_pointer_near`** (`nativeview-primitives`): says whether the pointer is over or beside some boxes. It follows the pointer only while there is a box. `use_root_pointer_move` is now `use_root_pointer` and takes the event.
 - **No sudden end**: a toast that had almost run out stays for one more second (`RESUME_MIN_MS`) after the pointer or the focus leaves, or a swipe lets go of it. A toast that lasts less than a second starts again.
 - **After a click on "Dismiss"**: the next toast runs out again. Its timer stood still until the pointer went over it, because a viewport that went away with the pointer over it left the pause behind. `ManagedToastController::clear_drag_pauses` is gone: `set_paused(false)` releases every pause.
 - **`hit_outset` beside a border** (`nativeview-backend-web`): the grown area counts from the outside of the border, as on native hosts. It was smaller by the width of the border.

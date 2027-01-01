@@ -155,7 +155,7 @@ pub use focus::request_focus;
 pub use frame_loop::{FrameLoop, use_frame_loop};
 pub use hooks::{
     ControlledSignal, NodeRef, use_controlled_signal, use_node_rect, use_node_rect_when,
-    use_node_ref, use_root_pointer_move,
+    use_node_ref, use_root_pointer,
 };
 pub use modifier::{
     AnyModifier, AriaProps, DragProps, Modifier, ModifierFn, ModifierList, OnVisibleModifier,
