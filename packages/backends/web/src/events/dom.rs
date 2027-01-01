@@ -10,7 +10,7 @@ use std::sync::Arc;
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nativeview_store::TableSlot;
-use nativeview_tables::tables::Interaction;
+use nativeview_tables::tables::{Interaction, KeyModifiers};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
@@ -19,9 +19,9 @@ use crate::events::hooks::{
     ensure_key_events, ensure_pointer_events, ensure_scroll_events,
 };
 use crate::events::{
-    collect_ancestors, notify_event, now_us, resolve_anchor_click, target_to_element,
-    AnchorClickDisposition, DomListenerGuard, ProgrammaticScrollGuard, WebEventState,
+    collect_ancestors, notify_event, now_us, target_to_element, DomListenerGuard, ProgrammaticScrollGuard, WebEventState,
 };
+use crate::link_click::{AnchorClick, AnchorClickDisposition};
 use crate::key_events::{parse_dom_node_id, WebKeyDown, WebKeyHooks};
 use crate::table_system::{WebTableEntry, WebTableRegistry};
 
@@ -442,15 +442,22 @@ impl RootEventDelegator {
                 return;
             };
             let id = *id;
+            let flags = EventFlags::from_modifiers(me.meta_key(), me.ctrl_key(), me.shift_key(), me.alt_key(), false);
             if let Ok(Some(anchor)) = el.closest("a[href]") && r.contains(Some(&anchor)) {
                 let origin = web_sys::window().and_then(|w| w.location().origin().ok());
-                match resolve_anchor_click(
-                    me.button(), me.meta_key(), me.ctrl_key(), me.shift_key(), me.alt_key(),
-                    anchor.get_attribute("data-nv-hard-nav").as_deref(),
-                    anchor.get_attribute("target").as_deref(), anchor.has_attribute("download"),
-                    anchor.get_attribute("href").as_deref(), origin.as_deref(),
-                    anchor.contains(Some(press_el)),
-                ) {
+                let click = AnchorClick {
+                    button: me.button(),
+                    held: KeyModifiers::held(flags),
+                    taken: sinks.state.borrow().press_modifiers.get(&id).copied().unwrap_or_default(),
+                    hard_nav: anchor.get_attribute("data-nv-hard-nav").as_deref(),
+                    target: anchor.get_attribute("target").as_deref(),
+                    download: anchor.has_attribute("download"),
+                    href: anchor.get_attribute("href").as_deref(),
+                    page_origin: origin.as_deref(),
+                    contains_press: anchor.contains(Some(press_el)),
+                }
+                .disposition();
+                match click {
                     AnchorClickDisposition::BrowserOnly => return,
                     AnchorClickDisposition::InterceptAndPress => ev.prevent_default(),
                     AnchorClickDisposition::BrowserAndPress => {}
@@ -476,7 +483,7 @@ impl RootEventDelegator {
                 me.client_y() as f32 - rr.top() as f32,
                 me.detail().max(0) as u32,
             );
-            sinks.emit(|q, sid, ts| q.push_press_with_detail(sid, id, ts, x, y, detail));
+            sinks.emit(|q, sid, ts| q.push_press_with_modifiers(sid, id, ts, x, y, detail, flags));
         })
     }
 

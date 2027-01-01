@@ -31,7 +31,7 @@ pub use interaction::{
     Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaCurrent, AriaHasPopup,
     AriaLive, AriaOrientation, AriaRole, AriaTriState, ControlCoreAttrs, CursorKind, DebugId,
     DebugIdMut, DebugIdRef, FocusRequestToken, HitOutset, Interaction, InteractionMut,
-    InteractionRef, PointerCaptureMode, PointerEvents, TabIndex, TouchAction,
+    InteractionRef, KeyModifiers, PointerCaptureMode, PointerEvents, TabIndex, TouchAction,
 };
 pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,

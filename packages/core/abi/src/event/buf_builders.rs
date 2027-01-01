@@ -170,13 +170,30 @@ impl EventBatchBuf {
         y: f32,
         detail: u32,
     ) {
+        self.push_press_with_modifiers(surface, node, timestamp, x, y, detail, EventFlags::EMPTY);
+    }
+
+    /// [`Self::push_press_with_detail`] of an input with modifier keys: `input_flags` are those of
+    /// the click, pointer or key event that presses, of which the modifiers stay.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_press_with_modifiers(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        x: f32,
+        y: f32,
+        detail: u32,
+        input_flags: EventFlags,
+    ) {
         self.push_event(
             TableEventInput {
                 table: NV_TABLE_INTERACTION,
                 surface,
                 node,
                 timestamp,
-                flags: EventFlags::EMPTY,
+                flags: input_flags.modifiers(),
                 payload: [x.to_bits(), y.to_bits(), detail, 0, 0, 0],
             },
             InteractionEvent::Press,

@@ -117,6 +117,36 @@ impl TouchAction {
     }
 }
 
+word_flags! {
+    /// Modifier keys, in the bits of [`nativeview_abi::EventFlags`].
+    pub struct KeyModifiers(u8) {
+        /// Command on Apple keyboards, the Windows or Super key on others.
+        const META = 1 << 0;
+        /// Control.
+        const CTRL = 1 << 1;
+        /// Shift.
+        const SHIFT = 1 << 2;
+        /// Alt, or Option on Apple keyboards.
+        const ALT = 1 << 3;
+    }
+}
+
+const _: () = {
+    use nativeview_abi::EventFlags;
+    assert!(KeyModifiers::META.bits() as u32 == EventFlags::MOD_META.0);
+    assert!(KeyModifiers::CTRL.bits() as u32 == EventFlags::MOD_CTRL.0);
+    assert!(KeyModifiers::SHIFT.bits() as u32 == EventFlags::MOD_SHIFT.0);
+    assert!(KeyModifiers::ALT.bits() as u32 == EventFlags::MOD_ALT.0);
+};
+
+impl KeyModifiers {
+    /// The modifiers held during an event with `flags`.
+    #[inline]
+    pub const fn held(flags: nativeview_abi::EventFlags) -> Self {
+        Self::from_bits_truncate(flags.modifiers().0 as u8)
+    }
+}
+
 /// Interactive subscriptions, pointer cursor, focusability, capture policy, and pseudo-state style rules.
 #[derive(NvTable)]
 #[nv_table(
@@ -218,6 +248,10 @@ pub struct Interaction {
     #[effect(semantics, events, paint)]
     #[witness(crate::usage::INTERACTION_CSS)]
     pub suppress_touch_action: bool,
+    /// The modifiers with which a click on this link is for the app. A browser does something of
+    /// its own with all others, such as a new tab.
+    #[effect(semantics, events, paint)]
+    pub press_modifiers: KeyModifiers,
 }
 
 impl Interaction {
@@ -327,7 +361,8 @@ impl HitOutset {
 
 const _: () = {
     // `is_peer` (1 bit) packs into W0 (`paint`) alongside `cursor` and `is_group`;
-    // `inert` (1 bit) and `blur_request` (2 bits) pack into W1 (`semantics|events|paint`) alongside `disabled` and `suppress_touch_action` (5/32 bits);
+    // `inert` (1 bit) and `blur_request` (2 bits) pack into W1 (`semantics|events|paint`) alongside `disabled`,
+    // `suppress_touch_action` and `press_modifiers` (9/32 bits);
     // `capture_mode` (1 bit), `authored_touch_action` (4 bits), `autofocus` (1 bit),
     // `focus_request` (2 bits), `keep_focus_on_press` (1 bit), `pointer_events` (2 bits),
     // `captures_text_keys` (1 bit), `roving_focus_group` (1 bit), and `global_key_target` (1 bit)

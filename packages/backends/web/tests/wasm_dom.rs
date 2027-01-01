@@ -359,5 +359,8 @@ mod keys_outside;
 #[path = "wasm_dom/menu_requests.rs"]
 mod menu_requests;
 
+#[path = "wasm_dom/press_modifiers.rs"]
+mod press_modifiers;
+
 #[path = "wasm_dom/surface_overlay.rs"]
 mod surface_overlay;

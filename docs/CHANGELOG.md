@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Press Says Which Modifier Keys Were Held
+
+- **`cx.event().alt()`, `ctrl()`, `shift()` and `meta()` in `on_press`**: they were false for every press. They now say what was held when the button was let go, on the web and on Skia desktops. A press that core makes from a key has the modifiers of the key.
+- **`press_with`** on a node (`nativeview-view`): a link names the modifiers it takes itself, for example `press_with(KeyModifiers::ALT)`. A click with them is a press, and the browser does nothing. Without it, a click with any modifier stays with the browser and opens a tab, a window or a download, as before.
+- **Changed** (`nativeview-backend-web`): `AnchorClick::disposition` replaces `resolve_anchor_click` and `should_intercept_anchor_click`. `RuntimeInputCtx::emit_press` takes the event that presses in place of a time.
+
 ## A Key Says That Somebody Types Beside the Surface
 
 - **`in_text_input()`** (`nativeview-backend-web`): also true when the focus is in a field outside of every surface, such as a search field of the page around it or one in a panel of a browser extension. An app with one-letter shortcuts and a `global_key_target` acted while somebody wrote there. Fields in an open shadow root count as well.

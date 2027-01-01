@@ -304,15 +304,16 @@ impl<'a> RuntimeInputCtx<'a> {
     }
 
     /// Appends a synthetic `Press` event targeting `target` (centered on its layout rect when
-    /// available, else `(0.0, 0.0)`) into [`Self::synthetic_out`].
-    pub fn emit_press(&mut self, target: NodeId, timestamp: TimestampUs) {
+    /// available, else `(0.0, 0.0)`) into [`Self::synthetic_out`]. It has the time and the
+    /// modifiers of `input`, the event that presses.
+    pub fn emit_press(&mut self, target: NodeId, input: &ValidatedEvent<'_>) {
         let (x, y) = self
             .scene
             .as_deref()
             .and_then(|s| s.layout_of(target))
             .map_or((0.0, 0.0), |r| (r.x + r.width * 0.5, r.y + r.height * 0.5));
         self.synthetic_out
-            .push_press(self.surface_id, target, timestamp, x, y);
+            .push_press_with_modifiers(self.surface_id, target, input.timestamp(), x, y, 0, input.flags());
     }
 
     #[inline]

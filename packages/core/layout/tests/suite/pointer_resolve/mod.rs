@@ -634,3 +634,4 @@ fn click_count_tracks_double_and_triple_clicks_with_os_timeout_and_slop() {
 }
 
 mod context_menu;
+mod press_modifiers;

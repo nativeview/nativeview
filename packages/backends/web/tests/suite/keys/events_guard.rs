@@ -1,8 +1,8 @@
 use nativeview_abi::{EventFlags, KeyOutcome};
-use nativeview_backend_web::events::{
-    is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href, resolve_anchor_click,
-    should_intercept_anchor_click, AnchorClickDisposition,
+use nativeview_backend_web::{
+    is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href, AnchorClick, AnchorClickDisposition,
 };
+use nativeview_tables::tables::KeyModifiers;
 use nativeview_backend_web::key_events::{
     should_prevent_default_close_key, should_prevent_default_consumed_button_key,
     should_prevent_default_widget_key, ArrowAxes, ArrowOwner, ArrowOwnerFacts, ArrowOwnership,
@@ -311,9 +311,6 @@ fn anchor_and_href_helpers_preserve_existing_spa_boundaries() {
     assert!(is_hard_nav_anchor(Some(" TRUE ")));
     assert!(!is_hard_nav_anchor(None));
     assert!(!is_hard_nav_anchor(Some("false")));
-    assert!(should_intercept_anchor_click(
-        0, false, false, false, false, None, false
-    ));
     assert!(is_same_page_hash_href(Some("#overview")));
     assert!(!is_same_page_hash_href(Some("/docs#overview")));
     let orig = Some("https://docs.example.com");
@@ -325,72 +322,52 @@ fn anchor_and_href_helpers_preserve_existing_spa_boundaries() {
     assert!(!is_same_origin_http_href(Some("mailto:hi@example.com"), orig));
 }
 
+const ORIGIN: Option<&str> = Some("https://docs.example.com");
+
+fn click(href: &str) -> AnchorClick<'_> {
+    AnchorClick { href: Some(href), page_origin: ORIGIN, contains_press: true, ..AnchorClick::default() }
+}
+
 #[test]
-fn resolve_anchor_click_suppresses_press_on_modified_and_browser_nav_clicks() {
-    let orig = Some("https://docs.example.com");
-    let internal = Some("/docs/getting-started/quickstart");
+fn a_link_gives_a_plain_click_to_the_app_and_leaves_what_the_browser_does_itself() {
+    use AnchorClickDisposition::{BrowserAndPress, BrowserOnly, InterceptAndPress};
+    let page = click("/docs/getting-started/quickstart");
+    let out = click("https://github.com/org/repo");
+    let here = click("#overview");
 
-    // Plain left-click on same-origin anchor intercepts default and emits Press for SPA nav.
-    assert_eq!(
-        resolve_anchor_click(0, false, false, false, false, None, None, false, internal, orig, true),
-        AnchorClickDisposition::InterceptAndPress
-    );
-    assert_eq!(
-        resolve_anchor_click(0, false, false, false, false, None, Some("_self"), false, internal, orig, true),
-        AnchorClickDisposition::InterceptAndPress
-    );
+    assert_eq!(page.disposition(), InterceptAndPress);
+    assert_eq!(AnchorClick { target: Some("_self"), ..page }.disposition(), InterceptAndPress);
+    assert_eq!(out.disposition(), BrowserAndPress, "the browser goes to another origin");
+    assert_eq!(here.disposition(), InterceptAndPress);
+    assert_eq!(AnchorClick { contains_press: false, ..here }.disposition(), BrowserAndPress);
 
-    // Cmd/Ctrl/Shift/Alt clicks, middle-click, target != _self, download, and data-nv-hard-nav
-    // MUST stay BrowserOnly so SPA handlers do not also navigate the current tab.
-    for (btn, meta, ctrl, shift, alt) in [
-        (0, true, false, false, false),
-        (0, false, true, false, false),
-        (0, false, false, true, false),
-        (0, false, false, false, true),
-        (1, false, false, false, false),
-    ] {
-        assert_eq!(
-            resolve_anchor_click(btn, meta, ctrl, shift, alt, None, None, false, internal, orig, true),
-            AnchorClickDisposition::BrowserOnly
-        );
+    for link in [page, out, here] {
+        for held in [KeyModifiers::META, KeyModifiers::CTRL, KeyModifiers::SHIFT, KeyModifiers::ALT] {
+            assert_eq!(AnchorClick { held, ..link }.disposition(), BrowserOnly, "{held:?}");
+        }
+        assert_eq!(AnchorClick { button: 1, ..link }.disposition(), BrowserOnly);
+        assert_eq!(AnchorClick { hard_nav: Some("true"), ..link }.disposition(), BrowserOnly);
+        assert_eq!(AnchorClick { target: Some("_blank"), ..link }.disposition(), BrowserOnly);
+        assert_eq!(AnchorClick { download: true, ..link }.disposition(), BrowserOnly);
     }
-    assert_eq!(
-        resolve_anchor_click(0, false, false, false, false, Some("true"), None, false, internal, orig, true),
-        AnchorClickDisposition::BrowserOnly
-    );
-    assert_eq!(
-        resolve_anchor_click(0, false, false, false, false, None, Some("_blank"), false, internal, orig, true),
-        AnchorClickDisposition::BrowserOnly
-    );
-    assert_eq!(
-        resolve_anchor_click(0, false, false, false, false, None, None, true, internal, orig, true),
-        AnchorClickDisposition::BrowserOnly
-    );
+}
 
-    // Same-page #hash: Press-handled intercepts on plain click, BrowserOnly on Cmd/Ctrl,
-    // and non-Press #hash inside Press ancestor stays BrowserAndPress on plain click.
-    assert_eq!(
-        resolve_anchor_click(0, false, false, false, false, None, None, false, Some("#overview"), orig, true),
-        AnchorClickDisposition::InterceptAndPress
-    );
-    assert_eq!(
-        resolve_anchor_click(0, true, false, false, false, None, None, false, Some("#overview"), orig, true),
-        AnchorClickDisposition::BrowserOnly
-    );
-    assert_eq!(
-        resolve_anchor_click(0, false, false, false, false, None, None, false, Some("#overview"), orig, false),
-        AnchorClickDisposition::BrowserAndPress
-    );
-
-    // Cross-origin plain click keeps native browser nav without preventDefault, while Cmd+click
-    // suppresses Press completely.
-    let ext = Some("https://github.com/org/repo");
-    assert_eq!(
-        resolve_anchor_click(0, false, false, false, false, None, None, false, ext, orig, true),
-        AnchorClickDisposition::BrowserAndPress
-    );
-    assert_eq!(
-        resolve_anchor_click(0, true, false, false, false, None, None, false, ext, orig, true),
-        AnchorClickDisposition::BrowserOnly
-    );
+#[test]
+fn a_link_takes_the_modifiers_it_names_and_no_others() {
+    use AnchorClickDisposition::{BrowserOnly, InterceptAndPress};
+    let (alt, shift, meta) = (KeyModifiers::ALT, KeyModifiers::SHIFT, KeyModifiers::META);
+    for href in ["/docs", "#overview", "https://github.com/org/repo"] {
+        let link = AnchorClick { taken: alt | shift, ..click(href) };
+        for held in [alt, shift, alt | shift] {
+            assert_eq!(AnchorClick { held, ..link }.disposition(), InterceptAndPress, "{href} {held:?}");
+        }
+        for held in [meta, alt | meta] {
+            assert_eq!(AnchorClick { held, ..link }.disposition(), BrowserOnly, "{href} {held:?}");
+        }
+        assert_eq!(AnchorClick { held: alt, button: 1, ..link }.disposition(), BrowserOnly);
+        assert_eq!(link.disposition(), click(href).disposition(), "a plain click is as before");
+        // The browser would open a tab or save a file for the plain click. With Alt, the app acts.
+        assert_eq!(AnchorClick { target: Some("_blank"), held: alt, ..link }.disposition(), InterceptAndPress);
+        assert_eq!(AnchorClick { target: Some("_blank"), ..link }.disposition(), BrowserOnly);
+    }
 }

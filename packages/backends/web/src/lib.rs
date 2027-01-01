@@ -87,6 +87,7 @@ pub mod css;
 pub mod document_host;
 pub mod events;
 pub mod html;
+mod link_click;
 #[cfg(feature = "hydrate")]
 pub mod hydrate;
 pub mod overlay_anchor;
@@ -165,9 +166,7 @@ pub use nativeview_engine::drag::{
     DroppedFileLru, MAX_DROPPED_FILES, NV_INTERNAL_DRAG_MIME,
 };
 pub use events::{
-    find_capture_target_in_chain, is_ancestor_disabled, is_derived_click, is_hard_nav_anchor,
-    is_same_origin_http_href, is_same_page_hash_href, resolve_anchor_click,
-    resolve_pointerdown_dispatch, should_intercept_anchor_click, AnchorClickDisposition,
+    find_capture_target_in_chain, is_ancestor_disabled, is_derived_click, resolve_pointerdown_dispatch,
     WebEventState, IME_PROCESS_KEY_CODE, NODE_KIND_CAPTURE_PRIMARY, NODE_KIND_DISABLED,
     NODE_KIND_GLOBAL_KEY_TARGET, NODE_KIND_VALUE_CONTROL,
 };
@@ -181,6 +180,7 @@ pub use wasm::{read_dom_control_value, sync_dom_control, write_dom_control_disab
 #[cfg(target_arch = "wasm32")]
 pub use events_dom::{WebKeyBeforeAppCtx, WebRootEventSinks, WebRootEventsCtx};
 pub use html::push_attr_escaped;
+pub use link_click::*;
 #[cfg(feature = "ssr")]
 pub use html::{
     push_async_boot_script, push_modulepreload_link, push_query_payload_tag,

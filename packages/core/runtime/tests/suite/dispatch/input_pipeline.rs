@@ -119,7 +119,7 @@ impl RuntimeApp for PipelineApp {
                                 .events
                                 .lock()
                                 .expect("events lock")
-                                .push(format!("app:press:{}", ev.node().raw()));
+                                .push(format!("app:press:{}{}", ev.node().raw(), if ev.alt() { "+alt" } else { "" }));
                         }
                         changed = true;
                     }
@@ -224,7 +224,7 @@ fn priority_ordering_partial_filter_prevent_default_and_non_recursive_synthetic(
             }
             if self.consume_key == Some(ev.key()) {
                 if let Some(target) = self.emit_press_on {
-                    cx.emit_press(target, ev.timestamp());
+                    cx.emit_press(target, ev);
                 }
                 return Disposition::ConsumedPreventDefault;
             }
@@ -301,7 +301,7 @@ fn priority_ordering_partial_filter_prevent_default_and_non_recursive_synthetic(
 
     let mut mixed = EventBatchBuf::new();
     mixed.push_press(SurfaceId::ROOT, btn, TimestampUs(2), 5.0, 5.0);
-    mixed.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(3), key: "c", code: "KeyC", flags: EventFlags::EMPTY, key_code: 67 });
+    mixed.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(3), key: "c", code: "KeyC", flags: EventFlags::MOD_ALT, key_code: 67 });
     mixed.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(4), key: "b", code: "KeyB", flags: EventFlags::EMPTY, key_code: 66 });
     let out = rt
         .dispatch_events_with_outcome(mixed.as_validated())
@@ -315,7 +315,7 @@ fn priority_ordering_partial_filter_prevent_default_and_non_recursive_synthetic(
         [
             format!("app:press:{}", btn.raw()),
             "app:key:b".to_string(),
-            format!("app:press:{}", btn.raw()),
+            format!("app:press:{}+alt", btn.raw()),
         ]
     );
 }
@@ -689,7 +689,7 @@ fn warm_runtime_input_pipeline_allocates_zero_bytes() {
     impl<'a> InputInterceptor<RuntimeInputCtx<'a>> for ZeroAllocInterceptor {
         fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut RuntimeInputCtx<'a>) -> Disposition {
             if ev.key() == "Enter" {
-                cx.emit_press(self.target, ev.timestamp());
+                cx.emit_press(self.target, ev);
                 return Disposition::ConsumedPreventDefault;
             }
             if ev.key() == "k" {

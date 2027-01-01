@@ -3,7 +3,7 @@
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{DragPayload, EventFlags, EventId, InteractionEvent, NodeId};
-use nativeview_tables::tables::{Accessibility, DragDrop, Interaction, KeyboardDismissMode, Layout, PointerCaptureMode, Scroll};
+use nativeview_tables::tables::{Accessibility, DragDrop, Interaction, KeyModifiers, KeyboardDismissMode, Layout, PointerCaptureMode, Scroll};
 use nativeview_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
 use nativeview_engine::drag::{build_internal_drag_payload, DragNodeMeta, DragPayloadRegistry};
@@ -49,6 +49,8 @@ pub struct WebEventState {
     pub drag_payloads: HashMap<NodeId, (String, String)>,
     /// Contributor-supplied [`DragPayload`]s indexed by [`NodeId`].
     pub contributed_drag_payloads: HashMap<NodeId, DragPayload>,
+    /// The modifiers a link takes itself (`Interaction::press_modifiers`), of links that take some.
+    pub press_modifiers: HashMap<NodeId, KeyModifiers>,
     /// Number of live nodes carrying [`NODE_KIND_VALUE_CONTROL`].
     pub value_control_count: u32,
     /// Number of live nodes carrying [`NODE_KIND_CAPTURE_PRIMARY`].
@@ -92,6 +94,7 @@ impl WebEventState {
         Self {
             tracker, node_kinds: Vec::new(), drag_meta: Vec::new(),
             drag_payloads: HashMap::default(), contributed_drag_payloads: HashMap::default(),
+            press_modifiers: HashMap::default(),
             value_control_count: 0, capture_count: 0, global_key_target_count: 0,
             keep_focus_count: 0, keyboard_dismiss_scroll_count: 0, until_found_count: 0,
             draggable_count: 0, drop_target_count: 0, app_answer: None,
@@ -220,6 +223,7 @@ impl WebEventState {
                 self.drag_payloads.remove(&removed);
                 self.contributed_drag_payloads.remove(&removed);
             }
+            self.press_modifiers.remove(&removed);
             self.wheel_nodes.set(removed, false);
             self.claiming_nodes.set(removed, false);
         }
@@ -237,6 +241,7 @@ impl WebEventState {
                 next |= NODE_KIND_OPEN_OVERLAY;
             }
             let (mut hears_wheel, mut can_claim) = (false, false);
+            let mut press_modifiers = KeyModifiers::NONE;
             if value_control_mask != 0 && (store.node_tables(id).raw() & value_control_mask) != 0 {
                 next |= NODE_KIND_VALUE_CONTROL;
             }
@@ -245,8 +250,14 @@ impl WebEventState {
                 else if inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { next |= NODE_KIND_CAPTURE_PRIMARY; }
                 if inter.global_key_target() { next |= NODE_KIND_GLOBAL_KEY_TARGET; }
                 if inter.keep_focus_on_press() { next |= NODE_KIND_KEEP_FOCUS; }
+                press_modifiers = inter.press_modifiers();
                 hears_wheel = inter.listeners().contains(InteractionEvent::Wheel);
                 can_claim = inter.listeners().contains(InteractionEvent::LostPointerCapture);
+            }
+            if press_modifiers.is_empty() {
+                self.press_modifiers.remove(&id);
+            } else {
+                self.press_modifiers.insert(id, press_modifiers);
             }
             self.wheel_nodes.set(id, hears_wheel);
             self.claiming_nodes.set(id, can_claim);
@@ -483,134 +494,6 @@ pub fn resolve_scroll_prepare_dispatch(
 #[inline]
 pub const fn is_derived_click(is_trusted: bool, detail: i32) -> bool {
     is_trusted && detail > 0
-}
-
-/// Returns `true` when an `<a href="...">` explicitly opts out of client-side SPA interception
-/// via `data-nv-hard-nav="true"`.
-#[inline]
-pub fn is_hard_nav_anchor(hard_nav_attr: Option<&str>) -> bool {
-    hard_nav_attr.is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
-}
-
-/// Returns `true` when `href` is a same-page fragment anchor (`#section`, not bare `#` or a path
-/// with a fragment such as `/docs#section`).
-#[inline]
-pub fn is_same_page_hash_href(href: Option<&str>) -> bool {
-    href.is_some_and(|v| v.trim().strip_prefix('#').is_some_and(|frag| !frag.is_empty()))
-}
-
-/// Returns `true` when `href` resolves to a same-origin HTTP(S) destination (relative path/query/
-/// hash, or an absolute/protocol-relative URL matching `page_origin`). Returns `false` for
-/// cross-origin URLs and non-HTTP(S) schemes (`mailto:`, `tel:`, `javascript:`, etc.) so SPA
-/// `Press` click handlers never silently swallow external or protocol navigation.
-pub fn is_same_origin_http_href(href: Option<&str>, page_origin: Option<&str>) -> bool {
-    let raw = match href.map(str::trim) {
-        Some(v) if !v.is_empty() => v,
-        _ => return false,
-    };
-    if let Some(rest) = raw.strip_prefix("//") {
-        let Some(origin) = page_origin.map(str::trim).filter(|o| !o.is_empty()) else {
-            return false;
-        };
-        let Some(origin_auth) = origin
-            .strip_prefix("https://")
-            .or_else(|| origin.strip_prefix("http://"))
-            .or_else(|| origin.split_once("://").map(|(_, a)| a))
-            .map(|a| a.trim_end_matches('/'))
-        else {
-            return false;
-        };
-        let href_auth = rest.split(['/', '?', '#']).next().unwrap_or("");
-        return !href_auth.is_empty() && href_auth.eq_ignore_ascii_case(origin_auth);
-    }
-    if raw.starts_with('/') || raw.starts_with('#') || raw.starts_with('?') {
-        return true;
-    }
-    // Detect RFC 3986 URI scheme before any `/`, `?`, or `#`.
-    let head = raw.split(['/', '?', '#']).next().unwrap_or("");
-    if let Some((scheme, after_colon)) = head.split_once(':')
-        && !scheme.is_empty()
-        && scheme.as_bytes()[0].is_ascii_alphabetic()
-        && scheme
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-    {
-        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-            return false;
-        }
-        let Some(origin) = page_origin.map(str::trim).filter(|o| !o.is_empty()) else {
-            return false;
-        };
-        let Some(rest) = raw[scheme.len() + 1..].strip_prefix("//") else {
-            let _ = after_colon;
-            return false;
-        };
-        let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
-        if auth.is_empty() {
-            return false;
-        }
-        let href_origin = format!("{scheme}://{auth}");
-        return href_origin.eq_ignore_ascii_case(origin.trim_end_matches('/'));
-    }
-    true
-}
-
-/// Returns `true` when a hydrated click on an `<a href="...">` inside an interactive
-/// `InteractionEvent::Press` node should call `preventDefault()` and emit `Press` for
-/// zero-reload SPA navigation.
-#[inline]
-pub fn should_intercept_anchor_click(
-    button: i16,
-    meta: bool,
-    ctrl: bool,
-    shift: bool,
-    alt: bool,
-    target_attr: Option<&str>,
-    has_download: bool,
-) -> bool {
-    if button != 0 || meta || ctrl || shift || alt || has_download {
-        return false;
-    }
-    if let Some(target) = target_attr {
-        let trimmed = target.trim();
-        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("_self") {
-            return false;
-        }
-    }
-    true
-}
-
-/// How `attach_click` handles a click inside an owned `<a href>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnchorClickDisposition {
-    /// Browser-only nav (Cmd/Ctrl/Shift/Alt, non-primary, `target != _self`, `download`, hard-nav).
-    BrowserOnly,
-    /// Same-origin SPA anchor click: call `preventDefault()` and emit `Press`.
-    InterceptAndPress,
-    /// Native browser nav (cross-origin / non-HTTP / non-Press `#hash`) without `preventDefault()`.
-    BrowserAndPress,
-}
-
-/// Pure click disposition for a target inside an owned `<a href="...">`.
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub fn resolve_anchor_click(
-    button: i16, meta: bool, ctrl: bool, shift: bool, alt: bool,
-    hard_nav: Option<&str>, target: Option<&str>, download: bool,
-    href: Option<&str>, page_origin: Option<&str>, anchor_contains_press: bool,
-) -> AnchorClickDisposition {
-    if is_hard_nav_anchor(hard_nav)
-        || !should_intercept_anchor_click(button, meta, ctrl, shift, alt, target, download)
-    {
-        return AnchorClickDisposition::BrowserOnly;
-    }
-    if is_same_origin_http_href(href, page_origin)
-        && (!is_same_page_hash_href(href) || anchor_contains_press)
-    {
-        AnchorClickDisposition::InterceptAndPress
-    } else {
-        AnchorClickDisposition::BrowserAndPress
-    }
 }
 
 #[test]

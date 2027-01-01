@@ -85,6 +85,11 @@ impl<'s, 'e> Emit<'s, 'e> {
         }
     }
 
+    /// The flags of the sample, with the modifiers that were held (none for what core times itself).
+    pub(super) fn input_flags(&self) -> EventFlags {
+        self.ev.map_or(EventFlags::EMPTY, |ev| ev.flags())
+    }
+
     /// The same emitter for pointer `key` (`primary`).
     fn with(&self, key: PointerKey, primary: bool) -> Self {
         Self { key, primary, ..*self }
@@ -463,7 +468,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         if let Some(clicked) = end.clicked {
             let detail = self.interaction.click_count();
-            out.push_press_with_detail(em.surface, clicked, p.timestamp, p.x, p.y, detail);
+            out.push_press_with_modifiers(em.surface, clicked, p.timestamp, p.x, p.y, detail, em.input_flags());
             r.clicked = Some(clicked);
             r.click_count = detail;
             r.outcome.insert(PointerOutcomeFlags::PRESSED);

@@ -19,7 +19,7 @@ use nativeview_style::{
 };
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
-    Accessibility, DebugId, Display, DragDrop, Interaction, Layout, Scroll, Typography, Visual,
+    Accessibility, DebugId, Display, DragDrop, Interaction, KeyModifiers, Layout, Scroll, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -375,6 +375,25 @@ macro_rules! impl_element_builders {
                 handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
             ) -> Self {
                 self.on_event::<Interaction>(InteractionEvent::Press, handler)
+            }
+
+            /// Takes clicks with `modifiers` on this link away from the browser: they reach
+            /// [`Self::on_press`], where `cx.event().alt()` and the others tell them apart. Without
+            /// this, the browser has every click with a modifier for itself and opens a tab or a
+            /// window, or downloads. A press of anything but a link comes with any modifiers.
+            ///
+            /// ```
+            /// # use nativeview_view::{KeyModifiers, Text, prelude::*};
+            /// Text("Chapter 2")
+            ///     .on_press(|cx| if cx.event().alt() { /* beside */ } else { /* here */ })
+            ///     .press_with(KeyModifiers::ALT);
+            /// ```
+            #[inline]
+            pub fn press_with<M>(mut self, modifiers: impl IntoProp<KeyModifiers, M>) -> Self {
+                self.core.push_fast(modifiers.into_fast_op(|tx, n, v| {
+                    tx.edit::<Interaction>(n).press_modifiers(v);
+                }));
+                self
             }
 
             /// Registers a context-menu (`InteractionEvent::ContextMenu`) listener.

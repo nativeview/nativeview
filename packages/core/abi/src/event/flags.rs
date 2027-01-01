@@ -143,6 +143,12 @@ impl EventFlags {
         )
     }
 
+    /// The modifier keys alone, without [`Self::MOD_REPEAT`] and everything else.
+    #[inline(always)]
+    pub const fn modifiers(self) -> Self {
+        Self(self.0 & (Self::MOD_META.0 | Self::MOD_CTRL.0 | Self::MOD_SHIFT.0 | Self::MOD_ALT.0))
+    }
+
     /// Returns a copy with pointer button index (`0..=7`) encoded in [`Self::BUTTON_MASK`].
     #[inline(always)]
     pub const fn with_pointer_button(self, button: u8) -> Self {

@@ -168,6 +168,7 @@ pub use nativeview_abi::{
 };
 pub use nativeview_reactive::with_component_mount;
 pub use nativeview_tables::tables::AriaRole;
+pub use nativeview_tables::tables::KeyModifiers;
 pub use nativeview_tables::tables::MaintainVisibleContentPosition;
 pub use node::{
     LeafNode, ListItem, ListMarker, Node, NodeDataExt, OrderedList, Text, TextView, UnorderedList,
@@ -345,7 +346,7 @@ pub mod prelude {
     };
     pub use crate::{define_split_fn, define_split_view, lazy_split_view};
     pub use nativeview_reactive::with_component_mount;
-    pub use nativeview_tables::tables::{AriaRole, MaintainVisibleContentPosition};
+    pub use nativeview_tables::tables::{AriaRole, KeyModifiers, MaintainVisibleContentPosition};
 }
 
 /// Reads the owned [`nativeview_tables::tables::TextContent`] of the node matching `test_id`

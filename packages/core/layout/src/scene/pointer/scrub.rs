@@ -158,7 +158,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
         if let Some(ScrubTarget::Node(node)) = step.activated {
-            out.push_press_with_detail(em.surface, node, em.timestamp, at[0], at[1], 1);
+            out.push_press_with_modifiers(em.surface, node, em.timestamp, at[0], at[1], 1, em.input_flags());
             r.clicked = Some(node);
             r.click_count = 1;
             r.outcome.insert(PointerOutcomeFlags::PRESSED);

@@ -166,7 +166,7 @@ impl<'a> InputInterceptor<RuntimeInputCtx<'a>> for TvRuntimeInput {
                 let Some(focused) = cx.focused() else {
                     return Disposition::PassThrough;
                 };
-                cx.emit_press(focused, ev.timestamp());
+                cx.emit_press(focused, ev);
                 Disposition::ConsumedPreventDefault
             }
             _ => Disposition::PassThrough,
