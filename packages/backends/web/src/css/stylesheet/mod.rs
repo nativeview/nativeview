@@ -480,7 +480,7 @@ impl StyleSheetCache {
 /// Whether a plugin class rule body is a complete wrapped at-rule (`@supports ...{.c{...}}`,
 /// `@starting-style{.c.c{...}}`) rather than a bare declaration list for `.c{...}`.
 #[inline]
-fn is_wrapped_rule(decls: &str) -> bool {
+pub(crate) fn is_wrapped_rule(decls: &str) -> bool {
     decls.starts_with('@')
 }
 

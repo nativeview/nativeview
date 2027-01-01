@@ -1,9 +1,10 @@
 //! Static SSR of the official docs whose first paint already matches the visitor's appearance.
 //!
 //! Pages render once in the base appearance (dark, standard contrast). The same route is rendered
-//! again for every other appearance and diffed into unlayered override rules carrying only the
-//! changed properties ([`nativeview_backend_web::ssr_variants`]), scoped on
-//! `<html data-nv-appearance>`. [`THEME_MODE_BOOT_SCRIPT`] sets that attribute before first paint
+//! again for every other appearance and compared into override rules with only the changed
+//! properties, each in the layer and under the conditions of the rule it changes
+//! ([`nativeview_backend_web::ssr_variants`]), scoped on `<html data-nv-appearance>`.
+//! [`THEME_MODE_BOOT_SCRIPT`] sets that attribute before first paint
 //! from the persisted user mode and `prefers-color-scheme` / `prefers-contrast`, so a light-OS
 //! visitor never sees a dark flash, and hydration adopts every node unchanged (only colors differ
 //! between the variants). The client removes the node overrides (`<style
@@ -37,6 +38,11 @@ m=localStorage.getItem(\"nv-docs-theme-mode\");if(m===\"light\"||m===\"dark\")d.
 d.setAttribute(\"data-nv-appearance\",(m||(q(\"(prefers-color-scheme: dark)\")?\"dark\":\"light\"))+(q(\"(prefers-contrast: more)\")?\"-hc\":\"\"))}catch(e){}</script>";
 
 pub use crate::host::{APPEARANCE_STYLE_ATTR, appearance_token};
+
+/// Selects the `<html>` element while `appearance` is on.
+pub fn appearance_condition(appearance: Appearance) -> String {
+    format!("[data-nv-appearance=\"{}\"]", appearance_token(appearance))
+}
 
 /// The appearance static pages render in; every other one is emitted as overrides.
 const BASE: Appearance = Appearance { scheme: ColorScheme::Dark, contrast: ContrastLevel::Standard };
@@ -171,12 +177,11 @@ fn render_page(
         let rules = base_snapshot
             .overrides_for(surface.store())
             .map_err(|e| format!("docs SSR '{route}': {e}"))?;
-        let scope = format!("html[data-nv-appearance=\"{}\"]", appearance_token(appearance));
-        write_scoped_overrides(&rules, &scope, &mut nodes);
+        write_scoped_overrides(&rules, &appearance_condition(appearance), &mut nodes);
         write_variant(&mut chrome, appearance, |scope, out| write_chrome(out, scope, appearance));
     }
     for appearance in [BASE, VARIANTS[0], VARIANTS[1], VARIANTS[2]] {
-        let scope = format!("html[data-nv-appearance=\"{}\"]", appearance_token(appearance));
+        let scope = format!("html{}", appearance_condition(appearance));
         write_chrome(&mut chrome, &scope, appearance);
     }
     let head = format!(
@@ -328,8 +333,7 @@ mod tests {
                     ref_backend.css_class_naming(),
                 )
                 .expect("ref overrides");
-                let scope = format!("html[data-nv-appearance=\"{}\"]", appearance_token(appearance));
-                write_scoped_overrides(&rules, &scope, &mut ref_nodes);
+                write_scoped_overrides(&rules, &appearance_condition(appearance), &mut ref_nodes);
             }
 
             // Fast path: `reconcile_frame`-only stores + cached `SsrBaseStyleSnapshot` + reused backend.

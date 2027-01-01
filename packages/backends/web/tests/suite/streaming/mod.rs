@@ -10,3 +10,5 @@ mod snapshot_ssg;
 mod ssr_shell;
 #[cfg(feature = "ssr")]
 mod ssr_variants;
+#[cfg(feature = "ssr")]
+mod ssr_variant_rules;

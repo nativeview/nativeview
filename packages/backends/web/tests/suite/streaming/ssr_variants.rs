@@ -63,7 +63,7 @@ fn a_shared_base_class_that_diverges_falls_back_to_node_ids() {
 }
 
 #[test]
-fn properties_only_the_base_declares_are_unset() {
+fn properties_only_the_base_declares_go_back_to_the_layer_before() {
     let reg = WebTableRegistry::new();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -84,7 +84,7 @@ fn properties_only_the_base_declares_are_unset() {
     tx.commit_into(&mut changes);
     let rules = ssr_style_overrides(&store, &variant, &reg).expect("same tree");
     assert_eq!(rules.len(), 1, "{rules:?}");
-    assert!(rules[0].declarations.contains("border-radius:unset;"), "{rules:?}");
+    assert!(rules[0].declarations.contains("border-radius:revert-layer;"), "{rules:?}");
     assert!(rules[0].declarations.contains("background:#f6f6f8"), "{rules:?}");
 }
 
@@ -110,11 +110,11 @@ fn scoped_output_prefixes_every_selector_and_merges_equal_declarations() {
     let rules = ssr_style_overrides(&base, &tree(&[LIGHT, LIGHT]), &reg).expect("same tree");
     assert_eq!(rules.len(), 2);
     let mut css = String::new();
-    write_scoped_overrides(&rules, "html.x", &mut css);
-    assert_eq!(css.matches('{').count(), 1, "equal declarations share one rule: {css}");
+    write_scoped_overrides(&rules, ".x", &mut css);
+    assert_eq!(css.matches('{').count(), 2, "equal declarations share one rule in the layer: {css}");
     let struct_sel = match nativeview_backend_web::CssClassNaming::default() {
-        nativeview_backend_web::CssClassNaming::Readable => "html.x .n",
-        nativeview_backend_web::CssClassNaming::Compact => "html.x ._n",
+        nativeview_backend_web::CssClassNaming::Readable => "html:where(.x) .n",
+        nativeview_backend_web::CssClassNaming::Compact => "html:where(.x) ._n",
     };
     assert_eq!(css.matches(struct_sel).count(), 2, "{css}");
 }
@@ -169,11 +169,11 @@ fn plugin_class_rules_diff_when_structural_rule_is_absent_or_unchanged() {
         "styled node with unchanged structural_rule must emit plugin diff only: {rules:?}"
     );
 
-    // 2. Plugin rule present in base, absent in variant -> `:unset;`.
+    // 2. Plugin rule present in base, absent in variant -> `:revert-layer;`.
     let cleared = make("", "");
     let unset_rules = ssr_style_overrides(&dark, &cleared, &reg).expect("same tree");
     assert_eq!(unset_rules.len(), 2, "{unset_rules:?}");
-    assert!(unset_rules.iter().all(|r| r.declarations == "accent-color:unset;"), "{unset_rules:?}");
+    assert!(unset_rules.iter().all(|r| r.declarations == "accent-color:revert-layer;"), "{unset_rules:?}");
 
     // 3. Plugin rule absent in base (no classes at all on `bare`), added in variant -> `[data-nv-id]`.
     let added = ssr_style_overrides(&cleared, &light, &reg).expect("same tree");
@@ -241,7 +241,7 @@ fn subset_class_collisions_fall_back_to_node_ids_and_order_after_class_rules() {
     assert_eq!(rules2[1].declarations, "background:#f6f6f8;");
 
     let mut css = String::new();
-    write_scoped_overrides(&rules2, "html.x", &mut css);
+    write_scoped_overrides(&rules2, ".x", &mut css);
     let class_pos = css.find(plug_sel).expect("class selector");
     let id_pos = css.find("[data-nv-id=").expect("id selector");
     assert!(class_pos < id_pos, "write_scoped_overrides must emit class rules before [data-nv-id]: {css}");
@@ -369,10 +369,10 @@ fn nested_css_blocks_never_leak_or_corrupt_ssr_style_overrides() {
 
     let unset = ssr_style_overrides(&dark, &cleared, &reg).expect("matching tree");
     assert_eq!(unset.len(), 1, "{unset:?}");
-    assert_eq!(unset[0].declarations, "--nv-nested-fg:unset;");
+    assert_eq!(unset[0].declarations, "--nv-nested-fg:revert-layer;");
     assert!(
         !unset[0].declarations.contains('{') && !unset[0].declarations.contains("pointer-events"),
-        "nested blocks must never leak into :unset overrides: {:?}",
+        "nested blocks must never leak into overrides: {:?}",
         unset[0].declarations
     );
 }
@@ -457,7 +457,7 @@ fn round_trip_base_plus_overrides_equals_variant_for_every_node() {
         naming: CssClassNaming,
     ) -> BTreeMap<NodeId, (Vec<String>, BTreeMap<String, String>)> {
         let mut rules_by_class: BTreeMap<String, String> = BTreeMap::new();
-        let mut html_by_node: BTreeMap<NodeId, Vec<String>> = BTreeMap::new();
+        let mut html_by_node: BTreeMap<NodeId, (Vec<String>, BTreeMap<String, String>)> = BTreeMap::new();
 
         // Use the public SSR output to read every class stylesheet rule and every node's classes.
         let mut backend = WebBackend::new();
@@ -557,18 +557,21 @@ fn round_trip_base_plus_overrides_equals_variant_for_every_node() {
             } else {
                 Vec::new()
             };
-            html_by_node.insert(NodeId::from_raw(raw_id).expect("valid node id"), classes);
+            let inline = tag_tail.split_once("style=\"").and_then(|(_, style)| style.split_once('"'));
+            let inline = inline.map_or_else(BTreeMap::new, |(style, _)| parse_top_decls(style));
+            html_by_node.insert(NodeId::from_raw(raw_id).expect("valid node id"), (classes, inline));
             h = &h[tag_end..];
         }
 
         let mut out = BTreeMap::new();
-        for (node, classes) in html_by_node {
+        for (node, (classes, inline)) in html_by_node {
             let mut decls = BTreeMap::new();
             for cls in &classes {
                 if let Some(body) = rules_by_class.get(cls) {
                     decls.extend(parse_top_decls(body));
                 }
             }
+            decls.extend(inline);
             out.insert(node, (classes, decls));
         }
         out
@@ -604,10 +607,10 @@ fn round_trip_base_plus_overrides_equals_variant_for_every_node() {
                     }
                     if selector_matches(&rule.selector, node, classes) {
                         for (prop, val) in parse_top_decls(&rule.declarations) {
-                            if val == "unset" {
+                            if val == "revert-layer" {
                                 merged.remove(&prop);
                             } else {
-                                merged.insert(prop, val);
+                                merged.insert(prop, val.trim_end_matches("!important").to_owned());
                             }
                         }
                     }
@@ -620,7 +623,7 @@ fn round_trip_base_plus_overrides_equals_variant_for_every_node() {
 
     // Build base + variant exercising:
     //  n0, n1: shared base class, uniform change -> class override
-    //  n2, n3: shared base class, diverging change + property dropped -> `[data-nv-id]` + `:unset;`
+    //  n2, n3: shared base class, diverging change + property dropped -> `[data-nv-id]` + `:revert-layer;`
     //  n4:     subset class + plugin class collision
     //  n5:     classless in base, gains style + plugin in variant -> `[data-nv-id]`
     let build = |variant: bool| {

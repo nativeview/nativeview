@@ -573,19 +573,15 @@ mod tests {
         let mut reg = WebTableRegistry::new();
         reg.register(GaugeWebSystem);
         let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
-        assert_eq!(overrides.len(), 2, "{overrides:?}");
         let expected_prefix = match nativeview_backend_web::CssClassNaming::default() {
             nativeview_backend_web::CssClassNaming::Readable => ".nv-g-",
             nativeview_backend_web::CssClassNaming::Compact => "._p",
         };
-        assert!(
-            overrides.iter().any(|r| r.selector.starts_with(expected_prefix) && r.declarations == "--nv-gauge-tint:#0284c7;"),
-            "{overrides:?}"
-        );
-        assert!(
-            overrides.iter().any(|r| r.selector.contains(LINEAR_BASE_CLASS) && r.declarations == "--nv-gauge-tint:#0284c7;"),
-            "{overrides:?}"
-        );
+        let [both] = overrides.as_slice() else {
+            panic!("the ring and the track share the class of the tint: {overrides:?}")
+        };
+        assert!(both.selector.starts_with(expected_prefix), "{both:?}");
+        assert_eq!(both.declarations, "--nv-gauge-tint:#0284c7;");
     }
 
     #[test]
@@ -615,12 +611,9 @@ mod tests {
         reg.register(GaugeWebSystem);
         let overrides = ssr_style_overrides(&base, &variant, &reg).expect("same tree");
         assert!(
-            overrides.iter().any(|r| r.declarations.contains("background:color-mix(")),
-            "clearing Visual::background in variant must restore base track background, not unset: {overrides:?}"
+            overrides.iter().any(|r| r.layer() == "nv-s" && r.declarations.contains("background:revert-layer;")),
+            "without Visual::background the track background of the base layer shows: {overrides:?}"
         );
-        assert!(
-            overrides.iter().all(|r| !r.declarations.contains("background:unset;") && !r.declarations.contains("background-color:unset;")),
-            "must never emit unlayered background:unset that wipes the linear track: {overrides:?}"
-        );
+        assert!(overrides.iter().all(|r| r.layer() != "nv-base"), "the base layer does not change: {overrides:?}");
     }
 }

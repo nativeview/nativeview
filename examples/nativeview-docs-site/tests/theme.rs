@@ -9,7 +9,7 @@ use nativeview_abi::{
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_docs::DocsViewport;
-use nativeview_docs_site::ssr::{APPEARANCE_STYLE_ATTR, THEME_MODE_BOOT_SCRIPT, appearance_overrides, appearance_token};
+use nativeview_docs_site::ssr::{APPEARANCE_STYLE_ATTR, THEME_MODE_BOOT_SCRIPT, appearance_condition, appearance_overrides};
 use nativeview_docs_site::{
     DocsHost, DocsSiteModule, THEME_MODE_STORAGE_KEY, create_nv_docs_surface_full, embedded_compiled_site,
     render_docs_ssr,
@@ -318,7 +318,7 @@ fn static_ssr_ships_overrides_for_every_appearance() {
         ] {
             let rules = appearance_overrides(route, appearance).expect("identical trees");
             assert!(rules.len() > 10, "{route} {appearance:?}: {} overrides", rules.len());
-            let scope = format!("html[data-nv-appearance=\"{}\"]", appearance_token(appearance));
+            let scope = format!("html:where({})", appearance_condition(appearance));
             assert!(ssr.head.contains(&scope), "{route}: overrides scoped on {scope}");
             // `var(--nv-*)` colors (inline code, separators) restyle before hydration too.
             assert!(ssr.head.contains(&format!("{scope}:root{{--nv-")), "{route}: token palette for {scope}");

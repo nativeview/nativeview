@@ -324,7 +324,7 @@ mod tests {
 
         let to_untinted = ssr_style_overrides(&dark, &untinted, &reg).expect("same tree");
         assert_eq!(to_untinted.len(), 1, "{to_untinted:?}");
-        assert_eq!(to_untinted[0].declarations, "--nv-svg-tint:unset;");
+        assert_eq!(to_untinted[0].declarations, "--nv-svg-tint:revert-layer;");
 
         // Untinted `<svg>` inside an ancestor with `Typography::color` inherits it; explicit `Svg::tint` overrides it
         // via `--nv-svg-tint` without colliding with `Typography::color` even when co-attached on the same node.
@@ -352,7 +352,7 @@ mod tests {
         assert!(co_ssr.style_css.contains("--nv-svg-tint:#0f172a;"), "{}", co_ssr.style_css);
 
         // Removing `Svg::tint` on a node with co-attached `Typography::color` emits ONLY
-        // `--nv-svg-tint:unset;`, preserving the node's own `color:#008000;` so `currentColor` works.
+        // `--nv-svg-tint:revert-layer;`, preserving the node's own `color:#008000;` so `currentColor` works.
         let mut co_base = NodeStore::new();
         {
             let mut tx = co_base.tx();
@@ -375,9 +375,9 @@ mod tests {
         }
         let co_overrides = ssr_style_overrides(&co_base, &co_variant, &reg).expect("same tree");
         assert_eq!(co_overrides.len(), 1, "{co_overrides:?}");
-        assert_eq!(co_overrides[0].declarations, "--nv-svg-tint:unset;");
+        assert_eq!(co_overrides[0].declarations, "--nv-svg-tint:revert-layer;");
         assert!(
-            !co_overrides[0].declarations.contains("color:unset"),
+            !co_overrides[0].declarations.contains(";color:"),
             "clearing Svg::tint must never unset co-attached Typography::color: {co_overrides:?}"
         );
 

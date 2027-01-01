@@ -158,6 +158,11 @@ impl Page {
         if !reset.is_empty() {
             html += &format!("<style>@layer nv-base{{[data-nv-id]{{{reset}}}}}</style>");
         }
+        Self::from_html(&html, web)
+    }
+
+    /// A document in a frame of its own, 1000 pixels wide.
+    pub fn from_html(html: &str, web: WebBackend) -> Self {
         let frame = append("iframe");
         let root = js_sys::Function::new_with_args(
             "frame,html",
@@ -174,6 +179,13 @@ impl Page {
             frame: Some(frame),
             _web: web,
         }
+    }
+
+    /// The width of the viewport of the page in the frame.
+    pub fn resize(&self, width: u32) {
+        let frame = self.frame.as_ref().expect("a page in a frame");
+        let style = format!("border:0;width:{width}px;height:800px");
+        frame.set_attribute("style", &style).expect("a width");
     }
 
     pub fn element(&self, id: NodeId) -> web_sys::Element {

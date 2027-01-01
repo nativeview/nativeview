@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## The First Paint Has the Colors of the Appearance in Every State
+
+- **Hover, focus, small screens** (`nativeview-backend-web`, `ssr_variants`): a page from the server that was rendered in one appearance and opened in another took the colors of the other one only where they always apply. A color under the pointer, with the focus, in a `@media` or a `@container` rule stayed that of the first appearance until hydration, and without JavaScript for good. A node with another color of its own lost these states altogether, because the overrides stood above all of them.
+- **Each override stands in the layer of the rule it changes**, under the same conditions and states, and weighs one element more than this rule. So it wins over this one and over no other rule of the node. A rule that only one appearance has is added or taken back.
+- **Colors in the `style` attribute**, such as `placeholder_color`, and an `opacity` there are compared as well.
+- **Changed**: `write_scoped_overrides` takes a condition on the `<html>` element, such as `[data-theme="dark"]`, or `""`, where it took a whole selector. What the variant does not set is `revert-layer` and no longer `unset`, so the styles of the base layer show again.
+- The landing page of the docs gains 7.6 KB of HTML, 0.6 KB compressed.
+
 ## More Places for a Panel (`DockLayout`)
 
 - **Swap**: a panel that people let go a bit below the middle of another one changes places with it. The middle itself still adds a tab. While the panel is over the middle, both choices are on the screen. `center_drop` can leave one of the two: `DockCenterDrop::Tab`, or `DockCenterDrop::Swap` for a dock without tabs, where a header and a folded group swap as well. Tabs that a saved layout has stay. Sizes stay with the places, and the minimums of a panel go along with it.
