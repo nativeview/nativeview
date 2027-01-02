@@ -86,13 +86,54 @@ fn web_bundles_reuse_bindings_generated_in_the_same_job() {
         let build = command(consumer);
         let generate = command("cargo run --locked -p nativeview-xtask -- codegen abi");
         assert!(generate < build, "{name}");
-        assert_eq!(steps[generate]["if"], steps[build]["if"]);
+        let condition = steps[build]["if"].as_str().unwrap_or_default();
+        let needs = format!("steps.{}.outcome == 'success'", steps[generate]["id"].as_str().unwrap_or_default());
+        assert!(steps[build]["if"] == steps[generate]["if"] || condition.contains(&needs), "{name}: {condition}");
         assert_eq!(steps[build]["env"]["NV_SKIP_CODEGEN"], "1", "{name}");
     }
 }
 
+/// A failure that ends the job hides everything after it.
 #[test]
-fn ci_stops_on_the_first_failed_lint_or_native_command() {
+fn ci_shows_every_failure_of_a_run() {
+    let wf = workflow(".github/workflows/ci.yml");
+    for name in ["linux", "macos", "windows"] {
+        let steps = steps(job(&wf, name));
+        let prepare = steps.iter().position(|s| s["id"] == "prepare").expect("the step `prepare`");
+        for step in &steps[prepare + 1..] {
+            let condition = step["if"].as_str().unwrap_or_default();
+            assert!(condition.contains("!cancelled()") || condition.contains("always()"), "{name}: {step}");
+        }
+        for line in run_text(job(&wf, name)).lines().map(str::trim) {
+            if line.starts_with("cargo test --workspace") || line.starts_with("cargo test --locked -p nativeview-arch-invariants --no") {
+                assert!(line.contains("--no-fail-fast"), "{name}: {line}");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn keep_going_runs_everything_and_fails_if_one_command_did() {
+    let run = |script: &str| {
+        let file = tempfile::NamedTempFile::new().expect("script");
+        fs::write(file.path(), script).expect("write");
+        let out = std::process::Command::new("bash")
+            .arg(repo_root().join("scripts/keep-going.sh"))
+            .arg(file.path())
+            .output()
+            .expect("bash");
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    assert_eq!(run("echo one\n# a comment\necho two\n"), (Some(0), "one\ntwo\n".to_owned()));
+    let (code, out) = run("echo one\nbash -c 'exit 3'\necho two\nls /no/such/file 2>/dev/null");
+    assert_eq!(code, Some(1));
+    assert_eq!(out, "one\ntwo\n::error::failed: bash -c 'exit 3'\n::error::failed: ls /no/such/file 2> /dev/null\n");
+    assert_eq!(run("if false; then echo no; fi\nfalse || echo handled\n"), (Some(0), "handled\n".to_owned()));
+}
+
+#[test]
+fn ci_fails_on_a_failed_lint_or_native_command() {
     let wf = workflow(".github/workflows/ci.yml");
     let linux = run_text(job(&wf, "linux"));
     // Bash's errexit does not apply to the left side of an && list.
@@ -103,12 +144,13 @@ fn ci_stops_on_the_first_failed_lint_or_native_command() {
     // GitHub sets ErrorActionPreference to Stop, but pwsh otherwise only returns
     // the last external process's exit code to the runner.
     let windows = steps(job(&wf, "windows"));
-    for tool in ["cargo", "cmake"] {
-        let script = windows
-            .iter()
-            .filter_map(|s| s["run"].as_str())
-            .find(|r| r.lines().any(|line| line.starts_with(tool)))
-            .expect(tool);
+    let scripts: Vec<&str> = windows
+        .iter()
+        .filter_map(|s| s["run"].as_str())
+        .filter(|r| r.lines().any(|line| line.starts_with("cargo") || line.starts_with("cmake")))
+        .collect();
+    assert!(scripts.len() > 2, "{scripts:?}");
+    for script in scripts {
         let first = script
             .lines()
             .map(str::trim)

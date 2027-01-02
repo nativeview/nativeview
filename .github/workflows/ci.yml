@@ -87,18 +87,6 @@ jobs:
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
 
-      - name: Run L2 hybrid lints (arch-invariants + ast-grep + cargo-deny + workspace-hack drift)
-        env:
-          # Empty outside pull requests: the guard falls back to `git merge-base HEAD origin/main`.
-          NV_PLACEMENT_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          cargo test --locked -p nativeview-arch-invariants
-          npm install -g @ast-grep/cli@0.51.3
-          ast-grep test
-          ast-grep scan
-          cargo deny check
-          cargo hakari generate --diff
-
       - name: Install native dependencies
         run: |
           sudo apt-get update
@@ -124,26 +112,62 @@ jobs:
           path: ~/.cache/native-view-engine/yoga
           key: yoga-${{ hashFiles('packages/modules/layout-yoga/rev.txt') }}
 
-      - name: Build and test Rust workspace + Skia shell + WASM check
+      # Every step after this one runs also when another one has failed, so that a run shows all that is broken.
+      - name: Generate the bindings and build what the tests load
+        id: prepare
         run: |
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
-          RN_REACT_COMMON_DIR="$(bash scripts/fetch-yoga.sh)"
-          export RN_REACT_COMMON_DIR
-          export NV_REQUIRE_YOGA=1
+          yoga="$(bash scripts/fetch-yoga.sh)"
+          printf '%s\n' "RN_REACT_COMMON_DIR=$yoga" "NV_REQUIRE_YOGA=1" >> "$GITHUB_ENV"
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
+
+      - name: Architecture rules (arch-invariants)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          # Empty outside pull requests: the guard falls back to `git merge-base HEAD origin/main`.
+          NV_PLACEMENT_BASE: ${{ github.event.pull_request.base.sha }}
+        run: cargo test --locked -p nativeview-arch-invariants --no-fail-fast
+
+      - name: ast-grep
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          npm install -g @ast-grep/cli@0.51.3
+          ast-grep test
+          ast-grep scan
+
+      - name: cargo-deny
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: cargo deny check
+
+      - name: workspace-hack drift (hakari)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: cargo hakari generate --diff
+
+      - name: Test the Rust workspace
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
           # Also runs every golden suite (nativeview-golden, nativeview-backend-skia, nativeview-skia-shell are members;
           # [INV:golden-artifacts-out-of-tree] checks every `tests/goldens/` crate is).
-          cargo test --workspace --exclude nativeview-arch-invariants
+          cargo test --workspace --exclude nativeview-arch-invariants --no-fail-fast
+
+      - name: Test with other features, and every binary and benchmark
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash scripts/keep-going.sh {0}
+        run: |
           cargo test --locked -p nativeview-backend-web-runtime --all-features
           cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
-          cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
-          cargo clippy --locked -p nativeview-backend-skia --features skia-vulkan -- -D warnings
-          cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-vulkan -- -D warnings
-          cargo clippy --locked -p nativeview-skia-shell --features skia-vulkan -- -D warnings
           cargo run -p nativeview-skia-shell -- --help
           cargo bench --no-run
+          # [INV:module-scaffold-roundtrip] end to end: build, lint and test the `nv new module`
+          # output and run `nv codegen abi` on it (reuses the warm workspace build, ~1.5 min).
+          cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --ignored
+
+      - name: Check the web crates for wasm32
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash scripts/keep-going.sh {0}
+        run: |
           cargo check --locked -p nativeview-web-shell --target wasm32-unknown-unknown
           cargo check --locked -p nativeview-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
           cargo check --locked -p nativeview-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
@@ -152,6 +176,15 @@ jobs:
           cargo check --locked -p nativeview-backend-web-runtime --features dev --target wasm32-unknown-unknown
           cargo check --locked -p nativeview-backend-web-runtime --features multi-window --target wasm32-unknown-unknown
           cargo check --locked -p nativeview-backend-web-runtime --all-features --target wasm32-unknown-unknown
+
+      - name: Clippy
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash scripts/keep-going.sh {0}
+        run: |
+          cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+          cargo clippy --locked -p nativeview-backend-skia --features skia-vulkan -- -D warnings
+          cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-vulkan -- -D warnings
+          cargo clippy --locked -p nativeview-skia-shell --features skia-vulkan -- -D warnings
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo clippy --locked -p nativeview-web-shell --target wasm32-unknown-unknown -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --no-default-features --lib -- -D warnings
@@ -160,20 +193,21 @@ jobs:
           cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --all-features --lib -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink-app --features tv-web --lib -- -D warnings
-          # [INV:module-scaffold-roundtrip] end to end: build, lint and test the `nv new module`
-          # output and run `nv codegen abi` on it (reuses the warm workspace build, ~1.5 min).
-          cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --ignored
 
       - name: Setup Dart (host-dart runtime suite)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         uses: dart-lang/setup-dart@v1
 
       - name: Host runtimes (host-cxx CTest ASan + UBSan, Java, Dart VM/FFI/JS, TypeScript)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: ./scripts/host-runtimes.sh cxx java dart ts
 
       - name: Host kits (web-kit, rn-kit, nitro-ui-kit typecheck, build, and manifest checks)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: ./scripts/check-all.sh --only host-kits
 
       - name: Native modules C++ (camera, ASan + UBSan)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           for mod in camera/cxx; do
             cmake -S "packages/modules/$mod" -B "build/modules/$mod" -G Ninja -DNV_HOST_CXX_BUILD_TESTS=OFF \
@@ -185,6 +219,7 @@ jobs:
           done
 
       - name: Build Web WASM bundle and run headless Chrome CDP E2E
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         env:
           NV_SKIP_CODEGEN: "1"
         run: |
@@ -220,6 +255,7 @@ jobs:
           NV_CHROME_BIN="$CHROME_PATH" node hosts/web-shell/tests/appearance.mjs
 
       - name: Verify docs content, static SSR build & headless Chrome E2E
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         env:
           NV_SKIP_CODEGEN: "1"
         run: |
@@ -232,6 +268,7 @@ jobs:
           node examples/nativeview-docs-site/e2e/run.mjs dist/docs --shots-dir /tmp/nv-landing-shots
 
       - name: Build and test Qt 6 backend & host shell (Widgets + Quick, offscreen)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           cmake -S packages/backends/qt -B build/backend-qt-standalone -G Ninja -DNV_MODULES=""
           cmake --build build/backend-qt-standalone
@@ -245,6 +282,7 @@ jobs:
             ctest --test-dir build/qt-shell-nomod --output-on-failure
 
       - name: Build and test GTK4 backend & host shell (Xvfb)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           cmake -S packages/backends/gtk -B build/backend-gtk-standalone -G Ninja -DNV_MODULES=""
           cmake --build build/backend-gtk-standalone
@@ -259,6 +297,7 @@ jobs:
 
       # GCC-only diagnostics (`-Wdangling-reference`, aggregate rules, …) the MSVC Windows job misses.
       - name: Cross-build Windows backend & host shell (MinGW-w64 GCC -Werror)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           cmake -S packages/backends/windows -B build/backend-windows-mingw -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
@@ -276,6 +315,7 @@ jobs:
           cmake --build build/http-windows-mingw
 
       - name: Build and test Android JNI host bridge
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
           cmake -S packages/core/host-java/jni -B build/host-java-jni -G Ninja
@@ -411,29 +451,49 @@ jobs:
           path: ~/.cache/native-view-engine/yoga
           key: yoga-${{ hashFiles('packages/modules/layout-yoga/rev.txt') }}
 
-      - name: Build and test Rust workspace + Skia shell
+      # Every step after this one runs also when another one has failed, so that a run shows all that is broken.
+      - name: Generate the bindings and build what the tests load
+        id: prepare
         run: |
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
-          RN_REACT_COMMON_DIR="$(bash scripts/fetch-yoga.sh)"
-          export RN_REACT_COMMON_DIR
-          export NV_REQUIRE_YOGA=1
+          yoga="$(bash scripts/fetch-yoga.sh)"
+          printf '%s\n' "RN_REACT_COMMON_DIR=$yoga" "NV_REQUIRE_YOGA=1" >> "$GITHUB_ENV"
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace -p nativeview-runtime-cdylib -p nativeview-host-fixtures
+
+      - name: Architecture rules (arch-invariants)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
           # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
-          cargo test --locked -p nativeview-arch-invariants -- --skip growth::placement_tables_only_shrink
+          cargo test --locked -p nativeview-arch-invariants --no-fail-fast -- --skip growth::placement_tables_only_shrink
+
+      - name: Test the Rust workspace
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
           # Also runs every golden suite (see the Linux job).
-          cargo test --workspace --exclude nativeview-arch-invariants
+          cargo test --workspace --exclude nativeview-arch-invariants --no-fail-fast
+
+      - name: Test with other features, and every binary and benchmark
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash scripts/keep-going.sh {0}
+        run: |
           cargo test --locked -p nativeview-backend-web-runtime --all-features
           cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
+          cargo run -p nativeview-skia-shell -- --help
+          cargo bench --no-run
+
+      - name: Clippy
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash scripts/keep-going.sh {0}
+        run: |
           cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nativeview-backend-skia --features skia-metal -- -D warnings
           cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-metal -- -D warnings
           cargo clippy --locked -p nativeview-skia-shell --features skia-metal -- -D warnings
-          cargo run -p nativeview-skia-shell -- --help
-          cargo bench --no-run
 
       - name: Build and test macOS AppKit host shell
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           cmake -S hosts/macos-shell -B build/macos-shell -G Ninja
           cmake --build build/macos-shell
@@ -446,6 +506,7 @@ jobs:
             ctest --test-dir build/macos-shell --output-on-failure
 
       - name: Build and test macOS AppKit host shell with all paint modules + empty NV_MODULES
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           cmake -S hosts/macos-shell -B build/macos-shell-paint-modules -G Ninja \
             -DNV_SKIP_CODEGEN=ON \
@@ -466,6 +527,7 @@ jobs:
           fi
 
       - name: Build iOS Simulator host shell (base + all optional modules)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)" \
             IPHONEOS_DEPLOYMENT_TARGET=17.0 \
@@ -506,14 +568,17 @@ jobs:
           otool -L build/ios-shell-all/nv_ios_shell | grep -q 'ImageIO'
 
       - name: Host runtime Swift (host-swift debug + release, arm64_32)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: ./scripts/host-runtimes.sh swift
 
       - name: Host kits Apple manifests (nitro-ui-kit Package.swift + rn-kit podspec syntax)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           swiftc -parse hosts/nitro-ui-kit/Package.swift
           ruby -c hosts/rn-kit/NativeViewReactNative.podspec
 
       - name: Native modules (camera AppKit adapter, ASan + UBSan)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           cmake -S packages/modules/camera/apple -B build/modules/camera-apple -G Ninja -DNV_HOST_CXX_BUILD_TESTS=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
@@ -523,6 +588,7 @@ jobs:
           ctest --test-dir build/modules/camera-apple --output-on-failure
 
       - name: Test Apple Core, SwiftUI backend, visual component modules, and Standard Swift pack
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           cargo build --locked -p nativeview-runtime-cdylib -p nativeview-host-fixtures
           export NV_RUNTIME_LIB="$PWD/target/debug/libnv_runtime.dylib"
@@ -542,12 +608,14 @@ jobs:
           swift test --package-path packages/packs/standard-swift -Xswiftc -warnings-as-errors
 
       - name: Setup Flutter
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
       - name: Build OS modules C-ABI bundle for Flutter standard pack
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           cmake -S cxx/os-modules -B build/os-modules -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug -DNV_HOST_CXX_BUILD_TESTS=OFF
@@ -555,6 +623,7 @@ jobs:
           ctest --test-dir build/os-modules --output-on-failure
 
       - name: Analyze and test Flutter backend, standard pack, and module leaves
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           FLUTTER_EXPORT_TMP="$(mktemp -d)"
           FLUTTER_GENERATED="packages/backends/flutter/test/generated"
@@ -625,7 +694,9 @@ jobs:
       - name: Setup MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Build and test Rust workspace + Skia shell
+      # Every step after this one runs also when another one has failed, so that a run shows all that is broken.
+      - name: Generate the bindings and build what the tests load
+        id: prepare
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -633,23 +704,54 @@ jobs:
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
+
+      - name: Architecture rules (arch-invariants)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
-          cargo test --locked -p nativeview-arch-invariants -- --skip growth::placement_tables_only_shrink
+          cargo test --locked -p nativeview-arch-invariants --no-fail-fast -- --skip growth::placement_tables_only_shrink
+
+      - name: Test the Rust workspace
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           # Also runs every golden suite (see the Linux job).
-          cargo test --workspace --exclude nativeview-arch-invariants
+          cargo test --workspace --exclude nativeview-arch-invariants --no-fail-fast
+
+      - name: Test and lint the WinHTTP transport
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           # The WinHTTP transport is opt-in, and this is the only place that runs it on Windows.
           cargo test --locked -p nativeview-http --features https,native
           cargo clippy --locked -p nativeview-http --features https,native --all-targets -- -D warnings
+
+      - name: Test with other features, and every binary and benchmark
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo test --locked -p nativeview-backend-web-runtime --all-features
           cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
+          cargo run -p nativeview-skia-shell -- --help
+          cargo bench --no-run
+
+      - name: Clippy
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nativeview-backend-skia --features skia-d3d -- -D warnings
           cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-d3d -- -D warnings
           cargo clippy --locked -p nativeview-skia-shell --features skia-d3d -- -D warnings
-          cargo run -p nativeview-skia-shell -- --help
-          cargo bench --no-run
 
       - name: Build and test Windows backend & host shell
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
