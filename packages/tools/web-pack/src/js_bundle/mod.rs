@@ -223,14 +223,30 @@ fn wrap_entry_exports<'a>(
     for (idx, stmt) in program.body.iter_mut().enumerate() {
         match stmt {
             Statement::ExportDefaultDeclaration(decl) => {
+                // Keep named `export default function f(){}` / `export default class C{}`
+                // declarations at module scope so sibling code and re-exports keep their binding
+                // (including function hoisting), and wrap only a reference to the binding; convert
+                // anonymous declarations into expressions inline.
                 let inner_expr = match decl.declaration.take_in(&allocator) {
                     ExportDefaultDeclarationKind::FunctionDeclaration(mut f) => {
-                        f.r#type = FunctionType::FunctionExpression;
-                        Expression::FunctionExpression(f)
+                        if let Some(ref id) = f.id {
+                            let name = id.name;
+                            wrapped_stmts.push((idx, Statement::FunctionDeclaration(f)));
+                            Expression::Identifier(IdentifierReference::boxed(SPAN, name, &ast))
+                        } else {
+                            f.r#type = FunctionType::FunctionExpression;
+                            Expression::FunctionExpression(f)
+                        }
                     }
                     ExportDefaultDeclarationKind::ClassDeclaration(mut c) => {
-                        c.r#type = ClassType::ClassExpression;
-                        Expression::ClassExpression(c)
+                        if let Some(ref id) = c.id {
+                            let name = id.name;
+                            wrapped_stmts.push((idx, Statement::ClassDeclaration(c)));
+                            Expression::Identifier(IdentifierReference::boxed(SPAN, name, &ast))
+                        } else {
+                            c.r#type = ClassType::ClassExpression;
+                            Expression::ClassExpression(c)
+                        }
                     }
                     other => other.into_expression(),
                 };
@@ -314,5 +330,123 @@ impl<'a> VisitMut<'a> for WasmUrlRewriter<'a, '_> {
             return;
         }
         oxc::ast_visit::walk_mut::walk_new_expression(self, expr);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::process::Command;
+
+    use super::*;
+
+    #[test]
+    fn wrapped_named_default_function_and_class_keep_module_scope_binding() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        let fn_entry = tmp.path().join("fn_entry.js");
+        fs::write(
+            &fn_entry,
+            "export const early = f();\nexport default function f() { return 7; }\nexport function other() { return f(); }\nexport { f as alias };\n",
+        )
+        .expect("write fn_entry");
+
+        let cls_entry = tmp.path().join("cls_entry.js");
+        fs::write(
+            &cls_entry,
+            "export default class Widget { value() { return 9; } }\nexport function make() { return new Widget().value(); }\n",
+        )
+        .expect("write cls_entry");
+
+        let anon_fn_entry = tmp.path().join("anon_fn.js");
+        fs::write(&anon_fn_entry, "export default function() { return 11; }\n")
+            .expect("write anon_fn");
+
+        let anon_cls_entry = tmp.path().join("anon_cls.js");
+        fs::write(
+            &anon_cls_entry,
+            "export default class { value() { return 13; } }\n",
+        )
+        .expect("write anon_cls");
+
+        let mut split_chunks = BTreeMap::new();
+        split_chunks.insert("lazy".to_owned(), "lazy.1234.wasm".to_owned());
+
+        let configs = [
+            (
+                "trap_unminified",
+                JsBundleOptions {
+                    minify: false,
+                    wasm_trap_guard: true,
+                    ..JsBundleOptions::default()
+                },
+            ),
+            (
+                "trap_minified",
+                JsBundleOptions {
+                    minify: true,
+                    wasm_trap_guard: true,
+                    ..JsBundleOptions::default()
+                },
+            ),
+            (
+                "split_and_trap_minified",
+                JsBundleOptions {
+                    minify: true,
+                    wasm_trap_guard: true,
+                    wasm_split_chunks: split_chunks,
+                    ..JsBundleOptions::default()
+                },
+            ),
+        ];
+
+        assert!(
+            Command::new("node").arg("--version").output().is_ok(),
+            "node must be available to execute bundled ESM"
+        );
+
+        for (label, opts) in &configs {
+            let run_dir = tmp.path().join(label);
+            fs::create_dir_all(&run_dir).expect("mkdir run_dir");
+            fs::write(run_dir.join("package.json"), r#"{"type":"module"}"#).expect("package.json");
+
+            for (out_name, src) in [
+                ("fn.mjs", &fn_entry),
+                ("cls.mjs", &cls_entry),
+                ("anon_fn.mjs", &anon_fn_entry),
+                ("anon_cls.mjs", &anon_cls_entry),
+            ] {
+                let bundled = bundle_esm_entry(src, opts).expect("bundle entry");
+                fs::write(run_dir.join(out_name), &bundled.code).expect("write bundled");
+            }
+
+            let check_default_cls = if opts.wasm_split_chunks.is_empty() {
+                "if (new clsMod.default().value() !== 9 || new anonCls.default().value() !== 13) process.exit(4);\n"
+            } else {
+                ""
+            };
+            let script = format!(
+                "const fnMod = await import('./fn.mjs');\n\
+                 const clsMod = await import('./cls.mjs');\n\
+                 const anonFn = await import('./anon_fn.mjs');\n\
+                 const anonCls = await import('./anon_cls.mjs');\n\
+                 if (fnMod.early !== 7 || fnMod.other() !== 7 || fnMod.default() !== 7 || fnMod.alias() !== 7) process.exit(1);\n\
+                 if (clsMod.make() !== 9) process.exit(2);\n\
+                 if (anonFn.default() !== 11) process.exit(3);\n\
+                 {check_default_cls}"
+            );
+            let out = Command::new("node")
+                .current_dir(&run_dir)
+                .args(["-e", &script])
+                .output()
+                .expect("run node");
+            assert!(
+                out.status.success(),
+                "node check failed for {label}:\nstderr: {}\nfn.mjs:\n{}\ncls.mjs:\n{}",
+                String::from_utf8_lossy(&out.stderr),
+                fs::read_to_string(run_dir.join("fn.mjs")).unwrap_or_default(),
+                fs::read_to_string(run_dir.join("cls.mjs")).unwrap_or_default(),
+            );
+        }
     }
 }
