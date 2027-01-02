@@ -172,6 +172,36 @@ pub struct TextDecorStroke {
 }
 
 impl TextDecorStroke {
+    /// Minimum visible stroke thickness in logical units for a device pixel `scale` (`1 / scale`,
+    /// falling back to `1.0` for vector/unscaled surfaces or non-positive scales). Matches CSS
+    /// Text Decoration 4 §3.3 (a `0` thickness resolves to one device pixel).
+    #[inline]
+    pub fn hairline(scale: f32) -> f32 {
+        if scale.is_finite() && scale > 0.0 {
+            scale.recip()
+        } else {
+            1.0
+        }
+    }
+
+    /// Effective painted thickness of this stroke in logical units at `scale` (clamped up to
+    /// [`Self::hairline`], never below one device pixel). Returns `None` when geometry is
+    /// non-finite, `width <= 0`, or `height < 0`.
+    #[inline]
+    pub fn stroke_thickness(&self, scale: f32) -> Option<f32> {
+        let r = self.rect;
+        if !r.x.is_finite()
+            || !r.y.is_finite()
+            || !r.width.is_finite()
+            || !r.height.is_finite()
+            || r.width <= 0.0
+            || r.height < 0.0
+        {
+            return None;
+        }
+        Some(r.height.max(Self::hairline(scale)))
+    }
+
     /// Whether its line of text begins inside a box of `height`. An underline may lie below that
     /// box (`text-underline-offset`), but the line of a clipped text goes with its text.
     #[inline]

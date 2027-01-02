@@ -409,6 +409,37 @@ mod tests {
     use nativeview_tables::tables::{TextAlign, TextDecorationStyle};
 
     #[test]
+    fn zero_and_subpixel_thickness_decorations_emit_a_one_unit_hairline() {
+        let origin = LayoutRect { x: 0., y: 0., width: 100., height: 20. };
+        for thickness in [0.0f32, 0.1] {
+            let rect = LayoutRect { x: 0., y: 16., width: 40., height: thickness };
+            for style in [
+                TextDecorationStyle::Solid,
+                TextDecorationStyle::Double,
+                TextDecorationStyle::Dotted,
+                TextDecorationStyle::Dashed,
+                TextDecorationStyle::Wavy,
+            ] {
+                let mut out = String::new();
+                decor::emit_decor_stroke(
+                    &mut out,
+                    origin,
+                    TextDecorStroke { rect, baseline: 14., color: ColorRgba::BLACK, style, over_text: false },
+                );
+                assert!(!out.is_empty(), "thickness {thickness} {style:?} dropped decoration");
+                match style {
+                    TextDecorationStyle::Solid | TextDecorationStyle::Double => {
+                        assert!(out.contains("height=\"1\""), "thickness {thickness} {style:?}: {out}");
+                    }
+                    _ => {
+                        assert!(out.contains("stroke-width=\"1\""), "thickness {thickness} {style:?}: {out}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn wavy_decorations_are_bounded_by_the_serializable_geometry() {
         let mut out = String::new();
         let rect = LayoutRect {x: 0., y:0.,width:100.,height:2.};

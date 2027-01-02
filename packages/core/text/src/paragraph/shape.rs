@@ -86,11 +86,11 @@ pub(super) fn push_decor_strokes(
     let baseline = line_y - run.baseline_shift;
     let own = (fs * 0.075).max(1.0);
     let thickness = run.decoration_thickness().unwrap_or(own);
-    let measured = run.decoration_thickness().is_some() || run.underline_offset().is_some();
+    let has_thickness = run.decoration_thickness().is_some();
     let style = TextDecorationStyle::from_word(u32::from(run.text_decoration_style));
     // `towards` is the side a second line lies on: below an underline, above an overline, on both
     // sides of the middle of a strike-through.
-    let mut push = |top: f32, towards: f32| {
+    let mut push = |top: f32, towards: f32, measured: bool| {
         let mut stroke = |y: f32, height: f32, style| {
             let rect = LayoutRect { x, y, width, height };
             out.push(TextDecorStroke { rect, baseline, color, style, over_text: towards == 0.0 });
@@ -111,13 +111,14 @@ pub(super) fn push_decor_strokes(
         }
     };
     if deco.contains(TextDecoration::UNDERLINE) {
-        push(baseline + run.underline_offset().unwrap_or((fs * 0.14).max(1.5)), 1.0);
+        let offset = run.underline_offset();
+        push(baseline + offset.unwrap_or((fs * 0.14).max(1.5)), 1.0, has_thickness || offset.is_some());
     }
     if deco.contains(TextDecoration::OVERLINE) {
-        push(baseline - fs * 0.85 + own - thickness, -1.0);
+        push(baseline - fs * 0.85 + own - thickness, -1.0, has_thickness);
     }
     if deco.contains(TextDecoration::LINE_THROUGH) {
-        push(baseline - fs * 0.30 + (own - thickness) * 0.5, 0.0);
+        push(baseline - fs * 0.30 + (own - thickness) * 0.5, 0.0, has_thickness);
     }
 }
 

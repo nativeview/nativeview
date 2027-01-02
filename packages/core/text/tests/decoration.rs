@@ -125,16 +125,28 @@ fn a_thick_line_grows_away_from_the_text() {
 #[test]
 fn an_offset_moves_only_the_underline() {
     let all = TextDecoration::UNDERLINE | TextDecoration::OVERLINE | TextDecoration::LINE_THROUGH;
-    let lines = |offset| {
-        shape("word", 300.0, false, move |tx, id| {
-            tx.edit::<Typography>(id).text_decoration(all).text_underline_offset(offset);
-        })
-    };
-    let (Some((a, _)), Some((b, _))) = (lines(Length::points(2.0)), lines(Length::points(12.0))) else {
-        return;
-    };
-    close(b[0].rect.y - a[0].rect.y, 10.0);
-    assert_eq!((b[1], b[2]), (a[1], a[2]));
+    for style in [TextDecorationStyle::Solid, TextDecorationStyle::Double] {
+        let lines = |offset| {
+            shape("word", 300.0, false, move |tx, id| {
+                tx.edit::<Typography>(id)
+                    .text_decoration(all)
+                    .text_decoration_style(style)
+                    .text_underline_offset(offset);
+            })
+        };
+        let (Some((auto_lines, _)), Some((moved, _))) = (lines(Length::AUTO), lines(Length::points(3.0))) else {
+            return;
+        };
+        let (Some((a, _)), Some((b, _))) = (lines(Length::points(2.0)), lines(Length::points(12.0))) else {
+            return;
+        };
+        let per_line = if style == TextDecorationStyle::Double { 2 } else { 1 };
+        for i in 0..per_line {
+            close(b[i].rect.y - a[i].rect.y, 10.0);
+        }
+        assert_eq!(auto_lines[per_line..], moved[per_line..], "{style:?}: auto -> 3");
+        assert_eq!(a[per_line..], b[per_line..], "{style:?}: 2 -> 12");
+    }
 }
 
 #[test]
@@ -225,4 +237,31 @@ fn a_line_with_a_color_shows_under_transparent_text_and_a_transparent_one_does_n
         };
         assert_eq!(lines.len(), if shown { 2 } else { 1 });
     }
+}
+
+#[test]
+fn zero_thickness_resolves_to_one_device_pixel_hairline() {
+    close(TextDecorStroke::hairline(1.0), 1.0);
+    close(TextDecorStroke::hairline(2.0), 0.5);
+    close(TextDecorStroke::hairline(0.0), 1.0);
+    close(TextDecorStroke::hairline(f32::NAN), 1.0);
+
+    let Some((lines, _)) = shape("word", 300.0, false, |tx, id| {
+        tx.edit::<Typography>(id)
+            .text_decoration(TextDecoration::UNDERLINE)
+            .text_decoration_thickness(Length::points(0.0));
+    }) else {
+        return;
+    };
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].rect.height, 0.0);
+    close(lines[0].stroke_thickness(1.0).expect("1x hairline"), 1.0);
+    close(lines[0].stroke_thickness(2.0).expect("2x hairline"), 0.5);
+
+    let mut invalid = lines[0];
+    invalid.rect.width = 0.0;
+    assert_eq!(invalid.stroke_thickness(1.0), None);
+    invalid.rect.width = 20.0;
+    invalid.rect.height = -1.0;
+    assert_eq!(invalid.stroke_thickness(1.0), None);
 }

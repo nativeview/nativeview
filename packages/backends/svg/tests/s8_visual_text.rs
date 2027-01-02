@@ -142,3 +142,43 @@ fn svg_translucent_conic_wedges_do_not_overlap_adjacent_seams() {
         );
     }
 }
+
+#[test]
+fn svg_zero_thickness_underline_emits_hairline() {
+    if !nativeview_text::CosmicTextEngine::shared().has_system_fonts() {
+        return;
+    }
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(160.0))
+            .height(Length::points(40.0));
+        let t = tx.create();
+        tx.edit::<Layout>(t)
+            .width(Length::points(160.0))
+            .height(Length::points(40.0));
+        tx.edit::<Typography>(t)
+            .color(Rgba::BLACK)
+            .font_size(20.0)
+            .text_decoration(TextDecoration::UNDERLINE)
+            .text_decoration_color(Some(Rgba::rgb(255, 0, 0)))
+            .text_decoration_thickness(Length::points(0.0))
+            .text_underline_offset(Length::points(4.0));
+        tx.edit::<TextContent>(t).text("MMMM");
+        tx.set_children(NodeId::ROOT, &[t]);
+        tx.commit_into(&mut changes);
+    }
+    let mut backend = SvgBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 160.0, height: 40.0, scale_factor: 1.0 },
+    );
+    backend.commit(&store, &changes).expect("commit");
+    let svg = backend.export_svg(&store);
+    assert!(
+        svg.contains("fill=\"#ff0000\"") && svg.contains("height=\"1\""),
+        "zero-thickness red underline must emit a 1-unit hairline rect: {svg}"
+    );
+}

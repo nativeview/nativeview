@@ -416,15 +416,15 @@ fn draw_decor_strokes(
         true,
     );
     // A line is never thinner than one pixel of the screen.
-    let scale = canvas.local_to_device_as_3x3().map_radius(1.0);
-    let pixel = scale.filter(|s| s.is_finite() && *s > 0.0).map_or(1.0, f32::recip);
+    let scale = canvas.local_to_device_as_3x3().map_radius(1.0).unwrap_or(1.0);
+    let pixel = TextDecorStroke::hairline(scale);
     for entry in visible() {
         let s = entry.stroke;
+        let Some(h) = s.stroke_thickness(scale) else { continue; };
         let x = origin.x + s.rect.x;
         let y = origin.y + s.rect.y;
         let w = s.rect.width;
-        let h = s.rect.height.max(pixel);
-        if w <= 0.0 || !x.is_finite() || !y.is_finite() || !w.is_finite() {
+        if !x.is_finite() || !y.is_finite() {
             continue;
         }
         paint.set_color(to_skia_color(s.color));

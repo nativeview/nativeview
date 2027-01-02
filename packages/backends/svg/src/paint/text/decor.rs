@@ -28,16 +28,16 @@ pub(super) fn emit_offset_rect(
 }
 
 pub(super) fn emit_decor_stroke(body: &mut String, origin: LayoutRect, s: TextDecorStroke) {
-    if s.color.a == 0 || !origin.x.is_finite() || !origin.y.is_finite() || !s.rect.is_finite_non_empty() {
+    if s.color.a == 0 || !origin.x.is_finite() || !origin.y.is_finite() {
         return;
     }
+    let Some(h) = s.stroke_thickness(1.0) else { return; };
     let (x, y) = (origin.x + s.rect.x, origin.y + s.rect.y);
     if !x.is_finite() || !y.is_finite() { return; }
     let w = s.rect.width;
-    let h = s.rect.height;
     match s.style {
         TextDecorationStyle::Solid | TextDecorationStyle::Double => {
-            emit_offset_rect(body, origin, s.rect, s.color);
+            emit_offset_rect(body, origin, LayoutRect { height: h, ..s.rect }, s.color);
         }
         TextDecorationStyle::Dotted | TextDecorationStyle::Dashed => {
             let cy = y + h * 0.5;
