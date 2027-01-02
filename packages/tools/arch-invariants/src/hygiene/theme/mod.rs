@@ -60,7 +60,8 @@ fn themed_sources(idx: &RepoIndex) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa` followed by a non-identifier character.
+/// `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa` followed by a non-identifier character. `Invoice #1042` is the number
+/// of something: four decimal digits without a leading zero, after text that is no CSS value.
 pub fn has_css_hex(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes.iter().enumerate().any(|(i, &b)| {
@@ -71,7 +72,17 @@ pub fn has_css_hex(text: &str) -> bool {
         let end_ok = bytes
             .get(i + 1 + digits)
             .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_');
-        matches!(digits, 3 | 4 | 6 | 8) && end_ok
+        let hex = &bytes[i + 1..i + 1 + digits];
+        let before = bytes[..i].trim_ascii_end();
+        let is_number = digits == 4
+            && hex.iter().all(u8::is_ascii_digit)
+            && hex[0] != b'0'
+            && !before.is_empty()
+            && !text[..i].contains(':')
+            && !before.ends_with(b",")
+            && !before.ends_with(b"(")
+            && !before.ends_with(b"px");
+        matches!(digits, 3 | 4 | 6 | 8) && end_ok && !is_number
     })
 }
 

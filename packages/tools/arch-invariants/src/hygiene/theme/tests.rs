@@ -12,6 +12,12 @@ fn problems(src: &str) -> Vec<&'static str> {
 fn color_literals_and_patterns_are_classified_via_ast() {
     assert_eq!(problems(r#"fn f() { let _ = "color: #0f172a;"; }"#), vec![MSG_CSS_LITERAL]);
     assert_eq!(problems(r#"fn f() { let _ = "color: #0f18;"; }"#), vec![MSG_CSS_LITERAL]);
+    for color in ["#1042", "fill: #1042", "1px #1042", "solid #104", "a #1042ff", "linear-gradient(#1042", "red, #1042", "8px #0008"] {
+        assert_eq!(problems(&format!("fn f() {{ let _ = {color:?}; }}")), vec![MSG_CSS_LITERAL], "{color}");
+    }
+    for number in ["Invoice #1042", "Harbor Roasters · #1042", "see #10425", "issue #1042 is open"] {
+        assert_eq!(problems(&format!("fn f() {{ let _ = {number:?}; }}")), Vec::<&str>::new(), "{number}");
+    }
     assert_eq!(
         problems(r##"fn f() { let _ = r#"color: rgba(0, 0, 0, 0.5);"#; }"##),
         vec![MSG_CSS_LITERAL]

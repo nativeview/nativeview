@@ -7,7 +7,8 @@
 //! for C, `Nv<Family>Policy.member` elsewhere) at least once. A consumer that keeps its own value
 //! instead, or applies no such policy at all, fails immediately at zero tolerance. The check is
 //! lexical: a qualified mention in code counts, whether or not the value reaches the logic. In Java, so does a bare
-//! use in a file that has an `import static` of the member or of all members, and no constant of its own by that name.
+//! use in a file that has an `import static` of the member or of all members, and no constant of its own by that name;
+//! a method of that name or a member of something else is no such use.
 
 use nativeview_abi::policy::{Policy, PolicyLang};
 use regex::Regex;
@@ -41,7 +42,7 @@ fn reads_through_static_import(text: &str, container: &str, member: &str) -> boo
     let import = format!(r"import\s+static\s+[\w.]*\b{container}\s*\.\s*(\*|{member})\s*;");
     let uses = text.lines().filter(|line| !line.trim_start().starts_with("import ")).collect::<Vec<_>>().join("\n");
     let has = |pattern: String| Regex::new(&pattern).is_ok_and(|re| re.is_match(&uses));
-    is_match(import) && has(format!(r"\b{member}\b")) && !has(format!(r"\b(int|long|float|double|String|final)\s+{member}\s*="))
+    is_match(import) && has(format!(r"(?m)(^|[^.\w$])\s*{member}\s*([^(=\w$\s]|==|$)")) && !has(format!(r"\b(int|long|float|double|String|final)\s+{member}\s*="))
 }
 
 /// Zero-tolerance check: every registered consumer must read every generated symbol.
@@ -92,6 +93,10 @@ mod tests {
             assert!(reads(&format!("{import}int w = MENU_MAX_PX;"), "NvMenuPolicy", "MENU_MAX_PX"));
             assert!(!reads(import, "NvMenuPolicy", "MENU_MAX_PX"), "an import is no use");
             assert!(!reads(&format!("{import}static final int MENU_MAX_PX = 320;\nint w = MENU_MAX_PX;"), "NvMenuPolicy", "MENU_MAX_PX"));
+            assert!(reads(&format!("{import}return MENU_MAX_PX == w ? f(MENU_MAX_PX) : 0;"), "NvMenuPolicy", "MENU_MAX_PX"));
+            for other in ["int w = Other.MENU_MAX_PX;", "int w = MENU_MAX_PX(2);", "MENU_MAX_PX = 2;"] {
+                assert!(!reads(&format!("{import}{other}"), "NvMenuPolicy", "MENU_MAX_PX"), "{other}");
+            }
             assert!(!reads(&format!("{import}int w = MENU_MAX_PX_2;"), "NvMenuPolicy", "MENU_MAX_PX"));
         }
         assert!(!reads(&format!("{one}int w = MENU_MIN_PX;"), "NvMenuPolicy", "MENU_MIN_PX"), "another member");

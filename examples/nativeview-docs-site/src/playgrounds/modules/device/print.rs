@@ -24,14 +24,14 @@ use nativeview_view::{AriaProps, View, component, view};
 
 const RECEIPT_HTML: &str = r#"<!doctype html>
 <html><head></head><body>
-  <h1>Harbor Roasters — Receipt 1042</h1>
+  <h1>Harbor Roasters — Receipt #1042</h1>
   <p>Ethiopia Worka 250g — €16.00</p>
   <p>Colombia Huila 250g — €14.00</p>
   <hr><p><strong>Total: €30.00</strong></p>
 </body></html>"#;
 
 fn make_options(paper: PaperSize, orientation: Orientation, backgrounds: bool) -> PrintOptions {
-    PrintOptions::new("Harbor Receipt 1042")
+    PrintOptions::new("Harbor Receipt #1042")
         .paper_size(paper)
         .orientation(orientation)
         .margins(PageMargins::uniform(36.0))
@@ -205,7 +205,7 @@ pub fn ReceiptPrintSheet(paper: LocalSignal<PaperSize>) -> impl View {
                     },
                 ) {
                     Text(
-                        "Harbor Roasters · 1042",
+                        "Harbor Roasters · #1042",
                         style: move || {
                             TypedStyle::new()
                                 .min_width_px(0.0)

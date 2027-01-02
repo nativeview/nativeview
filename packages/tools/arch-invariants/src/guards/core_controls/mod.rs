@@ -331,7 +331,8 @@ pub fn scan_tooltip_components(rel: &str, src: &str, out: &mut Vec<Violation>) -
             continue;
         }
         focusable += 1;
-        if contains_code(chunk, "build_native_toggle_leaf(") {
+        // What the component makes focusable beside that leaf it has to connect itself.
+        if contains_code(chunk, "build_native_toggle_leaf(") && !contains_code(chunk, ".tab_index(") {
             continue;
         }
         let before = out.len();

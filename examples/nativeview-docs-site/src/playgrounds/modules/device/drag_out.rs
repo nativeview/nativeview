@@ -34,7 +34,7 @@ fn build_drag_request(kind: ExportPayload) -> DragOutRequest {
         ExportPayload::InvoicePdf => DragOutRequest::new(
             vec![
                 DragOutItem::file("/tmp/harbor-invoice-1042.pdf"),
-                DragOutItem::text("Harbor Invoice 1042 — €30.00"),
+                DragOutItem::text("Harbor Invoice #1042 — €30.00"),
             ],
             24.0,
             24.0,

@@ -12,6 +12,8 @@ struct ErrorRecord {
     system: u64,
     node: NodeId,
     source_sig: (ResourceId, u64),
+    /// The first commit finds errors before it has attached the events of the surface.
+    sent: bool,
 }
 
 thread_local! {
@@ -20,7 +22,8 @@ thread_local! {
 }
 
 /// Registers the active surface's [`WebRootEventSinks`] for `system` so connected probes and
-/// corrupt inline payloads can emit `"error"` custom events back into the reactive tree.
+/// corrupt inline payloads can emit `"error"` custom events back into the reactive tree, and sends the
+/// errors that were found before.
 pub(crate) fn set_event_sinks(system: u64, sinks: WebRootEventSinks) {
     SINKS.with(|cell| {
         let mut list = cell.borrow_mut();
@@ -30,32 +33,40 @@ pub(crate) fn set_event_sinks(system: u64, sinks: WebRootEventSinks) {
             list.push((system, sinks));
         }
     });
+    send_errors(system);
+}
+
+fn send_errors(system: u64) {
+    let Some(sinks) =
+        SINKS.with(|cell| cell.borrow().iter().find(|(id, _)| *id == system).map(|(_, sinks)| sinks.clone()))
+    else {
+        return;
+    };
+    let unsent: Vec<NodeId> = REPORTED_ERRORS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.iter_mut()
+            .filter(|e| e.system == system && !e.sent)
+            .map(|e| {
+                e.sent = true;
+                e.node
+            })
+            .collect()
+    });
+    for node in unsent {
+        sinks.emit(|q, sid, ts| q.push_custom(sid, node, ts, "error", &[]));
+    }
 }
 
 /// Emits a custom `"error"` event on `node` once per `(system, node, source_sig)`.
 pub(crate) fn emit_error_once(system: u64, node: NodeId, source_sig: (ResourceId, u64)) {
-    let already_reported = REPORTED_ERRORS.with(|cell| {
+    REPORTED_ERRORS.with(|cell| {
         let mut list = cell.borrow_mut();
-        if let Some(entry) = list.iter_mut().find(|e| e.system == system && e.node == node) {
-            if entry.source_sig == source_sig {
-                return true;
-            }
-            entry.source_sig = source_sig;
-            false
-        } else {
-            list.push(ErrorRecord { system, node, source_sig });
-            false
+        list.retain(|e| e.system != system || e.node != node || e.source_sig == source_sig);
+        if !list.iter().any(|e| e.system == system && e.node == node) {
+            list.push(ErrorRecord { system, node, source_sig, sent: false });
         }
     });
-    if already_reported {
-        return;
-    }
-    SINKS.with(|cell| {
-        let list = cell.borrow();
-        if let Some((_, sinks)) = list.iter().find(|(id, _)| *id == system) {
-            sinks.emit(|q, sid, ts| q.push_custom(sid, node, ts, "error", &[]));
-        }
-    });
+    send_errors(system);
 }
 
 fn clear_reported_error(system: u64, node: NodeId) {

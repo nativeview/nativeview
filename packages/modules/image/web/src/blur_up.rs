@@ -20,6 +20,25 @@ pub(crate) type SourceSignature = (ResourceId, u64, u64);
 const REVEAL_MS: f64 = 220.0;
 const IMAGE_EVENTS: [&str; 2] = ["load", "error"];
 
+/// What the browser has of a picture. The events for it may be over before anyone listens, as in a page
+/// that came from the server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arrival {
+    Pending,
+    Loaded,
+    Failed,
+}
+
+impl Arrival {
+    fn of(img: &HtmlImageElement) -> Self {
+        match (img.complete(), img.natural_width()) {
+            (false, _) => Self::Pending,
+            (true, 0) => Self::Failed,
+            (true, _) => Self::Loaded,
+        }
+    }
+}
+
 struct Reveal {
     system: u64,
     node: NodeId,
@@ -102,11 +121,16 @@ impl Reveal {
             }
             ImageRevealPhase::Revealing => {
                 self.blur = self.blur.take().or_else(|| start_blur(&self.el));
-                if let (Some(blur), Some(on_event)) = (&self.blur, &self.on_event)
-                    && blur.onfinish().is_none()
-                {
-                    blur.set_onfinish(Some(on_event.as_ref().unchecked_ref()));
-                    let _ = blur.play();
+                let plays = match (&self.blur, &self.on_event) {
+                    (Some(blur), Some(on_event)) if blur.onfinish().is_none() => {
+                        blur.set_onfinish(Some(on_event.as_ref().unchecked_ref()));
+                        blur.play().is_ok()
+                    }
+                    (blur, on_event) => blur.is_some() && on_event.is_some(),
+                };
+                if !plays {
+                    self.state.on_reveal_settled(self.state.generation());
+                    return self.apply();
                 }
             }
             _ => cancel(&mut self.blur),
@@ -121,11 +145,14 @@ impl Reveal {
         }
     }
 
-    /// Waits for the picture, unless the browser already has it.
-    fn begin(&mut self, loaded: bool, reduced: bool) {
+    /// Waits for the picture, unless the browser is already done with it.
+    fn begin(&mut self, arrival: Arrival, reduced: bool) {
         self.forget_events();
-        let generation = self.state.on_source_changed(true, reduced, loaded);
-        if !loaded {
+        let generation = self.state.on_source_changed(true, reduced, arrival == Arrival::Loaded);
+        if arrival == Arrival::Failed {
+            self.state.on_load_error(generation);
+        }
+        if arrival == Arrival::Pending {
             let on_event = on_image_event(self.system, self.node, generation);
             for kind in IMAGE_EVENTS {
                 let _ = self.el.add_event_listener_with_callback(kind, on_event.as_ref().unchecked_ref());
@@ -194,21 +221,23 @@ pub(crate) fn sync(
             return;
         }
         let reduced = nativeview_backend_web::table::reduce_animations::prefers_reduce_animations();
-        let loaded = img.complete() && img.natural_width() > 0;
+        let arrival = Arrival::of(img);
         if let Some(i) = known {
             if list[i].el == *img {
                 let reveal = &mut list[i];
                 reveal.emulation_owns_bg = emulation_owns_bg;
                 if reveal.source != source {
                     reveal.source = source;
-                    reveal.begin(loaded, reduced);
+                    reveal.begin(arrival, reduced);
                     return;
                 }
                 reveal.state.set_reduced_motion(reduced);
-                if loaded && reveal.state.phase() == ImageRevealPhase::Placeholder {
-                    let generation = reveal.state.generation();
-                    reveal.state.on_load_complete(generation);
-                }
+                let generation = reveal.state.generation();
+                match arrival {
+                    Arrival::Pending => false,
+                    Arrival::Loaded => reveal.state.on_load_complete(generation),
+                    Arrival::Failed => reveal.state.on_load_error(generation),
+                };
                 reveal.apply();
                 return;
             }
@@ -225,7 +254,7 @@ pub(crate) fn sync(
             uncovered: None,
             on_event: None,
         };
-        reveal.begin(loaded, reduced);
+        reveal.begin(arrival, reduced);
         list.push(reveal);
     });
 }

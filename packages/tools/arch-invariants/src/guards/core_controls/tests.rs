@@ -172,6 +172,14 @@ pub fn LeakyViewControl() -> impl View {
     assert_eq!(out.len(), 1, "expected only LeakyViewControl violation: {out:?}");
     assert!(out[0].reason.starts_with("`LeakyViewControl`"), "{out:?}");
 
+    let leaf = "#[component]\npub fn Toggle(tab_index: OptProp<i16>) {\nbuild_native_toggle_leaf(tab_index.into_copy())\n}\n";
+    let beside = leaf.replace("build_native", "Node::new().with(InteractionProps::new().tab_index(0));\nbuild_native");
+    for (src, leaks) in [(leaf, 0), (&*beside, 1)] {
+        let mut out = Vec::new();
+        assert_eq!(scan_tooltip_components(rel, src, &mut out), 1);
+        assert_eq!(out.len().min(1), leaks, "{src}: {out:?}");
+    }
+
     // Tooltip consumer missing merge_aria_ids / focus / blur.
     let partial = "let tip = use_tooltip_trigger();\nlet _ = merge_aria_ids(a, b);\n";
     let mut out = Vec::new();
