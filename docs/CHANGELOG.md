@@ -45,6 +45,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - **Underlines, overlines and strike-throughs** take the color and the thickness; the offset moves only the underline. A thicker underline grows down, an overline up, and a strike-through keeps its middle. A line is never thinner than a pixel of the screen.
   - **All platforms** (Web, Skia, SVG, macOS AppKit, iOS UIKit, SwiftUI/watchOS, Android Views, Jetpack Compose, Flutter, GTK4, Qt 6, and Windows Direct2D) draw all three in CSS paint order: background, then underlines and overlines behind letters, then glyphs, then line-through above. In browsers a word with a color of its own cannot recolor the line of the text around it.
 - **Hidden text has no line**, on any platform.
+- **Breaking changes for custom renderers and Java/Kotlin hosts**:
+  - `TextDecorStroke` (`nativeview-text`) gained required fields `double_dir: i8` (`1` underline, `-1` overline, `0` centered) and `double_pitch: f32` (`0.0` for measured thickness). `TextDecorationStyle::Double` now produces one stroke instead of two pre-split bars; call `TextDecorStroke::resolved_rects(scale)` at paint time so hairlines clamp to one device pixel before double-line spacing is computed.
+  - `DecorationStroke` (`nativeview-host-java`) removed `hasOwn(int)` and changed `custom(int lines, int style, int set)` so the third argument is the `NvRuntimeAbi.TEXT_DECORATION_SET_*` bitmask rather than a `boolean`. Pass `ParagraphSlabs.runDecorationSet(idx)` (or `0` when no decoration override is set) directly to `DecorationStroke.custom(...)`.
 
 ## Margin Notes in a Pane of Their Own
 
