@@ -3,7 +3,6 @@
 //! optional click toggle, keyboard focus, and `Escape` dismissal.
 
 use nativeview_abi::InteractionEvent;
-use nativeview_interop::traits::{ContainerSize, use_trait};
 use nativeview_primitives::hover_intent::{
     HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HoverIntentGroupConfig, HoverIntentKind,
     provide_hover_intent_group_for, use_hover_intent_group, use_hover_intent_with_kind,
@@ -12,26 +11,24 @@ use nativeview_reactive::{Callback, CopyProp, Signal, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
 use nativeview_view::{
-    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
+    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, PortalKey, Prop, Show, View,
     component,
 };
 
 use crate::components::actions::is_activation_key;
 use crate::components::interactive::{InteractionProps, use_instance_id};
-use crate::components::overlays::{
-    anchored_position_data, apply_anchored_viewport_bounds, lookup_popover_anchor_rect,
-    resolve_anchored_position,
-};
+use crate::components::overlays::apply_anchored_viewport_bounds;
+use crate::components::overlays::hover_anchor::{HoverAnchor, PlacedContent};
 use crate::parts::{
     OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec,
-    provide_overlay_placement, resolve_visit_surface, use_is_rtl, use_overlay_motion_with,
+    resolve_visit_surface, use_is_rtl, use_overlay_motion_with,
 };
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
     HoverCardRecipe, HoverCardRecipeProps, HoverCardSlots, merge_slot_and_class,
     try_use_recipe_theme,
 };
-use crate::theme::{Layer, use_theme};
+use crate::theme::Layer;
 
 /// Scoped provider for a group of sibling [`HoverCard`]s: shares warm-group handoff, immediate
 /// peer dismissal, and optional default timing overrides.
@@ -93,6 +90,10 @@ pub fn HoverCard(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
+    /// Shows the content at the [`nativeview_view::PortalTarget`] with this key, for example in a status bar. While there is no
+    /// such place, it floats beside the trigger as usual.
+    #[prop(optional, strip_option)]
+    portal: Option<PortalKey>,
     #[prop(default)] visit_surface: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
@@ -115,7 +116,7 @@ pub fn HoverCard(
     let close_delay_copy = close_delay_ms.into_copy();
     let open_on_click_copy = open_on_click.into_copy();
     let close_esc_copy = close_on_escape.into_copy();
-    let anchor_id_copy = anchor_id.into_copy();
+    let anchor_id = anchor_id.into_copy();
     let placement_copy = placement.into_copy();
     let anchor_rect = anchor_rect.into_copy();
     let overlay_size = overlay_size.into_copy();
@@ -163,6 +164,17 @@ pub fn HoverCard(
         set_open,
     );
 
+    let anchor = HoverAnchor {
+        intent,
+        anchor_id,
+        anchor_rect,
+        overlay_size,
+        viewport,
+        options: CopyProp::from_derived(move || {
+            position_options.get().unwrap_or_else(|| PositionOptions::new(placement_copy.get().unwrap_or(Placement::BottomStart)).with_offset(8.0))
+        }),
+        estimate: (Size::new(280.0, 160.0), 2.5),
+    };
     let resolve_hc = move || {
         let props = HoverCardRecipeProps {
             inline,
@@ -180,21 +192,7 @@ pub fn HoverCard(
     });
     let mut motion_opts = OverlayMotionOptions::reactive(motion_cfg)
         .instant(move || intent.is_instant())
-        .geometry(move || {
-            let anchor = anchor_rect.get().or_else(|| {
-                anchor_id_copy
-                    .get()
-                    .filter(|s| !s.is_empty())
-                    .and_then(|aid| lookup_popover_anchor_rect(aid.as_ref()))
-                    .or_else(|| {
-                        intent
-                            .trigger_layout_rect()
-                            .filter(|r| r.width > 0.0 || r.height > 0.0)
-                            .map(|r| Rect::new(r.x, r.y, r.width, r.height))
-                    })
-            });
-            OverlayGeometry::from_measured_rect(anchor, intent.content_layout_rect())
-        })
+        .geometry(move || anchor.geometry())
         .size_hint(move || {
             overlay_size
                 .get()
@@ -208,84 +206,30 @@ pub fn HoverCard(
 
     let trigger_id_panel = trigger_id.clone();
     let content_id_panel = content_id.clone();
+    let placed = PlacedContent { portal, intent, id: content_id.clone(), role: AriaRole::Dialog, slot: "hover-card-placed" };
+    let children_placed = children.clone();
     let card_view = Show::new(
-        Prop::Derived(Box::new(move || keep_mounted || motion.is_mounted())),
-        move || {
+        // What is shown in a place is only there while it is open: others share the place.
+        Prop::Derived(Box::new(move || (keep_mounted && portal.is_none()) || motion.is_mounted())),
+        placed.or_floating(move || children_placed.call(), move || {
             let tid_inner = trigger_id_panel.clone();
             let cid_inner = content_id_panel.clone();
             let children = children.clone();
 
-            let compute_pos = move || {
-                let theme = use_theme();
-                let opts = position_options.get().unwrap_or_else(|| {
-                    PositionOptions::new(placement_copy.get().unwrap_or(Placement::BottomStart))
-                        .with_offset(8.0)
-                });
-                let est_scale = theme.text_scale.clamp(1.0, 2.5);
-                let live_anchor = anchor_rect.get().or_else(|| {
-                    anchor_id_copy
-                        .get()
-                        .filter(|s| !s.is_empty())
-                        .and_then(|aid| lookup_popover_anchor_rect(aid.as_ref()))
-                        .or_else(|| {
-                            intent
-                                .trigger_layout_rect()
-                                .filter(|r| r.width > 0.0 || r.height > 0.0)
-                                .map(|r| Rect::new(r.x, r.y, r.width, r.height))
-                        })
-                });
-                let live_size = overlay_size.get().or_else(|| {
-                    intent
-                        .content_layout_rect()
-                        .filter(|r| r.width > 1.0 && r.height > 1.0)
-                        .map(|r| Size::new(r.width, r.height))
-                });
-                let live_vp = viewport.get().or_else(|| {
-                    let cs = use_trait::<ContainerSize>();
-                    (cs.width > 1.0 && cs.height > 1.0).then(|| Viewport::new(cs.width, cs.height))
-                });
-                let computed = resolve_anchored_position(
-                    live_anchor,
-                    live_size,
-                    live_vp,
-                    Some(opts.clone()),
-                    Size::new(280.0 * est_scale, 160.0 * est_scale),
-                );
-                (opts, computed)
-            };
-
-            provide_overlay_placement(
-                CopyProp::from_derived(move || {
-                    let (opts, computed) = compute_pos();
-                    computed.map_or(opts.placement, |p| p.placement)
-                }),
-                CopyProp::from_derived(move || {
-                    let (_, computed) = compute_pos();
-                    computed.map(|p| (p.arrow_x, p.arrow_y))
-                }),
-            );
+            anchor.provide_placement();
 
             let card_mod = crate::parts::html_popover_mod(move || {
                 let mounted_now = motion.is_mounted();
                 let logical_open = is_open();
                 let is_exiting = mounted_now && !logical_open;
-                let (opts, computed) = compute_pos();
-                let mut data = anchored_position_data(opts.placement, computed);
-                if intent.is_instant() {
-                    data.push(("instant".to_owned(), "true".to_owned()));
-                }
-                let effective_anchor = anchor_id_copy
-                    .get()
-                    .filter(|s| !s.is_empty())
-                    .map(std::borrow::Cow::into_owned)
-                    .unwrap_or_else(|| tid_inner.clone());
+                let (options, _) = anchor.compute();
                 (
                     mounted_now,
-                    OverlaySpec::anchored(OverlayLayer::Hint, effective_anchor, mounted_now, opts)
+                    OverlaySpec::anchored(OverlayLayer::Hint, anchor.id(&tid_inner), mounted_now, options)
                         .with_close_on_escape(!is_exiting && close_esc_copy.get())
                         .with_light_dismiss(!is_exiting)
                         .with_manual(is_exiting),
-                    data,
+                    anchor.data(),
                 )
             });
 
@@ -296,23 +240,17 @@ pub fn HoverCard(
                 .test_id(cid_inner)
                 .data_slot("hover-card-content")
                 .with(card_mod)
-                .with(motion.modifier(
-                    move || {
-                        let (opts, computed) = compute_pos();
-                        computed.map_or(opts.placement, |p| p.placement)
-                    },
-                    || use_is_rtl(None),
-                ))
+                .with(motion.modifier(move || anchor.side(), || use_is_rtl(None)))
                 .aria(AriaProps::new().role(AriaRole::Dialog))
                 .with(InteractionProps::new().focusable(true).tab_index(-1i16))
                 .class(move || resolve_hc().content.merge(sc.clone()))
                 .style(move || {
-                    let (_, computed) = compute_pos();
+                    let (_, computed) = anchor.compute();
                     let style = TypedStyle::new().z_index(Layer::Popover.z()).focus_mark_none();
                     apply_anchored_viewport_bounds(style, computed)
                 })
                 .child(children.call())
-        },
+        }),
     );
 
     Node::new()

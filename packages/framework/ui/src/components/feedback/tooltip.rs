@@ -8,8 +8,6 @@
 #[cfg(feature = "overlays")]
 use nativeview_abi::InteractionEvent;
 #[cfg(feature = "overlays")]
-use nativeview_interop::traits::{ContainerSize, use_trait};
-#[cfg(feature = "overlays")]
 use nativeview_primitives::hover_intent::{
     HoverIntentGroupConfig, HoverIntentKind, TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS,
     provide_hover_intent_group_for, use_hover_intent_group, use_hover_intent_with_kind,
@@ -24,7 +22,7 @@ use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, OverlayLayer};
 #[cfg(feature = "overlays")]
 use nativeview_view::{
-    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, PortalKey, Prop, Show, Text,
     View, component,
 };
 
@@ -35,11 +33,10 @@ pub use crate::components::feedback::tooltip_trigger::{
 #[cfg(feature = "overlays")]
 use crate::components::interactive::{InteractionProps, use_instance_id};
 #[cfg(feature = "overlays")]
-use crate::components::overlays::resolve_anchored_position;
+use crate::components::overlays::hover_anchor::{HoverAnchor, PlacedContent};
 #[cfg(feature = "overlays")]
 use crate::parts::{
-    OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec,
-    provide_overlay_placement, resolve_visit_surface, use_is_rtl, use_overlay_motion_with,
+    OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec, resolve_visit_surface, use_is_rtl, use_overlay_motion_with,
 };
 #[cfg(feature = "overlays")]
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
@@ -48,7 +45,7 @@ use crate::recipes::{
     TooltipRecipe, TooltipRecipeProps, TooltipSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 #[cfg(feature = "overlays")]
-use crate::theme::{Layer, use_theme};
+use crate::theme::Layer;
 
 /// Scoped provider for a group of sibling [`Tooltip`]s (e.g. a toolbar): shares warm-group
 /// handoff (0ms delay + skipped entrance animation when moving between neighboring triggers),
@@ -104,11 +101,18 @@ pub fn Tooltip(
     /// for pointer travel onto the tooltip text.
     #[prop(default)]
     hover_grace_ms: OptProp<u32>,
+    /// `id` of an element that the tooltip points at, in place of the trigger.
+    #[prop(default)]
+    anchor_id: OptTextProp,
     #[prop(default)] anchor_rect: OptProp<Rect>,
     #[prop(default)] overlay_size: OptProp<Size>,
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
+    /// Shows the content at the [`nativeview_view::PortalTarget`] with this key, for example in a status bar. While there is no
+    /// such place, it floats beside the trigger as usual.
+    #[prop(optional, strip_option)]
+    portal: Option<PortalKey>,
     #[prop(default)] visit_surface: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
@@ -130,6 +134,7 @@ pub fn Tooltip(
     let trigger_copy = trigger.into_copy();
     let open_delay_copy = open_delay_ms.into_copy();
     let hover_grace_copy = hover_grace_ms.into_copy();
+    let anchor_id = anchor_id.into_copy();
     let anchor_rect = anchor_rect.into_copy();
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
@@ -214,6 +219,17 @@ pub fn Tooltip(
         on_blur: on_child_blur,
     });
 
+    let anchor = HoverAnchor {
+        intent,
+        anchor_id,
+        anchor_rect,
+        overlay_size,
+        viewport,
+        options: CopyProp::from_derived(move || {
+            position_options.get().unwrap_or_else(|| PositionOptions::new(Placement::Top).with_offset(6.0))
+        }),
+        estimate: (Size::new(160.0, 32.0), 3.0),
+    };
     let resolve_tip = move || {
         let props = TooltipRecipeProps {
             wrapper_trigger: ctx_wrapper_trigger.get(),
@@ -232,15 +248,7 @@ pub fn Tooltip(
     let mut motion_opts = OverlayMotionOptions::reactive(motion_cfg)
         .instant(move || intent.is_instant())
         .morph_delta(move || intent.morph_delta())
-        .geometry(move || {
-            let anchor = anchor_rect.get().or_else(|| {
-                intent
-                    .trigger_layout_rect()
-                    .filter(|r| r.width > 0.0 || r.height > 0.0)
-                    .map(|r| Rect::new(r.x, r.y, r.width, r.height))
-            });
-            OverlayGeometry::from_measured_rect(anchor, intent.content_layout_rect())
-        })
+        .geometry(move || anchor.geometry())
         .size_hint(move || {
             overlay_size
                 .get()
@@ -254,109 +262,38 @@ pub fn Tooltip(
 
     let bubble_id_show = bubble_id.clone();
     let trigger_id_show = trigger_id.clone();
+    let inner = move |label: Option<StyleSpec>| match content_view.clone() {
+        Some(render) => render.call(),
+        None => AnyView::new(
+            Text(move || content_copy.get().unwrap_or(std::borrow::Cow::Borrowed("")))
+                .data_slot("tooltip-label")
+                .class(move || label.clone().map_or_else(StyleSpec::default, |own| resolve_tip().label.merge(own))),
+        ),
+    };
+    let placed = PlacedContent { portal, intent, id: bubble_id.clone(), role: AriaRole::Tooltip, slot: "tooltip-placed" };
+    let inner_placed = inner.clone();
     let bubble_view = Show::new(
         Prop::Derived(Box::new(move || motion.is_mounted())),
-        move || {
+        placed.or_floating(move || inner_placed(None), move || {
             let bubble_id_inner = bubble_id_show.clone();
             let trigger_id_inner = trigger_id_show.clone();
             let sb = slot_bubble.clone();
-            let sl = slot_label.clone();
-            let rich_content = content_view.clone();
+            let inner_view = inner(Some(slot_label.clone()));
 
-            let compute_pos = move || {
-                let theme = use_theme();
-                let opts = position_options
-                    .get()
-                    .unwrap_or_else(|| PositionOptions::new(Placement::Top).with_offset(6.0));
-                let est_scale = theme.text_scale.clamp(1.0, 3.0);
-                let live_anchor = anchor_rect.get().or_else(|| {
-                    intent
-                        .trigger_layout_rect()
-                        .filter(|r| r.width > 0.0 || r.height > 0.0)
-                        .map(|r| Rect::new(r.x, r.y, r.width, r.height))
-                });
-                let live_size = overlay_size.get().or_else(|| {
-                    intent
-                        .content_layout_rect()
-                        .filter(|r| r.width > 1.0 && r.height > 1.0)
-                        .map(|r| Size::new(r.width, r.height))
-                });
-                let live_vp = viewport.get().or_else(|| {
-                    let cs = use_trait::<ContainerSize>();
-                    (cs.width > 1.0 && cs.height > 1.0).then(|| Viewport::new(cs.width, cs.height))
-                });
-                let computed = resolve_anchored_position(
-                    live_anchor,
-                    live_size,
-                    live_vp,
-                    Some(opts.clone()),
-                    Size::new(160.0 * est_scale, 32.0 * est_scale),
-                );
-                (opts, computed)
-            };
-
-            provide_overlay_placement(
-                CopyProp::from_derived(move || {
-                    let (opts, computed) = compute_pos();
-                    computed.map_or(opts.placement, |p| p.placement)
-                }),
-                CopyProp::from_derived(move || {
-                    let (_, computed) = compute_pos();
-                    computed.map(|p| (p.arrow_x, p.arrow_y))
-                }),
-            );
+            anchor.provide_placement();
 
             let tip_mod = crate::parts::html_popover_mod(move || {
-                let (default_tip_opts, computed) = compute_pos();
                 let is_mounted = motion.is_mounted();
                 let logical_open = is_open();
-                let pos_placement = computed
-                    .map(|p| p.placement.to_string())
-                    .unwrap_or_else(|| default_tip_opts.placement.to_string());
-                let mut tip_data = vec![("placement".to_owned(), pos_placement)];
-                if intent.is_instant() {
-                    tip_data.push(("instant".to_owned(), "true".to_owned()));
-                }
-                if let Some(pos) = computed {
-                    tip_data.push(("x".to_owned(), format!("{:.2}", pos.x)));
-                    tip_data.push(("y".to_owned(), format!("{:.2}", pos.y)));
-                    tip_data.push((
-                        "flipped".to_owned(),
-                        if pos.flipped { "true" } else { "false" }.to_owned(),
-                    ));
-                    tip_data.push((
-                        "shifted".to_owned(),
-                        if pos.shifted { "true" } else { "false" }.to_owned(),
-                    ));
-                    if let Some(ax) = pos.arrow_x {
-                        tip_data.push(("arrow-x".to_owned(), format!("{ax:.2}")));
-                    }
-                    if let Some(ay) = pos.arrow_y {
-                        tip_data.push(("arrow-y".to_owned(), format!("{ay:.2}")));
-                    }
-                }
+                let (options, _) = anchor.compute();
                 (
                     is_mounted,
-                    OverlaySpec::anchored(
-                        OverlayLayer::Hint,
-                        trigger_id_inner.clone(),
-                        is_mounted,
-                        default_tip_opts,
-                    )
-                    .with_close_on_escape(logical_open)
-                    .with_manual(!logical_open),
-                    tip_data,
+                    OverlaySpec::anchored(OverlayLayer::Hint, anchor.id(&trigger_id_inner), is_mounted, options)
+                        .with_close_on_escape(logical_open)
+                        .with_manual(!logical_open),
+                    anchor.data(),
                 )
             });
-
-            let inner_view = match rich_content {
-                Some(render_fn) => render_fn.call(),
-                None => AnyView::new(
-                    Text(move || content_copy.get().unwrap_or(std::borrow::Cow::Borrowed("")))
-                        .data_slot("tooltip-label")
-                        .class(move || resolve_tip().label.merge(sl.clone())),
-                ),
-            };
 
             intent
                 .bind_content(Node::new())
@@ -365,23 +302,17 @@ pub fn Tooltip(
                 .data_slot("tooltip-bubble")
                 .aria(AriaProps::new().role(AriaRole::Tooltip))
                 .with(tip_mod)
-                .with(motion.modifier(
-                    move || {
-                        let (opts, computed) = compute_pos();
-                        computed.map_or(opts.placement, |p| p.placement)
-                    },
-                    || use_is_rtl(None),
-                ))
+                .with(motion.modifier(move || anchor.side(), || use_is_rtl(None)))
                 .class(move || resolve_tip().bubble.merge(sb.clone()))
                 .style(move || {
-                    let (_, computed) = compute_pos();
+                    let (_, computed) = anchor.compute();
                     crate::components::overlays::apply_anchored_viewport_bounds(
                         TypedStyle::new().z_index(Layer::Tooltip.z()),
                         computed,
                     )
                 })
                 .child(inner_view)
-        },
+        }),
     );
 
     let wrapper_desc = OptTextProp::Derived(Box::new(move || {

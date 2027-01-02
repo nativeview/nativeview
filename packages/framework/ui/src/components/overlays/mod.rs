@@ -12,6 +12,7 @@ pub mod dialog;
 pub mod drawer;
 pub mod dropdown;
 pub mod helpers;
+pub(crate) mod hover_anchor;
 pub mod hover_card;
 pub mod menu;
 pub mod sheet;

@@ -26,6 +26,8 @@ mod on_a_phone;
 #[cfg(feature = "overlays")]
 mod pan_and_context_menu;
 #[cfg(feature = "overlays")]
+mod placed;
+#[cfg(feature = "overlays")]
 mod select_tooltip;
 #[cfg(feature = "overlays")]
 mod shortcuts_and_focus;
