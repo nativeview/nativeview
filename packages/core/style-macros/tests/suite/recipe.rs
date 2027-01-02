@@ -408,3 +408,45 @@ fn recipe_generated_enums_expose_const_case_list_and_variant_cases_trait() {
     assert_eq!(props.variant.as_str(), "Primary");
     assert!(ButtonVariant::ALL.contains(&props.variant));
 }
+
+recipe! {
+    struct Layered {
+        slots: { root },
+        base: { root: "p-1" },
+        variants: {
+            hover: bool { true => { root: "hover:opacity-50" } },
+            themed: bool { true => { root: "text-sm hc:p-4 dark:bg-primary" } },
+            large: bool { true => { root: "p-2" } },
+        },
+        compound_slots: [
+            { slots: [root], when: { themed: true, large: true }, class: "p-3" },
+        ],
+    }
+}
+
+#[test]
+fn shared_layers_preserve_storage_and_order_for_every_selection() {
+    let env = StyleEnv::default();
+    for (hover, themed, large, expected) in [
+        (false, false, false, tw!("p-1")),
+        (false, false, true, tw!("p-1 p-2")),
+        (true, false, false, tw!("p-1 hover:opacity-50")),
+        (true, false, true, tw!("p-1 hover:opacity-50 p-2")),
+        (false, true, false, tw!("p-1 text-sm hc:p-4 dark:bg-primary")),
+        (false, true, true, tw!("p-1 text-sm hc:p-4 dark:bg-primary p-2 p-3")),
+        (true, true, false, tw!("p-1 hover:opacity-50 text-sm hc:p-4 dark:bg-primary")),
+        (true, true, true, tw!("p-1 hover:opacity-50 text-sm hc:p-4 dark:bg-primary p-2 p-3")),
+    ] {
+        let props = LayeredProps { hover, themed, large };
+        let spec = Layered.root(props);
+        assert_eq!(std::mem::discriminant(&spec), std::mem::discriminant(&expected));
+        for theme in [
+            ThemeValues::light(),
+            ThemeValues::dark(),
+            ThemeValues::high_contrast_light(),
+            ThemeValues::high_contrast_dark(),
+        ] {
+            assert_eq!(spec.resolve(&theme, &env), expected.resolve(&theme, &env), "{props:?}");
+        }
+    }
+}

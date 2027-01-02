@@ -17,6 +17,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::Criterion;
+    use nativeview_style::{StyleEnv, ThemeStyleCache};
+    use nativeview_ui::recipes::{InputRecipe, InputRecipeProps};
     use nativeview_ui::{
         Accent, Appearance, ColorHex, Polarity, Skin, TenantBrand, Theme, ThemeConfig,
     };
@@ -57,6 +59,21 @@ mod native {
         g.bench_function("scaled_control_px", |b| {
             let scaled = Theme::DARK.with_text_scale(2.0);
             b.iter(|| black_box(&scaled).scaled_control_px(black_box(38.0)))
+        });
+        let values = Theme::HIGH_CONTRAST_DARK.to_theme_values();
+        let env = StyleEnv::default();
+        let cache = ThemeStyleCache::new();
+        let props = InputRecipeProps {
+            invalid: true,
+            skin: Skin::Editorial,
+            ..Default::default()
+        };
+        let field = InputRecipe.field(props);
+        g.bench_function("recipe_field_uncached", |b| {
+            b.iter(|| black_box(&field).resolve(&values, &env))
+        });
+        g.bench_function("recipe_field_cached", |b| {
+            b.iter(|| InputRecipe.field(black_box(props)).resolve_cached(&cache, &values, &env))
         });
         g.finish();
     }
