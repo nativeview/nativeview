@@ -9,7 +9,7 @@ use nativeview_ui::{
     InputMaskHandle, MaskPattern, MaskValidationState, Wizard, WizardMode, WizardStep, WizardValidationResult, use_input_mask,
     use_theme, use_wizard,
 };
-use nativeview_view::{component, view, AnyView, Prop, Text, View};
+use nativeview_view::{component, view, AnyView, Prop, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::DemoStage;
