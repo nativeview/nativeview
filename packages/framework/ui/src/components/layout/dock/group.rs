@@ -169,13 +169,13 @@ pub(super) fn group<K: Clone + Eq + Hash + 'static>(
         .test_id(id)
         .data_slot("dock-group")
         .style(move || {
-            let place = layout.get().filter(|layout| layout.visible && chrome.get().is_some());
+            let place = layout.get().filter(|layout| layout.visible && chrome.get().is_some()).and_then(|layout| {
+                let rect = if layout.spine.is_some() { layout.rect } else { layout.header_rect() };
+                (rect.width > 0.0 && rect.height > 0.0).then_some(rect)
+            });
             place.map_or_else(
                 || TypedStyle::new().display(Display::None),
-                |layout| {
-                    let rect = if layout.spine.is_some() { layout.rect } else { layout.header_rect() };
-                    cx.place(rect).flex_col().overflow_mode(Overflow::Hidden)
-                },
+                |rect| cx.place(rect).flex_col().overflow_mode(Overflow::Hidden),
             )
         })
         .child(Match::new(chrome, move |chrome| match *chrome {

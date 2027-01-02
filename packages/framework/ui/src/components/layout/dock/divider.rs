@@ -120,7 +120,9 @@ pub(super) fn divider<K: Clone + Eq + 'static>(
         .aria(aria)
         .with(split_divider(Split { cx, id: split_id }, cx.divider))
         .style(move || {
-            let Some(layout) = layout.get().filter(|layout| layout.visible) else {
+            let Some(layout) = layout.get().filter(|layout| {
+                layout.visible && layout.divider_rect.width > 0.0 && layout.divider_rect.height > 0.0
+            }) else {
                 return TypedStyle::new().display(Display::None);
             };
             let theme = use_theme();

@@ -410,7 +410,10 @@ fn panel<K: Clone + Eq + 'static>(
         cx.dock.tab_rev_signal().get();
         let (group, index) = at.get()?;
         let layout = cx.dock.geometry.with(|geometry| geometry.group(group).copied())?;
-        let is_seen = layout.visible && layout.spine.is_none();
+        let is_seen = layout.visible
+            && layout.spine.is_none()
+            && layout.body_rect.width > 0.0
+            && layout.body_rect.height > 0.0;
         (is_seen && cx.dock.active_tab_index(group) == index).then_some(layout.body_rect)
     });
     let last = StoredValue::new(None);

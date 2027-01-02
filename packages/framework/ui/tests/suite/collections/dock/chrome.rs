@@ -201,3 +201,20 @@ fn keys_that_are_not_for_the_dock_go_on() {
     assert!(!d.key("d-tab-2-0", "Tab"));
     assert_eq!(d.take_actions(), []);
 }
+
+#[test]
+fn unmeasured_zero_area_dock_hides_parts_until_first_layout() {
+    let h = UiHarness::new(|| {
+        let dock = use_dock_state(two());
+        let layout = DockLayout::builder()
+            .dock(dock)
+            .test_id("d")
+            .render_panel(|panel: String| AnyView::new(Node::new().child(Text(panel))))
+            .build();
+        ThemeProvider::builder().children(AnyView::new(layout)).build()
+    });
+    for tid in ["d-group-1", "d-group-2", "d-divider-1", "d-panel-1-0", "d-panel-2-0"] {
+        let layout = h.surface.store().try_row::<Layout>(h.find(tid)).expect("layout");
+        assert_eq!(layout.display(), Display::None, "{tid} should be Display::None before layout");
+    }
+}
