@@ -56,7 +56,8 @@ QRectF quick_subtree_bounds(const QuickNodeView& v) {
         if (c == nullptr || c->top_layer || c->display_none || c->opacity <= 0.0) continue;
         const QTransform ctf = child_local_transform(*c) * base;
         if (c->visible) {
-          QRectF cbox = QRectF(QPointF(), c->local.size()).marginsAdded(outer_decoration_margins(c->paint.visual));
+          QRectF cbox = QRectF(QPointF(), c->local.size()).marginsAdded(
+              outer_decoration_margins(c->paint.visual, c->clips ? 0.0 : c->paint.text_lines_reach()));
           if (!c->paint.visual.filter.empty()) {
             const qreal fo = std::ceil(static_cast<qreal>(host::filter_paint_outset(c->paint.visual.filter)));
             cbox = cbox.adjusted(-fo, -fo, fo, fo);
@@ -259,8 +260,9 @@ void NvQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
     r.painted = QImage(); r.foreground = QImage(); r.solid = false;
     return;
   }
-  if (!empty && v.visible && visual.has_outer_decoration()) {
-    const QMarginsF m = outer_decoration_margins(visual);
+  const qreal text_out = v.clips ? 0.0 : v.paint.text_lines_reach();
+  if (!empty && v.visible && (visual.has_outer_decoration() || text_out > 0.0)) {
+    const QMarginsF m = outer_decoration_margins(visual, text_out);
     const QRectF area = QRectF(QPointF(), size).marginsAdded(m);
     if (ShadowCanvas c = shadow_canvas(area.size(), dpr); !c.image.isNull()) {
       QPainter p(&c.image); p.setRenderHint(QPainter::Antialiasing, true); p.scale(c.scale, c.scale);
@@ -269,6 +271,7 @@ void NvQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
       if (cut) { p.save(); apply_qt_cutout_clip(p, local, visual.mask_image_bytes); }
       paint_box_outer_shadows(p, local, visual);
       paint_outer_box_outline(p, QRectF(QPointF(), area.size()), local, visual);
+      if (text_out > 0.0) paint_outer_text_lines(p, QRectF(QPointF(), area.size()), local, v.paint);
       if (cut) p.restore();
       r.shadow_rect = c.logical_rect(area.topLeft()); r.shadow = std::move(c.image);
     }

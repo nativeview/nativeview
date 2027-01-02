@@ -172,7 +172,7 @@ void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v);
 /// Paints the outward portion of `v`'s outline into `area` (excluding `box` when
 /// `-outline_width < outline_offset < 0` so straddling outlines never double-paint with `paint_node`).
 void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box, const BoxVisual& v);
-[[nodiscard]] QMarginsF outer_decoration_margins(const BoxVisual& v) noexcept;
+[[nodiscard]] QMarginsF outer_decoration_margins(const BoxVisual& v, qreal text_outset = 0.0) noexcept;
 
 /// Rounded-rect or G2 continuous squircle path with radius clamped to half the shorter side (inline:
 /// module leaves link only the backend headers).
@@ -244,6 +244,8 @@ struct NodePaint {
   // Repaint cache (a widget repaints its unchanged node often: hover, expose, scrolling).
   mutable TextLayoutCache text_layout;
 
+  [[nodiscard]] qreal text_lines_reach() const noexcept;
+
   [[nodiscard]] bool paints_only_background() const noexcept {
     return content == NodeContent::None && active_paint.empty() && !visual.has_border() && !visual.has_stripe() &&
            !(visual.has_outline() && visual.outline_offset < 0.0) && !visual.has_inset_ring() &&
@@ -258,6 +260,8 @@ struct NodePaint {
 /// shadows, `BeforeBorders` paint components or core text content, and border.
 /// `PaintLayer::Foreground` components paint separately above children via `paint_node_foreground`.
 void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components = nullptr);
+/// Paints the portion of `n`'s custom text decorations extending outside `box` (`area \ box`).
+void paint_outer_text_lines(QPainter& p, const QRectF& area, const QRectF& box, const NodePaint& n);
 
 /// Reuses `nodes[count]` string capacity when appending selectable text nodes (0 steady-state allocs).
 inline void push_selectable_node(std::vector<host::SelectableTextNode>& nodes, size_t& count, uint32_t id,

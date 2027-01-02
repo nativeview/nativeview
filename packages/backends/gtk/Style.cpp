@@ -304,18 +304,20 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
     d += ";\n  font-feature-settings: "; d += host::format_font_settings_css(font_features); d += ";\n";
     if (t.letter_spacing != 0.0f && std::isfinite(t.letter_spacing)) { d += "  letter-spacing: "; append_css_float(d, t.letter_spacing); d += "px;\n"; }
     if (const double lh = host::line_height_points(t.line_height.unit, t.line_height.value, t.font_size); lh > 0.0) { d += "  line-height: "; append_css_float(d, lh); d += "px;\n"; }
-    const bool snapshot_dashed_deco = t.text_decoration != 0u &&
-        (t.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED || t.text_decoration_style == NV_TEXT_DECORATION_STYLE_DASHED);
+    // `NvGtkHost::Adapter::update` gives custom/dotted/dashed lines to runs or `ClipFade.cpp`.
+    const bool css_lines = t.text_decoration_style != NV_TEXT_DECORATION_STYLE_DOTTED &&
+                           t.text_decoration_style != NV_TEXT_DECORATION_STYLE_DASHED &&
+                           !(node.paragraph.has_value() && host::paragraph_needs_runs(*node.paragraph, t));
     d += "  text-decoration-line:";
     const size_t before_deco = d.size();
-    if (!snapshot_dashed_deco) {
+    if (css_lines) {
       if ((t.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) d += " underline";
       if ((t.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u) d += " overline";
       if ((t.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) d += " line-through";
     }
     if (d.size() == before_deco) d += " none";
     d += ";\n";
-    if (t.text_decoration != 0u && !snapshot_dashed_deco) {
+    if (t.text_decoration != 0u && css_lines) {
       d += t.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOUBLE ? "  text-decoration-style: double;\n"
          : t.text_decoration_style == NV_TEXT_DECORATION_STYLE_WAVY ? "  text-decoration-style: wavy;\n"
                                                                     : "  text-decoration-style: solid;\n";

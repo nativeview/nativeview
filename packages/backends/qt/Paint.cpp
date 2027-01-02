@@ -1,4 +1,5 @@
 #include <nv/qt/paint.hpp>
+#include <nv/qt/placeholder.hpp>
 
 #include <QBrush>
 #include <QConicalGradient>
@@ -516,10 +517,15 @@ void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v) {
   }
 }
 
-QMarginsF outer_decoration_margins(const BoxVisual& v) noexcept {
+QMarginsF outer_decoration_margins(const BoxVisual& v, qreal text_outset) noexcept {
   QMarginsF m = outer_shadow_margins(v.shadows);
   if (const qreal o = v.outline_outset(); o > 0.0) m = {std::max(m.left(), o), std::max(m.top(), o), std::max(m.right(), o), std::max(m.bottom(), o)};
+  if (text_outset > 0.0) { m.setTop(std::max(m.top(), text_outset)); m.setBottom(std::max(m.bottom(), text_outset)); }
   return m;
+}
+
+qreal NodePaint::text_lines_reach() const noexcept {
+  return content == NodeContent::Text ? detail::text_lines_reach(text_formats) : 0.0;
 }
 
 void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v) {
@@ -559,6 +565,17 @@ void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box,
     return;
   }
   paint_box_outline(p, box, v);
+}
+
+void paint_outer_text_lines(QPainter& p, const QRectF& area, const QRectF& box, const NodePaint& n) {
+  if (n.content != NodeContent::Text || n.text.isEmpty() || n.visual.has_clip_path() || n.clip_rounded) return;
+  if (!(n.text_lines_reach() > 0.0)) return;
+  const QRectF content = n.content_box.translated(box.topLeft());
+  QPainterPath ext; ext.setFillRule(Qt::OddEvenFill); ext.addRect(area); ext.addRect(box);
+  p.save();
+  p.setClipPath(ext, Qt::IntersectClip);
+  (void)n.text_layout.paint(n.text, n.style, content.width(), &p, content.topLeft(), n.text_formats, {}, n.dark_scheme, n.text_utf8);
+  p.restore();
 }
 
 void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components) {

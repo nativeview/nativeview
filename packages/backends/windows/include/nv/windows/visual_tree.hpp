@@ -17,6 +17,7 @@
 #include <nv/host/sticky.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
+#include <nv/host/text_lines.hpp>
 #include <nv/host/text_selection.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/top_layer_scene.hpp>
@@ -114,6 +115,7 @@ struct WinTextRun {
   float baseline_shift = 0.0f;  // DIPs, positive raises (paint only: layout ignores it)
   float line_height = 0.0f;     // Placeholder outer height when `flags & kTextRunFlagPlaceholder`
   uint8_t line_height_unit = 0u;
+  host::TextLines lines;        // drawn by `draw_own_lines_of_runs` when `lines.own()`
 
   friend bool operator==(const WinTextRun&, const WinTextRun&) = default;
 };

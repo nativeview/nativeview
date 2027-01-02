@@ -71,6 +71,7 @@ add_executable(nv_qt_shell_test
   tests/controls/text_input_selection.cpp
   tests/rendering/widget_top_layer.cpp
   tests/rendering/shadow.cpp
+  tests/rendering/text_lines.cpp
   tests/rendering/borders.cpp
   tests/rendering/a11y_media.cpp
   tests/rendering/canvas_pair.cpp

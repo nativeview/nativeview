@@ -586,7 +586,7 @@ void test_display_corners_push_and_dedup() {
 }  // namespace
 
 void nv_test_qt_lifecycle();
-void nv_test_qt_input_and_scroll(); void nv_test_qt_press_focus(); void nv_test_qt_widget_top_layer(); void nv_test_qt_shadows(); void nv_test_qt_borders();
+void nv_test_qt_input_and_scroll(); void nv_test_qt_press_focus(); void nv_test_qt_widget_top_layer(); void nv_test_qt_shadows(); void nv_test_qt_text_lines(); void nv_test_qt_borders();
 void nv_test_qt_list_a11y();
 void nv_test_qt_a11y_and_media(); void nv_test_qt_canvas_and_pair(); void nv_test_qt_svg();
 void nv_test_qt_window_manager(); void nv_test_qt_desktop_menu();
@@ -615,6 +615,7 @@ int main(int argc, char** argv) {
       if (only == "text_input_spans") { nv_test_qt_text_input_spans(); nv_test_qt_text_input_selection(); std::cout << "nv_qt_shell_test (--only text_input_spans): ok\n"; return 0; }
       if (only == "widget_top_layer") { nv_test_qt_widget_top_layer(); std::cout << "nv_qt_shell_test (--only widget_top_layer): ok\n"; return 0; }
       if (only == "shadows") { nv_test_qt_shadows(); std::cout << "nv_qt_shell_test (--only shadows): ok\n"; return 0; }
+      if (only == "text_lines") { nv_test_qt_text_lines(); std::cout << "nv_qt_shell_test (--only text_lines): ok\n"; return 0; }
       if (only == "borders") { nv_test_qt_borders(); std::cout << "nv_qt_shell_test (--only borders): ok\n"; return 0; }
       if (only == "a11y") { nv_test_qt_a11y_and_media(); std::cout << "nv_qt_shell_test (--only a11y): ok\n"; return 0; }
       if (only == "a11y_list") { nv_test_qt_list_a11y(); std::cout << "nv_qt_shell_test (--only a11y_list): ok\n"; return 0; }
@@ -629,7 +630,7 @@ int main(int argc, char** argv) {
   test_queued_wakes_never_outlive_the_host();
   test_display_corners_push_and_dedup();
   nv_test_qt_lifecycle();
-  nv_test_qt_input_and_scroll(); nv_test_qt_press_focus(); nv_test_qt_text_input_spans(); nv_test_qt_text_input_selection(); nv_test_qt_widget_top_layer(); nv_test_qt_shadows(); nv_test_qt_borders();
+  nv_test_qt_input_and_scroll(); nv_test_qt_press_focus(); nv_test_qt_text_input_spans(); nv_test_qt_text_input_selection(); nv_test_qt_widget_top_layer(); nv_test_qt_shadows(); nv_test_qt_text_lines(); nv_test_qt_borders();
   nv_test_qt_a11y_and_media(); nv_test_qt_canvas_and_pair(); nv_test_qt_svg();
   nv_test_qt_components(); nv_test_qt_button(); nv_test_qt_toggle_progress(); nv_test_qt_checkbox_slider(); nv_test_qt_select_date_picker(); nv_test_qt_segmented_color_picker(); nv_test_qt_time_picker_stepper(); nv_test_qt_leaf_measure_pointer_parity(); nv_test_qt_window_manager(); nv_test_qt_direct_modules(); nv_test_qt_webview_video();
   nv_test_qt_desktop_menu(); nv_test_qt_conformance();

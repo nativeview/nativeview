@@ -158,7 +158,8 @@ class DirectWriteTextMeasurer {
                                      : run.font_style == NV_FONT_STYLE_OBLIQUE ? DWRITE_FONT_STYLE_OBLIQUE
                                                                                 : DWRITE_FONT_STYLE_NORMAL;
         (void)layout->SetFontStyle(st, range);
-        const bool solid_deco = run.text_decoration_style == NV_TEXT_DECORATION_STYLE_SOLID;
+        const bool hidden = (run.flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
+        const bool solid_deco = run.text_decoration_style == NV_TEXT_DECORATION_STYLE_SOLID && !run.lines.own() && !hidden;
         (void)layout->SetUnderline(solid_deco && (run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u ? TRUE : FALSE, range);
         (void)layout->SetStrikethrough(solid_deco && (run.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u ? TRUE : FALSE,
                                        range);

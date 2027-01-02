@@ -140,7 +140,7 @@ class NvQtShadowWidget final : public QWidget {
  public:
   explicit NvQtShadowWidget(QWidget* parent);
   /// `box`: the node's rect in the parent's coordinates.
-  void set_shadow(const BoxVisual& visual, const QRectF& box);
+  void set_shadow(const BoxVisual& visual, const QRectF& box, const NvQtNodeWidget* owner = nullptr, qreal text_outset = 0.0);
   [[nodiscard]] const BoxVisual& visual() const noexcept { return visual_; }
   [[nodiscard]] const QRectF& box() const noexcept { return box_; }
 
@@ -150,6 +150,8 @@ class NvQtShadowWidget final : public QWidget {
  private:
   BoxVisual visual_;
   QRectF box_;  // in parent coordinates
+  const NvQtNodeWidget* owner_ = nullptr;
+  qreal text_outset_ = 0.0;
 };
 
 /// One retained node view: its widgets and every binding it owns (no side tables).
@@ -236,13 +238,17 @@ struct QtNodeView {
   return sc != nullptr ? sc->rtl_origin_shift : 0.0f;
 }
 
+[[nodiscard]] inline qreal node_text_outset(const QtNodeView& n) noexcept {
+  return (!n.clips && n.frame != nullptr) ? n.frame->paint().text_lines_reach() : 0.0;
+}
+
 inline void place_node_widget(QtNodeView& n) {
   if (n.top_layer || n.widget == nullptr) return;
   const NvLayoutRect& base = n.stacking_host_id != 0u ? n.promoted_local : n.local;
   const float rx = scroll_parent_rtl_shift(n.widget->parentWidget());
   const NvLayoutRect r{base.x + rx + n.sticky_dx, base.y + n.sticky_dy, base.width, base.height};
   n.widget->setGeometry(pixel_rect(r));
-  if (n.shadow != nullptr) n.shadow->set_shadow(n.visual, QRectF(r.x, r.y, r.width, r.height));
+  if (n.shadow != nullptr) n.shadow->set_shadow(n.visual, QRectF(r.x, r.y, r.width, r.height), n.frame, node_text_outset(n));
 }
 
 class NvQtWidget::Impl final : public QtHost, private host::StackingState {

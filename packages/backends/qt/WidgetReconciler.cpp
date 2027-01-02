@@ -461,7 +461,7 @@ void NvQtWidget::Impl::apply_box(QtNodeView& v, const host::NodeGeometry& node) 
                                           : (v.stacking_host_id != 0u ? v.promoted_local : node.local);
     const float sx = v.top_layer ? 0.0f : scroll_parent_rtl_shift(v.widget->parentWidget()) + v.sticky_dx;
     const float sy = v.top_layer ? 0.0f : v.sticky_dy;
-    v.shadow->set_shadow(v.visual, QRectF(box.x + sx, box.y + sy, box.width, box.height));
+    v.shadow->set_shadow(v.visual, QRectF(box.x + sx, box.y + sy, box.width, box.height), v.frame, node_text_outset(v));
   }
 }
 
@@ -480,7 +480,8 @@ void NvQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node) 
   v.is_rtl = node.is_rtl;
   if (rtl_changed && v.scroll != nullptr && v.fading_edge_length > 0.0f) v.scroll->viewport()->update();
   QWidget* parent = v.widget->parentWidget();
-  if (!v.visual.has_outer_decoration()) { delete v.shadow; v.shadow = nullptr; }
+  const bool want_outer = v.visual.has_outer_decoration() || node_text_outset(v) > 0.0;
+  if (!want_outer) { delete v.shadow; v.shadow = nullptr; }
   else if (v.shadow == nullptr) { v.shadow = new NvQtShadowWidget(parent); if (parent != nullptr) restack_.insert(parent); }
   apply_box(v, node);
   if (v.shadow != nullptr) { v.shadow->setVisible(parent != nullptr && v.visible); v.shadow->setWindowOpacity(1.0); }
@@ -508,11 +509,13 @@ void NvQtWidget::Impl::sync_foreground_overlay(QtNodeView& v) {
 }
 
 void NvQtWidget::Impl::update_content(QtNodeView& v, const host::NodeData& node) {
-  const bool changed = resolve_content(v.frame->edit_paint(), v.applied, node);
+  if (!resolve_content(v.frame->edit_paint(), v.applied, node)) { sync_foreground_overlay(v); return; }
   sync_foreground_overlay(v);
-  if (!changed) return;
-  v.frame->update();
-  if (v.foreground != nullptr) v.foreground->update();
+  QWidget* parent = v.widget->parentWidget();
+  if (!v.visual.has_outer_decoration() && node_text_outset(v) <= 0.0) { delete v.shadow; v.shadow = nullptr; }
+  else if (v.shadow == nullptr) { v.shadow = new NvQtShadowWidget(parent); if (parent != nullptr) restack_.insert(parent); }
+  if (v.shadow != nullptr) { apply_box(v, node); v.shadow->setVisible(parent != nullptr && v.visible); v.shadow->update(); }
+  v.frame->update(); if (v.foreground != nullptr) v.foreground->update();
 }
 
 void NvQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) {

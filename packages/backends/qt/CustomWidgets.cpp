@@ -300,12 +300,12 @@ NvQtShadowWidget::NvQtShadowWidget(QWidget* parent) : QWidget(parent) {
   setAttribute(Qt::WA_TransparentForMouseEvents, true); setAttribute(Qt::WA_NoSystemBackground, true); setFocusPolicy(Qt::NoFocus);
 }
 
-void NvQtShadowWidget::set_shadow(const BoxVisual& visual, const QRectF& box) {
-  const QRectF area = box.marginsAdded(outer_decoration_margins(visual));
+void NvQtShadowWidget::set_shadow(const BoxVisual& visual, const QRectF& box, const NvQtNodeWidget* owner, qreal text_outset) {
+  const QRectF area = box.marginsAdded(outer_decoration_margins(visual, text_outset));
   const QRect px(QPoint(static_cast<int>(std::floor(area.left())), static_cast<int>(std::floor(area.top()))),
                  QPoint(static_cast<int>(std::ceil(area.right())) - 1, static_cast<int>(std::ceil(area.bottom())) - 1));
-  if (visual == visual_ && box == box_ && geometry() == px) return;
-  assign_box_visual(visual_, visual); box_ = box; setGeometry(px); update();
+  if (visual == visual_ && box == box_ && owner == owner_ && text_outset == text_outset_ && geometry() == px) return;
+  assign_box_visual(visual_, visual); box_ = box; owner_ = owner; text_outset_ = text_outset; setGeometry(px); update();
 }
 
 void NvQtShadowWidget::paintEvent(QPaintEvent*) {
@@ -315,6 +315,7 @@ void NvQtShadowWidget::paintEvent(QPaintEvent*) {
   if (cut) { p.save(); apply_qt_cutout_clip(p, local, visual_.mask_image_bytes); }
   paint_box_outer_shadows(p, local, visual_);
   paint_outer_box_outline(p, QRectF(rect()), local, visual_);
+  if (owner_ != nullptr && text_outset_ > 0.0) paint_outer_text_lines(p, QRectF(rect()), local, owner_->paint());
   if (cut) p.restore();
 }
 

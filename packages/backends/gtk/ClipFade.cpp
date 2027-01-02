@@ -85,30 +85,79 @@ void push_gsk_path_mask(GtkSnapshot* snapshot, GskPath* path, GskFillRule rule, 
 }
 #endif
 
-void paint_label_dashed_decorations(GtkSnapshot* snapshot, GtkWidget* child, const GtkNodeView& v, const graphene_rect_t& bounds) {
-  if (!GTK_IS_LABEL(child)) return;
-  PangoLayout* pl = gtk_label_get_layout(GTK_LABEL(child));
+void paint_label_lines(GtkSnapshot* snapshot, GtkWidget* child, const GtkNodeView& v, const graphene_rect_t& bounds,
+                       bool behind_pass) {
+  PangoLayout* pl = GTK_IS_LABEL(child) ? gtk_label_get_layout(GTK_LABEL(child)) : nullptr;
   if (pl == nullptr) return;
+  float reach = 0.0f;
+  bool any = false;
+  for (const GtkTextLines& t : v.text_lines) {
+    const uint8_t under = t.behind ? host::kLinesBehindText : uint8_t{0};
+    const uint8_t mask = behind_pass ? under : static_cast<uint8_t>(~under);
+    if ((t.lines.lines & mask) == 0u || (t.lines.rgba >> 24u) == 0u) continue;
+    any = true;
+    reach = std::max(reach, t.lines.reach());
+  }
+  if (!any) return;
   int lo_x = 0, lo_y = 0;
   gtk_label_get_layout_offsets(GTK_LABEL(child), &lo_x, &lo_y);
-  cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds);
-  gtk_internal::set_cairo_rgba(cr, v.text_rgba);
-  constexpr double t = 1.25;
-  const bool dot = v.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED;
-  const double dash[2] = {dot ? t : t * 4.0, dot ? t * 1.6 : t * 2.0};
-  cairo_set_line_width(cr, t); cairo_set_dash(cr, dash, 2, 0.0);
+  graphene_rect_t area = bounds;
+  graphene_rect_inset(&area, 0.0f, -reach);
+  cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &area);
+  const float pixel = 1.0f / static_cast<float>(std::max(1, gtk_widget_get_scale_factor(child)));
+  const double left = bounds.origin.x + lo_x, above = bounds.origin.y + lo_y;
   PangoLayoutIter* iter = pango_layout_get_iter(pl);
   do {
     PangoRectangle lr{};
     pango_layout_iter_get_line_extents(iter, nullptr, &lr);
-    const double x0 = bounds.origin.x + lo_x + static_cast<double>(lr.x) / PANGO_SCALE, x1 = x0 + static_cast<double>(lr.width) / PANGO_SCALE;
-    if (x1 <= x0) continue;
-    const double top = bounds.origin.y + lo_y + static_cast<double>(lr.y) / PANGO_SCALE;
-    const double base = bounds.origin.y + lo_y + static_cast<double>(pango_layout_iter_get_baseline(iter)) / PANGO_SCALE;
-    auto rule = [&](double y) { cairo_move_to(cr, x0, y); cairo_line_to(cr, x1, y); cairo_stroke(cr); };
-    if ((v.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) rule(base + t * 1.6);
-    if ((v.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u) rule(top + t * 0.8);
-    if ((v.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) rule((top + base) * 0.55);
+    PangoLayoutLine* line = pango_layout_iter_get_line_readonly(iter);
+    const int line_start = pango_layout_line_get_start_index(line), line_end = line_start + pango_layout_line_get_length(line);
+    const double base = static_cast<double>(pango_layout_iter_get_baseline(iter)) / PANGO_SCALE;
+    const float top = static_cast<float>(static_cast<double>(lr.y) / PANGO_SCALE - base);
+    for (const GtkTextLines& t : v.text_lines) {
+      const uint8_t under = t.behind ? host::kLinesBehindText : uint8_t{0};
+      host::TextLines sub = t.lines;
+      sub.lines &= behind_pass ? under : static_cast<uint8_t>(~under);
+      if (sub.lines == 0u || (sub.rgba >> 24u) == 0u) continue;
+      const int from = std::max(t.start, line_start), to = std::min(t.end, line_end);
+      if (to <= from) continue;
+      gtk_internal::set_cairo_rgba(cr, sub.rgba);
+      int* ranges = nullptr;
+      int count = 0;
+      pango_layout_line_get_x_ranges(line, from, to, &ranges, &count);
+      for (int i = 0; i < count; ++i) {
+        const double x0 = left + static_cast<double>(ranges[2 * i]) / PANGO_SCALE, x1 = left + static_cast<double>(ranges[2 * i + 1]) / PANGO_SCALE;
+        if (x1 <= x0) continue;
+        host::for_each_text_rule(sub, top, pixel, [&](float down, const host::TextLineStroke& s) {
+          const double y = above + base - t.shift + down, thick = s.thickness;
+          if (sub.style == NV_TEXT_DECORATION_STYLE_SOLID || sub.style == NV_TEXT_DECORATION_STYLE_DOUBLE) {
+            const double row = std::round((y - thick * 0.5) / pixel) * pixel;
+            cairo_rectangle(cr, x0, row, x1 - x0, std::max(1.0, std::round(thick / pixel)) * pixel);
+            cairo_fill(cr);
+            return;
+          }
+          cairo_set_line_width(cr, thick);
+          cairo_move_to(cr, x0, y);
+          if (sub.style == NV_TEXT_DECORATION_STYLE_WAVY) {
+            cairo_set_dash(cr, nullptr, 0, 0.0);
+            double sign = 1.0;
+            for (double x = x0; x < x1; sign = -sign) {
+              // The quadratic wave of the other hosts as a cubic one.
+              const double next = std::min(x + s.wave_half, x1), third = (next - x) / 3.0, peak = y + sign * s.wave_amplitude * 2.0 / 3.0;
+              cairo_curve_to(cr, x + third, peak, next - third, peak, next, y);
+              x = next;
+            }
+          } else {
+            const bool dot = sub.style == NV_TEXT_DECORATION_STYLE_DOTTED;
+            const double dash[2] = {dot ? thick : thick * 4.0, dot ? thick * 1.6 : thick * 2.0};
+            cairo_set_dash(cr, dash, 2, 0.0);
+            cairo_line_to(cr, x1, y);
+          }
+          cairo_stroke(cr);
+        });
+      }
+      g_free(ranges);
+    }
   } while (pango_layout_iter_next_line(iter));
   pango_layout_iter_free(iter); cairo_destroy(cr);
 }
@@ -228,6 +277,16 @@ GtkWidget* new_mask_fixed() { return GTK_WIDGET(g_object_new(nv_gtk_mask_fixed_g
 
 void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot) {
   const auto* v = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(child), kViewKey));
+  // The own text of a container with inline widgets is a label without a node of its own.
+  if (const auto* owner = v == nullptr ? static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(child), kOwnLabelKey)) : nullptr;
+      owner != nullptr && !owner->text_lines.empty()) {
+    graphene_rect_t box{};
+    const bool have_box = gtk_widget_compute_bounds(child, parent, &box);
+    if (have_box) paint_label_lines(snapshot, child, *owner, box, true);
+    gtk_widget_snapshot_child(parent, child, snapshot);
+    if (have_box) paint_label_lines(snapshot, child, *owner, box, false);
+    return;
+  }
   const bool has_clip_path = v != nullptr && host::box_shape_active(v->clip_path_bytes);
   const bool has_box_shape = v != nullptr && host::box_shape_active(v->border_shape_bytes);
   const bool has_squircle =
@@ -243,9 +302,8 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
        has_stripe);
   const bool has_conic = !has_box_shape && !has_squircle && v != nullptr && v->background_fill.has_value() &&
                          v->background_fill->kind == host::BackgroundFill::Kind::Conic && v->background_fill->stops.size() >= 2u;
-  const bool has_dashed_deco = v != nullptr && v->kind == WidgetKind::Label && v->text_decoration != 0u &&
-                               (v->text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED || v->text_decoration_style == NV_TEXT_DECORATION_STYLE_DASHED);
-  if (!has_clip_path && !has_box_shape && !has_squircle && !has_custom_borders && !has_stripe && !has_conic && !has_dashed_deco) {
+  const bool has_lines = v != nullptr && v->kind == WidgetKind::Label && !v->text_lines.empty();
+  if (!has_clip_path && !has_box_shape && !has_squircle && !has_custom_borders && !has_stripe && !has_conic && !has_lines) {
     gtk_widget_snapshot_child(parent, child, snapshot); return;
   }
   graphene_rect_t bounds{};
@@ -270,7 +328,9 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
     }
     int child_clip = 0;
     if (v->clips_overflow) push_box_shape_clip_mask(snapshot, v->border_shape_bytes, bounds, bw, child_clip);
+    if (has_lines) paint_label_lines(snapshot, child, *v, bounds, true);
     gtk_widget_snapshot_child(parent, child, snapshot);
+    if (has_lines) paint_label_lines(snapshot, child, *v, bounds, false);
     while (child_clip-- > 0) gtk_snapshot_pop(snapshot);
     paint_box_shape_borders_and_rings(snapshot, *v, bounds);
     while (pushed-- > 0) gtk_snapshot_pop(snapshot);
@@ -287,8 +347,9 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
       if (v->resolved_borders.has_visible_stripe()) paint_edge_stripe(snapshot, *v, bounds);
       if (!v->box_shadows.empty()) paint_box_shape_shadows(snapshot, *v, bounds, squircle_bw, true);
     }
+    if (has_lines) paint_label_lines(snapshot, child, *v, bounds, true);
     gtk_widget_snapshot_child(parent, child, snapshot);
-    if (has_dashed_deco) paint_label_dashed_decorations(snapshot, child, *v, bounds);
+    if (has_lines) paint_label_lines(snapshot, child, *v, bounds, false);
     paint_squircle_borders(snapshot, *v, bounds);
     while (squircle_pushed-- > 0) gtk_snapshot_pop(snapshot);
     if (v->resolved_borders.has_visible_ring()) paint_squircle_ring(snapshot, *v, bounds);
@@ -304,8 +365,9 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
     if (round) gtk_snapshot_pop(snapshot);
     if (has_stripe) paint_edge_stripe(snapshot, *v, bounds);
   }
+  if (has_lines) paint_label_lines(snapshot, child, *v, bounds, true);
   gtk_widget_snapshot_child(parent, child, snapshot);
-  if (has_dashed_deco) paint_label_dashed_decorations(snapshot, child, *v, bounds);
+  if (has_lines) paint_label_lines(snapshot, child, *v, bounds, false);
   if (has_custom_borders) paint_rrect_borders(snapshot, *v, bounds);
   while (pushed-- > 0) gtk_snapshot_pop(snapshot);
 }

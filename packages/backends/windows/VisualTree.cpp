@@ -522,7 +522,10 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
                                        r.font_weight, r.font_style, r.text_decoration, r.text_decoration_style, r.run_flags,
                                        std::string(run_fam),
                                        settings(r.font_variations, false), settings(r.font_features, true),
-                                       r.baseline_shift, r.line_height, r.line_height_unit});
+                                       r.baseline_shift, r.line_height, r.line_height_unit, host::TextLines::of(r)});
+      if ((r.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) == 0u && v.text_runs.back().lines.own()) {
+        v.shadow_reach = std::max(v.shadow_reach, v.text_runs.back().lines.reach());
+      }
     }
   }
   v.kind = node.kind;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nv/host/runtime_session.hpp>
+#include <nv/host/text_lines.hpp>
 #include <nv/qt/text.hpp>
 
 #include <QAbstractTextDocumentLayout>
@@ -27,6 +28,12 @@ inline constexpr int kBaselineShiftProp = QTextFormat::UserProperty + 2;
 inline constexpr int kPlaceholderWidthProp = QTextFormat::UserProperty + 3;
 inline constexpr int kPlaceholderHeightProp = QTextFormat::UserProperty + 4;
 inline constexpr int kPlaceholderAlignProp = QTextFormat::UserProperty + 5;
+/// The `host::TextLines` of a run with a color, thickness or offset of its lines.
+inline constexpr int kLineSetProp = QTextFormat::UserProperty + 6;
+inline constexpr int kLineColorProp = QTextFormat::UserProperty + 7;
+inline constexpr int kLineThicknessProp = QTextFormat::UserProperty + 8;
+inline constexpr int kLineOffsetProp = QTextFormat::UserProperty + 9;
+inline constexpr int kLineFontSizeProp = QTextFormat::UserProperty + 10;
 inline constexpr int kPlaceholderObjectType = QTextFormat::UserObject + 1;
 
 inline void stroke_qt_rule(QPainter& p, qreal x0, qreal x1, qreal y, uint8_t style, const QColor& col, qreal thick) {
@@ -58,6 +65,38 @@ inline void stroke_qt_rule(QPainter& p, qreal x0, qreal x1, qreal y, uint8_t sty
   p.drawLine(QPointF(x0, y), QPointF(x1, y));
 }
 
+inline void set_own_lines(QTextCharFormat& f, const host::TextLines& t) {
+  f.setProperty(kLineSetProp, static_cast<int>(t.set));
+  f.setProperty(kLineColorProp, t.rgba);
+  f.setProperty(kLineThicknessProp, static_cast<double>(t.thickness));
+  f.setProperty(kLineOffsetProp, static_cast<double>(t.offset));
+  f.setProperty(kLineFontSizeProp, static_cast<double>(t.font_size));
+}
+
+inline host::TextLines own_lines(const QTextFormat& f) {
+  const int packed = f.intProperty(kDecoProp);
+  return host::TextLines{static_cast<uint8_t>((packed >> 8) & 0xFF), static_cast<uint8_t>(packed & 0xFF),
+                         static_cast<uint8_t>(f.intProperty(kLineSetProp)), f.property(kLineColorProp).toUInt(),
+                         static_cast<float>(f.doubleProperty(kLineThicknessProp)), static_cast<float>(f.doubleProperty(kLineOffsetProp)),
+                         static_cast<float>(f.doubleProperty(kLineFontSizeProp))};
+}
+
+/// `ascent`: height of the line of text over `baseline`.
+inline void draw_own_lines(QPainter& p, qreal x0, qreal x1, qreal baseline, qreal ascent, const host::TextLines& t) {
+  if (x1 <= x0 || (t.rgba >> 24u) == 0u) return;
+  const QColor col = qcolor(t.rgba);
+  const qreal dpr = p.device() != nullptr ? p.device()->devicePixelRatioF() : 1.0, pixel = 1.0 / std::max<qreal>(dpr, 1.0);
+  host::for_each_text_rule(t, static_cast<float>(-ascent), static_cast<float>(pixel), [&](float down, const host::TextLineStroke& s) {
+    const qreal y = baseline + down, thick = s.thickness;
+    if (t.style == NV_TEXT_DECORATION_STYLE_SOLID || t.style == NV_TEXT_DECORATION_STYLE_DOUBLE) {
+      const qreal row = std::round((y - thick * 0.5) / pixel) * pixel;
+      p.fillRect(QRectF(x0, row, x1 - x0, std::max<qreal>(1.0, std::round(thick / pixel)) * pixel), col);
+    } else {
+      stroke_qt_rule(p, x0, x1, y, t.style, col, thick);
+    }
+  });
+}
+
 inline void draw_extra_deco_span(QPainter& p, qreal x0, qreal x1, qreal baseline, qreal ascent, const QFont& font,
                                  const QColor& col, uint8_t deco, uint8_t dstyle) {
   if (x1 <= x0 || deco == 0u || dstyle == NV_TEXT_DECORATION_STYLE_SOLID) return;
@@ -77,6 +116,37 @@ inline bool formats_have_baseline_shift(const QList<QTextLayout::FormatRange>& f
     if (fr.format.hasProperty(kBaselineShiftProp) && fr.format.doubleProperty(kBaselineShiftProp) != 0.0) return true;
   }
   return false;
+}
+
+inline bool formats_have_own_lines(const QList<QTextLayout::FormatRange>& formats) noexcept {
+  return std::any_of(formats.begin(), formats.end(), [](const auto& fr) { return fr.format.hasProperty(kLineSetProp); });
+}
+
+inline qreal text_lines_reach(const QList<QTextLayout::FormatRange>& formats) noexcept {
+  qreal reach = 0.0;
+  for (const auto& fr : formats) {
+    if (fr.format.hasProperty(kLineSetProp)) {
+      reach = std::max<qreal>(reach, static_cast<qreal>(own_lines(fr.format).reach()));
+    }
+  }
+  return reach;
+}
+
+/// Draws the own lines of `line` that lie behind its glyphs, or those over them. Qt paints the
+/// background of a run together with its glyphs, so the lines of such a run all lie over both.
+inline void draw_own_lines_of(QPainter& p, const QTextLine& line, const QList<QTextLayout::FormatRange>& formats,
+                              QPointF origin, bool behind) {
+  const int ls = line.textStart(), le = ls + line.textLength();
+  for (const auto& fr : formats) {
+    const int s = std::max(ls, fr.start), e = std::min(le, fr.start + fr.length);
+    if (e <= s || !fr.format.hasProperty(kLineSetProp)) continue;
+    const uint8_t under = fr.format.hasProperty(QTextFormat::BackgroundBrush) ? uint8_t{0} : host::kLinesBehindText;
+    host::TextLines t = own_lines(fr.format);
+    t.lines &= behind ? under : static_cast<uint8_t>(~under);
+    const qreal shift = fr.format.hasProperty(kBaselineShiftProp) ? fr.format.doubleProperty(kBaselineShiftProp) : 0.0;
+    const qreal x0 = origin.x() + line.cursorToX(s), x1 = origin.x() + line.cursorToX(e);
+    draw_own_lines(p, std::min(x0, x1), std::max(x0, x1), origin.y() + line.y() + line.ascent() - shift, line.ascent(), t);
+  }
 }
 
 inline bool formats_have_placeholder(const QList<QTextLayout::FormatRange>& formats) noexcept {
@@ -116,6 +186,7 @@ inline void draw_line_with_shifts(const QTextLine& line, const QList<QTextLayout
     const bool has_ul = run_font.underline() || fr.format.fontUnderline();
     const bool has_ol = run_font.overline() || fr.format.fontOverline();
     const bool has_st = run_font.strikeOut() || fr.format.fontStrikeOut();
+    if (fr.format.hasProperty(kLineSetProp)) continue;
     const int extra_deco = fr.format.hasProperty(kDecoProp) ? fr.format.intProperty(kDecoProp) : 0;
     if (has_ul || has_ol || has_st || extra_deco != 0) {
       const qreal x0 = origin.x() + line.cursorToX(s), x1 = origin.x() + line.cursorToX(e);
@@ -174,7 +245,7 @@ inline QSizeF paint_placeholder_doc(QObject* handler, const QString& text,
   QTextDocument doc;
   configure_placeholder_doc(doc, handler, text, formats, style, width, wrap_mode);
   if (painter != nullptr) {
-    if (formats_have_baseline_shift(formats)) {
+    if (formats_have_baseline_shift(formats) || formats_have_own_lines(formats)) {
       const QAbstractTextDocumentLayout* dl = doc.documentLayout();
       for (QTextBlock blk = doc.begin(); blk.isValid(); blk = blk.next()) {
         const QTextLayout* lay = blk.layout();
@@ -192,7 +263,9 @@ inline QSizeF paint_placeholder_doc(QObject* handler, const QString& text,
           local_formats.push_back(std::move(lf));
         }
         for (int li = 0; li < lay->lineCount(); ++li) {
+          draw_own_lines_of(*painter, lay->lineAt(li), local_formats, blk_origin, true);
           draw_line_with_shifts(lay->lineAt(li), local_formats, style, *painter, blk_origin);
+          draw_own_lines_of(*painter, lay->lineAt(li), local_formats, blk_origin, false);
         }
       }
     } else {

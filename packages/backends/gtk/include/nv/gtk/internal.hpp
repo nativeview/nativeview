@@ -4,6 +4,7 @@
 
 #include <nv/host/ascii.hpp>
 #include <nv/host/filter_stages.hpp>
+#include <nv/host/text_lines.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -19,6 +20,8 @@ namespace nv::gtk {
 
 /// `g_object_get_data` key of the `GtkNodeView` behind each retained widget.
 inline constexpr const char* kViewKey = "nv-gtk-view";
+/// The node whose text a label child of its own box shows.
+inline constexpr const char* kOwnLabelKey = "nv-gtk-own-label";
 /// `g_object_get_data` key of the scroll view owning a `GtkFixed` scroll content.
 inline constexpr const char* kScrollOwnerKey = "nv-gtk-scroll-owner";
 
@@ -35,6 +38,18 @@ struct GtkScrimSlot {
 enum class WidgetKind : uint32_t { Fixed, Label, Scrolled, NativeComponent };
 
 /// One retained GTK view: its widget plus every signal binding it owns (no side tables).
+/// The lines of bytes `start..end` of a label, `shift` points above its baseline.
+/// `behind` is true when the label and run have no opaque background, so underline/overline paint
+/// behind the label's glyphs while line-through paints over them.
+struct GtkTextLines {
+  int start = 0;
+  int end = 0;
+  float shift = 0.0f;
+  bool behind = true;
+  host::TextLines lines;
+  friend bool operator==(const GtkTextLines&, const GtkTextLines&) noexcept = default;
+};
+
 struct GtkNodeView {
   NvGtkHost* host = nullptr;
   uint32_t id = 0u;  // packed `NodeId`
@@ -85,9 +100,8 @@ struct GtkNodeView {
   float outline_width = 0.0f;
   float outline_offset = 0.0f;
   bool clips_overflow = false;
-  uint8_t text_decoration = 0u;
-  uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
-  uint32_t text_rgba = 0xFF000000u;
+  /// Lines of text that Pango and GTK CSS cannot draw, split behind/over the label's glyphs.
+  std::vector<GtkTextLines> text_lines;
   GtkNodeSemantics sem;
 
   // Press / keyboard & focus / drag-and-drop.
@@ -151,6 +165,15 @@ struct GtkNodeView {
 };
 
 namespace gtk_internal {
+
+/// Pango has no dotted and no dashed lines, and no thickness, offset or transparent color of a line.
+[[nodiscard]] inline bool pango_draws_lines(const NvTextRun& run) noexcept {
+  return !host::TextLines::of(run).own() &&
+         run.text_decoration_style != NV_TEXT_DECORATION_STYLE_DOTTED &&
+         run.text_decoration_style != NV_TEXT_DECORATION_STYLE_DASHED;
+}
+/// The lines of `node`'s text that `ClipFade.cpp` paints around its label.
+[[nodiscard]] std::vector<GtkTextLines> text_lines_over(const host::NodeData& node, bool own_label = false);
 
 /// Packed RGBA8888 (`r | g << 8 | b << 16 | a << 24`) as straight float channels.
 [[nodiscard]] inline GdkRGBA gdk_rgba(uint32_t rgba) noexcept {

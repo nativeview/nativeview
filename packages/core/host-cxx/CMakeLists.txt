@@ -92,6 +92,7 @@ if(NV_HOST_CXX_BUILD_TESTS)
     focus_press:scene/focus_press
     keyboard_reveal:scene/keyboard_reveal
     environment:runtime/environment
+    text_lines:runtime/text_lines
   )
     string(REPLACE ":" ";" _parts "${_entry}")
     list(GET _parts 0 _suite)

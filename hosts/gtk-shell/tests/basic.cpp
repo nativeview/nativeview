@@ -551,6 +551,7 @@ void test_display_corners_push_and_dedup() {
 void nv_test_gtk_a11y_and_media();
 void nv_test_gtk_canvas_scroll_and_pair();
 void nv_test_gtk_box_shadow();
+void nv_test_gtk_text_lines();
 void nv_test_gtk_borders();
 void nv_test_gtk_svg();
 void nv_test_gtk_components();
@@ -587,6 +588,7 @@ int main(int argc, char** argv) {
     if (only == "text_input_spans") { nv_test_gtk_text_input_spans(); nv_test_gtk_text_input_selection(); std::cout << "nv_gtk_shell_test (--only text_input_spans): ok\n"; return 0; }
     if (only == "press_focus") { nv_test_gtk_press_focus(); std::cout << "nv_gtk_shell_test (--only press_focus): ok\n"; return 0; }
     if (only == "shadows") { nv_test_gtk_box_shadow(); std::cout << "nv_gtk_shell_test (--only shadows): ok\n"; return 0; }
+    if (only == "text_lines") { nv_test_gtk_text_lines(); std::cout << "nv_gtk_shell_test (--only text_lines): ok\n"; return 0; }
     if (only == "borders") { nv_test_gtk_borders(); std::cout << "nv_gtk_shell_test (--only borders): ok\n"; return 0; }
     if (only == "reconcile") { nv_test_gtk_reconcile(); std::cout << "nv_gtk_shell_test (--only reconcile): ok\n"; return 0; }
   }
@@ -598,6 +600,7 @@ int main(int argc, char** argv) {
   nv_test_gtk_a11y_and_media();
   nv_test_gtk_canvas_scroll_and_pair();
   nv_test_gtk_box_shadow();
+  nv_test_gtk_text_lines();
   nv_test_gtk_borders();
   nv_test_gtk_svg();
   nv_test_gtk_components();

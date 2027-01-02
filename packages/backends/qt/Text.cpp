@@ -154,13 +154,17 @@ static NvPlaceholderTextObject& placeholder_handler() {
 static QTextCharFormat run_char_format(const NvTextParagraphView& para, const NvTextRun& run) {
   if ((run.run_flags & host::kTextRunFlagPlaceholder) != 0u) return detail::make_placeholder_char_format(run);
   QTextCharFormat f;
+  const bool hidden = (run.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
+  const host::TextLines lines = hidden ? host::TextLines{} : host::TextLines::of(run);
+  const uint8_t qt_lines = (hidden || lines.own()) ? uint8_t{0} : run.text_decoration;
   f.setFont(make_font(run.font_size, run.font_weight, run.font_style, host::run_font_family_view(para, run),
-                      run.letter_spacing, run.text_decoration, host::run_variations(para, run),
+                      run.letter_spacing, qt_lines, host::run_variations(para, run),
                       host::run_features(para, run), run.text_decoration_style));
-  if ((run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
+  if (lines.own()) detail::set_own_lines(f, lines);
+  if ((qt_lines & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
     f.setUnderlineStyle(qt_underline_style(run.text_decoration_style));
   }
-  if (run.text_decoration != 0u && run.text_decoration_style != NV_TEXT_DECORATION_STYLE_SOLID) {
+  if (!hidden && (lines.own() || (run.text_decoration != 0u && run.text_decoration_style != NV_TEXT_DECORATION_STYLE_SOLID))) {
     f.setProperty(kDecoProp, static_cast<int>((static_cast<uint32_t>(run.text_decoration) << 8u) |
                                               static_cast<uint32_t>(run.text_decoration_style)));
   }
@@ -372,22 +376,25 @@ void draw_laid_out(const QTextLayout& layout, const LaidOut& laid, const QString
     }
   }
   const QList<QTextLayout::FormatRange> formats = layout.formats();
-  const bool has_multi_runs = !formats.isEmpty() && formats.size() > 1;
+  const bool has_own_lines = detail::formats_have_own_lines(formats);
+  const bool has_multi_runs = formats.size() > 1 || has_own_lines;
   const bool has_shifts = detail::formats_have_baseline_shift(formats);
   const int plain = laid.truncated ? laid.visible - 1 : laid.visible;
   for (int i = 0; i < plain; ++i) {
     const QTextLine line = layout.lineAt(i);
+    if (has_own_lines) detail::draw_own_lines_of(p, line, formats, origin, true);
     if (has_shifts) detail::draw_line_with_shifts(line, formats, style, p, origin);
     else line.draw(&p, origin);
+    if (has_own_lines) detail::draw_own_lines_of(p, line, formats, origin, false);
     const qreal baseline = origin.y() + line.y() + line.ascent();
     if (!has_multi_runs) {
       const QRectF nr = line.naturalTextRect();
       draw_extra_deco_span(p, origin.x() + nr.left(), origin.x() + nr.right(), baseline, line.ascent(),
                            style.font, style.color, style.text_decoration, style.text_decoration_style);
-    } else {
+    } else if (!has_shifts) {
       const int ls = line.textStart(), le = ls + line.textLength();
       for (const auto& fr : formats) {
-        if (!fr.format.hasProperty(kDecoProp)) continue;
+        if (!fr.format.hasProperty(kDecoProp) || fr.format.hasProperty(detail::kLineSetProp)) continue;
         const int s = std::max(ls, fr.start), e = std::min(le, fr.start + fr.length);
         if (e <= s) continue;
         const uint32_t packed = static_cast<uint32_t>(fr.format.intProperty(kDecoProp));
@@ -414,9 +421,27 @@ void draw_laid_out(const QTextLayout& layout, const LaidOut& laid, const QString
                                                       : 0.0;
     const qreal baseline = origin.y() + last.y() + last.ascent();
     p.setPen(style.color);
-    p.drawText(QPointF(origin.x() + dx, baseline), elided);
-    draw_extra_deco_span(p, origin.x() + dx, origin.x() + dx + advance, baseline, last.ascent(),
-                         style.font, style.color, style.text_decoration, style.text_decoration_style);
+    const auto lined = std::find_if(formats.begin(), formats.end(), [&](const auto& fr) {
+      return fr.format.hasProperty(detail::kLineSetProp) && fr.start <= last.textStart() && last.textStart() < fr.start + fr.length;
+    });
+    if (lined != formats.end()) {
+      QFont plain_font = p.font();
+      plain_font.setUnderline(false); plain_font.setOverline(false); plain_font.setStrikeOut(false);
+      p.setFont(plain_font);
+      const auto draw_lines = [&](uint8_t which) {
+        host::TextLines t = detail::own_lines(lined->format);
+        t.lines &= which;
+        detail::draw_own_lines(p, origin.x() + dx, origin.x() + dx + advance, baseline, last.ascent(), t);
+      };
+      draw_lines(host::kLinesBehindText);
+      p.setPen(style.color);
+      p.drawText(QPointF(origin.x() + dx, baseline), elided);
+      draw_lines(NV_TEXT_DECORATION_LINE_THROUGH);
+    } else {
+      p.drawText(QPointF(origin.x() + dx, baseline), elided);
+      draw_extra_deco_span(p, origin.x() + dx, origin.x() + dx + advance, baseline, last.ascent(),
+                           style.font, style.color, style.text_decoration, style.text_decoration_style);
+    }
   }
   if (!handles.empty()) {
     p.setClipping(false);

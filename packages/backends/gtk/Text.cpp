@@ -12,6 +12,32 @@ namespace nv::gtk {
 
 using gtk_internal::positive_or;
 
+std::vector<GtkTextLines> gtk_internal::text_lines_over(const host::NodeData& node, bool own_label) {
+  std::vector<GtkTextLines> out;
+  const host::TextStyle& s = node.text_style;
+  const bool label_has_bg = !own_label && ((node.visual.background >> 24u) != 0u || node.visual.background_fill != 0u);
+  if (!node.paragraph.has_value() || !host::paragraph_needs_runs(*node.paragraph, s)) {
+    if (s.text_decoration != 0u && (s.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED ||
+                                    s.text_decoration_style == NV_TEXT_DECORATION_STYLE_DASHED)) {
+      out.push_back(GtkTextLines{0, std::numeric_limits<int>::max(), 0.0f, !label_has_bg,
+                                 host::TextLines{.lines = s.text_decoration, .style = s.text_decoration_style,
+                                                 .rgba = s.color, .font_size = s.font_size}});
+    }
+    return out;
+  }
+  for (uint32_t i = 0u; i < node.paragraph->run_count; ++i) {
+    const NvTextRun& run = node.paragraph->runs[i];
+    if ((run.run_flags & (host::kTextRunFlagPlaceholder | NV_TEXT_RUN_FLAG_HIDDEN)) != 0u) continue;
+    host::TextLines lines = host::TextLines::of(run);
+    if (pango_draws_lines(run)) lines.lines &= NV_TEXT_DECORATION_OVERLINE;
+    if (lines.lines == 0u || (lines.rgba >> 24u) == 0u) continue;
+    const bool behind = !label_has_bg && (run.background >> 24u) == 0u;
+    out.push_back(GtkTextLines{static_cast<int>(run.text_off), static_cast<int>(run.text_off + run.text_len),
+                               run.baseline_shift, behind, lines});
+  }
+  return out;
+}
+
 static double placeholder_ascent(double ph, uint8_t vertical_align) noexcept {
   switch (vertical_align) {
     case 2u: return ph * 0.65;
@@ -173,7 +199,8 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
           pango_attr_list_insert(attrs, ba_attr);
         }
       }
-      if ((run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
+      const uint8_t pango_lines = (!hidden && gtk_internal::pango_draws_lines(run)) ? run.text_decoration : uint8_t{0};
+      if ((pango_lines & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
         const PangoUnderline pango_ul = run.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOUBLE ? PANGO_UNDERLINE_DOUBLE
                                         : run.text_decoration_style == NV_TEXT_DECORATION_STYLE_WAVY ? PANGO_UNDERLINE_ERROR
                                                                                                      : PANGO_UNDERLINE_SINGLE;
@@ -182,7 +209,7 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
         ul->end_index = end;
         pango_attr_list_insert(attrs, ul);
       }
-      if ((run.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) {
+      if ((pango_lines & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) {
         PangoAttribute* st = pango_attr_strikethrough_new(TRUE);
         st->start_index = start;
         st->end_index = end;

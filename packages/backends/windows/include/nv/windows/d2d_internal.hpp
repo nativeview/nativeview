@@ -127,6 +127,57 @@ inline void stroke_text_decoration_rule(ID2D1RenderTarget* rt, ID2D1Factory* fac
   rt->DrawLine(D2D1::Point2F(x0, y), D2D1::Point2F(x1, y), brush, thick);
 }
 
+/// Paints the lines of UTF-16 `pos..pos + len` that have a color, a thickness or an offset.
+inline void draw_own_text_lines(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                                D2DPaintCache& cache, IDWriteTextLayout* layout, const Rect& r, UINT32 pos, UINT32 len,
+                                float shift, const host::TextLines& lines) {
+  if (len == 0u || (lines.rgba >> 24u) == 0u) return;
+  UINT32 line_count = 0u, count = 0u;
+  (void)layout->GetLineMetrics(nullptr, 0u, &line_count);
+  std::vector<DWRITE_LINE_METRICS> rows(line_count);
+  if (line_count == 0u || FAILED(layout->GetLineMetrics(rows.data(), line_count, &line_count))) return;
+  (void)layout->HitTestTextRange(pos, len, r.x, r.y, nullptr, 0u, &count);
+  std::vector<DWRITE_HIT_TEST_METRICS> boxes(count);
+  if (count == 0u || FAILED(layout->HitTestTextRange(pos, len, r.x, r.y, boxes.data(), count, &count))) return;
+  float dpi_x = 96.0f, dpi_y = 96.0f;
+  rt->GetDpi(&dpi_x, &dpi_y);
+  const float pixel = dpi_y > 0.0f ? 96.0f / dpi_y : 1.0f;
+  brush->SetColor(to_d2d(lines.rgba));
+  for (const DWRITE_HIT_TEST_METRICS& box : boxes) {
+    if (!(box.width > 0.0f)) continue;
+    UINT32 row = 0u, seen = rows[0].length;
+    while (row + 1u < line_count && box.textPosition >= seen) seen += rows[++row].length;
+    const float ascent = rows[row].baseline, baseline = box.top + ascent - shift;
+    host::for_each_text_rule(lines, -ascent, pixel, [&](float down, const host::TextLineStroke& s) {
+      const float y = baseline + down;
+      if (lines.style == NV_TEXT_DECORATION_STYLE_SOLID || lines.style == NV_TEXT_DECORATION_STYLE_DOUBLE) {
+        const float top = std::round((y - s.thickness * 0.5f) / pixel) * pixel;
+        const float height = std::max(1.0f, std::round(s.thickness / pixel)) * pixel;
+        rt->FillRectangle(D2D1::RectF(box.left, top, box.left + box.width, top + height), brush);
+      } else {
+        stroke_text_decoration_rule(rt, factory, brush, cache, box.left, box.left + box.width, y, lines.style, s.thickness);
+      }
+    });
+  }
+}
+
+/// Paints the own lines of `runs` that `which` holds.
+inline void draw_own_lines_of_runs(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                                   D2DPaintCache& cache, IDWriteTextLayout* layout, const Rect& r, std::string_view shown,
+                                   std::span<const WinTextRun> runs, uint8_t which) {
+  UINT32 u16_pos = 0u;
+  for (const WinTextRun& run : runs) {
+    if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
+    const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(shown.substr(run.text_off, run.text_len)).size());
+    if ((run.flags & (host::kTextRunFlagPlaceholder | NV_TEXT_RUN_FLAG_HIDDEN)) == 0u && run.lines.own()) {
+      host::TextLines lines = run.lines;
+      lines.lines &= which;
+      if (lines.lines != 0u) draw_own_text_lines(rt, factory, brush, cache, layout, r, u16_pos, len, run.baseline_shift, lines);
+    }
+    u16_pos += len;
+  }
+}
+
 /// Paints non-solid (`DOUBLE`/`DOTTED`/`DASHED`/`WAVY`) and `OVERLINE` decorations for `layout`.
 inline void draw_styled_text_decorations(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
                                          D2DPaintCache& cache, IDWriteTextLayout* layout, const Rect& r,
@@ -165,7 +216,7 @@ inline void draw_styled_text_decorations(ID2D1RenderTarget* rt, ID2D1Factory* fa
   for (const WinTextRun& run : runs) {
     if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
     const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(shown.substr(run.text_off, run.text_len)).size());
-    if ((run.flags & NV_TEXT_RUN_FLAG_HIDDEN) == 0u) {
+    if (!run.lines.own() && (run.flags & NV_TEXT_RUN_FLAG_HIDDEN) == 0u) {
       paint_range(u16_pos, len, run.text_decoration, run.text_decoration_style, run.color, run.font_size);
     }
     u16_pos += len;

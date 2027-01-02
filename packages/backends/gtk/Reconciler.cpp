@@ -346,12 +346,9 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   const bool snapshot_bg_changed = bg_fill_changed &&
       (host::box_shape_active(v.border_shape_bytes) || v.resolved_borders.has_visible_stripe() || was_conic ||
        (v.background_fill.has_value() && v.background_fill->kind == host::BackgroundFill::Kind::Conic));
-  const bool deco_changed = v.text_decoration != node.text_style.text_decoration ||
-                            v.text_decoration_style != node.text_style.text_decoration_style ||
-                            v.text_rgba != node.text_style.color;
   if (v.corner_curve != node.visual.corner_curve || v.border_radius != node.visual.border_radius ||
       v.border_color != next_border_color || borders_changed || clip_changed || shape_changed ||
-      v.background_rgba != node.visual.background || snapshot_bg_changed || deco_changed ||
+      v.background_rgba != node.visual.background || snapshot_bg_changed ||
       v.outline_color != node.visual.outline_color || v.outline_width != node.visual.outline_width ||
       v.outline_offset != node.visual.outline_offset || v.outline_style != node.visual.outline_style ||
       v.clips_overflow != clips) {
@@ -360,8 +357,6 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
     v.outline_color = node.visual.outline_color; v.outline_width = node.visual.outline_width;
     v.outline_offset = node.visual.outline_offset; v.outline_style = node.visual.outline_style;
     v.clips_overflow = clips;
-    v.text_decoration = node.text_style.text_decoration;
-    v.text_decoration_style = node.text_style.text_decoration_style; v.text_rgba = node.text_style.color;
     if (w != nullptr) {
       gtk_widget_queue_draw(w);
       if (GtkWidget* parent = gtk_widget_get_parent(w)) gtk_widget_queue_draw(parent);
@@ -509,6 +504,11 @@ void NvGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
       PangoAttrList* attrs = host->build_paragraph_attrs(gtk_widget_get_pango_context(w), resolved.view, true);
       gtk_label_set_attributes(GTK_LABEL(w), attrs); pango_attr_list_unref(attrs);
     } else { gtk_label_set_attributes(GTK_LABEL(w), nullptr); }
+    if (auto over = gtk_internal::text_lines_over(node, w == v->own_label); v->text_lines != over) {
+      v->text_lines = std::move(over);
+      gtk_widget_queue_draw(w);
+      if (GtkWidget* parent = gtk_widget_get_parent(w)) gtk_widget_queue_draw(parent);
+    }
     const host::TextStyle& t = node.text_style;
     gtk_label_set_wrap(GTK_LABEL(w), t.wrap() != host::TextWrap::None ? TRUE : FALSE);
     gtk_label_set_wrap_mode(GTK_LABEL(w), gtk_internal::pango_wrap(t.wrap()));
@@ -527,6 +527,7 @@ void NvGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
       if (node.paragraph.has_value() && (node.paragraph->flags & host::kParagraphFlagHasPlaceholders) != 0u) {
         if (v->own_label == nullptr) {
           v->own_label = gtk_label_new(""); gtk_label_set_yalign(GTK_LABEL(v->own_label), 0.0f);
+          g_object_set_data(G_OBJECT(v->own_label), kOwnLabelKey, v);
           gtk_fixed_put(GTK_FIXED(v->content), v->own_label, 0.0, 0.0);
         }
         sync_label(v->own_label);
