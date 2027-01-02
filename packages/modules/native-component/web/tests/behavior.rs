@@ -81,3 +81,16 @@ fn register_installs_the_system_and_tag_resolution_is_zero_alloc() {
     assert!(found);
     assert_eq!(allocs, 0, "registered tag resolution must make 0 heap allocations");
 }
+
+#[test]
+fn intrinsic_elements_coexist_with_application_elements() {
+    let (store, nodes) = store_with(&["nv-test-widget", "AppButton", "custom-widget", "nv-bad name", "nv-"]);
+    let mut registry = WebTableRegistry::new();
+    let system = NativeComponentWebSystem::new().with_element("AppButton", "app-button");
+    nativeview_native_component_web::register(&mut registry, system);
+    nativeview_native_component_web::ensure_registered(&mut registry);
+    let tags = ["nv-test-widget", "app-button", "div", "div", "div"];
+    for (node, expected) in nodes.into_iter().zip(tags) {
+        assert_eq!(registry.resolve_tag(&store, node).0, expected);
+    }
+}

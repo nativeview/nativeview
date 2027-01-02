@@ -18,7 +18,8 @@ Realizes `nv.native_component` nodes as app-registered Web Custom Elements throu
 `customElements.define` using [`NativeComponentWebSystem::with_element`](https://docs.rs/nativeview-native-component-web/latest/nativeview_native_component_web/?search=NativeComponentWebSystem%3A%3Awith_element). On WASM targets the
 leaf assigns the encoded `NvBinValue` props buffer to `el.nvProps` (`Uint8Array`) on every
 commit and bridges bubbling `nv-native-component` `CustomEvent`s back into NativeView custom
-events. Unregistered names render the shared magenta placeholder (both in SSR and live DOM)
+events. A module can use its own custom element name directly when it starts with `nv-`.
+Other unregistered names render the shared magenta placeholder (both in SSR and live DOM)
 and log a single warning per name.
 
 <picture>

@@ -6,7 +6,8 @@
 //! `customElements.define` using [`NativeComponentWebSystem::with_element`]. On WASM targets the
 //! leaf assigns the encoded `NvBinValue` props buffer to `el.nvProps` (`Uint8Array`) on every
 //! commit and bridges bubbling `nv-native-component` `CustomEvent`s back into NativeView custom
-//! events. Unregistered names render the shared magenta placeholder (both in SSR and live DOM)
+//! events. A module can use its own custom element name directly when it starts with `nv-`.
+//! Other unregistered names render the shared magenta placeholder (both in SSR and live DOM)
 //! and log a single warning per name.
 //!
 //! ![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
@@ -100,13 +101,16 @@ impl NativeComponentWebSystem {
     }
 
     /// The registered tag of `node`'s component, `None` for an unregistered (or oversized) name.
-    fn element<'s>(&'s self, store: &NodeStore, node: NodeId) -> Option<(&'s str, &'static str)> {
+    fn element<'s>(&self, store: &'s NodeStore, node: NodeId) -> Option<&'s str> {
         let row = store.try_row::<NativeComponent>(node)?;
         let name = row.component();
         if name.len() > NATIVE_COMPONENT_MAX_NAME_BYTES as usize {
             return None;
         }
-        self.elements.get_key_value(name).map(|(k, tag)| (k.as_str(), *tag))
+        self.elements.get(name).copied().or_else(|| {
+            (name.starts_with("nv-") && name.len() > 3 && !name.bytes().any(|b| b.is_ascii_uppercase())
+                && is_safe_custom_tag(name)).then_some(name)
+        })
     }
 
     /// Placeholder `(name, label)` of an unregistered `node`, warning once per name.
@@ -169,7 +173,7 @@ impl WebTableSystem for NativeComponentWebSystem {
     }
 
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
-        Some(self.element(store, node).map_or("div", |(_, tag)| tag))
+        Some(self.element(store, node).unwrap_or("div"))
     }
 
     fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
@@ -243,4 +247,11 @@ impl WebTableSystem for NativeComponentWebSystem {
 /// ```
 pub fn register(registry: &mut WebTableRegistry, system: NativeComponentWebSystem) {
     registry.register(system);
+}
+
+/// Make module-owned elements available without replacing the application's mappings.
+pub fn ensure_registered(registry: &mut WebTableRegistry) {
+    if !registry.contains(NativeComponent::slot()) {
+        register(registry, NativeComponentWebSystem::new());
+    }
 }
