@@ -183,14 +183,14 @@ pub(crate) fn build_package_cdylib_detailed(
     }
     if let Some(td) = &spec.target_dir {
         cmd.env("CARGO_TARGET_DIR", td);
+    } else {
+        cargo_env::preserve_relative_cargo_target_dir(&mut cmd);
     }
     cargo_env::apply_default_public_cache_env(&mut cmd, &spec.working_dir);
     cmd.envs(&spec.env);
     let args = spec.cargo_args_with_extra_packages(&app.dev_feature_packages);
     cmd.args(&args);
-    let env_id = spec.env.iter().map(|(name, value)| format!("{name}={value}"));
-    let identity: Vec<String> = args.iter().cloned().chain(env_id).collect();
-    cargo_env::give_own_output_dir(&mut cmd, &spec.working_dir, spec.target_dir.as_deref(), &identity);
+    cargo_env::give_own_output_dir(&mut cmd, &spec.working_dir, spec.target_dir.as_deref(), &[]);
     let desc = format!("cargo {}", args.join(" "));
     let out =
         run_cargo_json_command_detailed(&mut cmd, &desc, dev_log).map_err(|e| (e, Vec::new()))?;

@@ -379,14 +379,8 @@ fn run_build_artifact(
     cmd.envs(&spec.env);
     let base_args = spec.cargo_base_args(!rustc_args.is_empty(), &[]);
     cmd.args(&base_args);
-    let env_id = spec.env.iter().map(|(name, value)| format!("{name}={value}"));
-    let identity: Vec<String> = [&base_args, extra_cargo_args, rustc_args]
-        .concat()
-        .into_iter()
-        .chain(env_id)
-        .collect();
-    super::give_own_output_dir(&mut cmd, &spec.working_dir, spec.target_dir.as_deref(), &identity);
     cmd.args(extra_cargo_args);
+    super::give_own_output_dir(&mut cmd, &spec.working_dir, spec.target_dir.as_deref(), rustc_args);
     cmd.arg("--message-format=json-render-diagnostics");
     if !rustc_args.is_empty() {
         cmd.arg("--");
