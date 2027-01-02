@@ -203,11 +203,16 @@ fn a_container_draws_nothing_around_itself_for_the_focus() {
 
 /// A sheet builds its style in every frame of a drag: the rule costs nothing beside the style itself.
 #[test]
-#[cfg_attr(feature = "origins", ignore = "recording places allocates")]
 fn leaving_out_the_mark_of_the_focus_costs_nothing() {
     // Initialize the thread-local shared rule once before measuring steady-state per-frame cost.
     let _ = TypedStyle::new().focus_mark_none();
+    let plain = count_allocs(|| TypedStyle::new().hit_outset_edges(Default::default())).1;
     let base = count_allocs(|| TypedStyle::new().on_hover_with(|p| p)).1;
     let with_rule = count_allocs(|| TypedStyle::new().focus_mark_none()).1;
-    assert!(with_rule <= 1 && with_rule < base, "{with_rule} of {base}");
+    assert!(
+        with_rule <= plain && with_rule < base,
+        "with_rule={with_rule}, plain={plain}, base={base}"
+    );
+    #[cfg(not(feature = "origins"))]
+    assert!(with_rule <= 1, "expected <=1 steady-state alloc without origins, got {with_rule}");
 }
