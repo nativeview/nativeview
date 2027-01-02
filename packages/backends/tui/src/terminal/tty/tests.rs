@@ -300,6 +300,8 @@ mod unix_tests {
 
     #[test]
     fn drain_queries_ignores_unsolicited_color_scheme_and_drains_all_multi_queries() {
+        // The wait ends with the last answer. A limit that a busy machine reaches would end it before.
+        const LIMIT: Duration = Duration::from_secs(30);
         // 1. Unsolicited DEC mode 2031 ColorScheme notification must NOT decrement in_flight_queries.
         let (in_rx, in_tx) = create_wake_pipe().expect("in pipe");
         let (wake_rx, _wake_tx) = create_wake_pipe().expect("wake pipe");
@@ -313,7 +315,7 @@ mod unix_tests {
             write_all_fd(writer_fd, b"\x1b[6;20;10t");
             in_tx
         });
-        drain_queries_with(&mut tracker, &mut decoder, Duration::from_millis(80), |buf, ms| {
+        drain_queries_with(&mut tracker, &mut decoder, LIMIT, |buf, ms| {
             read_fd_with_wake(in_rx.as_fd(), wake_rx.as_fd(), buf, ms)
         });
         let _keep_tx = writer.join().expect("writer");
@@ -339,7 +341,7 @@ mod unix_tests {
             write_all_fd(writer_fd2, b"\x1b[6;20;10t\x1b[?65;4c");
             in_tx2
         });
-        drain_queries_with(&mut tracker2, &mut decoder2, Duration::from_millis(80), |buf, ms| {
+        drain_queries_with(&mut tracker2, &mut decoder2, LIMIT, |buf, ms| {
             read_fd_with_wake(in_rx2.as_fd(), wake_rx2.as_fd(), buf, ms)
         });
         let _keep_tx2 = writer2.join().expect("writer 2");

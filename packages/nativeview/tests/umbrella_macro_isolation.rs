@@ -243,18 +243,18 @@ fn main() {
 fn external_consumer_cli_new_starter_template_checks_cleanly() {
     let root = repo_root();
     let nv_path = toml_path(&root.join("packages/nativeview"));
-    let new_rs = fs::read_to_string(root.join("packages/tools/cli/src/new.rs"))
-        .expect("read packages/tools/cli/src/new.rs");
+    let new_rs = fs::read_to_string(root.join("packages/tools/cli/src/new/basic.rs"))
+        .expect("read packages/tools/cli/src/new/basic.rs");
 
     let start_marker = "let lib_rs = r#\"";
     let start = new_rs
         .find(start_marker)
-        .expect("find lib_rs template start in new.rs")
+        .expect("find lib_rs template start in new/basic.rs")
         + start_marker.len();
     let rest = &new_rs[start..];
     let end = rest
-        .find("\"#;")
-        .expect("find lib_rs template end in new.rs");
+        .find("\"#\n")
+        .expect("find lib_rs template end in new/basic.rs");
     let template_lib_rs = &rest[..end];
     assert!(
         template_lib_rs.contains("#[component]") && template_lib_rs.contains("view!"),

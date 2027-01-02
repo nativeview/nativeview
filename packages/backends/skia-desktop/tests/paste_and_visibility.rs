@@ -12,7 +12,7 @@ use std::rc::Rc;
 use nativeview_abi::{ColorRgba, EventBatchBuf, PasteFileInput, SurfaceId, TimestampUs, VisibilityOptions};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia::{
-    A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
+    A11yEditOp, CosmicTextEngine, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
     CompositorTableSystem, FocusModality, PluginCanvas, SkiaTableSystem,
 };
 use nativeview_backend_skia_desktop::{DesktopSession, RuntimeAppDesktopBridge};
@@ -28,7 +28,7 @@ use nativeview_tables::tables::{
     register_core_tables, FlexDirection, FocusRequestToken, Interaction, Overflow, Overlay,
     OverlayFlags, OverlayLayer, ScrollAxes,
 };
-use nativeview_test_support::{count_allocs, install_counting_allocator};
+use nativeview_test_support::{count_allocs, install_counting_allocator, trace_allocs};
 use nativeview_view::{table_fn, use_node_ref, Node, NodeRef, ScrollProps};
 use winit::keyboard::{Key, ModifiersState};
 
@@ -475,6 +475,8 @@ impl SkiaTableSystem for EditableTestSystem {
 #[test]
 fn desktop_session_typing_and_paste_zero_steady_state_alloc_and_single_snapshot_on_image_only() {
     register_core_tables();
+    // Outside macOS the scan for further fonts runs in the background and empties the text caches at its end.
+    CosmicTextEngine::shared().ensure_full_system_fonts_loaded();
     let (_probe, pos) = count_allocs(|| vec![0u8; 64]);
     assert!(pos > 0, "positive control must record allocations");
 
@@ -529,14 +531,19 @@ fn desktop_session_typing_and_paste_zero_steady_state_alloc_and_single_snapshot_
         .expect("warm paste");
     assert_eq!(text_buf.lock().expect("buf").as_str(), "wabcd");
 
-    let ((), key_allocs) = count_allocs(|| {
+    let ((), key_allocs) = trace_allocs(|| {
         for _ in 0..8 {
             let _ = session.handle_keyboard_input(
                 &Key::Character("x".into()), Some("x"), ModifiersState::empty(),
             );
         }
     });
-    assert_eq!(key_allocs, 0, "ordinary typing on focused editable node must not allocate");
+    assert!(
+        key_allocs.is_empty(),
+        "typing into a focused editable node must not allocate: {} times, first\n{}",
+        key_allocs.len(),
+        key_allocs[0]
+    );
 
     let ((), paste_allocs) = count_allocs(|| {
         for _ in 0..4 {

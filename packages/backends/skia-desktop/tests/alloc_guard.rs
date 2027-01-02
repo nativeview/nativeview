@@ -7,6 +7,7 @@ use nativeview_abi::{
     ColorRgba, EventSet, FrameId, HostServiceId, NodeId, ScrollEvent, SurfaceId, SurfaceToken,
     ValidatedEvents,
 };
+use nativeview_backend_skia::CosmicTextEngine;
 use nativeview_backend_skia_desktop::physical_size::{scale_change_extent, Extent, ScaleReconcile};
 use nativeview_backend_skia_desktop::pointer::TouchPhase;
 use nativeview_backend_skia_desktop::{
@@ -23,6 +24,7 @@ use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
     register_core_tables, FlexDirection, Layout, Scroll, ScrollAxes, Visual,
 };
+use nativeview_test_support::trace_allocs;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 nativeview_test_support::install_counting_allocator!();
@@ -328,6 +330,8 @@ impl DesktopApp for SnapSceneApp {
 
 #[test]
 fn scroll_snap_tick_input_pointer_and_reduced_motion_dispatch_zero_alloc() {
+    // Outside macOS the scan for further fonts runs in the background and empties the text caches at its end.
+    CosmicTextEngine::shared().ensure_full_system_fonts_loaded();
     let app = SnapSceneApp::new();
     let scroller = app.scroller;
     let snap_count = Arc::clone(&app.snap_count);
@@ -377,7 +381,7 @@ fn scroll_snap_tick_input_pointer_and_reduced_motion_dispatch_zero_alloc() {
     assert!((*last_snap_x.lock().expect("x") - 300.0).abs() < 1e-3);
 
     // 2. Steady-state scroll input + physics tick snap settlement must allocate 0 bytes!
-    let ((), stats) = nativeview_test_support::measure_allocs(|| {
+    let ((), allocs) = trace_allocs(|| {
         let _ = session
             .handle_scroll_input_logical(
                 150.0,
@@ -406,11 +410,7 @@ fn scroll_snap_tick_input_pointer_and_reduced_motion_dispatch_zero_alloc() {
     });
     assert_eq!(snap_count.load(std::sync::atomic::Ordering::Relaxed), 2);
     assert!((*last_snap_x.lock().expect("x") - 600.0).abs() < 1e-3);
-    assert_eq!(
-        stats.allocs, 0,
-        "steady-state skia-desktop scroll input + snap tick must perform 0 heap allocations (got {} allocs / {} bytes)",
-        stats.allocs, stats.bytes
-    );
+    assert!(allocs.is_empty(), "a scroll and the snap after it must not allocate: {} times, first\n{}", allocs.len(), allocs[0]);
 
     // 3. Touch drag release settling immediately (`exact landing` -> `resolve_raw_pointer`).
     let _ = session
