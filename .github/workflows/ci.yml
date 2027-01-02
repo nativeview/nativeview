@@ -73,7 +73,9 @@ jobs:
       - name: Install cargo-hakari
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-hakari
+          # Each release may resolve features differently, and then the generated file differs too: to
+          # change it, run `cargo hakari generate` with the new version in the same commit.
+          tool: cargo-hakari@0.9.39
 
       - name: Read the version of wasm-bindgen from Cargo.lock
         id: wasm-bindgen
