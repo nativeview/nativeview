@@ -156,7 +156,7 @@ pub use tables::{
     MaskMode, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor, Overlay, OverlayFlags,
     OverlayLayer, OverlayPlacement, OverlayPresentation, HeroTransitionMode, OverscrollBehavior,
     ResolvedBoxBorders, ResolvedEdgeStripe, ResolvedRing, ResolvedSideBorder, SharedTransition,
-    SharedTransitionRole, HitOutset, KeyModifiers, PointerCaptureMode, PointerEvents, Side, StrokeCap,
+    SharedTransitionRole, HitOutset, KeyModifiers, MenuInputs, PointerCaptureMode, PointerEvents, Side, StrokeCap,
     TextAlign, TextDecorationStyle, TouchAction, UserSelect, compute_fading_edge_extents,
     fading_edge_mask_stops, is_translucent_opacity, ring_outset_extent,
 };

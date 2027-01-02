@@ -132,6 +132,8 @@ impl<'a> ValidatedEvent<'a> {
     #[inline(always)] pub const fn pointer_buttons(&self) -> u16 { (self.raw.payload_u32(3) & 0xFFFF) as u16 }
     /// Returns the `NV_POINTER_TYPE_*` device discriminant (`payload[3]` bits `16..=23`).
     #[inline(always)] pub const fn pointer_type(&self) -> u8 { ((self.raw.payload_u32(3) >> 16) & 0xFF) as u8 }
+    /// How somebody asked for the context menu of a `ContextMenu` event.
+    #[inline(always)] pub const fn menu_input(&self) -> crate::MenuInput { crate::MenuInput::from_u8(self.raw.payload_u32(2) as u8) }
     /// Returns the legacy numeric key code (`payload_u32(0)`).
     #[inline(always)] pub const fn key_code(&self) -> u32 { self.raw.payload_u32(0) }
 

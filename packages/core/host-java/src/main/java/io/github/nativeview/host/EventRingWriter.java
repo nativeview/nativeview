@@ -230,9 +230,11 @@ public final class EventRingWriter {
                 Float.floatToRawIntBits(x), Float.floatToRawIntBits(y), 0, 0, 0, 0, 0, 0);
     }
 
+    /** A request for the context menu with a long press of a finger, or what a screen reader does in place of one. */
     public EventRingWriter contextMenu(int nodeId, long timestampUs, float x, float y) {
         return writeEvent(TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_CONTEXT_MENU, nodeId, timestampUs, 0,
-                Float.floatToRawIntBits(x), Float.floatToRawIntBits(y), 0, 0, 0, 0, 0, 0);
+                Float.floatToRawIntBits(x), Float.floatToRawIntBits(y),
+                NvAbi.MENU_INPUT_TOUCH, NvAbi.POINTER_TYPE_TOUCH << NvAbi.POINTER_TYPE_SHIFT, 0, 0, 0, 0);
     }
 
     public EventRingWriter focus(int nodeId, long timestampUs) {

@@ -3,7 +3,7 @@
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{DragPayload, EventFlags, EventId, InteractionEvent, NodeId};
-use nativeview_tables::tables::{Accessibility, DragDrop, Interaction, KeyModifiers, KeyboardDismissMode, Layout, PointerCaptureMode, Scroll};
+use nativeview_tables::tables::{Accessibility, DragDrop, Interaction, KeyModifiers, KeyboardDismissMode, Layout, MenuInputs, PointerCaptureMode, Scroll};
 use nativeview_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
 use nativeview_engine::drag::{build_internal_drag_payload, DragNodeMeta, DragPayloadRegistry};
@@ -51,6 +51,8 @@ pub struct WebEventState {
     pub contributed_drag_payloads: HashMap<NodeId, DragPayload>,
     /// The modifiers a link takes itself (`Interaction::press_modifiers`), of links that take some.
     pub press_modifiers: HashMap<NodeId, KeyModifiers>,
+    /// The requests for a context menu that a node takes (`Interaction::menu_inputs`), of nodes that do not take all.
+    pub menu_inputs: HashMap<NodeId, MenuInputs>,
     /// Number of live nodes carrying [`NODE_KIND_VALUE_CONTROL`].
     pub value_control_count: u32,
     /// Number of live nodes carrying [`NODE_KIND_CAPTURE_PRIMARY`].
@@ -94,7 +96,7 @@ impl WebEventState {
         Self {
             tracker, node_kinds: Vec::new(), drag_meta: Vec::new(),
             drag_payloads: HashMap::default(), contributed_drag_payloads: HashMap::default(),
-            press_modifiers: HashMap::default(),
+            press_modifiers: HashMap::default(), menu_inputs: HashMap::default(),
             value_control_count: 0, capture_count: 0, global_key_target_count: 0,
             keep_focus_count: 0, keyboard_dismiss_scroll_count: 0, until_found_count: 0,
             draggable_count: 0, drop_target_count: 0, app_answer: None,
@@ -135,6 +137,8 @@ impl WebEventState {
     #[inline] pub fn has_capture_primary(&self, id: NodeId) -> bool { (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_CAPTURE_PRIMARY) != 0 }
     /// Returns `true` when `id` has `Interaction::disabled() == true`.
     #[inline] pub fn is_disabled(&self, id: NodeId) -> bool { (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_DISABLED) != 0 }
+    /// The requests for a context menu that the listeners of `id` take.
+    #[inline] pub fn menu_inputs(&self, id: NodeId) -> MenuInputs { self.menu_inputs.get(&id).copied().unwrap_or(MenuInputs::ALL) }
     /// Returns `true` when `id` is a scroll container with `keyboard_dismiss_mode != None`.
     #[inline] pub fn has_keyboard_dismiss_on_drag(&self, id: NodeId) -> bool { (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0 }
 
@@ -224,6 +228,7 @@ impl WebEventState {
                 self.contributed_drag_payloads.remove(&removed);
             }
             self.press_modifiers.remove(&removed);
+            self.menu_inputs.remove(&removed);
             self.wheel_nodes.set(removed, false);
             self.claiming_nodes.set(removed, false);
         }
@@ -241,7 +246,7 @@ impl WebEventState {
                 next |= NODE_KIND_OPEN_OVERLAY;
             }
             let (mut hears_wheel, mut can_claim) = (false, false);
-            let mut press_modifiers = KeyModifiers::NONE;
+            let (mut press_modifiers, mut menu_inputs) = (KeyModifiers::NONE, MenuInputs::ALL);
             if value_control_mask != 0 && (store.node_tables(id).raw() & value_control_mask) != 0 {
                 next |= NODE_KIND_VALUE_CONTROL;
             }
@@ -250,7 +255,7 @@ impl WebEventState {
                 else if inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { next |= NODE_KIND_CAPTURE_PRIMARY; }
                 if inter.global_key_target() { next |= NODE_KIND_GLOBAL_KEY_TARGET; }
                 if inter.keep_focus_on_press() { next |= NODE_KIND_KEEP_FOCUS; }
-                press_modifiers = inter.press_modifiers();
+                (press_modifiers, menu_inputs) = (inter.press_modifiers(), inter.menu_inputs());
                 hears_wheel = inter.listeners().contains(InteractionEvent::Wheel);
                 can_claim = inter.listeners().contains(InteractionEvent::LostPointerCapture);
             }
@@ -258,6 +263,11 @@ impl WebEventState {
                 self.press_modifiers.remove(&id);
             } else {
                 self.press_modifiers.insert(id, press_modifiers);
+            }
+            if menu_inputs == MenuInputs::ALL {
+                self.menu_inputs.remove(&id);
+            } else {
+                self.menu_inputs.insert(id, menu_inputs);
             }
             self.wheel_nodes.set(id, hears_wheel);
             self.claiming_nodes.set(id, can_claim);

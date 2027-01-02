@@ -548,12 +548,14 @@ pub(crate) fn apply_capture_request(
 /// browser. The contact that made it goes on scrubbing the menu the app opens for it.
 pub(crate) fn attach_contextmenu(root: &web_sys::Element, sinks: &EventSinks, hover: &SharedHover) -> Vec<DomListenerGuard> {
     let (r, st, scratch) = (root.clone(), sinks.clone(), ChainScratch::default());
-    let listener = move |el: &web_sys::Element| {
+    let listener = move |el: &web_sys::Element, input| {
         let _clear = ClearChain(&scratch);
         collect_ancestors_into(el, &r, &mut scratch.borrow_mut());
         let chain = scratch.borrow();
         let st = st.state.borrow();
-        hold::find_trigger(&st, &chain, |id| st.listens::<Interaction>(id, InteractionEvent::ContextMenu))
+        hold::find_trigger(&st, &chain, |id| {
+            st.listens::<Interaction>(id, InteractionEvent::ContextMenu) && st.menu_inputs(id).take(input)
+        })
     };
     let (root_el, sinks, hover) = (root.clone(), sinks.clone(), Rc::clone(hover));
     hold::attach_menu_requests(root, listener, move |(id, owner), request| {
@@ -567,7 +569,7 @@ pub(crate) fn attach_contextmenu(root: &web_sys::Element, sinks: &EventSinks, ho
             scrub::begin_scrub(contact, Rc::new(scrub::NodeMenu { root, trigger, sinks, hover, seen_open: Default::default() }));
         }
         sinks.emit(|q, sid, ts| {
-            q.push_context_menu(sid, *id, ts, x - ox, y - oy);
+            q.push_context_menu_from(sid, *id, ts, x - ox, y - oy, request.source);
             if let Some((nx, ny)) = norm {
                 q.set_target_local_norm(q.len() - 1, nx, ny);
             }

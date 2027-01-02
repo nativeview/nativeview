@@ -10,14 +10,14 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use nativeview_abi::runtime::{LONG_PRESS_MS, TOUCH_SLOP_DP};
-use nativeview_abi::{EventFlags, InteractionEvent, NodeId};
+use nativeview_abi::{EventFlags, InteractionEvent, MenuInput, MenuSource, NodeId};
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_tables::tables::Interaction;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use super::scrub::{is_scrubbing, Contact};
-use crate::events::{derived_click, target_to_element, DomListenerGuard, EventSinks, MenuInput};
+use crate::events::{derived_click, target_to_element, DomListenerGuard, EventSinks};
 
 /// A surface and its menu plugins search the same innermost open layer.
 /// Its root may have its own menu, but nothing behind it can be a trigger.
@@ -45,8 +45,8 @@ pub fn find_trigger(
 pub struct MenuRequest {
     /// Client position of the request.
     pub at: [f32; 2],
-    /// Input modality that originated the menu request.
-    pub input: MenuInput,
+    /// How it was asked for.
+    pub source: MenuSource,
     /// The contact that asked and is still down: it may scrub the menu it opens.
     pub held: Option<Contact>,
 }
@@ -181,22 +181,28 @@ fn start_long_press(open: impl Fn() + 'static) {
 
 /// Browsers send a `contextmenu` with no pointer type and no pressed button for the context-menu
 /// key; `Ctrl`-click on macOS keeps the `mouse` type.
-fn contextmenu_input(ev: &web_sys::Event) -> MenuInput {
+fn contextmenu_source(ev: &web_sys::Event) -> MenuSource {
     let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else {
-        return MenuInput::Pointer;
+        return MenuSource::default();
     };
-    match pe.pointer_type().as_str() {
+    let input = match pe.pointer_type().as_str() {
         "touch" | "pen" => MenuInput::Touch,
         "" if pe.button() != 2 => MenuInput::Keyboard,
         _ => MenuInput::Pointer,
-    }
+    };
+    // The modifiers of `Shift+F10` belong to the key and say nothing about the menu.
+    let input_flags = match input {
+        MenuInput::Keyboard => EventFlags::EMPTY,
+        _ => EventFlags::from_modifiers(pe.meta_key(), pe.ctrl_key(), pe.shift_key(), pe.alt_key(), false),
+    };
+    MenuSource { input, pointer_type: super::pointer_type_code(pe), input_flags }
 }
 
-/// Asks `trigger` what a request on an element is for (`None`: not a menu trigger) and hands every
-/// request to `open`, until the guards drop.
+/// Asks `trigger` what such a request on an element is for (`None`: nobody takes it, so the browser
+/// does) and hands every request to `open`, until the guards drop.
 pub fn attach_menu_requests<T: 'static>(
     root: &web_sys::Element,
-    trigger: impl Fn(&web_sys::Element) -> Option<T> + 'static,
+    trigger: impl Fn(&web_sys::Element, MenuInput) -> Option<T> + 'static,
     open: impl Fn(&T, MenuRequest) + 'static,
 ) -> Vec<DomListenerGuard> {
     let (trigger, open) = (Rc::new(trigger), Rc::new(open));
@@ -211,12 +217,13 @@ pub fn attach_menu_requests<T: 'static>(
             ev.prevent_default();
             return;
         }
-        let Some(target) = target_to_element(ev.target()).and_then(|el| trigger_of(&el)) else { return };
+        let source = contextmenu_source(&ev);
+        let Some(target) = target_to_element(ev.target()).and_then(|el| trigger_of(&el, source.input)) else { return };
         ev.prevent_default();
         let at = ev
             .dyn_ref::<web_sys::MouseEvent>()
             .map_or([16.0, 16.0], |m| [m.client_x() as f32, m.client_y() as f32]);
-        open_at(&target, MenuRequest { at, input: contextmenu_input(&ev), held: take_for_menu() });
+        open_at(&target, MenuRequest { at, source, held: take_for_menu() });
     }));
 
     listen(root.clone().into(), "pointerdown", false, Box::new(move |ev| {
@@ -227,19 +234,25 @@ pub fn attach_menu_requests<T: 'static>(
         if !pe.is_primary() || (if mouse { !requests_menu } else { pe.button() != 0 }) || with_hold(|h| h.spent || h.contact.is_some()) {
             return;
         }
-        let Some(el) = target_to_element(ev.target()).filter(|el| trigger(el).is_some()) else { return };
+        let input = if mouse { MenuInput::Pointer } else { MenuInput::Touch };
+        let Some(el) = target_to_element(ev.target()).filter(|el| trigger(el, input).is_some()) else { return };
         with_hold(|h| (h.contact, h.down) = (Some(contact), contact.at));
         // The browser turns a mouse button into `contextmenu`; only touch and pen long-press.
         if !mouse {
             // Weak: the timer does not outlive the guards, and asks again who is a trigger by then.
             let (trigger, open) = (Rc::downgrade(&trigger), Rc::downgrade(&open));
             start_long_press(move || {
-                let target = trigger.upgrade().filter(|_| el.is_connected()).and_then(|trigger| trigger(&el));
+                let target = trigger.upgrade().filter(|_| el.is_connected()).and_then(|trigger| trigger(&el, MenuInput::Touch));
                 let (Some(target), Some(open)) = (target, open.upgrade()) else {
                     return with_hold(Hold::drop_contact);
                 };
                 if let Some(held) = take_for_menu() {
-                    open(&target, MenuRequest { at: held.at, input: MenuInput::Touch, held: Some(held) });
+                    let source = MenuSource {
+                        input: MenuInput::Touch,
+                        pointer_type: held.key.kind.as_u8(),
+                        input_flags: EventFlags::EMPTY,
+                    };
+                    open(&target, MenuRequest { at: held.at, source, held: Some(held) });
                 }
             });
         }

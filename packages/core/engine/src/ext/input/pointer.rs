@@ -4,7 +4,7 @@
 //! scene for `SurfaceRuntime` hosts, live Skia visual rects in the desktop shell, DOM rects on
 //! the Web); events that already carry a norm are left untouched.
 
-use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId};
+use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, MenuInput, NodeId};
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{Interaction, PointerCaptureMode};
 
@@ -48,11 +48,24 @@ pub fn has_direct_listener(store: &NodeStore, id: NodeId, ev: InteractionEvent) 
     store.try_row::<Interaction>(id).is_some_and(|i| i.listeners().contains(ev))
 }
 
+/// `id` itself listens for context menus that are asked for with `input`.
+#[inline]
+pub fn takes_menu_request(store: &NodeStore, id: NodeId, input: MenuInput) -> bool {
+    store
+        .try_row::<Interaction>(id)
+        .is_some_and(|i| i.listeners().contains(InteractionEvent::ContextMenu) && i.menu_inputs().take(input))
+}
+
 /// The nearest node from `start` up that listens for `ev`: the first one a bubbling event reaches.
 pub fn nearest_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent) -> Option<NodeId> {
+    nearest(store, start, |id| has_direct_listener(store, id, ev))
+}
+
+/// The nearest node from `start` up that `accepts`.
+pub fn nearest(store: &NodeStore, start: NodeId, accepts: impl Fn(NodeId) -> bool) -> Option<NodeId> {
     let mut cur = start;
     for _ in 0..nativeview_store::MAX_TREE_DEPTH {
-        if has_direct_listener(store, cur, ev) {
+        if accepts(cur) {
             return Some(cur);
         }
         match store.parent(cur) {

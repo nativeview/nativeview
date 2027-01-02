@@ -27,7 +27,7 @@ pub use chain::{InputChain, InputHookId, InputPriority};
 pub use focus::{annotate_focus_visible, modality_after, needs_focus_visible};
 pub use pointer::{
     annotate_pointer_norms, capture_owner, has_ancestor_listener, has_direct_listener,
-    local_norm, nearest_listener, needs_pointer_norms, pointer_norm_owner,
+    local_norm, nearest, nearest_listener, needs_pointer_norms, pointer_norm_owner, takes_menu_request,
 };
 
 /// What a hook did with an event.

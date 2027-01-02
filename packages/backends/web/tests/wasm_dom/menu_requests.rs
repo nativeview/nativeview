@@ -38,7 +38,7 @@ async fn a_key_during_a_held_menu_does_not_make_the_gesture_ask_twice() {
     let root = make_mount_container("nv-wasm-dom-menu-requests");
     let requests: Rc<RefCell<Vec<MenuInput>>> = Rc::default();
     let log = Rc::clone(&requests);
-    let guards = attach_menu_requests(&root, |_| Some(()), move |(), request| log.borrow_mut().push(request.input));
+    let guards = attach_menu_requests(&root, |_, _| Some(()), move |(), request| log.borrow_mut().push(request.source.input));
     let take = || std::mem::take(&mut *requests.borrow_mut());
     for key in ["Shift", "Escape", "a"] {
         let key = format!("{{ key: '{key}' }}");
@@ -90,6 +90,72 @@ fn a_menu_request_stops_at_the_open_layer_including_its_root() {
             .filter(|ev| ev.interaction() == Some(InteractionEvent::ContextMenu)).map(|ev| ev.node()).collect();
         assert_eq!(requests, own.then_some(pop).into_iter().collect::<Vec<_>>());
     }
+    drop(backend);
+    root.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_listener_for_a_finger_leaves_the_mouse_to_the_browser() {
+    use nativeview_abi::{EventFlags, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH};
+    use nativeview_tables::tables::MenuInputs;
+    const MOUSE: &str = "{ pointerType: 'mouse', button: 2, altKey: true }";
+    const KEY: &str = "{ pointerType: '', button: 0 }";
+    let root = make_mount_container("nv-menu-inputs");
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let mut backend = WebBackend::mount_into(root.clone());
+    let mut tx = store.tx();
+    let (outer, inner) = (tx.create(), tx.create());
+    tx.set_children(NodeId::ROOT, &[outer]);
+    tx.set_children(outer, &[inner]);
+    tx.edit::<Interaction>(inner).listen(InteractionEvent::ContextMenu).menu_inputs(MenuInputs::TOUCH);
+    tx.commit_into(&mut changes);
+    backend.commit(&store, &changes).expect("mount");
+    let el = query_node(&root, inner).expect("the node");
+    fn heard(backend: &mut WebBackend) -> Vec<(NodeId, MenuInput, u8, EventFlags)> {
+        let mut events = EventBatchBuf::new();
+        backend.drain_events(&mut events);
+        let menus = events.as_validated().iter().filter(|ev| ev.interaction() == Some(InteractionEvent::ContextMenu));
+        let (target_norm, modifiers) = (EventFlags::TARGET_LOCAL_NORM, EventFlags::modifiers);
+        menus
+            .map(|ev| {
+                assert!(ev.flags().contains(target_norm) || ev.target_norm_x().is_none());
+                (ev.node(), ev.menu_input(), ev.pointer_type(), modifiers(ev.flags()))
+            })
+            .collect()
+    }
+    for (what, init) in [("a right click", MOUSE), ("the menu key", KEY)] {
+        fire(&el, "PointerEvent", "pointerdown", "{ pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 2, buttons: 2 }");
+        assert!(!fire(&el, "PointerEvent", "contextmenu", init), "{what} opens the menu of the browser");
+        fire(&el, "PointerEvent", "pointerup", "{ pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 2, buttons: 0 }");
+        assert_eq!(heard(&mut backend), [], "{what}");
+    }
+    for (name, kind) in [("touch", NV_POINTER_TYPE_TOUCH), ("pen", NV_POINTER_TYPE_PEN)] {
+        let contact = |buttons: u8| format!("{{ pointerId: 7, pointerType: '{name}', isPrimary: true, button: 0, buttons: {buttons} }}");
+        fire(&el, "PointerEvent", "pointerdown", &contact(1));
+        sleep(LONG_PRESS_MS + 50).await;
+        assert_eq!(heard(&mut backend), [(inner, MenuInput::Touch, kind, EventFlags::EMPTY)], "{name}");
+        assert!(fire(&el, "PointerEvent", "contextmenu", &format!("{{ pointerType: '{name}' }}")), "the same gesture");
+        fire(&el, "PointerEvent", "pointerup", &contact(0));
+        assert_eq!(heard(&mut backend), []);
+    }
+
+    // What the inner node does not take goes to the node around it.
+    let mut tx = store.tx();
+    tx.edit::<Interaction>(outer).listen(InteractionEvent::ContextMenu);
+    tx.commit_into(&mut changes);
+    backend.commit(&store, &changes).expect("listen");
+    let mouse = NV_POINTER_TYPE_MOUSE;
+    // The long press above has ended only once something else goes down.
+    fire(&el, "PointerEvent", "pointerdown", "{ pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 2, buttons: 2 }");
+    assert!(fire(&el, "PointerEvent", "contextmenu", MOUSE));
+    assert_eq!(heard(&mut backend), [(outer, MenuInput::Pointer, mouse, EventFlags::MOD_ALT)]);
+    fire(&el, "PointerEvent", "pointerup", "{ pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 2, buttons: 0 }");
+    fire(&el, "KeyboardEvent", "keydown", "{ key: 'ContextMenu' }");
+    assert!(fire(&el, "PointerEvent", "contextmenu", KEY));
+    assert_eq!(heard(&mut backend), [(outer, MenuInput::Keyboard, mouse, EventFlags::EMPTY)]);
+    fire(&el, "PointerEvent", "pointerdown", "{ pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, buttons: 1 }");
+    assert!(fire(&el, "PointerEvent", "contextmenu", "{ pointerType: 'touch' }"));
+    assert_eq!(heard(&mut backend), [(inner, MenuInput::Touch, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY)]);
     drop(backend);
     root.remove();
 }

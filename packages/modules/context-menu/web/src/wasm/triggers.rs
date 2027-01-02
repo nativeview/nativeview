@@ -152,7 +152,7 @@ pub(crate) fn attach_root_listeners(
 ) {
     let (root, trigger_specs) = (ctx.root.clone(), Arc::clone(specs));
     let state = std::rc::Rc::clone(ctx.sinks.state());
-    let trigger = move |el: &web_sys::Element| find_context_menu_node(&state.borrow(), el, &root, &trigger_specs);
+    let trigger = move |el: &web_sys::Element, _| find_context_menu_node(&state.borrow(), el, &root, &trigger_specs);
     let (root, specs, sinks) = (ctx.root.clone(), Arc::clone(specs), ctx.sinks.clone());
     ctx.keep(attach_menu_requests(ctx.root, trigger, move |(node, trigger_el), request| {
         open_popover_for_node(&root, *node, request, trigger_el.clone(), &specs, &sinks);

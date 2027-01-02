@@ -20,7 +20,7 @@ pub fn is_same_page_hash_href(href: Option<&str>) -> bool {
 /// hash, or an absolute/protocol-relative URL matching `page_origin`). Returns `false` for
 /// cross-origin URLs and non-HTTP(S) schemes (`mailto:`, `tel:`, `javascript:`, etc.) so SPA
 /// `Press` click handlers never silently swallow external or protocol navigation.
-pub fn is_same_origin_http_href(href: Option<&str>, page_origin: Option<&str>) -> bool {
+pub fn is_same_origin_href(href: Option<&str>, page_origin: Option<&str>) -> bool {
     let raw = match href.map(str::trim) {
         Some(v) if !v.is_empty() => v,
         _ => return false,
@@ -29,12 +29,7 @@ pub fn is_same_origin_http_href(href: Option<&str>, page_origin: Option<&str>) -
         let Some(origin) = page_origin.map(str::trim).filter(|o| !o.is_empty()) else {
             return false;
         };
-        let Some(origin_auth) = origin
-            .strip_prefix("https://")
-            .or_else(|| origin.strip_prefix("http://"))
-            .or_else(|| origin.split_once("://").map(|(_, a)| a))
-            .map(|a| a.trim_end_matches('/'))
-        else {
+        let Some(origin_auth) = origin.split_once("://").map(|(_, auth)| auth.trim_end_matches('/')) else {
             return false;
         };
         let href_auth = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -45,21 +40,18 @@ pub fn is_same_origin_http_href(href: Option<&str>, page_origin: Option<&str>) -
     }
     // Detect RFC 3986 URI scheme before any `/`, `?`, or `#`.
     let head = raw.split(['/', '?', '#']).next().unwrap_or("");
-    if let Some((scheme, after_colon)) = head.split_once(':')
+    if let Some((scheme, _)) = head.split_once(':')
         && !scheme.is_empty()
         && scheme.as_bytes()[0].is_ascii_alphabetic()
         && scheme
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
     {
-        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-            return false;
-        }
         let Some(origin) = page_origin.map(str::trim).filter(|o| !o.is_empty()) else {
             return false;
         };
+        // `mailto:`, `tel:` and the like name no host.
         let Some(rest) = raw[scheme.len() + 1..].strip_prefix("//") else {
-            let _ = after_colon;
             return false;
         };
         let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -123,7 +115,7 @@ impl AnchorClick<'_> {
         if is_hard_nav_anchor(self.hard_nav) || !self.opens_here() {
             return AnchorClickDisposition::BrowserOnly;
         }
-        if is_same_origin_http_href(self.href, self.page_origin)
+        if is_same_origin_href(self.href, self.page_origin)
             && (!is_same_page_hash_href(self.href) || self.contains_press)
         {
             AnchorClickDisposition::InterceptAndPress

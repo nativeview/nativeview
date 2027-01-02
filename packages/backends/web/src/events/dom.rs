@@ -21,7 +21,7 @@ use crate::events::hooks::{
 use crate::events::{
     collect_ancestors, notify_event, now_us, target_to_element, DomListenerGuard, ProgrammaticScrollGuard, WebEventState,
 };
-use crate::link_click::{AnchorClick, AnchorClickDisposition};
+use crate::events::link_click::{AnchorClick, AnchorClickDisposition};
 use crate::key_events::{parse_dom_node_id, WebKeyDown, WebKeyHooks};
 use crate::table_system::{WebTableEntry, WebTableRegistry};
 

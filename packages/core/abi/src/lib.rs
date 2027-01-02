@@ -139,7 +139,7 @@ pub use event::{
     drag_event_forbids_payload_bytes, DragDropEvent, DragEventInput, DragEventMeta, DragFileEntry,
     DragFileHandle, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, EventBatchBuf,
     EventEnum, EventSet, EventSetIter, EventValidationError, InteractionEvent, KeyEventInput,
-    LayoutEvent, LayoutEventInput, NvEvent, NvEventBatch, PointerEventInput, RawEventBytes,
+    LayoutEvent, LayoutEventInput, MenuInput, MenuSource, NvEvent, NvEventBatch, PointerEventInput, RawEventBytes,
     RawPointerInput, ResolvedPointerTarget, ScrollEvent, ScrollEventInput, ScrubTarget,
     ScrollPrepareEventInput, TableEventInput, ValidatedEvent, ValidatedEvents, ValidatedEventsIter,
     MAX_DRAG_FILES, MAX_DRAG_PAYLOAD_BYTES,

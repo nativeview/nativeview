@@ -144,7 +144,7 @@ pub use control::{
 #[cfg(feature = "devtools")]
 pub use devtools::{ComponentFrame, ComponentId, ComponentTrace};
 pub use events::{
-    ContactFollower, ContactNotice, ContactWatcher, CustomEventModifier, DragPayloadView, EventCx, EventListener,
+    ContactFollower, ContactNotice, ContactWatcher, ContextMenuModifier, CustomEventModifier, DragPayloadView, EventCx, EventListener,
     EventRegistry, FocusWithin,
     FrameJob, FrameJobHandle, FrameRank, FrameShare, FrameStep, ListenerToken, PointerContact, PostDispatchHookId,
     PostDispatchModifier, RawEventModifier, ReconcileEndModifier, TypedEventModifier,
@@ -168,7 +168,8 @@ pub use nativeview_abi::{
 };
 pub use nativeview_reactive::with_component_mount;
 pub use nativeview_tables::tables::AriaRole;
-pub use nativeview_tables::tables::KeyModifiers;
+pub use nativeview_abi::MenuInput;
+pub use nativeview_tables::tables::{KeyModifiers, MenuInputs};
 pub use nativeview_tables::tables::MaintainVisibleContentPosition;
 pub use node::{
     LeafNode, ListItem, ListMarker, Node, NodeDataExt, OrderedList, Text, TextView, UnorderedList,
@@ -294,7 +295,7 @@ pub mod prelude {
         SplitChunkError, SuspenseBoundary, use_error_boundary,
     };
     pub use crate::events::{
-        CustomEventModifier, DragPayloadView, EventCx, EventListener, PostDispatchHookId,
+        ContextMenuModifier, CustomEventModifier, DragPayloadView, EventCx, EventListener, PostDispatchHookId,
         PostDispatchModifier, RawEventModifier, ReconcileEndModifier, TypedEventModifier,
         on_dispatch_batch_end, on_reconcile_end,
     };
@@ -346,7 +347,8 @@ pub mod prelude {
     };
     pub use crate::{define_split_fn, define_split_view, lazy_split_view};
     pub use nativeview_reactive::with_component_mount;
-    pub use nativeview_tables::tables::{AriaRole, KeyModifiers, MaintainVisibleContentPosition};
+    pub use nativeview_tables::tables::{AriaRole, KeyModifiers, MaintainVisibleContentPosition, MenuInputs};
+    pub use nativeview_abi::MenuInput;
 }
 
 /// Reads the owned [`nativeview_tables::tables::TextContent`] of the node matching `test_id`

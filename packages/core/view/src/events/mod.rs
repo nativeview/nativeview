@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::{
-    DragPayload, EventBatchBuf, EventEnum, EventId, EventSet, LayoutEvent, ValidatedEvent,
+    DragPayload, EventBatchBuf, EventEnum, EventId, EventSet, InteractionEvent, LayoutEvent, ValidatedEvent,
 };
 use nativeview_engine::ext::input::{
     InputChain, InputHookId, InputInterceptor, InputKinds, InputPriority, ScrollKinds,
@@ -26,7 +26,7 @@ use nativeview_engine::ext::input::{
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_reactive::ScopeId;
 use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NvTable, TableKey, Transaction};
-use nativeview_tables::tables::Layout;
+use nativeview_tables::tables::{Interaction, Layout, MenuInputs};
 use smallvec::SmallVec;
 
 pub use contact::{ContactFollower, PointerContact};
@@ -38,7 +38,7 @@ pub use frame_job::{
     FrameJob, FrameJobHandle, FrameRank, FrameShare, FrameStep, create_deferred_effect,
     register_frame_job,
 };
-pub use modifiers::{CustomEventModifier, RawEventModifier, TypedEventModifier};
+pub use modifiers::{ContextMenuModifier, CustomEventModifier, RawEventModifier, TypedEventModifier};
 pub use nativeview_engine::ext::gesture::ContactNotice;
 pub use notice::ContactWatcher;
 pub use post_dispatch::{
@@ -246,10 +246,41 @@ impl EventRegistry {
                 token,
                 scope,
                 handler,
+                menu_inputs: MenuInputs::ALL,
             },
         ) | Self::layout_rect_extra_mask(table, has_rect_observer);
-        sync_fn(tx, node, mask);
+        self.sync_row(tx, node, table, mask, sync_fn);
         token
+    }
+
+    /// Registers a listener for the requests for a context menu in `inputs` and tells the hosts.
+    pub(crate) fn add_menu_listener(
+        &mut self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        menu_inputs: MenuInputs,
+        handler: EventListener,
+        scope: ScopeId,
+    ) -> ListenerToken {
+        let token = self.alloc_token();
+        let (table, event) = (Interaction::DESC.key, InteractionEvent::ContextMenu.event_id());
+        let sync: SyncListenersFn = sync_typed_listeners::<Interaction>;
+        let listener = RegisteredListener { token, scope, handler, menu_inputs };
+        let mask = self.insert_bucket_listener(node, table, event, Some(sync), listener);
+        self.sync_row(tx, node, table, mask, sync);
+        token
+    }
+
+    /// Writes the listeners of `table` into the row of `node`, and the requests for a context menu
+    /// that they take.
+    fn sync_row(&self, tx: &mut Transaction<'_>, node: NodeId, table: TableKey, mask: u32, sync: SyncListenersFn) {
+        sync(tx, node, mask);
+        if table == Interaction::DESC.key
+            && mask & (1 << InteractionEvent::ContextMenu.event_id().raw()) != 0
+            && let Some(listeners) = self.nodes.get(node)
+        {
+            listeners.sync_menu_inputs(tx, node);
+        }
     }
 
     /// Registers a passive host-event subscription for `(T, event)` without installing any
@@ -342,6 +373,7 @@ impl EventRegistry {
                 token,
                 scope,
                 handler,
+                menu_inputs: MenuInputs::ALL,
             },
         );
         token
@@ -360,6 +392,7 @@ impl EventRegistry {
             token,
             scope,
             handler,
+            menu_inputs: MenuInputs::ALL,
         };
         if let Some(nl) = self.nodes.get_mut(node) {
             if let Some(bucket) = nl.custom.iter_mut().find(|b| b.name == name) {
@@ -443,7 +476,7 @@ impl EventRegistry {
         let Some(nl) = self.nodes.get_mut(node) else {
             return;
         };
-        let mut resync: Option<(u32, SyncListenersFn)> = None;
+        let mut resync: Option<(TableKey, u32, SyncListenersFn)> = None;
         for idx in 0..nl.buckets.len() {
             let b = &mut nl.buckets[idx];
             if let Some(pos) = b.listeners.iter().position(|l| l.token == token) {
@@ -456,7 +489,7 @@ impl EventRegistry {
                 if !node_scope_disposing && let Some(sf) = sync_fn {
                     let (mask, _) = nl.table_mask_and_sync(table);
                     let mask = mask | Self::layout_rect_extra_mask(table, has_rect_observer);
-                    resync = Some((mask, sf));
+                    resync = Some((table, mask, sf));
                 }
                 break;
             }
@@ -476,8 +509,8 @@ impl EventRegistry {
         if nl.is_empty() {
             let _ = self.nodes.remove(node);
         }
-        if let Some((mask, sf)) = resync {
-            sf(tx, node, mask);
+        if let Some((table, mask, sf)) = resync {
+            self.sync_row(tx, node, table, mask, sf);
         }
     }
 
@@ -502,7 +535,7 @@ impl EventRegistry {
         let mask = base_mask | extra;
         if mask != 0 {
             if let Some(sf) = sync_fn {
-                sf(tx, node, mask);
+                self.sync_row(tx, node, table, mask, sf);
             } else if extra != 0 {
                 sync_typed_listeners::<Layout>(tx, node, mask);
             }

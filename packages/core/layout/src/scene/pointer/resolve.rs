@@ -4,7 +4,7 @@
 use core::cell::Cell;
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, EventSet, InteractionEvent, NodeId, NvEvent, PointerEventInput,
+    EventBatchBuf, EventFlags, EventSet, InteractionEvent, MenuInput, MenuSource, NodeId, NvEvent, PointerEventInput,
     ResolvedPointerTarget, SurfaceId, TimestampUs, ValidatedEvent, NV_POINTER_ID_ALL, ROOT_NODE_ID,
 };
 use nativeview_engine::ext::input::{has_ancestor_listener, has_direct_listener};
@@ -88,6 +88,11 @@ impl<'s, 'e> Emit<'s, 'e> {
     /// The flags of the sample, with the modifiers that were held (none for what core times itself).
     pub(super) fn input_flags(&self) -> EventFlags {
         self.ev.map_or(EventFlags::EMPTY, |ev| ev.flags())
+    }
+
+    /// What a request for a context menu of this pointer says about itself.
+    pub(super) fn menu_source(&self, input: MenuInput) -> MenuSource {
+        MenuSource { input, pointer_type: self.key.kind.as_u8(), input_flags: self.input_flags() }
     }
 
     /// The same emitter for pointer `key` (`primary`).
@@ -327,7 +332,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
         if let Some(target) = context_target {
-            self.push_context_menu(store, out, em.surface, target, p.timestamp, [p.x, p.y]);
+            self.push_context_menu(store, out, em.surface, target, p.timestamp, [p.x, p.y], em.menu_source(MenuInput::Pointer));
             r.outcome.insert(PointerOutcomeFlags::TARGETED | PointerOutcomeFlags::CONSUMED);
             if begin_scrub {
                 self.begin_held_scrub(store, &em, target);

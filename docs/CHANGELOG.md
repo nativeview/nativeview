@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Context Menu of Your Own for a Finger Only
+
+- **`on_context_menu_for`** on a node (`nativeview-view`): takes some requests for a context menu. `MenuInput::Touch` is a long press with a finger or a pen, `MenuInput::Pointer` the secondary button and the context-menu key. A request that a node does not take goes on to the nodes around it. If none of them takes it, the browser opens its own menu. `on_context_menu` takes all of them, as before.
+- **The event says how somebody asked**: `menu_input()`, `pointer_type()` and the modifier keys. All were empty before. This works the same on every host that leaves pointers to core.
+- **Android**: the long click of a screen reader counts as a long press of a finger.
+- **Changed** (`nativeview-backend-web`): `is_same_origin_http_href` is now `is_same_origin_href`. `attach_menu_requests` tells its callback how somebody asks.
+
 ## Margin Notes Stand Level with Words, and a Ribbon Connects Two Blocks
 
 - **`AnchoredMargin`** (`nativeview-ui`): a note stands beside the words it belongs to, not only at the top of their paragraph. The notes lie in what the text scrolls, so they move with it.

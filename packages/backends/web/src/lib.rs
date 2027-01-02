@@ -87,7 +87,6 @@ pub mod css;
 pub mod document_host;
 pub mod events;
 pub mod html;
-mod link_click;
 #[cfg(feature = "hydrate")]
 pub mod hydrate;
 pub mod overlay_anchor;
@@ -101,7 +100,8 @@ pub mod table;
 pub mod wasm;
 
 pub use css::{layout_ext as layout_ext_css, media as media_css, patch as patch_css, state as state_css, stylesheet};
-pub use events::{keys as key_events, replay as event_replay, MenuInput};
+pub use events::{keys as key_events, replay as event_replay};
+pub use nativeview_abi::MenuInput;
 #[cfg(target_arch = "wasm32")]
 pub use events::native as native_events;
 #[cfg(target_arch = "wasm32")]
@@ -180,7 +180,7 @@ pub use wasm::{read_dom_control_value, sync_dom_control, write_dom_control_disab
 #[cfg(target_arch = "wasm32")]
 pub use events_dom::{WebKeyBeforeAppCtx, WebRootEventSinks, WebRootEventsCtx};
 pub use html::push_attr_escaped;
-pub use link_click::*;
+pub use events::link_click::*;
 #[cfg(feature = "ssr")]
 pub use html::{
     push_async_boot_script, push_modulepreload_link, push_query_payload_tag,

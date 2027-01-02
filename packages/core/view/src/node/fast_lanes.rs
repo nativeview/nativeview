@@ -19,12 +19,12 @@ use nativeview_style::{
 };
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
-    Accessibility, DebugId, Display, DragDrop, Interaction, KeyModifiers, Layout, Scroll, Typography, Visual,
+    Accessibility, DebugId, Display, DragDrop, Interaction, KeyModifiers, Layout, MenuInputs, Scroll, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
 use crate::context::{MountCx, with_mount_cx};
-use crate::events::{CustomEventModifier, EventCx, RawEventModifier, TypedEventModifier};
+use crate::events::{ContextMenuModifier, CustomEventModifier, EventCx, RawEventModifier, TypedEventModifier};
 use crate::hooks::NodeRef;
 use crate::modifier::{AriaProps, Modifier, OnVisibleModifier, WhenModifier, WhenTableModifier};
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, Prop};
@@ -403,6 +403,20 @@ macro_rules! impl_element_builders {
                 handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
             ) -> Self {
                 self.on_event::<Interaction>(InteractionEvent::ContextMenu, handler)
+            }
+
+            /// [`Self::on_context_menu`] for some requests only: `MenuInput::Touch` for a long press
+            /// with a finger or a pen, `MenuInput::Pointer` for a mouse and the context-menu key.
+            /// A request that no listener takes opens what the system or the browser has for it.
+            #[inline]
+            pub fn on_context_menu_for(
+                mut self,
+                inputs: impl Into<MenuInputs>,
+                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+            ) -> Self {
+                Interaction::mark_events(nativeview_abi::EventSet::one(InteractionEvent::ContextMenu));
+                self.core.push_static_mod(ContextMenuModifier::new(inputs.into(), handler));
+                self
             }
 
             /// Registers a pointer [`InteractionEvent`] listener on this node.

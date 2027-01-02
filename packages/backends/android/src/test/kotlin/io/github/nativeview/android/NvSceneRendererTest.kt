@@ -839,6 +839,8 @@ class NvSceneRendererTest : RendererTestBase() {
         assertEquals(1, host.rings.size)
         val ctxR = host.rings[0]
         assertEquals(io.github.nativeview.host.generated.NvAbi.INTERACTION_EVENT_CONTEXT_MENU, ctxR.event(0))
+        assertEquals("as a finger", io.github.nativeview.host.generated.NvAbi.MENU_INPUT_TOUCH, ctxR.payloadU32(0, 2))
+        assertEquals(io.github.nativeview.host.generated.NvAbi.POINTER_TYPE_TOUCH, ctxR.pointerType(0))
 
         // 3. TalkBack ACTION_SET_PROGRESS -> custom "setnumericvalue" with exact 8-byte LE f64.
         host.rings.clear()

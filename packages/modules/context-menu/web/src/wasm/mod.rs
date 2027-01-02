@@ -504,7 +504,7 @@ fn declares_color_scheme(win: &web_sys::Window, el: &web_sys::Element) -> bool {
 pub(crate) fn open_popover_for_node(
     root: &web_sys::Element,
     node_id: NodeId,
-    MenuRequest { at: [client_x, client_y], input, held }: MenuRequest,
+    MenuRequest { at: [client_x, client_y], source, held }: MenuRequest,
     trigger_el: Option<web_sys::HtmlElement>,
     specs: &Arc<Mutex<HashMap<NodeId, (CachedMenuSpec, bool)>>>,
     sinks: &WebRootEventSinks,
@@ -527,6 +527,7 @@ pub(crate) fn open_popover_for_node(
         .map_or(root, |el| el.as_ref())
         .matches(":dir(rtl)")
         .unwrap_or(false);
+    let input = source.input;
     let anchor = match (input, trigger_el.as_ref()) {
         (MenuInput::Touch | MenuInput::Keyboard, Some(el)) => {
             let r = el.get_bounding_client_rect();

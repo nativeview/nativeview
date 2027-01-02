@@ -2,10 +2,10 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::{EventId, EventSet};
+use nativeview_abi::{EventId, EventSet, InteractionEvent};
 use nativeview_reactive::ScopeId;
 use nativeview_store::{HasEvents, NodeId, NvTable, TableKey, Transaction};
-use nativeview_tables::tables::{Scroll, ScrollAxes, Visual};
+use nativeview_tables::tables::{Interaction, MenuInputs, Scroll, ScrollAxes, Visual};
 use smallvec::SmallVec;
 
 use super::EventListener;
@@ -64,6 +64,8 @@ pub(crate) struct RegisteredListener {
     pub(crate) token: ListenerToken,
     pub(crate) scope: ScopeId,
     pub(crate) handler: EventListener,
+    /// The requests for a context menu it takes (a listener of another event: all).
+    pub(crate) menu_inputs: MenuInputs,
 }
 
 pub(crate) struct ListenerBucket {
@@ -89,6 +91,18 @@ impl NodeListeners {
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.buckets.is_empty() && self.custom.is_empty() && self.passive.is_empty()
+    }
+
+    /// Tells the hosts which requests for a context menu somebody takes here.
+    pub(super) fn sync_menu_inputs(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        let (table, event) = (Interaction::DESC.key, InteractionEvent::ContextMenu.event_id());
+        let bucket = self.buckets.iter().find(|b| b.table == table && b.event == event);
+        let inputs = bucket.map_or(MenuInputs::ALL, |b| {
+            b.listeners.iter().fold(MenuInputs::NONE, |taken, l| taken | l.menu_inputs)
+        });
+        if tx.store().try_row::<Interaction>(node).is_some_and(|row| row.menu_inputs() != inputs) {
+            tx.edit::<Interaction>(node).menu_inputs(inputs);
+        }
     }
 
     pub(crate) fn table_mask_and_sync(&self, table: TableKey) -> (u32, Option<SyncListenersFn>) {

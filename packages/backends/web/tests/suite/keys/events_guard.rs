@@ -1,6 +1,6 @@
 use nativeview_abi::{EventFlags, KeyOutcome};
 use nativeview_backend_web::{
-    is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href, AnchorClick, AnchorClickDisposition,
+    is_hard_nav_anchor, is_same_origin_href, is_same_page_hash_href, AnchorClick, AnchorClickDisposition,
 };
 use nativeview_tables::tables::KeyModifiers;
 use nativeview_backend_web::key_events::{
@@ -314,12 +314,12 @@ fn anchor_and_href_helpers_preserve_existing_spa_boundaries() {
     assert!(is_same_page_hash_href(Some("#overview")));
     assert!(!is_same_page_hash_href(Some("/docs#overview")));
     let orig = Some("https://docs.example.com");
-    assert!(is_same_origin_http_href(Some("/docs/quickstart"), orig));
-    assert!(!is_same_origin_http_href(
+    assert!(is_same_origin_href(Some("/docs/quickstart"), orig));
+    assert!(!is_same_origin_href(
         Some("https://github.com/org/repo"),
         orig
     ));
-    assert!(!is_same_origin_http_href(Some("mailto:hi@example.com"), orig));
+    assert!(!is_same_origin_href(Some("mailto:hi@example.com"), orig));
 }
 
 const ORIGIN: Option<&str> = Some("https://docs.example.com");

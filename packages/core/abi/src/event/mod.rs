@@ -8,6 +8,7 @@ mod flags;
 mod gesture;
 #[cfg(test)]
 mod gesture_tests;
+mod menu;
 mod paste;
 mod pointer;
 #[cfg(test)]
@@ -67,6 +68,7 @@ pub use pointer::{
     NV_POINTER_PRIMARY_BIT, NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE,
     NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_SHIFT, NV_POINTER_TYPE_TOUCH,
 };
+pub use menu::{MenuInput, MenuSource};
 pub use wire::{NV_EVENT_WIRE_HEADER_SIZE, NV_EVENT_WIRE_MAGIC, NV_EVENT_WIRE_VERSION};
 pub use set::{EventEnum, EventSet, EventSetIter};
 pub use validated::{

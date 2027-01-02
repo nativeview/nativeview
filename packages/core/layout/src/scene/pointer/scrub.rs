@@ -11,9 +11,9 @@
 use core::cell::Cell;
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, EventSet, InteractionEvent, NodeId, ScrubTarget, ValidatedEvent,
+    EventBatchBuf, EventFlags, EventSet, InteractionEvent, MenuInput, NodeId, ScrubTarget, ValidatedEvent,
 };
-use nativeview_engine::ext::input::has_direct_listener;
+use nativeview_engine::ext::input::{has_direct_listener, takes_menu_request};
 use nativeview_engine::focus_query::is_focusable_self;
 use nativeview_engine::is_within_subtree;
 use nativeview_engine::tracker::{PointerKey, PointerType, ScrubHaptic};
@@ -198,7 +198,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         // Match long press: inspect the open layer itself, never the row behind it.
         for cur in self.overlays.scroll_chain(store, start) {
-            if has_direct_listener(store, cur, InteractionEvent::ContextMenu) {
+            if takes_menu_request(store, cur, MenuInput::Pointer) {
                 return Some(cur);
             }
             if self.menu_trigger.is_some_and(|is_trigger| is_trigger(store, cur)) {

@@ -106,7 +106,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .callbacks
         .iter()
         .any(|cb| cb.name == "NvDirectSurfaceTeardownFn"));
-    assert_eq!(core.enums.len(), 22);
+    assert_eq!(core.enums.len(), 23);
     assert!(core
         .enums
         .iter()

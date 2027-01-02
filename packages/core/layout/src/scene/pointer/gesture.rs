@@ -20,10 +20,10 @@
 use core::cell::Cell;
 
 use nativeview_abi::runtime::NvGestureSettings;
-use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, MenuInput, NodeId, ScrollEvent, SurfaceId, TimestampUs};
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{ArenaDecision, CoreRecognizer, PointerArena};
-use nativeview_engine::ext::input::has_direct_listener;
+use nativeview_engine::ext::input::takes_menu_request;
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{Interaction, Scroll, TouchAction};
@@ -184,7 +184,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
             }
             if menu.is_none()
-                && (has_direct_listener(store, cur, InteractionEvent::ContextMenu)
+                && (takes_menu_request(store, cur, MenuInput::Touch)
                     || self.menu_trigger.is_some_and(|is_trigger| is_trigger(store, cur)))
             {
                 menu = Some((cur, rank));
@@ -401,7 +401,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         };
         match won.kind {
             CoreRecognizer::ContextMenu => {
-                self.push_context_menu(store, out, em.surface, won.node, em.timestamp, em.at);
+                let source = em.menu_source(MenuInput::Touch);
+                self.push_context_menu(store, out, em.surface, won.node, em.timestamp, em.at, source);
                 self.begin_held_scrub(store, em, won.node);
             }
             CoreRecognizer::ScrollDrag => {

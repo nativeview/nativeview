@@ -201,30 +201,6 @@ impl EventBatchBuf {
         );
     }
 
-    /// Pushes an [`InteractionEvent::ContextMenu`] event at `(x, y)`.
-    #[inline]
-    pub fn push_context_menu(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-    ) {
-        self.push_event(
-            TableEventInput {
-                table: NV_TABLE_INTERACTION,
-                surface,
-                node,
-                timestamp,
-                flags: EventFlags::EMPTY,
-                payload: [x.to_bits(), y.to_bits(), 0, 0, 0, 0],
-            },
-            InteractionEvent::ContextMenu,
-            &[],
-        );
-    }
-
     /// Pushes an [`InteractionEvent::Focus`] event with empty flags.
     #[inline]
     pub fn push_focus(&mut self, surface: SurfaceId, node: NodeId, timestamp: TimestampUs) {

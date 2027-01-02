@@ -17,8 +17,8 @@
 
 use std::convert::Infallible;
 
-use nativeview_abi::{DispatchResult, InteractionEvent, SurfaceId, TimestampUs, ROOT_NODE_ID};
-use nativeview_engine::ext::input::{local_norm, nearest_listener, DefaultAction, Disposition};
+use nativeview_abi::{DispatchResult, MenuInput, MenuSource, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_engine::ext::input::{local_norm, nearest, takes_menu_request, DefaultAction, Disposition};
 use nativeview_store::{EventBatchBuf, EventFlags, NodeId, NodeStore, ValidatedEvent, ValidatedEvents};
 
 use super::{LaidOutScene, close_request_owner};
@@ -80,19 +80,22 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if self.is_subtree_disabled(store, target) {
             return false;
         }
-        let Some(listener) = nearest_listener(store, target, InteractionEvent::ContextMenu) else {
+        let Some(listener) = nearest(store, target, |id| takes_menu_request(store, id, MenuInput::Keyboard)) else {
             return false;
         };
         let at = self
             .visual_rect_of(store, target)
             .map_or([0.0, 0.0], |r| [r.x + r.width * 0.5, r.y + r.height * 0.5]);
-        self.push_context_menu(store, out, ev.surface(), listener, ev.timestamp(), at);
+        // The modifiers of `Shift+F10` belong to the key and say nothing about the menu.
+        let source = MenuSource { input: MenuInput::Keyboard, ..MenuSource::default() };
+        self.push_context_menu(store, out, ev.surface(), listener, ev.timestamp(), at, source);
         true
     }
 
     /// Pushes `ContextMenu` at `at` to `target`, the node that asked for it, with the position
     /// inside its visible box: `Layout` rects do not follow scrolling, a menu that covers its
     /// trigger has to.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn push_context_menu(
         &self,
         store: &NodeStore,
@@ -101,8 +104,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         target: NodeId,
         timestamp: TimestampUs,
         at: [f32; 2],
+        source: MenuSource,
     ) {
-        out.push_context_menu(surface, target, timestamp, at[0], at[1]);
+        out.push_context_menu_from(surface, target, timestamp, at[0], at[1], source);
         if let Some((nx, ny)) = local_norm(&self.pointer_geometry(store), target, at[0], at[1]) {
             out.set_target_local_norm(out.len() - 1, nx, ny);
         }

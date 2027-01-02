@@ -2,15 +2,17 @@
 //! shared by `Node`, `LeafNode`, `TextView`, and public `.with(...)` composition.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use nativeview_reactive::{current_scope_id, on_node_cleanup_in_scope};
-use nativeview_store::{HasEvents, NodeId, TableKey};
+use nativeview_store::{HasEvents, NodeId, TableKey, ValidatedEvent};
+use nativeview_tables::tables::MenuInputs;
 use nativeview_abi::EventId;
 
 use crate::context::{with_mount_cx, MountCx};
 use crate::modifier::Modifier;
 
-use super::EventListener;
+use super::{EventCx, EventListener};
 
 /// Typed event listener [`Modifier`] synchronizing `T::LISTENERS` on mount and scope dispose.
 pub struct TypedEventModifier<T: HasEvents> {
@@ -18,6 +20,38 @@ pub struct TypedEventModifier<T: HasEvents> {
     pub event: T::Event,
     /// Shared listener callback invoked when `event` fires on the node.
     pub listener: EventListener,
+}
+
+/// Context-menu listener [`Modifier`] that takes some of the requests (`Node::on_context_menu_for`).
+pub struct ContextMenuModifier {
+    inputs: MenuInputs,
+    listener: EventListener,
+}
+
+impl ContextMenuModifier {
+    /// Calls `handler` for the requests in `inputs`.
+    pub fn new(inputs: MenuInputs, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
+        // A request that an ancestor or another listener of the node takes comes by here as well.
+        let listener: EventListener = Rc::new(move |cx| {
+            if inputs.take(cx.event().menu_input()) {
+                handler(cx);
+            }
+        });
+        Self { inputs, listener }
+    }
+}
+
+impl Modifier for ContextMenuModifier {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let scope = current_scope_id();
+        let node_scope = cx.node_scope(node).unwrap_or(scope);
+        let token = cx.events.add_menu_listener(&mut cx.tx, node, self.inputs, self.listener, scope);
+        on_node_cleanup_in_scope(scope, node_scope, move |payload, node_scope_disposing| {
+            let _ = with_mount_cx(payload, |cx| {
+                cx.events.remove_listener(&mut cx.tx, node, token, node_scope_disposing);
+            });
+        });
+    }
 }
 
 impl<T: HasEvents> Modifier for TypedEventModifier<T> {

@@ -147,6 +147,39 @@ impl KeyModifiers {
     }
 }
 
+word_flags! {
+    /// The requests for a context menu that a listener takes.
+    pub struct MenuInputs(u8) {
+        /// With a mouse, or with the context-menu key.
+        const POINTER = 1 << 0;
+        /// With a long press of a finger or a pen.
+        const TOUCH = 1 << 1;
+    }
+}
+
+impl MenuInputs {
+    /// The set with `input`. The context-menu key goes with the mouse.
+    #[inline]
+    pub const fn of(input: nativeview_abi::MenuInput) -> Self {
+        match input {
+            nativeview_abi::MenuInput::Touch => Self::TOUCH,
+            nativeview_abi::MenuInput::Pointer | nativeview_abi::MenuInput::Keyboard => Self::POINTER,
+        }
+    }
+
+    /// Whether the set takes `input`.
+    #[inline]
+    pub const fn take(self, input: nativeview_abi::MenuInput) -> bool {
+        self.contains(Self::of(input))
+    }
+}
+
+impl From<nativeview_abi::MenuInput> for MenuInputs {
+    fn from(input: nativeview_abi::MenuInput) -> Self {
+        Self::of(input)
+    }
+}
+
 /// Interactive subscriptions, pointer cursor, focusability, capture policy, and pseudo-state style rules.
 #[derive(NvTable)]
 #[nv_table(
@@ -252,6 +285,11 @@ pub struct Interaction {
     /// its own with all others, such as a new tab.
     #[effect(semantics, events, paint)]
     pub press_modifiers: KeyModifiers,
+    /// The requests for a context menu that the listeners of this node take. All others go on to
+    /// the ancestors, and then to the system or the browser.
+    #[effect(semantics, events, paint)]
+    #[default(MenuInputs::ALL)]
+    pub menu_inputs: MenuInputs,
 }
 
 impl Interaction {
@@ -362,7 +400,7 @@ impl HitOutset {
 const _: () = {
     // `is_peer` (1 bit) packs into W0 (`paint`) alongside `cursor` and `is_group`;
     // `inert` (1 bit) and `blur_request` (2 bits) pack into W1 (`semantics|events|paint`) alongside `disabled`,
-    // `suppress_touch_action` and `press_modifiers` (9/32 bits);
+    // `suppress_touch_action`, `press_modifiers` and `menu_inputs` (11/32 bits);
     // `capture_mode` (1 bit), `authored_touch_action` (4 bits), `autofocus` (1 bit),
     // `focus_request` (2 bits), `keep_focus_on_press` (1 bit), `pointer_events` (2 bits),
     // `captures_text_keys` (1 bit), `roving_focus_group` (1 bit), and `global_key_target` (1 bit)

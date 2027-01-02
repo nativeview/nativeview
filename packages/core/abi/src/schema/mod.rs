@@ -18,7 +18,7 @@ use crate::display_cutout::{
     NvDisplayCutoutReport,
 };
 use crate::event::{
-    DragDropEvent, InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes,
+    DragDropEvent, InteractionEvent, LayoutEvent, MenuInput, NvEvent, NvEventBatch, RawEventBytes,
     ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS, PASTE_ABI_CONSTS,
     POINTER_ABI_CONSTS, SCROLL_SNAP_ABI_CONSTS, VISIBILITY_ABI_CONSTS,
     NvPointerExt, NvPointerSample,
@@ -422,6 +422,7 @@ const CORE_ENUMS: &[AbiEnumDescriptor] = &[
     <NvValueTag as NvEnumSchema>::SCHEMA,
     <KeyboardMode as NvEnumSchema>::SCHEMA,
     <InteractionEvent as NvEnumSchema>::SCHEMA,
+    <MenuInput as NvEnumSchema>::SCHEMA,
     <ScrollEvent as NvEnumSchema>::SCHEMA,
     <LayoutEvent as NvEnumSchema>::SCHEMA,
     <DragDropEvent as NvEnumSchema>::SCHEMA,
