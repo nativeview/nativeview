@@ -24,5 +24,5 @@ pub use alloc::{
     measure_process_allocs, thread_allocs, trace_allocs,
 };
 pub use golden::rgb_l1;
-pub use paths::{slashes, toml_string};
+pub use paths::{file_uri, file_uri_with_authority, slashes, toml_string};
 pub use skip::{SKIP_REPORT_ENV, require_env_var, skip, skip_required_in_ci};
