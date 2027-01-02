@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Recipe Variants Share Their Base Style
+
+- `recipe!` now emits one shared builder for slot combinations that use the same kind of resolver. Each variant selects its own changes in declaration order. The docs Companion guest shrank by 331,514 bytes after WebAssembly optimization and 4,084 bytes after Brotli compression. All 378,432 slot results across 43 UI recipes, four skins and four palettes matched the previous output.
+
 ## Rich Text Works Under a Strict `style-src` Content Security Policy
 
 - **Web rich text** (`nativeview-text-input-web`): formatted runs now apply their color, background, weight, italic, monospace, and text-decoration styles through single CSSOM property calls instead of writing a `style` attribute, so pages with a strict `style-src` policy (without `'unsafe-inline'`) render formatted fields with zero CSP violations.
