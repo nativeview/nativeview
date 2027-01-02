@@ -96,6 +96,7 @@ const ONLY_WITH: &[Switch] = &[
     ("-webkit-box-orient", "display", |value| value == "-webkit-box"),
     ("-webkit-line-clamp", "display", |value| value == "-webkit-box"),
     ("text-overflow", "overflow", |value| value == "hidden"),
+    ("text-decoration-", "text-decoration-line", |value| value != "none"),
 ];
 
 /// `true` if `rule` decides the value of `property` on a node that writes `own` itself.

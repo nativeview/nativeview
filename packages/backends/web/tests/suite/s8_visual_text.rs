@@ -67,7 +67,7 @@ fn base_and_hover_emit_skew_conic_gradient_and_text_decoration_style() {
     css.clear();
     write_store_node_css(&store, text, true, &mut css);
     assert!(css.contains("text-decoration-line:underline;"), "got: {css}");
-    assert!(css.contains("text-decoration-style:wavy;"), "got: {css}");
+    assert!(css.contains("--nv-tds:wavy;"), "got: {css}");
 
     let mut web = WebBackend::new();
     web.commit(&store, &changes).expect("commit");
@@ -79,8 +79,8 @@ fn base_and_hover_emit_skew_conic_gradient_and_text_decoration_style() {
         ssr.style_css
     );
     assert!(ssr.style_css.contains("conic-gradient(from 90deg at 25% 75%"), "SSR: {}", ssr.style_css);
-    assert!(ssr.style_css.contains("text-decoration-style:wavy;"), "SSR: {}", ssr.style_css);
-    assert!(ssr.style_css.contains("text-decoration-style:dotted;"), "SSR hover: {}", ssr.style_css);
+    assert!(ssr.style_css.contains("--nv-tds:wavy;"), "SSR: {}", ssr.style_css);
+    assert!(ssr.style_css.contains("--nv-tds:dotted;"), "SSR hover: {}", ssr.style_css);
     assert!(ssr.style_css.contains("skewX(20deg)"), "SSR hover: {}", ssr.style_css);
 }
 
@@ -119,8 +119,8 @@ fn decoration_lines_have_color_thickness_and_offset_in_css_and_rules() {
         write_store_node_css(&store, id, true, &mut css);
         css
     };
-    let base = "text-decoration-color:#ff0000;text-decoration-thickness:2.5px;text-underline-offset:-10%;";
-    let initial = "text-decoration-color:currentcolor;text-decoration-thickness:auto;text-underline-offset:auto;";
+    let base = "--nv-tdc:#ff0000;--nv-tdt:2.5px;text-underline-offset:-10%;text-decoration-skip-ink:none;";
+    let initial = "--nv-tdc:currentcolor;--nv-tdt:auto;text-underline-offset:auto;text-decoration-skip-ink:auto;";
     assert!(css(set).contains(base), "{}", css(set));
     assert!(css(auto).contains(initial), "{}", css(auto));
     assert!(css(odd).contains(initial), "{}", css(odd));
@@ -128,7 +128,7 @@ fn decoration_lines_have_color_thickness_and_offset_in_css_and_rules() {
     let mut web = WebBackend::new();
     web.commit(&store, &changes).expect("commit");
     let page = web.render_ssr(&store).style_css;
-    let hover = "text-decoration-color:currentcolor;text-decoration-thickness:12%;text-underline-offset:4px;";
+    let hover = "--nv-tdc:currentcolor;--nv-tdt:12%;text-underline-offset:4px;text-decoration-skip-ink:auto;";
     assert!(page.contains(hover), "{page}");
 }
 

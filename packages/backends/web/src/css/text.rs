@@ -71,7 +71,11 @@ pub fn write_text_wrap_css(wrap: TextWrap, out: &mut String) {
 
 /// Emits CSS `text-decoration-line` declaration for `deco` (`none` when empty so `:hover` /
 /// responsive patches can clear a base underline or strikethrough).
-#[inline]
+///
+/// How lines look is inherited on native hosts, but not in CSS. So color, style and thickness travel
+/// in custom properties, which inherit by themselves, and only an element with a line reads them.
+/// `inherit` on every element would do the same, but then the browser can no longer share the styles
+/// of equal elements, which makes scrolling several times as expensive.
 pub fn write_text_decoration_css(deco: TextDecoration, out: &mut String) {
     if deco.is_empty() {
         out.push_str("text-decoration-line:none;");
@@ -92,20 +96,24 @@ pub fn write_text_decoration_css(deco: TextDecoration, out: &mut String) {
             first = false;
         }
     }
-    out.push(';');
+    out.push_str(concat!(
+        ";text-decoration-color:var(--nv-tdc,currentcolor);text-decoration-style:var(--nv-tds,solid);",
+        "text-decoration-thickness:var(--nv-tdt,auto);",
+    ));
 }
 
-/// Emits CSS `text-decoration-style` declaration (`solid|double|dotted|dashed|wavy`).
+/// Emits the `text-decoration-style` (`solid|double|dotted|dashed|wavy`) of the lines in the element.
 #[inline]
 pub fn write_text_decoration_style_css(style: TextDecorationStyle, out: &mut String) {
-    out.push_str("text-decoration-style:");
+    out.push_str("--nv-tds:");
     out.push_str(style.keyword());
     out.push(';');
 }
 
-/// Emits CSS `text-decoration-color` (`None` = the color of the text).
+/// Emits the `text-decoration-color` of the lines in the element (`None` = the color of the text
+/// that has the line).
 pub fn write_text_decoration_color_css(color: Option<ColorRgba>, out: &mut String) {
-    out.push_str("text-decoration-color:");
+    out.push_str("--nv-tdc:");
     match color {
         Some(color) => color.write_css(out),
         None => out.push_str("currentcolor"),
@@ -113,16 +121,21 @@ pub fn write_text_decoration_color_css(color: Option<ColorRgba>, out: &mut Strin
     out.push(';');
 }
 
-/// Emits CSS `text-decoration-thickness`.
+/// Emits the `text-decoration-thickness` of the lines in the element.
 pub fn write_text_decoration_thickness_css(thickness: Length, out: &mut String) {
     let valid = TextDecoration::thickness_points(thickness, 1.0).is_some();
-    write_decoration_length("text-decoration-thickness:", thickness, valid, out);
+    write_decoration_length("--nv-tdt:", thickness, valid, out);
 }
 
-/// Emits CSS `text-underline-offset`.
+/// Emits CSS `text-underline-offset`, and with it whether the line has gaps at the letters it meets.
+///
+/// Gaps keep a line clear of descenders. A line with a negative offset crosses every letter, so with
+/// gaps nothing of it would be left, and native hosts draw it behind the letters.
 pub fn write_text_underline_offset_css(offset: Length, out: &mut String) {
-    let valid = TextDecoration::underline_offset_points(offset, 1.0).is_some();
-    write_decoration_length("text-underline-offset:", offset, valid, out);
+    let points = TextDecoration::underline_offset_points(offset, 1.0);
+    write_decoration_length("text-underline-offset:", offset, points.is_some(), out);
+    let crosses = points.is_some_and(|p| p < 0.0);
+    out.push_str(if crosses { "text-decoration-skip-ink:none;" } else { "text-decoration-skip-ink:auto;" });
 }
 
 /// What native hosts take for `auto` (a unit that text has no size for) is `auto` here too.

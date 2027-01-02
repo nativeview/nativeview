@@ -20,6 +20,7 @@ use nativeview_tables::{
     },
 };
 
+mod base_rules;
 mod css_and_security;
 mod lists;
 mod text_overflow;

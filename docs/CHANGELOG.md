@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Underlines Have a Color, a Thickness and an Offset
+
+- **`text_decoration_color`, `text_decoration_thickness` and `text_underline_offset`** (`nativeview-style`), and the classes `decoration-red-500/50`, `decoration-current`, `decoration-2`, `decoration-[3px]`, `decoration-auto`, `underline-offset-4`, `-underline-offset-2` and `underline-offset-auto`. They apply to whole texts and to words in a paragraph, also in rules for states, media and containers. A line without a color has the color of its text, so it follows hover and dark mode.
+  - **Underlines, overlines and strike-throughs** take the color and the thickness; the offset moves only the underline. A thicker underline grows down, an overline up, and a strike-through keeps its middle. A line is never thinner than a pixel of the screen.
+  - **Browsers, Skia and pictures as SVG** draw all three. In browsers a word with a color of its own cannot recolor the line of the text around it.
+- **Underlines and overlines lie behind the letters** in Skia and in pictures as SVG, as in browsers. They used to lie over them, which shows as soon as both have different colors.
+- **Hidden text has no line**, on any platform.
+
 ## Margin Notes in a Pane of Their Own
 
 - **`detached` on `AnchoredMargin`** (`nativeview-ui`): the margin stands in a pane beside the text, not in what the text scrolls. The notes still stand level with their words and follow them. Notes can go on further than the text, and people can scroll them by hand: they stay then, and follow again as soon as the text is scrolled.
