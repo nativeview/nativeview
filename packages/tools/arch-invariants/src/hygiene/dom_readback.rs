@@ -68,7 +68,7 @@ pub const ALLOWED_READS: &[(&str, &str, &str)] = &[
     ("packages/backends/web/src/hydrate/", "", "adopts SSR markup: reads it once, before the first sync"),
     ("packages/backends/web/src/events/", "", "event handlers read browser-owned state (targets, values, modifiers)"),
     ("packages/backends/web/src/document_host/", "", "multi-surface host discovery reads the mount containers' surface markers"),
-    ("packages/backends/web/src/wasm/focus_recovery.rs", "", "focus is browser-owned state"),
+    ("packages/backends/web/src/wasm/focus_recovery/", "", "focus is browser-owned state"),
     ("packages/backends/web/src/wasm/theme_color.rs", "authored_theme_color", "reads host-authored <meta name=\"theme-color\"> media and content attributes"),
     ("packages/backends/web/src/wasm/theme_color.rs", "body_background_color", "reads browser-computed background-color of <body>/<html> for document chrome"),
     ("packages/backends/web/src/wasm/scroll_dom/fading_edge.rs", "probe_overlay_scrollbars", "reads the attribute a page sets on <html> when it styles its own scrollbars"),
