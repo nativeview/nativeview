@@ -245,6 +245,11 @@ pub(crate) fn stage_web_shell_dev_bundle_logged(
     if !extra_features.is_empty() {
         cmd.args(["--features", &extra_features.join(",")]);
     }
+    let identity: Vec<String> = cmd
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    cargo_env::give_own_output_dir(&mut cmd, repo_root, Some(target_dir), &identity);
 
     let stdout = cargo_env::run_cargo_json_command_logged(
         &mut cmd,

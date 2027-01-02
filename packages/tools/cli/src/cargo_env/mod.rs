@@ -4,6 +4,7 @@ pub mod app_context;
 pub mod artifact;
 pub mod metadata;
 pub mod origins;
+mod output_dir;
 pub mod public_cache;
 pub mod sdk;
 
@@ -18,6 +19,7 @@ pub use metadata::{
     CargoMetadata, CargoMetadataFeatures, CargoNormalDep, CargoPackageInfo,
 };
 pub use origins::{resolve_dev_origins, DevOriginsPlan};
+pub use output_dir::give_own_output_dir;
 
 pub use app_context::{
     is_nv_sdk_root, resolve_app_and_optional_sdk, resolve_app_and_optional_sdk_with_features,
