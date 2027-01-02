@@ -25,6 +25,7 @@ jobs:
   submit:
     name: Submit Windows Companion to Microsoft Store
     runs-on: windows-latest
+    timeout-minutes: 120
     steps:
       - name: Check optional Microsoft Store submission config
         id: msstore-config

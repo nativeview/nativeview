@@ -72,7 +72,7 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
     }
 
     // Checked-in references only guard anything if the suites actually run them: every crate with
-    // `tests/goldens/` is a workspace member (so `cargo test --workspace` runs its golden tests,
+    // `tests/goldens/` is a workspace member (so `cargo nextest run --workspace` runs its golden tests,
     // nativeview-arch-invariants being the only exclusion), and the suites run that workspace test.
     let members: Vec<String> = idx
         .graph
@@ -84,10 +84,10 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
         let krate = &rel[..rel.find("/tests/goldens/").unwrap_or(0)];
         assert!(
             members.iter().any(|m| m == krate) && krate != "packages/tools/arch-invariants",
-            "[INV:golden-artifacts-out-of-tree] {krate} holds golden references but is not run by `cargo test --workspace --exclude nativeview-arch-invariants`"
+            "[INV:golden-artifacts-out-of-tree] {krate} holds golden references but is not run by `cargo nextest run --workspace --exclude nativeview-arch-invariants`"
         );
     }
-    const GOLDEN_SUITE: &str = "cargo test --workspace --exclude nativeview-arch-invariants";
+    const GOLDEN_SUITE: &str = "cargo nextest run --locked --workspace --exclude nativeview-arch-invariants";
     for (path, min_runs) in [
         (".github/workflows/ci.yml", 3),
         ("scripts/suites/rust.sh", 1),

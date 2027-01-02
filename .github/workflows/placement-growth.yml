@@ -26,6 +26,7 @@ jobs:
   placement-growth:
     name: Placement tables only shrink (nightly window)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4

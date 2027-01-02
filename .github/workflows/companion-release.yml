@@ -47,6 +47,7 @@ jobs:
   verify-and-codegen:
     name: Stage 1 · Verify & Codegen
     runs-on: ubuntu-22.04
+    timeout-minutes: 120
     permissions:
       contents: read
     outputs:
@@ -274,6 +275,7 @@ jobs:
     name: Stage 2 · iOS (.ipa / ios-sim fallback)
     needs: verify-and-codegen
     runs-on: macos-15
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     permissions:
@@ -449,6 +451,7 @@ jobs:
     name: Stage 2 · Android Multi-ABI (.apk + .aab)
     needs: verify-and-codegen
     runs-on: ubuntu-22.04
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -587,6 +590,7 @@ jobs:
     name: Stage 2 · Windows x64 (.msix + .zip)
     needs: verify-and-codegen
     runs-on: windows-latest
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -698,6 +702,7 @@ jobs:
     name: Stage 2 · Linux AppImage (${{ matrix.arch }})
     needs: verify-and-codegen
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     permissions:
       contents: read
     strategy:
@@ -804,6 +809,7 @@ jobs:
       - build-linux
     if: ${{ always() && !inputs.testflight_only && needs.verify-and-codegen.result == 'success' && needs.verify-and-codegen.outputs.macos_mode == 'release' && needs.verify-and-codegen.outputs.dry_run != 'true' && (needs.build-macos.result == 'success' || needs.build-macos-fallback.result == 'success') && needs.build-ios.result == 'success' && needs.build-android.result == 'success' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 120
     environment: release
     permissions:
       contents: write

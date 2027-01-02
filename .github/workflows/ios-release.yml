@@ -82,6 +82,7 @@ jobs:
   ios-release:
     # Runner selection precedes the env context. All script inputs use environment variables.
     runs-on: ${{ inputs.macos-runner }}
+    timeout-minutes: 120
     env:
       RUST_TARGET: ${{ inputs.rust-target }}
     steps:

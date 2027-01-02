@@ -105,11 +105,61 @@ fn ci_shows_every_failure_of_a_run() {
             assert!(condition.contains("!cancelled()") || condition.contains("always()"), "{name}: {step}");
         }
         for line in run_text(job(&wf, name)).lines().map(str::trim) {
-            if line.starts_with("cargo test --workspace") || line.starts_with("cargo test --locked -p nativeview-arch-invariants --no") {
+            if line.contains("--workspace") && (line.starts_with("cargo test") || line.starts_with("cargo nextest")) {
                 assert!(line.contains("--no-fail-fast"), "{name}: {line}");
             }
         }
     }
+}
+
+/// `cargo test` runs the tests of a crate in one process, without a time limit: one that waits for ever holds
+/// up the job until GitHub ends it after six hours, and tests that count allocations count those of others.
+#[test]
+fn a_test_that_hangs_cannot_hold_up_ci() {
+    let wf = workflow(".github/workflows/ci.yml");
+    for name in ["linux", "macos", "windows"] {
+        for line in run_text(job(&wf, name)).lines().map(str::trim).filter(|line| line.starts_with("cargo test")) {
+            let is_allowed = line.contains(" --doc") || line.contains("-p nativeview-arch-invariants");
+            assert!(is_allowed, "{name}: run `cargo nextest run --profile ci` instead of `{line}`");
+        }
+    }
+    let root = repo_root();
+    for path in github_yaml_files(&root).iter().filter(|path| path.to_string_lossy().contains("workflows")) {
+        let wf: Value = serde_yaml_ng::from_str(&fs::read_to_string(path).expect("workflow")).expect("workflow YAML");
+        for (name, job) in wf["jobs"].as_object().expect("jobs").iter().filter(|(_, job)| job.get("uses").is_none()) {
+            let minutes = job["timeout-minutes"].as_u64();
+            assert!(minutes.is_some_and(|minutes| minutes < 360), "{}: `{name}` needs `timeout-minutes`", path.display());
+        }
+    }
+}
+
+/// The features `nativeview-store` gets in a run over the workspace without `excluded`.
+fn store_features(excluded: &[&str]) -> String {
+    let mut cargo = std::process::Command::new(env!("CARGO"));
+    cargo.current_dir(repo_root()).args(["tree", "--offline", "--locked", "--workspace", "--prefix", "none", "--depth", "1"]);
+    cargo.args(["-e", "features", "-i", "nativeview-store"]);
+    cargo.args(excluded.iter().flat_map(|package| ["--exclude", package]));
+    let out = cargo.output().expect("cargo tree");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).expect("utf-8")
+}
+
+/// Cargo builds each crate once per run, with the features that any package in it asks for. With `origins` every
+/// value remembers where it was written and allocates for it, so one dev-dependency that asks for it would hide
+/// from all tests what an app allocates.
+#[test]
+fn the_workspace_run_tests_the_engine_as_apps_ship_it() {
+    const ORIGINS: &str = "nativeview-store feature \"origins\"";
+    let wf = workflow(".github/workflows/ci.yml");
+    for name in ["linux", "macos", "windows"] {
+        let run = run_text(job(&wf, name));
+        let workspace = run.lines().find(|line| line.contains("nextest run --locked --workspace")).expect("workspace run");
+        let words: Vec<&str> = workspace.split_whitespace().collect();
+        let excluded: Vec<&str> = words.windows(2).filter(|pair| pair[0] == "--exclude").map(|pair| pair[1]).collect();
+        assert!(!store_features(&excluded).contains(ORIGINS), "{name}: run what asks for `origins` apart: {workspace}");
+        assert!(run.contains("-p nativeview-cli -p nativeview-app"), "{name}: the CLI needs a run of its own");
+    }
+    assert!(store_features(&[]).contains(ORIGINS), "nothing asks for it any more: `nativeview-cli` can join the others");
 }
 
 #[cfg(unix)]

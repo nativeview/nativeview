@@ -205,7 +205,8 @@ A suite gaining an input outside these paths needs a new entry here.
 
 ```bash
 # Rust workspace tests, Clippy gate, core ABI & per-crate spec binding drift checks, and benchmarks
-cargo test --workspace
+cargo nextest run --locked --workspace
+cargo test --locked --workspace --doc
 cargo clippy --workspace --all-targets -- -D warnings
 cargo run --locked -p nativeview-xtask -- codegen abi --check
 cargo run --locked -p nativeview-xtask -- codegen specs --check

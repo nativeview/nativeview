@@ -63,9 +63,14 @@ suite_rust_workspace() {
   local yoga_dir
   yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
   build_host_cdylibs  # the cdylib leaves have `test = false`: only a build links them
-  RN_REACT_COMMON_DIR="$yoga_dir" NV_REQUIRE_YOGA=1 cargo test --locked --workspace --exclude nativeview-arch-invariants
-  cargo test --locked -p nativeview-backend-web-runtime --all-features
-  cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
+  RN_REACT_COMMON_DIR="$yoga_dir" NV_REQUIRE_YOGA=1 cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli
+  # The CLI needs the feature `origins`, and Cargo would turn it on for the whole workspace.
+  cargo nextest run --locked -p nativeview-cli -p nativeview-app -p nativeview-style -p nativeview-view --features nativeview-app/origins
+  cargo nextest run --locked -p nativeview-ui -p nativeview-backend-skia-desktop \
+    --features nativeview-ui/origins,nativeview-backend-skia-desktop/origins --test component_page --test component_page_tab
+  cargo test --locked --workspace --exclude nativeview-arch-invariants --doc
+  cargo nextest run --locked -p nativeview-backend-web-runtime --all-features
+  cargo nextest run --locked -p nativeview-ui --features spatial-focus --test spatial_focus
 }
 
 suite_module_examples() {
@@ -82,7 +87,7 @@ suite_rust_benches() {
 suite_skia_desktop_shell() {
   cd "$REPO_ROOT"
   # Golden suites (nativeview-golden, nativeview-backend-skia, nativeview-skia-shell) run in the workspace suite's
-  # `cargo test --workspace --exclude nativeview-arch-invariants`.
+  # `cargo nextest run --workspace --exclude nativeview-arch-invariants`.
   cargo run -p nativeview-skia-shell -- --help >/dev/null
 }
 
@@ -148,7 +153,7 @@ suite_rust_abi_32bit() {
   cargo check --locked -p nativeview-abi --target armv7-linux-androideabi
 }
 
-# Feature combinations that `cargo test --workspace` never builds on their own: Cargo unifies a
+# Feature combinations that `cargo nextest run --workspace` never builds on their own: Cargo unifies a
 # crate's features across every package of one invocation, so a gate that only compiles with a
 # sibling's features passes the workspace build and breaks `cargo check -p <crate>`.
 suite_rust_feature_matrix() {

@@ -22,6 +22,7 @@ jobs:
   warm:
     name: Warm CDN (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -186,6 +187,7 @@ jobs:
   prune-stale-oci-tags:
     name: Prune stale GHCR OCI cache versions (>30d)
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     needs: [warm]
     # Keep manual cleanup available. A version past the 30-day cutoff waits for
     # the next successful scan (up to seven days on the regular schedule).

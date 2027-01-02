@@ -43,6 +43,7 @@ jobs:
   build:
     name: macOS Universal (.dmg)
     runs-on: ${{ inputs.runner }}
+    timeout-minutes: 120
     permissions:
       contents: read
     outputs:

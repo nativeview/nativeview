@@ -88,7 +88,9 @@ if [ "${#files[@]}" -gt 0 ]; then
 fi
 if [ "${#files[@]}" -eq 0 ]; then
   echo "[affected] workspace tests: all packages"
-  stage "workspace tests" nv_cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast
+  # Apart from the others: the CLI needs the feature `origins`, and Cargo would turn it on for the whole workspace.
+  stage "workspace tests" nv_cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli --no-fail-fast
+  stage "CLI tests" nv_cargo nextest run --locked -p nativeview-cli --no-fail-fast
   stage "workspace doctests" nv_cargo test --locked --workspace --exclude nativeview-arch-invariants --doc
   finish
 fi

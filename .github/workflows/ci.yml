@@ -24,6 +24,7 @@ jobs:
   linux:
     name: Linux (Rust + Skia + WASM E2E + host runtimes + native modules + Qt6 + GTK4 + Android JNI)
     runs-on: ubuntu-latest
+    timeout-minutes: 330
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
@@ -66,6 +67,11 @@ jobs:
       - name: Cache Rust build artifacts
         if: steps.kache.outputs.active != 'true'
         uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
 
       - name: Install cargo-deny
         uses: taiki-e/install-action@cargo-deny
@@ -149,17 +155,34 @@ jobs:
 
       - name: Test the Rust workspace
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 150
         run: |
           # Also runs every golden suite (nativeview-golden, nativeview-backend-skia, nativeview-skia-shell are members;
           # [INV:golden-artifacts-out-of-tree] checks every `tests/goldens/` crate is).
-          cargo test --workspace --exclude nativeview-arch-invariants --no-fail-fast
+          cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli --profile ci --no-fail-fast
+
+      # The feature `origins` lets every value remember where it was written. In one run with the CLI, which needs it,
+      # Cargo would turn it on for all crates, and nothing would test the engine as apps ship it.
+      - name: Test the CLI, and the engine as `nv dev` builds it
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 90
+        shell: bash scripts/keep-going.sh {0}
+        run: |
+          cargo nextest run --locked -p nativeview-cli -p nativeview-app -p nativeview-style -p nativeview-view --features nativeview-app/origins --profile ci --no-fail-fast
+          cargo nextest run --locked -p nativeview-ui -p nativeview-backend-skia-desktop --features nativeview-ui/origins,nativeview-backend-skia-desktop/origins --test component_page --test component_page_tab --profile ci --no-fail-fast
+
+      - name: Documentation tests of the Rust workspace
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 60
+        run: cargo test --locked --workspace --exclude nativeview-arch-invariants --doc --no-fail-fast
 
       - name: Test with other features, and every binary and benchmark
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash scripts/keep-going.sh {0}
         run: |
-          cargo test --locked -p nativeview-backend-web-runtime --all-features
-          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
+          cargo nextest run --locked -p nativeview-backend-web-runtime --all-features --profile ci --no-fail-fast
+          cargo test --locked -p nativeview-backend-web-runtime --all-features --doc
+          cargo nextest run --locked -p nativeview-ui --features spatial-focus --test spatial_focus --profile ci --no-fail-fast
           cargo run -p nativeview-skia-shell -- --help
           cargo bench --no-run
           # [INV:module-scaffold-roundtrip] end to end: build, lint and test the `nv new module`
@@ -339,6 +362,7 @@ jobs:
   android-compose:
     name: Android Compose Kit (Gradle Unit Tests)
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
@@ -409,6 +433,7 @@ jobs:
   macos:
     name: macOS (Rust + Skia + AppKit + iOS + SwiftUI + Flutter)
     runs-on: macos-15
+    timeout-minutes: 330
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
@@ -442,6 +467,11 @@ jobs:
         if: steps.kache.outputs.active != 'true'
         uses: Swatinem/rust-cache@v2
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
       - name: Install Ninja and CMake
         run: |
           command -v cmake >/dev/null 2>&1 || brew install cmake
@@ -472,16 +502,33 @@ jobs:
 
       - name: Test the Rust workspace
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 150
         run: |
           # Also runs every golden suite (see the Linux job).
-          cargo test --workspace --exclude nativeview-arch-invariants --no-fail-fast
+          cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli --profile ci --no-fail-fast
+
+      # The feature `origins` lets every value remember where it was written. In one run with the CLI, which needs it,
+      # Cargo would turn it on for all crates, and nothing would test the engine as apps ship it.
+      - name: Test the CLI, and the engine as `nv dev` builds it
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 90
+        shell: bash scripts/keep-going.sh {0}
+        run: |
+          cargo nextest run --locked -p nativeview-cli -p nativeview-app -p nativeview-style -p nativeview-view --features nativeview-app/origins --profile ci --no-fail-fast
+          cargo nextest run --locked -p nativeview-ui -p nativeview-backend-skia-desktop --features nativeview-ui/origins,nativeview-backend-skia-desktop/origins --test component_page --test component_page_tab --profile ci --no-fail-fast
+
+      - name: Documentation tests of the Rust workspace
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 60
+        run: cargo test --locked --workspace --exclude nativeview-arch-invariants --doc --no-fail-fast
 
       - name: Test with other features, and every binary and benchmark
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash scripts/keep-going.sh {0}
         run: |
-          cargo test --locked -p nativeview-backend-web-runtime --all-features
-          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
+          cargo nextest run --locked -p nativeview-backend-web-runtime --all-features --profile ci --no-fail-fast
+          cargo test --locked -p nativeview-backend-web-runtime --all-features --doc
+          cargo nextest run --locked -p nativeview-ui --features spatial-focus --test spatial_focus --profile ci --no-fail-fast
           cargo run -p nativeview-skia-shell -- --help
           cargo bench --no-run
 
@@ -660,6 +707,7 @@ jobs:
   windows:
     name: Windows (Rust MSVC + Skia + Windows host)
     runs-on: windows-latest
+    timeout-minutes: 330
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
@@ -693,6 +741,11 @@ jobs:
         if: steps.kache.outputs.active != 'true'
         uses: Swatinem/rust-cache@v2
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
       - name: Setup MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
 
@@ -717,11 +770,31 @@ jobs:
 
       - name: Test the Rust workspace
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 150
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           # Also runs every golden suite (see the Linux job).
-          cargo test --workspace --exclude nativeview-arch-invariants --no-fail-fast
+          cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli --profile ci --no-fail-fast
+
+      # The feature `origins` lets every value remember where it was written. In one run with the CLI, which needs it,
+      # Cargo would turn it on for all crates, and nothing would test the engine as apps ship it.
+      - name: Test the CLI, and the engine as `nv dev` builds it
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 90
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo nextest run --locked -p nativeview-cli -p nativeview-app -p nativeview-style -p nativeview-view --features nativeview-app/origins --profile ci --no-fail-fast
+          cargo nextest run --locked -p nativeview-ui -p nativeview-backend-skia-desktop --features nativeview-ui/origins,nativeview-backend-skia-desktop/origins --test component_page --test component_page_tab --profile ci --no-fail-fast
+
+      - name: Documentation tests of the Rust workspace
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 60
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked --workspace --exclude nativeview-arch-invariants --doc --no-fail-fast
 
       - name: Test and lint the WinHTTP transport
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -729,7 +802,8 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           # The WinHTTP transport is opt-in, and this is the only place that runs it on Windows.
-          cargo test --locked -p nativeview-http --features https,native
+          cargo nextest run --locked -p nativeview-http --features https,native --profile ci --no-fail-fast
+          cargo test --locked -p nativeview-http --features https,native --doc
           cargo clippy --locked -p nativeview-http --features https,native --all-targets -- -D warnings
 
       - name: Test with other features, and every binary and benchmark
@@ -737,8 +811,9 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --locked -p nativeview-backend-web-runtime --all-features
-          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
+          cargo nextest run --locked -p nativeview-backend-web-runtime --all-features --profile ci --no-fail-fast
+          cargo test --locked -p nativeview-backend-web-runtime --all-features --doc
+          cargo nextest run --locked -p nativeview-ui --features spatial-focus --test spatial_focus --profile ci --no-fail-fast
           cargo run -p nativeview-skia-shell -- --help
           cargo bench --no-run
 

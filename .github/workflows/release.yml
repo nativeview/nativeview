@@ -39,6 +39,7 @@ jobs:
   verify-and-codegen:
     name: Stage 1 · Verify & Codegen
     runs-on: ubuntu-22.04
+    timeout-minutes: 180
     permissions:
       contents: read
     outputs:
@@ -260,6 +261,7 @@ jobs:
     name: Stage 2 · Apple (XCFramework, CLI, Runtimes)
     needs: verify-and-codegen
     runs-on: macos-15
+    timeout-minutes: 180
     permissions:
       contents: read
     steps:
@@ -410,6 +412,7 @@ jobs:
     name: Stage 2 · CLI & Runtimes (${{ matrix.target }})
     needs: verify-and-codegen
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     permissions:
       contents: read
     strategy:
@@ -683,6 +686,7 @@ jobs:
     name: Stage 2 · Unified SDK (.tar.gz + .tar.zst)
     needs: [verify-and-codegen, build-apple, build-runtimes]
     runs-on: ubuntu-22.04
+    timeout-minutes: 180
     permissions:
       contents: read
     steps:
@@ -745,6 +749,7 @@ jobs:
     name: Stage 2 · npm Dist & Platform Staging
     needs: [verify-and-codegen, build-apple, build-runtimes]
     runs-on: ubuntu-22.04
+    timeout-minutes: 180
     permissions:
       contents: read
     steps:
@@ -825,6 +830,7 @@ jobs:
     needs: [verify-and-codegen, build-apple, build-runtimes, build-sdk, build-npm-stage]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 180
     environment: release
     permissions:
       contents: write
@@ -927,6 +933,8 @@ jobs:
     needs: [verify-and-codegen, github-release]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
+    # The registry limits how fast new versions may come: this has taken three hours.
+    timeout-minutes: 330
     environment: release
     permissions:
       contents: read
@@ -994,6 +1002,7 @@ jobs:
     needs: [verify-and-codegen, github-release, build-runtimes]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 180
     environment: release
     permissions:
       contents: read
@@ -1187,6 +1196,7 @@ jobs:
     needs: [verify-and-codegen, github-release, build-apple]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 180
     environment: release
     permissions:
       contents: read
@@ -1279,6 +1289,8 @@ jobs:
     needs: [verify-and-codegen, github-release]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
+    # The registry limits how fast new versions may come: this has taken three hours.
+    timeout-minutes: 330
     environment: release
     permissions:
       contents: read
@@ -1318,6 +1330,7 @@ jobs:
     needs: [verify-and-codegen, github-release, publish-maven, build-apple, build-runtimes]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 180
     environment: release
     permissions:
       contents: read
@@ -1422,6 +1435,7 @@ jobs:
       - publish-npm
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' && needs.verify-and-codegen.outputs.prerelease != 'true' }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 180
     environment: release
     permissions:
       contents: read
@@ -1505,6 +1519,7 @@ jobs:
         (needs.publish-homebrew.result == 'success' || needs.publish-homebrew.result == 'skipped')
       }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     permissions:
       contents: read
     strategy:
