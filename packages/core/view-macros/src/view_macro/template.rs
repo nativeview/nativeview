@@ -266,7 +266,7 @@ impl<'a> TemplateBuilder<'a> {
         let mut bindings = Vec::with_capacity(self.slots.len());
         let mut closures = Vec::with_capacity(self.slots.len());
         for (i, expr) in self.slots.into_iter().enumerate() {
-            let var = format_ident!("__nv_slot_{i}");
+            let var = format_ident!("__nv_slot_{}", i);
             bindings.push(quote! {
                 let __nv_slot_val = #expr;
                 let __nv_w = #view::__macro_support::and_witness(
@@ -385,7 +385,7 @@ fn emit_direct_slots(flat: &FlatTokens, slots: Vec<TokenStream>) -> TokenStream 
     let mut bindings = Vec::with_capacity(slots.len());
     let mut mounts = Vec::with_capacity(slots.len());
     for (i, expr) in slots.into_iter().enumerate() {
-        let var = format_ident!("__nv_child_{i}");
+        let var = format_ident!("__nv_child_{}", i);
         bindings.push(quote! {
             let #var = #expr;
             let __nv_w = #view::__macro_support::and_witness(

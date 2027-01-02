@@ -13,7 +13,9 @@ use super::{sink, Patched, PatchedTables, PatchNodeCtx};
 use crate::css::class_tokens::inline_flags;
 use crate::css::text::{
     write_font_family_css, write_font_settings_css, write_font_style_css, write_clamp_mark_css,
-    write_line_height_css, write_lines_max_height, write_script_font_size_css, write_text_decoration_css, write_text_decoration_style_css,
+    write_line_height_css, write_lines_max_height, write_script_font_size_css, write_text_decoration_css,
+    write_text_decoration_color_css, write_text_decoration_style_css,
+    write_text_decoration_thickness_css, write_text_underline_offset_css,
     write_text_overflow_css, write_text_transform_css, write_text_wrap_css, write_user_select_css,
     write_vertical_align_css, LineClamp,
 };
@@ -87,6 +89,15 @@ pub(super) fn emit_typography_decls(
     }
     if let Some(style) = text.written(Typography::TEXT_DECORATION_STYLE) {
         write_text_decoration_style_css(style, out);
+    }
+    if let Some(color) = text.written(Typography::TEXT_DECORATION_COLOR) {
+        write_text_decoration_color_css(color.map(ColorRgba::from), out);
+    }
+    if let Some(thickness) = text.written(Typography::TEXT_DECORATION_THICKNESS) {
+        write_text_decoration_thickness_css(thickness, out);
+    }
+    if let Some(offset) = text.written(Typography::TEXT_UNDERLINE_OFFSET) {
+        write_text_underline_offset_css(offset, out);
     }
     if let Some(transform) = text.written(Typography::TEXT_TRANSFORM) {
         write_text_transform_css(transform, out);

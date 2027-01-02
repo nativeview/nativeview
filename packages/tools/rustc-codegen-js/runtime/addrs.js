@@ -152,7 +152,7 @@
       const vh = rt._view_home?.get(buf);
       if (vh !== undefined) {
         const slot = vh.fo !== undefined ? { buf: vh.buf, off: vh.off, fo: vh.fo, fs: vh.fs, fl: vh.fl, es: unit } : { buf: vh.buf, off: vh.off, es: unit };
-        return locate(slot, unit, isExposed, depth + 1) + at;
+        return locate(slot, unit, isExposed, depth + 1) + (vh.at | 0) + at;
       }
       const bufHome = validHome(buf);
       if (bufHome !== undefined) {

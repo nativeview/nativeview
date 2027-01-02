@@ -306,8 +306,14 @@
     const rt = globalThis.__rt;
     const home = rt._view_home.get(view);
     if (home !== undefined) {
-      if (typeof home.off === "string") return i === 0 ? { buf: home.buf, off: home.off, rest: 0 } : undefined;
-      return { buf: home.buf, off: home.off + i, rest: 0 };
+      if (typeof home.off === "string") {
+        if (i !== 0 && home.es === undefined) return undefined;
+        const rest = (home.at | 0) + i * (home.es ?? 0);
+        return home.fo !== undefined
+          ? { buf: home.buf, off: home.off, fo: home.fo, fs: home.fs, fl: home.fl, rest }
+          : { buf: home.buf, off: home.off, rest };
+      }
+      return { buf: home.buf, off: home.off + i, rest: home.at | 0 };
     }
     const p = { buf: view, off: i };
     return rt._is_view(p) ? rt._home(p) : undefined;
@@ -544,7 +550,7 @@
       return lin;
     }
     const home = homeOf(from, off);
-    if (home !== undefined) return toLinear(home, align, kind);
+    if (home !== undefined) return (toLinear(home, align, kind) + (home.rest | 0)) >>> 0;
     const pre = rt._pre_settle_linear?.(from, align, size, kind);
     if (pre >= 0) return (pre + off * size) >>> 0;
     const block = rt._heap_block(from);
@@ -564,7 +570,7 @@
       const addr = exposed ? linAllocGuarded(bytes, align) : linAlloc(bytes, align);
       if (exposed) rt._on_settle_linear?.(from, addr, bytes, size, kind);
       else rt._record_owned_lin?.(from, addr);
-      settle(from, addr, kind, true);
+      settle(from, addr, kind, !rt._is_heap_owned?.(from));
     } else {
       return rt.handle_of(p);
     }

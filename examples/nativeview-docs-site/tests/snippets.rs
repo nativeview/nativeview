@@ -12,6 +12,8 @@ mod collection;
 mod cutouts_and_concentric;
 #[path = "../snippets/dock.rs"]
 mod dock;
+#[path = "../snippets/guided_input.rs"]
+mod guided_input;
 #[path = "../snippets/media_header.rs"]
 mod media_header;
 #[path = "../snippets/primitives.rs"]
@@ -30,7 +32,7 @@ mod ui_components;
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_reactive::Signal;
+use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_ui::prelude::*;
 use nativeview_view::{ReactiveSurface, view};
 
@@ -55,6 +57,10 @@ fn ui_components_snippets_compile_and_mount() {
                         ui_components::AccountSafetyPanel()
                         ui_components::WorkspaceSplitScroll()
                         ui_components::ActivityFeedCard()
+                        guided_input::PhoneField(digits: LocalSignal::new(String::new()))
+                        guided_input::ReactionPicker(reaction: LocalSignal::new(None))
+                        guided_input::NewProject(name: LocalSignal::new(String::new()), done: LocalSignal::new(false))
+                        guided_input::Commands(open: LocalSignal::new(true), last: LocalSignal::new(String::new()))
                         media_header::AlbumHeader(cover_bytes: media_header::sample_cover_png())
                         styling::TopicStrip()
                         styling::Notes(notes: vec!["Call Ada".to_owned()])

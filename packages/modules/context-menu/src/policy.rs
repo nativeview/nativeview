@@ -1,5 +1,5 @@
 //! Single-source cross-host default context menu geometry, timing, and colors
-//! (`CONTEXT_MENU_POLICY`).
+//! (`CONTEXT_MENU_POLICY`, and `CONTEXT_MENU_PANEL_POLICY` for a menu that a host draws itself).
 //!
 //! Colors are packed engine `Rgba` words (`r | g << 8 | b << 16 | a << 24`), stored in `u64`
 //! constants so every target language (`C`, `Swift`, `Java`, `Dart`) receives every color word
@@ -9,7 +9,7 @@ use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 use nativeview_store::Rgba;
 
 nativeview_abi::nv_policy! {
-    /// Default geometry, touch long-press timing, and RGBA palette for `nv.context_menu`.
+    /// What every host applies to the menu of `nv.context_menu`, also one that shows the popup of its system.
     pub policy CONTEXT_MENU_POLICY = "context-menu" in PolicyHome::Module("context-menu"), consumers [
         PolicyConsumer {
             lang: PolicyLang::C,
@@ -34,12 +34,8 @@ nativeview_abi::nv_policy! {
     pub const CONTEXT_MENU_MAX_WIDTH_PX: u16 = 320;
     /// Single-line menu item row height in logical px when opened with a mouse or keyboard.
     pub const CONTEXT_MENU_ITEM_HEIGHT_PX: u16 = 32;
-    /// Single-line menu item row height in logical px when opened by touch (minimum touch target).
-    pub const CONTEXT_MENU_TOUCH_ITEM_HEIGHT_PX: u16 = 44;
     /// Default visual separator row height in logical px.
     pub const CONTEXT_MENU_SEPARATOR_HEIGHT_PX: u16 = 9;
-    /// Default menu surface corner radius in logical px.
-    pub const CONTEXT_MENU_CORNER_RADIUS_PX: u16 = 12;
     /// Inset between the menu surface edge and its rows in logical px. Row highlights use
     /// `CONTEXT_MENU_CORNER_RADIUS_PX - CONTEXT_MENU_PADDING_Y_PX` so both corners stay concentric.
     pub const CONTEXT_MENU_PADDING_Y_PX: u16 = 4;
@@ -47,6 +43,39 @@ nativeview_abi::nv_policy! {
     pub const CONTEXT_MENU_PADDING_X_PX: u16 = 12;
     /// Minimum edge inset from viewport bounds when clamping menu coordinates in logical px.
     pub const CONTEXT_MENU_VIEWPORT_MARGIN_PX: u16 = 8;
+    /// Light-scheme subtitle/secondary text RGBA word (`#71717A`).
+    pub const CONTEXT_MENU_SUBTITLE_RGBA: u64 = 0xFF7A_7171;
+    /// Light-scheme destructive action text RGBA word (`#DC2626`).
+    pub const CONTEXT_MENU_DESTRUCTIVE_RGBA: u64 = 0xFF26_26DC;
+    /// Dark-scheme subtitle/secondary text RGBA word (`#A1A1AA`).
+    pub const CONTEXT_MENU_DARK_SUBTITLE_RGBA: u64 = 0xFFAA_A1A1;
+    /// Dark-scheme destructive action text RGBA word (`#F87171`).
+    pub const CONTEXT_MENU_DARK_DESTRUCTIVE_RGBA: u64 = 0xFF71_71F8;
+    /// Disabled item opacity percentage (`45` = `0.45`).
+    pub const CONTEXT_MENU_DISABLED_ALPHA_PCT: u16 = 45;
+}
+
+nativeview_abi::nv_policy! {
+    /// The panel of a host that draws the menu itself. Android shows the popup of the system, which has a surface, colors and
+    /// touch rows of its own.
+    pub policy CONTEXT_MENU_PANEL_POLICY = "context-menu-panel" in PolicyHome::Module("context-menu"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/context-menu/cxx/include/nv/context_menu/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/context-menu/apple/Sources/NativeViewContextMenuApple/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/context-menu/dart/lib/",
+        },
+    ];
+    /// Single-line menu item row height in logical px when opened by touch (minimum touch target).
+    pub const CONTEXT_MENU_TOUCH_ITEM_HEIGHT_PX: u16 = 44;
+    /// Default menu surface corner radius in logical px.
+    pub const CONTEXT_MENU_CORNER_RADIUS_PX: u16 = 12;
     /// Default touch long-press trigger duration in milliseconds.
     pub const CONTEXT_MENU_LONG_PRESS_MS: u16 = nativeview_abi::runtime::LONG_PRESS_MS as u16;
     /// Default lifted preview corner radius in logical px.
@@ -57,12 +86,8 @@ nativeview_abi::nv_policy! {
     pub const CONTEXT_MENU_BORDER_RGBA: u64 = 0x1A00_0000;
     /// Light-scheme primary item text RGBA word (`#18181B`).
     pub const CONTEXT_MENU_TEXT_RGBA: u64 = 0xFF1B_1818;
-    /// Light-scheme subtitle/secondary text RGBA word (`#71717A`).
-    pub const CONTEXT_MENU_SUBTITLE_RGBA: u64 = 0xFF7A_7171;
     /// Light-scheme hovered/active item background RGBA word (`#000000` at 6%).
     pub const CONTEXT_MENU_HOVER_BG_RGBA: u64 = 0x0F00_0000;
-    /// Light-scheme destructive action text RGBA word (`#DC2626`).
-    pub const CONTEXT_MENU_DESTRUCTIVE_RGBA: u64 = 0xFF26_26DC;
     /// Light-scheme separator rule RGBA word (`#000000` at 8%).
     pub const CONTEXT_MENU_SEPARATOR_RGBA: u64 = 0x1400_0000;
     /// Light-scheme RGBA word of the layer that dims the page under a touch menu (`#000000` at 20%).
@@ -73,18 +98,12 @@ nativeview_abi::nv_policy! {
     pub const CONTEXT_MENU_DARK_BORDER_RGBA: u64 = 0x1FFF_FFFF;
     /// Dark-scheme primary item text RGBA word (`#FAFAFA`).
     pub const CONTEXT_MENU_DARK_TEXT_RGBA: u64 = 0xFFFA_FAFA;
-    /// Dark-scheme subtitle/secondary text RGBA word (`#A1A1AA`).
-    pub const CONTEXT_MENU_DARK_SUBTITLE_RGBA: u64 = 0xFFAA_A1A1;
     /// Dark-scheme hovered/active item background RGBA word (`#FFFFFF` at 9%).
     pub const CONTEXT_MENU_DARK_HOVER_BG_RGBA: u64 = 0x17FF_FFFF;
-    /// Dark-scheme destructive action text RGBA word (`#F87171`).
-    pub const CONTEXT_MENU_DARK_DESTRUCTIVE_RGBA: u64 = 0xFF71_71F8;
     /// Dark-scheme separator rule RGBA word (`#FFFFFF` at 9%).
     pub const CONTEXT_MENU_DARK_SEPARATOR_RGBA: u64 = 0x17FF_FFFF;
     /// Dark-scheme RGBA word of the layer that dims the page under a touch menu (`#000000` at 50%).
     pub const CONTEXT_MENU_DARK_BACKDROP_RGBA: u64 = 0x8000_0000;
-    /// Disabled item opacity percentage (`45` = `0.45`).
-    pub const CONTEXT_MENU_DISABLED_ALPHA_PCT: u16 = 45;
 }
 
 const _: () = {

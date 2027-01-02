@@ -209,22 +209,32 @@ fn another_text_has_the_margin() {
 
 #[test]
 fn a_person_scrolls_the_margin_by_hand_until_the_text_moves_again() {
-    let (mut h, _) = mount();
+    let (mut h, page) = mount();
     let text = h.find("text");
-    scroll(&mut h, text, 500.0);
-    let before = seen(&h, 1);
-    point(&mut h, InteractionEvent::PointerEnter);
-    assert_eq!(seen(&h, 1), before, "coming to it moves nothing");
-    point(&mut h, InteractionEvent::PointerLeave);
-    assert_eq!(seen(&h, 1), before, "nor does leaving");
-    point(&mut h, InteractionEvent::PointerEnter);
-    let own = own(&h);
-    scroll(&mut h, own, 100.0);
-    assert_eq!(seen(&h, 1), before + 400.0, "back up to the first notes");
-    point(&mut h, InteractionEvent::PointerLeave);
-    assert_eq!(seen(&h, 1), before + 400.0, "it stays there");
-    scroll(&mut h, text, 510.0);
-    assert_level(&h, "text", "the text leads again");
+    by_hand(&mut h, text);
+    scroll(&mut h, text, 0.0);
+    // Beside the text the margin does not scroll at all.
+    for is_pane in [false, true] {
+        act(&mut h, || page.detached.set(is_pane));
+    }
+    by_hand(&mut h, text);
+}
+
+fn by_hand(h: &mut UiHarness, text: NodeId) {
+    scroll(h, text, 500.0);
+    let before = seen(h, 1);
+    point(h, InteractionEvent::PointerEnter);
+    assert_eq!(seen(h, 1), before, "coming to it moves nothing");
+    point(h, InteractionEvent::PointerLeave);
+    assert_eq!(seen(h, 1), before, "nor does leaving");
+    point(h, InteractionEvent::PointerEnter);
+    let own = own(h);
+    scroll(h, own, 100.0);
+    assert_eq!(seen(h, 1), before + 400.0, "back up to the first notes");
+    point(h, InteractionEvent::PointerLeave);
+    assert_eq!(seen(h, 1), before + 400.0, "it stays there");
+    scroll(h, text, 510.0);
+    assert_level(h, "text", "the text leads again");
 }
 
 #[test]

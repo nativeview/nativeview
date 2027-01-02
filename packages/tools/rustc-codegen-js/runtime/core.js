@@ -241,10 +241,18 @@ globalThis.__rt._own = (v) => {
   if (v === null || typeof v !== "object" || ArrayBuffer.isView(v) || v instanceof Map || v instanceof Set) return v;
   if ("buf" in v && "off" in v) return v;
   if (rt._view_home.has(v)) return Array.prototype.slice.call(v);
+  const blk = Array.isArray(v) ? rt._blocks?.get(v) : undefined;
+  const isStackBlk = Boolean(blk?.stack);
   const exposed = rt._addrs?.has(v) || rt._addrs?.has(rt._valid_box(v)?.buf) || rt._homes?.has(v);
-  if (!exposed && !rt._struct_views.has(v) && !rt._bound_containers.has(v)
+  if (!exposed && !isStackBlk && !rt._struct_views.has(v) && !rt._bound_containers.has(v)
       && !rt._has_bound_descendant.has(v) && !rt._has_pinned_descendant.has(v)) return v;
-  if (Array.isArray(v)) return Array.from(v, (x) => rt._own(x));
+  if (Array.isArray(v)) {
+    const own = Array.from(v, (x) => rt._own(x));
+    if (isStackBlk) {
+      rt._blocks.set(own, { bytes: blk.bytes, es: blk.es, kind: blk.kind, leaves: blk.leaves, fresh: blk.fresh, zeroed: blk.zeroed, stack: true });
+    }
+    return own;
+  }
   const own = {};
   for (const name of Object.keys(v)) own[name] = rt._own(v[name]);
   return own;

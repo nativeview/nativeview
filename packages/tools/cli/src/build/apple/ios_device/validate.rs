@@ -7,7 +7,7 @@
 //! only valid `.framework` bundles (`Info.plist` + valid Mach-O with `@rpath/<Name>.framework/<Name>`
 //! `LC_ID_DYLIB`) in `Frameworks/`.
 
-use nativeview_codec::read_be_u32;
+use nativeview_codec::{read_be_u32, read_le_u32};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -48,18 +48,13 @@ pub(crate) struct MachoSliceInfo {
     pub uuid: Option<[u8; 16]>,
 }
 
-fn read_u32_le(bytes: &[u8], off: usize) -> Option<u32> {
-    let s = bytes.get(off..off + 4)?;
-    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-
 fn parse_single_macho_slice(slice: &[u8], label: &str) -> Result<MachoSliceInfo, String> {
     if slice.len() < 32 {
         return Err(format!("'{label}': truncated Mach-O binary ({} bytes < 32)", slice.len()));
     }
-    let magic_le = read_u32_le(slice, 0).unwrap_or(0);
+    let magic_le = read_le_u32(slice, 0).unwrap_or(0);
     let read_u32 = if magic_le == MH_MAGIC_64 {
-        read_u32_le
+        read_le_u32
     } else if magic_le == MH_CIGAM_64 {
         read_be_u32
     } else {
@@ -131,7 +126,7 @@ pub(crate) fn inspect_macho_slices_from_bytes(
     }
     let magic_be = read_be_u32(bytes, 0).unwrap_or(0);
     if magic_be == FAT_MAGIC || magic_be == FAT_CIGAM {
-        let read_fat_u32 = if magic_be == FAT_MAGIC { read_be_u32 } else { read_u32_le };
+        let read_fat_u32 = if magic_be == FAT_MAGIC { read_be_u32 } else { read_le_u32 };
         let nfat = read_fat_u32(bytes, 4).unwrap_or(0) as usize;
         if nfat == 0 {
             return Err(format!("'{label}': universal fat Mach-O contains zero slices"));

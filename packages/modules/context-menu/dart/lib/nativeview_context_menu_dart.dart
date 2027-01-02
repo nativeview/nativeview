@@ -2,6 +2,7 @@
 /// for `ContextMenuSpec` and `ContextMenuDeferred`.
 library;
 
+export 'src/nv_context_menu_panel_policy.generated.dart';
 export 'src/nv_context_menu_policy.generated.dart';
 export 'src/nv_context_menu_wire_policy.generated.dart';
 export 'src/nv_context_menu_tables.generated.dart';

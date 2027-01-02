@@ -8,7 +8,7 @@ use crate::collection::Collection;
 use crate::live::LiveView;
 use crate::live::level::Key;
 use crate::live::nest::Nest;
-use crate::live::tree::Node;
+use crate::live::tree::Branch;
 use crate::view::ViewSpec;
 
 /// What an open view shows right now.
@@ -22,7 +22,7 @@ pub struct ViewRef<'a> {
 #[derive(Clone, Copy)]
 pub struct GroupRef<'a> {
     shown: ViewRef<'a>,
-    node: &'a Node,
+    node: &'a Branch,
     depth: usize,
 }
 

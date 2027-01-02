@@ -165,7 +165,7 @@ export {};
 - **Hold, drag, release**: The finger or secondary mouse button that opens the menu can stay down, move onto a menu row or a control in an interactive `MenuAccessory`, and activate it on release. A control shows its own `active:` style while the pointer is over it (`hover:` too for a mouse or pen), and the release sends its normal `Press`. Releasing elsewhere leaves the menu open, except where the system menu closes itself (macOS `NSMenu`, Qt `QMenu`).
 - **Async deferred items (`ContextMenuItem::Deferred`, `ContextMenuDeferred`)**: Emit `ContextMenuEvent::DeferredRequest { deferred_id }` when the menu opens and splice resolved items back without closing the menu.
 - **Full lifecycle ABI (`ContextMenuEvent`)**: Receive `Action`, `WillOpen`, `DidOpen`, `WillClose`, `DidClose`, `DeferredRequest`, and `PreviewCommit` events through `decode_context_menu_event`.
-- **Single-source visual policy (`CONTEXT_MENU_POLICY`)**: Shared geometry, touch long-press timing (`500 ms`), viewport clamp margins, and light/dark RGBA palettes generated for Rust, C, Swift, Java, and Dart.
+- **Single-source visual policy (`CONTEXT_MENU_POLICY`)**: Shared geometry, touch long-press timing (`500 ms`), viewport clamp margins, and light/dark RGBA palettes generated for Rust, C, Swift, and Dart. Android shows the popup menu of the system, which brings its own surface and colors.
 
 ## Supported Platforms
 

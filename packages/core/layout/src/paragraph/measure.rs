@@ -4,6 +4,7 @@
 use nativeview_abi::{
     NodeId, NvFontSetting, NvTextParagraphView, NvTextRun, TextRunFlags,
     NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS,
+    NV_TEXT_DECORATION_SET_COLOR,
 };
 use nativeview_store::{Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
@@ -164,6 +165,10 @@ pub fn single_run_text_style<'a>(
         text_decoration_style: nativeview_tables::tables::TextDecorationStyle::from_word(u32::from(
             run.text_decoration_style,
         )),
+        text_decoration_color: (run.text_decoration_set & NV_TEXT_DECORATION_SET_COLOR != 0)
+            .then_some(Rgba(run.text_decoration_color)),
+        text_decoration_thickness: run.decoration_thickness().map_or(Length::AUTO, Length::points),
+        text_underline_offset: run.underline_offset().map_or(Length::AUTO, Length::points),
         text_transform: nativeview_tables::tables::TextTransform::None,
         max_lines: view.max_lines,
         font_variations: nativeview_store::ResourceId(run.font_variations),

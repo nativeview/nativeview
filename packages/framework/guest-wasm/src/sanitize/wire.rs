@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use nativeview_abi::Key64;
+use nativeview_codec::read_le_u32;
 use nativeview_store::wire::{Op, WireDecoder, WireError, HEADER_WORDS};
 use nativeview_store::{FlatResource, NvTable, TextRes, ValidatedWords};
 use nativeview_tables::tables::{MaskImage, MaskImageKind, MaskImageRes, MaskImageView, Typography};
@@ -158,13 +159,7 @@ impl Nv02Sanitizer {
             if is_session_scoped_table(key) {
                 let id_word = if has_events { 1usize } else { 0usize };
                 if id_word < words {
-                    let off = defaults_start + id_word * 4;
-                    let def_id = u32::from_le_bytes([
-                        body[off],
-                        body[off + 1],
-                        body[off + 2],
-                        body[off + 3],
-                    ]);
+                    let def_id = read_le_u32(body, defaults_start + id_word * 4).ok_or(WireError::Truncated)?;
                     if def_id != 0 {
                         return Err(SanitizeError::ForbiddenUri {
                             context: "nv.presentation.defaults",
@@ -175,13 +170,7 @@ impl Nv02Sanitizer {
             } else if key == Typography::DESC.key {
                 let ff_word = usize::from(Typography::FONT_FAMILY.word());
                 if ff_word < words {
-                    let off = defaults_start + ff_word * 4;
-                    let def_id = u32::from_le_bytes([
-                        body[off],
-                        body[off + 1],
-                        body[off + 2],
-                        body[off + 3],
-                    ]);
+                    let def_id = read_le_u32(body, defaults_start + ff_word * 4).ok_or(WireError::Truncated)?;
                     if def_id != 0 {
                         return Err(SanitizeError::ForbiddenUri {
                             context: "nv.typography.font_family",
@@ -323,14 +312,13 @@ impl Nv02Sanitizer {
         ctx: &'static str,
         blob: &[u8],
     ) -> Result<Option<Vec<u8>>, SanitizeError> {
-        if blob.len() < 8 {
+        let (Some(tag), Some(payload_len)) = (read_le_u32(blob, 0), read_le_u32(blob, 4)) else {
             return Err(SanitizeError::MalformedResource {
                 kind: kind.0,
                 reason: "URI resource blob shorter than 2 words",
             });
-        }
-        let tag = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]);
-        let payload_len = u32::from_le_bytes([blob[4], blob[5], blob[6], blob[7]]) as usize;
+        };
+        let payload_len = payload_len as usize;
         let padded = pad4_checked(payload_len).ok_or(SanitizeError::MalformedResource {
             kind: kind.0,
             reason: "URI resource byte length overflow",
@@ -523,10 +511,9 @@ use nativeview_store::wire::{pad4, pad4_checked};
 
 #[inline]
 pub(super) fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, WireError> {
-    let end = pos.checked_add(4).ok_or(WireError::Truncated)?;
-    let s = bytes.get(*pos..end).ok_or(WireError::Truncated)?;
-    *pos = end;
-    Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    let word = read_le_u32(bytes, *pos).ok_or(WireError::Truncated)?;
+    *pos += 4;
+    Ok(word)
 }
 
 #[inline]

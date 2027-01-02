@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+use nativeview_abi::codec::read_le_u64;
 use nativeview_hash::xxh64;
 use wasm_encoder::{CustomSection, Encode, Section};
 use wasmparser::{FunctionBody, Operator};
@@ -151,7 +152,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<CodeRefs> {
         u32::try_from(value).ok()
     };
     while pos < bytes.len() {
-        let hash = u64::from_le_bytes(bytes.get(pos..pos + 8)?.try_into().ok()?);
+        let hash = read_le_u64(bytes, pos)?;
         pos += 8;
         let count = leb(&mut pos)?;
         let mut marks = Vec::new();

@@ -33,9 +33,8 @@ pub use crate::components::feedback::tooltip_trigger::{
 #[cfg(feature = "overlays")]
 use crate::components::interactive::{InteractionProps, use_instance_id};
 #[cfg(feature = "overlays")]
-use crate::components::overlays::hover_anchor::{HoverAnchor, PlacedContent};
 #[cfg(feature = "overlays")]
-use crate::parts::{
+use crate::parts::{HoverAnchor, PlacedContent, 
     OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec, resolve_visit_surface, use_is_rtl, use_overlay_motion_with,
 };
 #[cfg(feature = "overlays")]

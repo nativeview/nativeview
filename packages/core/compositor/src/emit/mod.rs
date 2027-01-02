@@ -26,7 +26,7 @@ use crate::hooks::{
 };
 use crate::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
 use crate::property_tree::{
-    outline_outset_px_of, ring_outset_px_of, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx,
+    node_outset_px_of, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx,
     ScrollPropertyNode, TransformNode, SCROLL_FLAG_RTL, TF_HAS_TRANSFORM, TF_IS_STICKY,
     TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
 };
@@ -305,10 +305,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         effect_node.mix_blend_mode = style.mix_blend_mode;
         let filters = self.resolve_filters(id, is_contents);
         let mask_image = self.resolve_mask_image(id, is_contents);
-        let ring_outset = ring_outset_px_of(self.store, self.layout_scene, id);
-        effect_node.paint_outset_px = outline_outset_px_of(style)
-            .max(ring_outset)
-            .saturating_add(filters.outset_px());
+        effect_node.paint_outset_px =
+            node_outset_px_of(self.store, self.layout_scene, id, style).saturating_add(filters.outset_px());
         effect_node.effective_hidden = effective_hidden;
         PropertyTrees::set_filter_slot(&mut props.filter_slots, &mut props.free_filter_slots, effect_node, filters);
         PropertyTrees::set_mask_slot(&mut props.mask_slots, &mut props.free_mask_slots, effect_node, mask_image);

@@ -34,24 +34,10 @@ pub(super) fn emit_decor_stroke(body: &mut String, origin: LayoutRect, s: TextDe
     let (x, y) = (origin.x + s.rect.x, origin.y + s.rect.y);
     if !x.is_finite() || !y.is_finite() { return; }
     let w = s.rect.width;
-    let h = s.rect.height.max(1.0);
+    let h = s.rect.height;
     match s.style {
-        TextDecorationStyle::Solid => emit_offset_rect(body, origin, s.rect, s.color),
-        TextDecorationStyle::Double => {
-            let gap = (h * 1.4).max(1.5);
-            let bar = (h * 0.75).max(1.0);
-            emit_offset_rect(
-                body,
-                origin,
-                LayoutRect { x: s.rect.x, y: s.rect.y - gap * 0.5, width: w, height: bar },
-                s.color,
-            );
-            emit_offset_rect(
-                body,
-                origin,
-                LayoutRect { x: s.rect.x, y: s.rect.y + gap * 0.5, width: w, height: bar },
-                s.color,
-            );
+        TextDecorationStyle::Solid | TextDecorationStyle::Double => {
+            emit_offset_rect(body, origin, s.rect, s.color);
         }
         TextDecorationStyle::Dotted | TextDecorationStyle::Dashed => {
             let cy = y + h * 0.5;

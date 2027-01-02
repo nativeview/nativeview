@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock};
 
 use nativeview_abi::xxh64;
+use nativeview_codec::{ByteReader, read_le_u32};
 use skia_safe::gpu::ContextOptions;
 use skia_safe::wrapper::PointerWrapper;
 use skia_safe::Data;
@@ -242,43 +243,26 @@ fn decode_cache_file(
     out: &mut HashMap<Vec<u8>, Vec<u8>>,
     total_bytes: &mut usize,
 ) -> bool {
-    if raw.len() < 20 || &raw[0..4] != MAGIC {
+    let mut header = ByteReader::new(raw);
+    if header.expect_magic(MAGIC).is_err() || header.read_u32() != Ok(FORMAT_VERSION) {
         return false;
     }
-    let version = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
-    if version != FORMAT_VERSION {
+    let (Ok(count), Ok(expected_hash)) = (header.read_u32(), header.read_u64()) else {
         return false;
-    }
-    let count = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]) as usize;
-    if count > MAX_ENTRIES {
-        return false;
-    }
-    let expected_hash = u64::from_le_bytes([
-        raw[12], raw[13], raw[14], raw[15], raw[16], raw[17], raw[18], raw[19],
-    ]);
-    let payload = &raw[20..];
-    if xxh64(payload, 0x4E56_5043) != expected_hash {
+    };
+    let count = count as usize;
+    let payload = header.remaining_slice();
+    if count > MAX_ENTRIES || xxh64(payload, 0x4E56_5043) != expected_hash {
         return false;
     }
     let mut cursor = 0usize;
     for _ in 0..count {
-        if cursor + 8 > payload.len() {
+        let (Some(klen), Some(vlen)) = (read_le_u32(payload, cursor), read_le_u32(payload, cursor + 4)) else {
             out.clear();
             *total_bytes = 0;
             return false;
-        }
-        let klen = u32::from_le_bytes([
-            payload[cursor],
-            payload[cursor + 1],
-            payload[cursor + 2],
-            payload[cursor + 3],
-        ]) as usize;
-        let vlen = u32::from_le_bytes([
-            payload[cursor + 4],
-            payload[cursor + 5],
-            payload[cursor + 6],
-            payload[cursor + 7],
-        ]) as usize;
+        };
+        let (klen, vlen) = (klen as usize, vlen as usize);
         cursor += 8;
         if cursor.saturating_add(klen).saturating_add(vlen) > payload.len() {
             out.clear();

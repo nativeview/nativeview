@@ -238,7 +238,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert!(rt
         .consts
         .iter()
-        .any(|c| c.name == "NV_TEXT_RUN_SIZE" && c.value == 72));
+        .any(|c| c.name == "NV_TEXT_RUN_SIZE" && c.value == 84));
     assert!(rt
         .consts
         .iter()

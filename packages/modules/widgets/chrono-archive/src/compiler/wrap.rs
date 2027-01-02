@@ -386,12 +386,8 @@ impl ChronoArchiveCompiler<'_> {
             let payload_str = scene
                 .read_resource_bytes(wa, WidgetAction::PAYLOAD)
                 .and_then(|raw| {
-                    if raw.len() >= 4 {
-                        let blen = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
-                        raw.get(4..4 + blen).and_then(|s| core::str::from_utf8(s).ok())
-                    } else {
-                        None
-                    }
+                    let len = nativeview_codec::read_le_u32(raw, 0)? as usize;
+                    core::str::from_utf8(raw.get(4..)?.get(..len)?).ok()
                 })
                 .unwrap_or("")
                 .to_owned();

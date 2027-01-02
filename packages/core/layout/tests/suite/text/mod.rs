@@ -2,6 +2,7 @@
 //! features per script.
 
 mod cjk_line_break;
+mod decoration;
 mod font_features_scripts;
 mod list_markers;
 mod metrics;

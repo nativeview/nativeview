@@ -11,6 +11,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use super::super::borders::{border_style_tokens, lower_border_corner_join};
+use super::super::decoration::{decoration_length, is_current};
 use super::super::grid::lower_grid_auto_flow;
 use super::super::values::{
     align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens, grid_line_tokens,
@@ -317,6 +318,19 @@ pub(super) fn lower_const_utility(
         UtilityDecl::TextDecorationStyle(style) => {
             let ident = syn::Ident::new(&format!("{style:?}"), span);
             quote! { #target.text_decoration_style(#ms::TextDecorationStyle::#ident) }
+        }
+        UtilityDecl::TextDecorationColor(c) if is_current(c) => quote! { #target.decoration_current() },
+        UtilityDecl::TextDecorationColor(c) => {
+            let set = quote! { text_decoration_color };
+            lower_const_color(target, c, span, set.clone(), set)?
+        }
+        UtilityDecl::TextDecorationThickness(len) => {
+            let len = decoration_length(*len, false);
+            quote! { #target.text_decoration_thickness(#len) }
+        }
+        UtilityDecl::TextUnderlineOffset(len) => {
+            let len = decoration_length(*len, false);
+            quote! { #target.text_underline_offset(#len) }
         }
         UtilityDecl::TextTransform(tt) => {
             let t = text_transform_tokens(*tt);

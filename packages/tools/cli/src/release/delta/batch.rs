@@ -64,7 +64,7 @@ pub(super) fn match_batch_directories(
             let p = resolve_artifact_in_dir(from_dir, &a.filename, a.path.as_deref());
             if p.is_file() {
                 from_map.insert(
-                    (ascii_lower_owned(&a.target), ascii_lower_owned(&a.arch), a.format.clone()),
+                    (ascii_lowercase(&a.target), ascii_lowercase(&a.arch), a.format.clone()),
                     p,
                 );
             }
@@ -73,7 +73,7 @@ pub(super) fn match_batch_directories(
         let mut pairs = Vec::new();
         for a in &to_m.artifacts {
             let key =
-                (ascii_lower_owned(&a.target), ascii_lower_owned(&a.arch), a.format.clone());
+                (ascii_lowercase(&a.target), ascii_lowercase(&a.arch), a.format.clone());
             let to_p = resolve_artifact_in_dir(to_dir, &a.filename, a.path.as_deref());
             if let Some(from_p) = from_map.get(&key)
                 && to_p.is_file()
@@ -213,13 +213,12 @@ pub fn normalize_versionless_stem(
         }
         i += 1;
     }
-    (ascii_lower_owned(filename), None)
+    (ascii_lowercase(filename), None)
 }
 
-fn ascii_lower_owned(s: &str) -> String {
-    let mut out = s.to_owned();
-    out.make_ascii_lowercase();
-    out
+#[expect(clippy::disallowed_methods, reason = "the names are keys of a map")]
+fn ascii_lowercase(text: &str) -> String {
+    text.to_ascii_lowercase()
 }
 
 fn replace_version_token(filename: &str, ver: &str) -> Option<String> {

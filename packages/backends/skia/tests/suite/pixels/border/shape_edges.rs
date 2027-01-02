@@ -15,7 +15,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_engine::StoreBackend;
 
-use super::border_shape::{close_rgb, make_backend, rgb};
+use super::shape::{close_rgb, make_backend, rgb};
 
 const BG: (u8, u8, u8) = (0, 0, 0);
 const RED: (u8, u8, u8) = (255, 0, 0);

@@ -1,13 +1,25 @@
 //! Pillar 5b showcase (S8 + S9): Skew transforms (`skew-x-6`, `-skew-y-3`), conic gradients
 //! (`bg-conic` wheel + `bg-conic-[from_45deg,...]` hard-stop 4-quadrant swatch), all 5
-//! `text-decoration-style` lines, `mix-blend-*` overlapping discs, and alpha/radial/luminance
-//! `mask-*` cards.
+//! `text-decoration-style` lines, the color, thickness and offset of lines, `mix-blend-*`
+//! overlapping discs, and alpha/radial/luminance `mask-*` cards.
 
-use nativeview_style::{tw, StyleSpec};
+use nativeview_store::Length;
+use nativeview_style::{tw, StyleSpec, TypedStyle};
+use nativeview_tables::tables::TextDecoration;
+use nativeview_ui::{use_theme, AttributedText, TextSpan};
 use nativeview_view::{component, view, Prop, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::DemoStage;
+
+/// An inline run with a line of its own color, thickness and offset.
+fn wrapped_link() -> TypedStyle {
+    TypedStyle::new()
+        .text_decoration(TextDecoration::UNDERLINE)
+        .text_decoration_color(use_theme().text.link)
+        .text_decoration_thickness(Length::points(2.0))
+        .text_underline_offset(Length::points(4.0))
+}
 
 #[component]
 pub fn PaintEffectsCard(pseudo: Prop<bool>) -> impl View {
@@ -18,7 +30,7 @@ pub fn PaintEffectsCard(pseudo: Prop<bool>) -> impl View {
             test_id: "ks-style-v2-paint-effects",
             title: move || Some(copy("5. Skew, Conic Gradients, Decorations, Blend Modes & Masks", pseudo.get())),
             description: move || Some(copy(
-                "2D skew transforms, conic color wheel & hard-stop quadrants, 5 text decoration styles, mix-blend-{multiply,screen,difference}, and mask-{b-from-40%,radial,luminance}.",
+                "2D skew transforms, conic color wheel & hard-stop quadrants, 5 text decoration styles, their color, thickness and offset, mix-blend-{multiply,screen,difference}, and mask-{b-from-40%,radial,luminance}.",
                 pseudo.get(),
             )),
         ) {
@@ -66,6 +78,27 @@ pub fn PaintEffectsCard(pseudo: Prop<bool>) -> impl View {
                 Text("decoration-dotted", class: "text-sm font-medium text-foreground underline decoration-dotted")
                 Text("decoration-dashed", class: "text-sm font-medium text-foreground underline decoration-dashed")
                 Text("decoration-wavy", class: "text-sm font-medium text-destructive underline decoration-wavy")
+            }
+
+            // Color, thickness and offset of the lines
+            Node(
+                test_id: "ks-style-v2-decoration-lines",
+                class: "w-full flex-row flex-wrap items-center gap-4 p-3 rounded-lg bg-surface border border-border",
+            ) {
+                Text("jumpy color", class: "text-sm font-medium text-foreground underline decoration-red-500 hover:decoration-blue-500")
+                Text("jumpy thickness", class: "text-sm font-medium text-foreground underline decoration-4")
+                Text("jumpy offset", class: "text-sm font-medium text-foreground underline underline-offset-4")
+                Text("jumpy highlight", class: "text-sm font-medium text-foreground underline decoration-yellow-500/50 decoration-[8px] -underline-offset-4")
+                Text("double", class: "text-sm font-medium text-foreground underline decoration-double decoration-emerald-500 decoration-2 underline-offset-2")
+                Text("dashed", class: "text-sm font-medium text-foreground underline decoration-dashed decoration-blue-500 decoration-2 underline-offset-4")
+                Text("dotted", class: "text-sm font-medium text-foreground underline decoration-dotted decoration-blue-500 decoration-2 underline-offset-4")
+                Text("wavy", class: "text-sm font-medium text-foreground underline decoration-wavy decoration-destructive decoration-2 underline-offset-4")
+                Text("struck out", class: "text-sm font-medium text-foreground line-through decoration-red-500 decoration-2")
+                AttributedText(font_size: 14.0, nv_style: TypedStyle::new().width_px(160.0)) {
+                    TextSpan(text: "A paragraph with ")
+                    TextSpan(text: "a link that wraps onto the next line", nv_style: wrapped_link())
+                    TextSpan(text: " inside.")
+                }
             }
 
             // 3. Mix-blend-mode overlapping discs (`multiply`, `screen`, `difference`)

@@ -23,7 +23,7 @@ use crate::hooks::{
 };
 use crate::paragraph_arena::lift_inline_to_paragraph;
 use crate::property_tree::{
-    outline_outset_px_of, ring_outset_px_of, ChunkIdx, PropertyTrees, TF_IS_STICKY,
+    node_outset_px_of, ChunkIdx, PropertyTrees, TF_IS_STICKY,
 };
 use crate::{CompositorScene, SceneDirtyKind};
 use nativeview_store::lru::FastBuildHasher;
@@ -557,8 +557,8 @@ impl CompositorScene {
             let eff = &mut self.props.effects[ci];
             opacity_changed |= eff.update_opacity(style.opacity);
             eff.mix_blend_mode = style.mix_blend_mode;
-            let ring_outset = ring_outset_px_of(env.store, env.layout_scene, id);
-            eff.paint_outset_px = outline_outset_px_of(&style).max(ring_outset).saturating_add(next_filters.outset_px());
+            eff.paint_outset_px = node_outset_px_of(env.store, env.layout_scene, id, &style)
+                .saturating_add(next_filters.outset_px());
             eff.effective_hidden = effective_hidden;
             PropertyTrees::set_filter_slot(&mut self.props.filter_slots, &mut self.props.free_filter_slots, eff, next_filters);
             PropertyTrees::set_mask_slot(&mut self.props.mask_slots, &mut self.props.free_mask_slots, eff, next_mask);

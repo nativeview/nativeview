@@ -3,14 +3,17 @@
 
 use nativeview_abi::{
     ArenaOffset, ByteLen, NodeId, NvFontSetting, NvTextRun, TextRunFlags, Xxh64Hasher,
-    NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS,
+    NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS, NV_TEXT_DECORATION_SET_COLOR,
+    NV_TEXT_DECORATION_SET_OFFSET, NV_TEXT_DECORATION_SET_THICKNESS,
 };
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeStore, ResourceId, Rgba};
 use nativeview_tables::font_settings::{Axes, Features, FontSettingKind, FontSettings};
 use nativeview_tables::interaction::{CursorKind, style_rules_of};
 use nativeview_tables::rules::RuleSummaryMask;
-use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, PointerCaptureMode, WhiteSpace};
+use nativeview_tables::tables::{
+    Accessibility, AriaRole, Interaction, PointerCaptureMode, TextDecoration, WhiteSpace,
+};
 
 use crate::measure::{ResolvedTextStyle, TextStyle};
 use crate::responsive::text::apply_patch_to_resolved_text_style;
@@ -100,6 +103,10 @@ pub fn style_text_run<F>(
     } else {
         TextRunFlags::EMPTY
     };
+    let line_color = style.text_decoration_color;
+    let thickness = TextDecoration::thickness_points(style.text_decoration_thickness, font_size);
+    let offset = TextDecoration::underline_offset_points(style.text_underline_offset, font_size);
+    let set = |has: bool, flag: u8| if has { flag } else { 0 };
     NvTextRun {
         color: style.color.0,
         font_size,
@@ -112,6 +119,12 @@ pub fn style_text_run<F>(
         font_style: style.font_style as u8,
         text_decoration: style.text_decoration.bits(),
         text_decoration_style: style.text_decoration_style as u8,
+        text_decoration_set: set(line_color.is_some(), NV_TEXT_DECORATION_SET_COLOR)
+            | set(thickness.is_some(), NV_TEXT_DECORATION_SET_THICKNESS)
+            | set(offset.is_some(), NV_TEXT_DECORATION_SET_OFFSET),
+        text_decoration_color: line_color.map_or(0, |c| c.0),
+        text_decoration_thickness: thickness.unwrap_or(0.0),
+        text_underline_offset: offset.unwrap_or(0.0),
         run_flags,
         font_variations: style.font_variations.raw(),
         font_var_off: fonts.var_off.raw(),
@@ -190,6 +203,10 @@ pub(super) fn build_text_run(
     run.node_id = node_id;
     run.background = background.0;
     if is_interactive { run.run_flags |= TextRunFlags::INTERACTIVE; }
-    if hidden { run.run_flags |= TextRunFlags::HIDDEN; }
+    if hidden {
+        run.run_flags |= TextRunFlags::HIDDEN;
+        // A line with its own color would show below text that does not.
+        run.text_decoration = 0;
+    }
     run
 }

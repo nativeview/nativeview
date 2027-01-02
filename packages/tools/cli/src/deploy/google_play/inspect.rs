@@ -9,6 +9,8 @@
 
 use std::path::Path;
 
+use nativeview_codec::{read_le_u16, read_le_u32};
+
 use crate::build::package::zip::read_zip_matching_entries;
 
 const REQUEST_INSTALL_PACKAGES: &str = "android.permission.REQUEST_INSTALL_PACKAGES";
@@ -36,20 +38,8 @@ fn is_uses_permission_tag(name: &str) -> bool {
         || name.eq_ignore_ascii_case("uses-permission-sdk-23")
 }
 
-fn read_u16_le(buf: &[u8], off: usize) -> Option<u16> {
-    let end = off.checked_add(2)?;
-    let s = buf.get(off..end)?;
-    Some(u16::from_le_bytes([s[0], s[1]]))
-}
-
-fn read_u32_le(buf: &[u8], off: usize) -> Option<u32> {
-    let end = off.checked_add(4)?;
-    let s = buf.get(off..end)?;
-    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-
 fn read_i32_le(buf: &[u8], off: usize) -> Option<i32> {
-    read_u32_le(buf, off).map(|v| v as i32)
+    read_le_u32(buf, off).map(|v| v as i32)
 }
 
 fn decode_axml_utf8_len(buf: &[u8], pos: &mut usize) -> Option<usize> {
@@ -65,10 +55,10 @@ fn decode_axml_utf8_len(buf: &[u8], pos: &mut usize) -> Option<usize> {
 }
 
 fn decode_axml_utf16_len(buf: &[u8], pos: &mut usize) -> Option<usize> {
-    let u0 = read_u16_le(buf, *pos)?;
+    let u0 = read_le_u16(buf, *pos)?;
     *pos = pos.checked_add(2)?;
     if (u0 & 0x8000) != 0 {
-        let u1 = read_u16_le(buf, *pos)?;
+        let u1 = read_le_u16(buf, *pos)?;
         *pos = pos.checked_add(2)?;
         Some((((u0 & 0x7FFF) as usize) << 16) | (u1 as usize))
     } else {
@@ -80,9 +70,9 @@ fn parse_axml_string_pool(chunk: &[u8], header_size: usize) -> Result<Vec<String
     if header_size < 28 || chunk.len() < 28 {
         return Err("truncated AXML string pool header".to_owned());
     }
-    let string_count = read_u32_le(chunk, 8).ok_or("truncated AXML stringCount")? as usize;
-    let flags = read_u32_le(chunk, 16).ok_or("truncated AXML flags")?;
-    let strings_start = read_u32_le(chunk, 20).ok_or("truncated AXML stringsStart")? as usize;
+    let string_count = read_le_u32(chunk, 8).ok_or("truncated AXML stringCount")? as usize;
+    let flags = read_le_u32(chunk, 16).ok_or("truncated AXML flags")?;
+    let strings_start = read_le_u32(chunk, 20).ok_or("truncated AXML stringsStart")? as usize;
     if string_count > 1_000_000 || strings_start > chunk.len() {
         return Err("invalid AXML string pool bounds".to_owned());
     }
@@ -92,7 +82,7 @@ fn parse_axml_string_pool(chunk: &[u8], header_size: usize) -> Result<Vec<String
         let off_pos = header_size
             .checked_add(i.checked_mul(4).ok_or("AXML offset table overflow")?)
             .ok_or("AXML offset table overflow")?;
-        let rel = read_u32_le(chunk, off_pos).ok_or("truncated AXML string offset")? as usize;
+        let rel = read_le_u32(chunk, off_pos).ok_or("truncated AXML string offset")? as usize;
         let mut cur = strings_start
             .checked_add(rel)
             .ok_or("AXML string data offset overflow")?;
@@ -134,9 +124,9 @@ fn parse_axml_declares_request_install(bytes: &[u8]) -> Result<bool, String> {
     if bytes.len() < 8 {
         return Err("AXML buffer too short".to_owned());
     }
-    let root_type = read_u16_le(bytes, 0).ok_or("truncated AXML root type")?;
-    let root_hdr = read_u16_le(bytes, 2).ok_or("truncated AXML root header size")? as usize;
-    let root_size = read_u32_le(bytes, 4).ok_or("truncated AXML root size")? as usize;
+    let root_type = read_le_u16(bytes, 0).ok_or("truncated AXML root type")?;
+    let root_hdr = read_le_u16(bytes, 2).ok_or("truncated AXML root header size")? as usize;
+    let root_size = read_le_u32(bytes, 4).ok_or("truncated AXML root size")? as usize;
     if root_type != RES_XML_TYPE || root_hdr < 8 || root_size > bytes.len() || root_size < root_hdr {
         return Err("invalid AXML root chunk header".to_owned());
     }
@@ -147,9 +137,9 @@ fn parse_axml_declares_request_install(bytes: &[u8]) -> Result<bool, String> {
         if pos.checked_add(8).is_none_or(|e| e > root_size) {
             return Err("truncated AXML child chunk header".to_owned());
         }
-        let chunk_type = read_u16_le(bytes, pos).ok_or("truncated AXML chunk type")?;
-        let header_size = read_u16_le(bytes, pos + 2).ok_or("truncated AXML chunk header size")? as usize;
-        let chunk_size = read_u32_le(bytes, pos + 4).ok_or("truncated AXML chunk size")? as usize;
+        let chunk_type = read_le_u16(bytes, pos).ok_or("truncated AXML chunk type")?;
+        let header_size = read_le_u16(bytes, pos + 2).ok_or("truncated AXML chunk header size")? as usize;
+        let chunk_size = read_le_u32(bytes, pos + 4).ok_or("truncated AXML chunk size")? as usize;
         let chunk_end = pos.checked_add(chunk_size).ok_or("AXML chunk size overflow")?;
         if chunk_size < 8 || header_size < 8 || header_size > chunk_size || chunk_end > root_size {
             return Err("invalid AXML chunk bounds".to_owned());
@@ -166,9 +156,9 @@ fn parse_axml_declares_request_install(bytes: &[u8]) -> Result<bool, String> {
                     return Err("truncated AXML start element".to_owned());
                 }
                 let name_idx = read_i32_le(chunk, ext + 4).ok_or("truncated AXML elem name")?;
-                let attr_start = read_u16_le(chunk, ext + 8).ok_or("truncated AXML attrStart")? as usize;
-                let attr_size = read_u16_le(chunk, ext + 10).ok_or("truncated AXML attrSize")? as usize;
-                let attr_count = read_u16_le(chunk, ext + 12).ok_or("truncated AXML attrCount")? as usize;
+                let attr_start = read_le_u16(chunk, ext + 8).ok_or("truncated AXML attrStart")? as usize;
+                let attr_size = read_le_u16(chunk, ext + 10).ok_or("truncated AXML attrSize")? as usize;
+                let attr_count = read_le_u16(chunk, ext + 12).ok_or("truncated AXML attrCount")? as usize;
 
                 let elem_name = usize::try_from(name_idx)
                     .ok()
@@ -187,7 +177,7 @@ fn parse_axml_declares_request_install(bytes: &[u8]) -> Result<bool, String> {
                         let a_name_idx = read_i32_le(chunk, a_off + 4).ok_or("truncated attr name")?;
                         let a_raw_val = read_i32_le(chunk, a_off + 8).ok_or("truncated attr raw")?;
                         let data_type = chunk[a_off + 15];
-                        let data_u32 = read_u32_le(chunk, a_off + 16).ok_or("truncated attr data")?;
+                        let data_u32 = read_le_u32(chunk, a_off + 16).ok_or("truncated attr data")?;
 
                         let attr_name = usize::try_from(a_name_idx)
                             .ok()
@@ -450,7 +440,7 @@ pub(crate) fn manifest_declares_request_install_packages(bytes: &[u8]) -> Result
         return Err("AndroidManifest.xml is empty".to_owned());
     }
     // 1. Android Binary XML (AXML) starts with RES_XML_TYPE (0x0003) + headerSize >= 8.
-    if bytes.len() >= 8 && read_u16_le(bytes, 0) == Some(RES_XML_TYPE) {
+    if bytes.len() >= 8 && read_le_u16(bytes, 0) == Some(RES_XML_TYPE) {
         return parse_axml_declares_request_install(bytes);
     }
     // 2. Plain text XML (after optional UTF-8 BOM / whitespace).

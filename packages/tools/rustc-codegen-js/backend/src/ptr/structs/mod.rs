@@ -385,7 +385,7 @@ fn fields_of(
             Shown::By(how) => {
                 let is_sub_map = how.len() == 1;
                 entry.extend(how);
-                if emit_off && (is_sub_map || seg_offs.len() > 1) {
+                if seg_offs.len() > 1 || (emit_off && is_sub_map) {
                     let meta = if seg_offs.len() > 1 {
                         jsast::array(seg_offs.into_iter().map(jsast::num).collect())
                     } else {
@@ -395,7 +395,7 @@ fn fields_of(
                 }
             }
             Shown::AsItIs => {
-                if emit_off && seg_offs.len() > 1 {
+                if seg_offs.len() > 1 {
                     entry.push(jsast::undefined());
                     entry.push(jsast::array(seg_offs.into_iter().map(jsast::num).collect()));
                 }

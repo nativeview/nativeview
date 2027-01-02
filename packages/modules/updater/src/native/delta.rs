@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::Path;
 
+use nativeview_codec::{ByteReader, CodecError};
 use nativeview_hash::{hex_lower, sha256_bytes};
 use zstd::zstd_safe::{self, CCtx, CParameter, DCtx, DParameter};
 
@@ -96,6 +97,10 @@ pub struct DeltaHeader {
     pub target_sha256: [u8; 32],
 }
 
+fn cut_off(error: CodecError) -> UpdaterError {
+    UpdaterError::DeltaApplyFailed(format!("delta header: {error}"))
+}
+
 /// Parses and validates the 96-byte `NVDELTA1` header from `delta`.
 pub fn parse_delta_header(delta: &[u8]) -> Result<DeltaHeader, UpdaterError> {
     if delta.len() < NVDELTA_HEADER_LEN {
@@ -105,29 +110,26 @@ pub fn parse_delta_header(delta: &[u8]) -> Result<DeltaHeader, UpdaterError> {
             NVDELTA_HEADER_LEN
         )));
     }
-    if &delta[0..8] != NVDELTA_MAGIC {
+    let mut header = ByteReader::new(delta);
+    if header.expect_magic(NVDELTA_MAGIC).is_err() {
         return Err(UpdaterError::DeltaApplyFailed(
             "invalid NVDELTA1 magic bytes".into(),
         ));
     }
-    let version = u32::from_le_bytes([delta[8], delta[9], delta[10], delta[11]]);
+    let version = header.read_u32().map_err(cut_off)?;
     if version != NVDELTA_VERSION {
         return Err(UpdaterError::DeltaApplyFailed(format!(
             "unsupported NVDELTA version {version}"
         )));
     }
-    let window_log = u32::from_le_bytes([delta[12], delta[13], delta[14], delta[15]]);
+    let window_log = header.read_u32().map_err(cut_off)?;
     if !(MIN_WINDOW_LOG..=MAX_WINDOW_LOG).contains(&window_log) {
         return Err(UpdaterError::DeltaApplyFailed(format!(
             "invalid NVDELTA window_log {window_log}"
         )));
     }
-    let base_len = u64::from_le_bytes([
-        delta[16], delta[17], delta[18], delta[19], delta[20], delta[21], delta[22], delta[23],
-    ]);
-    let target_len = u64::from_le_bytes([
-        delta[24], delta[25], delta[26], delta[27], delta[28], delta[29], delta[30], delta[31],
-    ]);
+    let base_len = header.read_u64().map_err(cut_off)?;
+    let target_len = header.read_u64().map_err(cut_off)?;
     if base_len > MAX_DELTA_BASE_BYTES {
         return Err(UpdaterError::DeltaApplyFailed(format!(
             "delta base_len {base_len} exceeds safety cap {MAX_DELTA_BASE_BYTES}"
@@ -138,10 +140,8 @@ pub fn parse_delta_header(delta: &[u8]) -> Result<DeltaHeader, UpdaterError> {
             "delta target_len {target_len} exceeds safety cap {MAX_DELTA_TARGET_BYTES}"
         )));
     }
-    let mut base_sha256 = [0u8; 32];
-    base_sha256.copy_from_slice(&delta[32..64]);
-    let mut target_sha256 = [0u8; 32];
-    target_sha256.copy_from_slice(&delta[64..96]);
+    let base_sha256 = header.read_array().map_err(cut_off)?;
+    let target_sha256 = header.read_array().map_err(cut_off)?;
 
     Ok(DeltaHeader {
         version,

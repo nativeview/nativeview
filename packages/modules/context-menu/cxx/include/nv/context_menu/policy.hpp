@@ -1,6 +1,7 @@
 // Single-source `CONTEXT_MENU_POLICY` geometry, timing, and RGBA palette accessors for C++20.
 #pragma once
 
+#include <nv/context_menu/nv_context_menu_panel_policy.generated.h>
 #include <nv/context_menu/nv_context_menu_policy.generated.h>
 #include <nv/paint_helpers.hpp>
 

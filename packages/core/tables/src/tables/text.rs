@@ -211,6 +211,29 @@ word_flags! {
     }
 }
 
+impl TextDecoration {
+    /// The points an offset of an underline stands for: itself, or a percentage of the font size
+    /// (CSS: of `1em`). `None` is `auto`, and so is a unit that a line of text has no size for.
+    #[inline]
+    pub fn underline_offset_points(offset: Length, font_size: f32) -> Option<f32> {
+        let points = if offset.is_percent() {
+            offset.value() * font_size / 100.0
+        } else if offset.is_points() {
+            offset.value()
+        } else {
+            return None;
+        };
+        points.is_finite().then_some(points)
+    }
+
+    /// The points a thickness of a line stands for, like [`Self::underline_offset_points`]. A
+    /// negative one is `auto`.
+    #[inline]
+    pub fn thickness_points(thickness: Length, font_size: f32) -> Option<f32> {
+        Self::underline_offset_points(thickness, font_size).filter(|&points| points >= 0.0)
+    }
+}
+
 /// Stroke style for text decoration lines (CSS `text-decoration-style`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
@@ -326,10 +349,24 @@ pub struct Typography {
     /// Inherited string [`TextOverflow::Token`] draws at the cut (an empty token clips).
     #[effect(paint)]
     pub text_overflow_token: Res<TextRes>,
+    /// Inherited color of the decoration lines (CSS `text-decoration-color`; `None` = the color of
+    /// the text, also where a state rule or the theme changes it).
+    #[effect(paint)]
+    pub text_decoration_color: Option<Rgba>,
+    /// Inherited thickness of the decoration lines (CSS `text-decoration-thickness`): points, or a
+    /// percentage of the font size; `auto` = the host's own.
+    #[effect(paint)]
+    #[default(Length::AUTO)]
+    pub text_decoration_thickness: Length,
+    /// Inherited distance from the baseline down to the top edge of an underline (CSS
+    /// `text-underline-offset`): points, or a percentage of the font size; `auto` = the host's own.
+    #[effect(paint)]
+    #[default(Length::AUTO)]
+    pub text_underline_offset: Length,
 }
 
 const _: () = {
-    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 14);
+    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 17);
 };
 
 /// Resolves explicitly set inherited text [`nativeview_abi::ColorRgba`] for `id` by walking

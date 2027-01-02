@@ -1,7 +1,5 @@
 mod blend_mask;
 mod border;
-mod border_shape;
-mod border_shape_edges;
 mod clip_squircle_fading;
 mod cutout_dash_shadow;
 mod damage_parity;
@@ -13,5 +11,5 @@ mod scrollbar_thumbs;
 mod semantic_tokens;
 mod skew_conic_deco;
 mod stacking_parity;
-mod text_selection;
+mod text;
 mod top_layer_promote_clip;

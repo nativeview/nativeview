@@ -30,7 +30,7 @@ both! {
         all_small_caps animate_bounce animate_none animate_ping animate_pulse animate_spin
         backface_hidden backface_visible border_flat_clip border_follow_curve
         capture_on_primary_down clip_path_none container_inline_size
-        container_size corner_square decoration_dashed decoration_dotted decoration_double
+        container_size corner_square decoration_current decoration_dashed decoration_dotted decoration_double
         decoration_solid decoration_wavy diagonal_fractions display_grid ease_in ease_in_out
         ease_linear ease_out flat_3d flex_1 flex_col flex_col_reverse flex_row flex_row_reverse
         grid_cols_subgrid grid_rows_subgrid group height_auto italic lining_nums ltr mask_none
@@ -87,7 +87,8 @@ both! {
         scroll_padding_top scroll_padding_x scroll_padding_y scroll_snap_align scroll_snap_axis
         scroll_snap_stop scroll_snap_strictness scrollbars sepia skew_x skew_y stripe_color
         stripe_color_semantic stylistic_set text_align
-        text_color text_decoration text_decoration_style text_overflow text_transform text_wrap
+        text_color text_decoration text_decoration_color text_decoration_style
+        text_decoration_thickness text_overflow text_transform text_underline_offset text_wrap
         touch_action transform_style translate_x translate_y translate_z user_select
         vertical_align visibility white_space width width_calc width_pct width_px z_index;
     (_, _, Vec<GradientStop>): linear_gradient mask_linear;

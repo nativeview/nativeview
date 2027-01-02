@@ -56,12 +56,12 @@ pub(crate) struct Block<'a> {
 }
 
 #[derive(Debug)]
-pub(crate) struct Node {
+pub(crate) struct Branch {
     pub(crate) key: Key,
     pub(crate) records: u32,
     pub(crate) tallies: Box<[Tally]>,
     /// Groups inside this one, in order. Only the innermost have rows.
-    pub(crate) groups: Vec<Node>,
+    pub(crate) groups: Vec<Branch>,
     pub(crate) rows: Vec<u32>,
     /// Places in `rows` that are empty from now on.
     gone: Vec<u32>,
@@ -133,8 +133,8 @@ impl Shape {
     }
 
     /// A group without rows. Only one that has some, or the whole view, is divided further.
-    pub(crate) fn node(&self, key: Key) -> Node {
-        Node {
+    pub(crate) fn node(&self, key: Key) -> Branch {
+        Branch {
             key,
             records: 0,
             tallies: self.totals.iter().map(|total| total.tally()).collect(),
@@ -146,20 +146,20 @@ impl Shape {
         }
     }
 
-    pub(crate) fn root(&self) -> Node {
+    pub(crate) fn root(&self) -> Branch {
         let mut root = self.node(Key::Nothing);
         root.groups = self.standing_groups(0);
         root
     }
 
-    fn standing_groups(&self, depth: usize) -> Vec<Node> {
+    fn standing_groups(&self, depth: usize) -> Vec<Branch> {
         let level = self.levels.get(depth);
         let keys = level.map_or(&[][..], |level| &level.always);
         keys.iter().map(|key| self.node(key.clone())).collect()
     }
 
     /// Where the group with this key is or would be.
-    pub(crate) fn find(&self, node: &Node, depth: usize, key: &Key, rows: Rows<'_>) -> Result<usize, usize> {
+    pub(crate) fn find(&self, node: &Branch, depth: usize, key: &Key, rows: Rows<'_>) -> Result<usize, usize> {
         let level = &self.levels[depth];
         let Some(column) = rows.columns.get(level.field) else {
             return Err(0);
@@ -170,7 +170,7 @@ impl Shape {
     /// The rows that stand at the place of `row`, which is below `root`, in the first group they are in.
     pub(crate) fn standing<'n>(
         &self,
-        mut node: &'n Node,
+        mut node: &'n Branch,
         rows: Rows<'_>,
         nest: &Nest,
         root: u32,
@@ -196,7 +196,7 @@ impl Shape {
     /// Notes that rows come or go, in every group they belong to.
     pub(crate) fn note(
         &self,
-        node: &mut Node,
+        node: &mut Branch,
         depth: usize,
         rows: Rows<'_>,
         nest: Option<&Nest>,
@@ -245,7 +245,7 @@ impl Shape {
     }
 
     /// Carries out what was noted. Returns whether there was anything.
-    pub(crate) fn settle(&self, node: &mut Node, depth: usize, rows: Rows<'_>, nest: Option<&Nest>) -> bool {
+    pub(crate) fn settle(&self, node: &mut Branch, depth: usize, rows: Rows<'_>, nest: Option<&Nest>) -> bool {
         if !std::mem::take(&mut node.touched) {
             return false;
         }
@@ -282,7 +282,7 @@ impl Shape {
 }
 
 /// Every row of these groups, more than once if it is in several.
-fn each_row(groups: &[Node], rows: &[u32], visit: &mut dyn FnMut(u32)) {
+fn each_row(groups: &[Branch], rows: &[u32], visit: &mut dyn FnMut(u32)) {
     rows.iter().for_each(|row| visit(*row));
     for group in groups {
         each_row(&group.groups, &group.rows, visit);

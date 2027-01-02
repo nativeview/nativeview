@@ -296,7 +296,10 @@ impl<'tcx> Collector<'tcx> {
                 }
                 if let TerminatorKind::Call { args, destination, .. } = &block.terminator.kind {
                     let dest_ty = self.monomorphize(destination.ty(&mir.local_decls, self.tcx).ty);
-                    let returns_raw = matches!(dest_ty.kind(), ty::RawPtr(..));
+                    let returns_raw = matches!(
+                        dest_ty.kind(),
+                        ty::RawPtr(..) | ty::Uint(ty::UintTy::Usize)
+                    );
                     if returns_raw {
                         for arg in args {
                             if let Some(src) = arg.node.place().and_then(|p| p.as_local()) {
@@ -310,10 +313,64 @@ impl<'tcx> Collector<'tcx> {
             }
             changed = references.len() != before;
         }
+        // A basic block is in a loop iff it can reach itself along >= 1 successor edge.
+        let n_blocks = mir.basic_blocks.len();
+        let mut in_loop = vec![false; n_blocks];
+        let mut visited = vec![false; n_blocks];
+        let mut stack = Vec::new();
+        for start in mir.basic_blocks.indices() {
+            visited.fill(false);
+            stack.clear();
+            for succ in mir.basic_blocks[start].terminator().successors() {
+                if succ == start {
+                    in_loop[start.as_usize()] = true;
+                    break;
+                }
+                if !visited[succ.as_usize()] {
+                    visited[succ.as_usize()] = true;
+                    stack.push(succ);
+                }
+            }
+            while !in_loop[start.as_usize()] && let Some(cur) = stack.pop() {
+                for succ in mir.basic_blocks[cur].terminator().successors() {
+                    if succ == start {
+                        in_loop[start.as_usize()] = true;
+                        break;
+                    }
+                    if !visited[succ.as_usize()] {
+                        visited[succ.as_usize()] = true;
+                        stack.push(succ);
+                    }
+                }
+            }
+        }
+        let mut in_loop_def = vec![false; mir.local_decls.len()];
+        let mut in_loop_dead = vec![false; mir.local_decls.len()];
+        for (bb, block) in mir.basic_blocks.iter_enumerated() {
+            if !in_loop[bb.as_usize()] { continue; }
+            for stmt in &block.statements {
+                match &stmt.kind {
+                    StatementKind::Assign(box (place, _)) if place.projection.is_empty() => {
+                        in_loop_def[place.local.as_usize()] = true;
+                    }
+                    StatementKind::StorageDead(local) => {
+                        in_loop_dead[local.as_usize()] = true;
+                    }
+                    _ => {}
+                }
+            }
+            if let TerminatorKind::Call { destination, .. } = &block.terminator().kind
+                && destination.projection.is_empty()
+            {
+                in_loop_def[destination.local.as_usize()] = true;
+            }
+        }
         for local in mir.local_decls.indices() {
-            let slot = &mut self.locals[local.as_usize()];
-            let is_arg = (1..=mir.arg_count).contains(&local.as_usize());
-            if slot.raw_borrowed && slot.defs + u32::from(is_arg) > 1 {
+            let idx = local.as_usize();
+            let slot = &mut self.locals[idx];
+            let is_arg = (1..=mir.arg_count).contains(&idx);
+            let persists_in_loop = in_loop_def[idx] && !in_loop_dead[idx];
+            if slot.raw_borrowed && (slot.defs + u32::from(is_arg) > 1 || persists_in_loop) {
                 slot.keeps_object = true;
                 slot.proj_defs += slot.defs;
             }

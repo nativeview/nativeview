@@ -51,7 +51,9 @@ use super::text::{
     write_font_family_css, write_font_style_css, write_line_clamp_css, write_line_height_css,
     write_script_font_size_css, LineClamp,
     write_text_decoration_css,
-    write_text_decoration_style_css, write_font_settings_css, write_text_overflow_css,
+    write_text_decoration_color_css, write_text_decoration_style_css,
+    write_text_decoration_thickness_css, write_text_underline_offset_css,
+    write_font_settings_css, write_text_overflow_css,
     write_text_transform_css, write_user_select_css, write_vertical_align_css,
 };
 
@@ -341,6 +343,15 @@ pub(super) fn write_visual_and_typography_css(
         }
         if t.is_text_decoration_style_explicit() {
             write_text_decoration_style_css(t.text_decoration_style(), out);
+        }
+        if t.is_text_decoration_color_explicit() {
+            write_text_decoration_color_css(t.text_decoration_color().map(ColorRgba::from), out);
+        }
+        if t.is_text_decoration_thickness_explicit() {
+            write_text_decoration_thickness_css(t.text_decoration_thickness(), out);
+        }
+        if t.is_text_underline_offset_explicit() {
+            write_text_underline_offset_css(t.text_underline_offset(), out);
         }
         if t.is_text_transform_explicit() {
             write_text_transform_css(t.text_transform(), out);

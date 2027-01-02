@@ -18,14 +18,15 @@ use nativeview_layout::{
     PlaceholderLayout, TextCluster, TextLayout, TextLine,
 };
 use nativeview_tables::tables::{
-    OverflowWrap, TextDecoration, TextDecorationStyle, VerticalAlign, WordBreak,
+    OverflowWrap, VerticalAlign, WordBreak,
 };
 
 use super::inline_flow_break::{
     break_with_text_wrap, place_lines, resolve_bidi_for_text, BreakScratch, FlowAtom, FlowLine,
     FlowLineItem, PlacedAtom, ShapedAtomCluster, ShapedAtomGlyph,
 };
-use super::{run_attrs, ParagraphGlyph, ShapedParagraph, TextDecorStroke};
+use super::shape::push_decor_strokes;
+use super::{run_attrs, ParagraphGlyph, ShapedParagraph};
 use crate::cache::{
     canonical_f32, is_min_content_probe, line_height_for, sanitize_font_size, sanitize_wrap_width,
     MIN_CONTENT_PROBE_WIDTH,
@@ -457,29 +458,8 @@ impl CosmicTextEngine {
                     } else {
                         for g in glyphs { emit_glyph(g); }
                     }
-                    let fs = sanitize_font_size(run.font_size);
-                    let thickness = (fs * 0.075).max(1.0);
-                    let deco = TextDecoration::from_bits_truncate(run.text_decoration);
-                    let style = TextDecorationStyle::from_word(u32::from(run.text_decoration_style));
-                    if deco.contains(TextDecoration::UNDERLINE) && p.w > 0.0 {
-                        out.decor_rects.push(TextDecorStroke {
-                            rect: LayoutRect { x: p.x, y: p.line_y + vshift + (fs * 0.14).max(1.5), width: p.w, height: thickness },
-                            color: fg, style,
-                        });
-                    }
-                    if deco.contains(TextDecoration::OVERLINE) && p.w > 0.0 {
-                        out.decor_rects.push(TextDecorStroke {
-                            rect: LayoutRect { x: p.x, y: p.line_y + vshift - fs * 0.85, width: p.w, height: thickness },
-                            color: fg, style,
-                        });
-                    }
-                    if deco.contains(TextDecoration::LINE_THROUGH) && p.w > 0.0 {
-                        out.decor_rects.push(TextDecorStroke {
-                            rect: LayoutRect { x: p.x, y: p.line_y + vshift - fs * 0.30, width: p.w, height: thickness },
-                            color: fg, style,
-                        });
-                    }
                 }
+                push_decor_strokes(run, p.x, p.w, p.line_y, &mut out.decor_rects);
                 if para.is_run_focused(*run_idx) && p.w > 0.0 {
                     out.focus_rects.push(LayoutRect { x: (p.x - 1.0).max(0.0), y: p.line_top, width: p.w + 2.0, height: p.line_height });
                 }

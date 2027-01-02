@@ -32,6 +32,12 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_TEXT_RUN_FLAG_NOWRAP: u8 = 1 << 2;
     /// `NvTextRun::run_flags`: run has `Visibility::Hidden` (occupies layout space, skipped during paint).
     pub const NV_TEXT_RUN_FLAG_HIDDEN: u8 = 1 << 3;
+    /// `NvTextRun::text_decoration_set`: the lines have a color of their own.
+    pub const NV_TEXT_DECORATION_SET_COLOR: u8 = 1 << 0;
+    /// `NvTextRun::text_decoration_set`: the lines have a thickness in points.
+    pub const NV_TEXT_DECORATION_SET_THICKNESS: u8 = 1 << 1;
+    /// `NvTextRun::text_decoration_set`: the underline has an offset in points.
+    pub const NV_TEXT_DECORATION_SET_OFFSET: u8 = 1 << 2;
     /// `NvParagraphSpan::text_wrap`: standard greedy line wrapping (`text-wrap: wrap`).
     pub const NV_TEXT_WRAP_WRAP: u8 = 0;
     /// `NvParagraphSpan::text_wrap`: suppress soft line wrapping (`text-wrap: nowrap`).
@@ -175,11 +181,11 @@ pub struct NvFontSetting {
     pub value: f32,
 }
 
-/// One styled UTF-8 text run inside a compiled paragraph (72 bytes, `align = 4`, zero pointers,
+/// One styled UTF-8 text run inside a compiled paragraph (84 bytes, `align = 4`, zero pointers,
 /// zero padding).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
-#[nativeview_abi(size = 72)]
+#[nativeview_abi(size = 84)]
 pub struct NvTextRun {
     /// UTF-8 byte offset within paragraph text.
     #[nativeview_abi(offset = 0, c_type = "NvArenaOffset")]
@@ -229,9 +235,10 @@ pub struct NvTextRun {
     /// `NV_TEXT_DECORATION_STYLE_*` (`0` = Solid, `1` = Double, `2` = Dotted, `3` = Dashed, `4` = Wavy).
     #[nativeview_abi(offset = 46)]
     pub text_decoration_style: u8,
-    /// Must be `0`.
+    /// `NV_TEXT_DECORATION_SET_*` bitflags: which of `text_decoration_color`,
+    /// `text_decoration_thickness` and `text_underline_offset` hold a value (the others are `auto`).
     #[nativeview_abi(offset = 47)]
-    pub _reserved: u8,
+    pub text_decoration_set: u8,
     /// Resolved inherited `nv.res.font_variations` `ResourceId` (`0` = normal/none).
     #[nativeview_abi(offset = 48)]
     pub font_variations: u32,
@@ -258,6 +265,51 @@ pub struct NvTextRun {
     /// Resolved inherited `nv.res.text` `ResourceId` for `Typography::font_family` (`0` = host default).
     #[nativeview_abi(offset = 68)]
     pub font_family: u32,
+    /// RGBA8888 color of the decoration lines when `NV_TEXT_DECORATION_SET_COLOR` is set; without
+    /// it they have `color`.
+    #[nativeview_abi(offset = 72)]
+    pub text_decoration_color: u32,
+    /// Thickness of every decoration line in logical points (finite, `>= 0`; hosts paint at least
+    /// one device pixel) when `NV_TEXT_DECORATION_SET_THICKNESS` is set; without it the host's own.
+    #[nativeview_abi(offset = 76)]
+    pub text_decoration_thickness: f32,
+    /// Distance in logical points from the baseline down to the top edge of the underline (finite,
+    /// negative raises) when `NV_TEXT_DECORATION_SET_OFFSET` is set; without it the host's own.
+    #[nativeview_abi(offset = 80)]
+    pub text_underline_offset: f32,
+}
+
+impl NvTextRun {
+    /// The color of the decoration lines: their own, else that of the text.
+    #[inline]
+    pub const fn decoration_color(&self) -> u32 {
+        if self.text_decoration_set & NV_TEXT_DECORATION_SET_COLOR != 0 {
+            self.text_decoration_color
+        } else {
+            self.color
+        }
+    }
+
+    /// The thickness of the decoration lines in logical points, `None` for the host's own.
+    #[inline]
+    pub const fn decoration_thickness(&self) -> Option<f32> {
+        if self.text_decoration_set & NV_TEXT_DECORATION_SET_THICKNESS != 0 {
+            Some(self.text_decoration_thickness)
+        } else {
+            None
+        }
+    }
+
+    /// The distance from the baseline down to the top edge of the underline in logical points,
+    /// `None` for the host's own.
+    #[inline]
+    pub const fn underline_offset(&self) -> Option<f32> {
+        if self.text_decoration_set & NV_TEXT_DECORATION_SET_OFFSET != 0 {
+            Some(self.text_underline_offset)
+        } else {
+            None
+        }
+    }
 }
 
 /// Compact published descriptor for one compiled paragraph root (40 bytes, `align = 4`, zero

@@ -343,10 +343,9 @@ pub fn resolve_items_topological(
 }
 
 /// Case-insensitive identity of a registry item name or spec (`visited` / `visiting` key).
+#[expect(clippy::disallowed_methods, reason = "the name is the key of a set")]
 fn registry_key(name: &str) -> String {
-    let mut key = name.to_owned();
-    key.make_ascii_lowercase();
-    key
+    name.to_ascii_lowercase()
 }
 
 fn visit_spec(

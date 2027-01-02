@@ -113,6 +113,45 @@ fn bake_static_responsive_for_viewport(store: &mut NodeStore, viewport: Viewport
     changes
 }
 
+/// Yoga does not measure what lies in a box without height (docs/UPSTREAM.md). Nobody sees it either.
+fn is_in_a_box_without_height(store: &NodeStore, id: NodeId, heights: impl Fn(NodeId) -> [Option<f32>; 2]) -> bool {
+    std::iter::successors(Some(id), |&n| store.parent(n)).any(|n| heights(n) == [Some(0.0); 2])
+}
+
+/// What stands around `id`, innermost first, and what is in it, with the style and the rectangle from both engines.
+fn nodes_around(
+    store: &NodeStore,
+    id: NodeId,
+    rects: impl Fn(NodeId) -> (Option<LayoutRect>, Option<LayoutRect>),
+) -> String {
+    use std::fmt::Write;
+    let describe = |out: &mut String, node: NodeId| {
+        let test_id = store.try_row::<nativeview_tables::tables::DebugId>(node).map_or("", |d| d.test_id());
+        let text = store.try_row::<TextContent>(node).map_or("", |t| t.text());
+        let (taffy, yoga) = rects(node);
+        let _ = write!(
+            out,
+            "\n#{} {test_id:?} {text:?}\n  taffy: {taffy:?}\n  yoga : {yoga:?}\n  {:?}",
+            node.raw(),
+            store.try_row::<Layout>(node).map(|l| {
+                let size = (l.width(), l.min_width(), l.max_width(), l.height());
+                (l.display(), l.flex_direction(), l.align_items(), size, l.flex_grow(), l.flex_shrink(), l.flex_basis())
+            }),
+        );
+    };
+    let mut out = String::from("\naround:");
+    for node in std::iter::successors(Some(id), |&n| store.parent(n)).take(8) {
+        describe(&mut out, node);
+    }
+    out.push_str("\ninside:");
+    let mut inside: Vec<_> = collect_subtree(store, id).into_iter().collect();
+    inside.sort_unstable();
+    for node in inside.into_iter().filter(|&n| n != id).take(16) {
+        describe(&mut out, node);
+    }
+    out
+}
+
 #[test]
 fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
     if !require_yoga_or_skip() {
@@ -416,6 +455,10 @@ fn parity_kitchen_sink_forms_overlays_layout_and_vertical_slider() {
                     assert_eq!(yoga.layout_of(id), None);
                     continue;
                 }
+                let heights = |n| [taffy.layout_of(n), yoga.layout_of(n)].map(|rect| rect.map(|r| r.height));
+                if is_in_a_box_without_height(store, id, heights) {
+                    continue;
+                }
                 let tr = taffy.layout_of(id).unwrap();
                 let yr = yoga.layout_of(id).unwrap();
                 let max_d = (tr.x - yr.x)
@@ -423,14 +466,10 @@ fn parity_kitchen_sink_forms_overlays_layout_and_vertical_slider() {
                     .max((tr.y - yr.y).abs())
                     .max((tr.width - yr.width).abs())
                     .max((tr.height - yr.height).abs());
-                let tid = store
-                    .try_row::<nativeview_tables::tables::DebugId>(id)
-                    .map(|d| d.test_id())
-                    .unwrap_or("");
                 assert!(
                     max_d <= max_xy_tol,
-                    "[kitchen-sink {label} {vp_name}] node #{} (tid={tid:?}) diverged by {max_d}px (> {max_xy_tol}px):\n  taffy: {tr:?}\n  yoga : {yr:?}",
-                    id.raw()
+                    "[kitchen-sink {label} {vp_name}] diverged by {max_d}px (> {max_xy_tol}px):{}",
+                    nodes_around(store, id, |n| (taffy.layout_of(n), yoga.layout_of(n)))
                 );
             }
         }

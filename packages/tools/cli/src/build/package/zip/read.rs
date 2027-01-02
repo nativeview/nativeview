@@ -8,6 +8,7 @@ use std::path::Path;
 
 use flate2::Crc;
 use flate2::read::DeflateDecoder;
+use nativeview_codec::{read_le_u16, read_le_u32, read_le_u64};
 
 use super::super::archive::normalize_archive_rel_path;
 use super::ZipCompression;
@@ -69,30 +70,21 @@ struct ParsedCdEntry {
     external_attr: u32,
 }
 
-fn read_u16_le(buf: &[u8], off: usize) -> Result<u16, String> {
-    let end = off.checked_add(2).ok_or_else(|| "zip u16 offset overflow".to_owned())?;
-    let slice = buf
-        .get(off..end)
-        .ok_or_else(|| format!("truncated zip u16 at offset {off}"))?;
-    Ok(u16::from_le_bytes([slice[0], slice[1]]))
+/// The reader of `nativeview-codec`, with an error that says where the archive ends too early.
+fn whole<T>(value: Option<T>, off: usize) -> Result<T, String> {
+    value.ok_or_else(|| format!("zip header cut off at offset {off}"))
 }
 
-fn read_u32_le(buf: &[u8], off: usize) -> Result<u32, String> {
-    let end = off.checked_add(4).ok_or_else(|| "zip u32 offset overflow".to_owned())?;
-    let slice = buf
-        .get(off..end)
-        .ok_or_else(|| format!("truncated zip u32 at offset {off}"))?;
-    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+fn le_u16(buf: &[u8], off: usize) -> Result<u16, String> {
+    whole(read_le_u16(buf, off), off)
 }
 
-fn read_u64_le(buf: &[u8], off: usize) -> Result<u64, String> {
-    let end = off.checked_add(8).ok_or_else(|| "zip u64 offset overflow".to_owned())?;
-    let slice = buf
-        .get(off..end)
-        .ok_or_else(|| format!("truncated zip u64 at offset {off}"))?;
-    Ok(u64::from_le_bytes([
-        slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
-    ]))
+fn le_u32(buf: &[u8], off: usize) -> Result<u32, String> {
+    whole(read_le_u32(buf, off), off)
+}
+
+fn le_u64(buf: &[u8], off: usize) -> Result<u64, String> {
+    whole(read_le_u64(buf, off), off)
 }
 
 fn read_exact_at(file: &mut File, offset: u64, len: usize) -> Result<Vec<u8>, String> {
@@ -122,8 +114,8 @@ fn parse_zip64_extra(
     while let Some(data_start) = off.checked_add(4)
         && data_start <= extra.len()
     {
-        let header_id = read_u16_le(extra, off)?;
-        let data_len = usize::from(read_u16_le(extra, off.checked_add(2).ok_or("zip extra overflow")?)?);
+        let header_id = le_u16(extra, off)?;
+        let data_len = usize::from(le_u16(extra, off.checked_add(2).ok_or("zip extra overflow")?)?);
         let data_end = data_start
             .checked_add(data_len)
             .ok_or_else(|| "zip extra field length overflow".to_owned())?;
@@ -134,7 +126,7 @@ fn parse_zip64_extra(
             let block = &extra[data_start..data_end];
             let mut cur = 0usize;
             let uncomp_size = if need_uncomp {
-                let v = read_u64_le(block, cur)
+                let v = le_u64(block, cur)
                     .map_err(|_| "ZIP64 extra field missing uncompressed size".to_owned())?;
                 cur = cur.checked_add(8).ok_or_else(|| "ZIP64 extra cursor overflow".to_owned())?;
                 Some(v)
@@ -142,7 +134,7 @@ fn parse_zip64_extra(
                 None
             };
             let comp_size = if need_comp {
-                let v = read_u64_le(block, cur)
+                let v = le_u64(block, cur)
                     .map_err(|_| "ZIP64 extra field missing compressed size".to_owned())?;
                 cur = cur.checked_add(8).ok_or_else(|| "ZIP64 extra cursor overflow".to_owned())?;
                 Some(v)
@@ -150,7 +142,7 @@ fn parse_zip64_extra(
                 None
             };
             let local_offset = if need_local_off {
-                let v = read_u64_le(block, cur)
+                let v = le_u64(block, cur)
                     .map_err(|_| "ZIP64 extra field missing local header offset".to_owned())?;
                 Some(v)
             } else {
@@ -185,9 +177,9 @@ fn parse_central_directory_from_file(
         .checked_add(eocd_rel as u64)
         .ok_or_else(|| "zip EOCD offset overflow".to_owned())?;
 
-    let mut total_entries = u64::from(read_u16_le(&tail, eocd_rel + 10)?);
-    let mut cd_size = u64::from(read_u32_le(&tail, eocd_rel + 12)?);
-    let mut cd_offset = u64::from(read_u32_le(&tail, eocd_rel + 16)?);
+    let mut total_entries = u64::from(le_u16(&tail, eocd_rel + 10)?);
+    let mut cd_size = u64::from(le_u32(&tail, eocd_rel + 12)?);
+    let mut cd_offset = u64::from(le_u32(&tail, eocd_rel + 16)?);
 
     if eocd_abs >= 20 {
         let loc_off = eocd_abs - 20;
@@ -199,7 +191,7 @@ fn parse_central_directory_from_file(
             read_exact_at(file, loc_off, 20)?
         };
         if &loc[0..4] == b"PK\x06\x07" {
-            let eocd64_off = read_u64_le(&loc, 8)?;
+            let eocd64_off = le_u64(&loc, 8)?;
             let eocd64_end = eocd64_off
                 .checked_add(56)
                 .ok_or_else(|| "ZIP64 EOCD offset overflow".to_owned())?;
@@ -210,9 +202,9 @@ fn parse_central_directory_from_file(
             if &eocd64[0..4] != b"PK\x06\x06" {
                 return Err("invalid ZIP64 EOCD signature".to_owned());
             }
-            total_entries = read_u64_le(&eocd64, 32)?;
-            cd_size = read_u64_le(&eocd64, 40)?;
-            cd_offset = read_u64_le(&eocd64, 48)?;
+            total_entries = le_u64(&eocd64, 32)?;
+            cd_size = le_u64(&eocd64, 40)?;
+            cd_offset = le_u64(&eocd64, 48)?;
         }
     }
 
@@ -249,15 +241,15 @@ fn parse_central_directory_from_file(
         if cd_bytes.get(pos..pos + 4) != Some(b"PK\x01\x02") || hdr_end > cd_bytes.len() {
             return Err(format!("invalid central directory signature at offset {pos}"));
         }
-        let method_id = read_u16_le(&cd_bytes, pos + 10)?;
-        let expected_crc = read_u32_le(&cd_bytes, pos + 16)?;
-        let comp32 = read_u32_le(&cd_bytes, pos + 20)?;
-        let uncomp32 = read_u32_le(&cd_bytes, pos + 24)?;
-        let name_len = usize::from(read_u16_le(&cd_bytes, pos + 28)?);
-        let extra_len = usize::from(read_u16_le(&cd_bytes, pos + 30)?);
-        let comment_len = usize::from(read_u16_le(&cd_bytes, pos + 32)?);
-        let external_attr = read_u32_le(&cd_bytes, pos + 38)?;
-        let local_off32 = read_u32_le(&cd_bytes, pos + 42)?;
+        let method_id = le_u16(&cd_bytes, pos + 10)?;
+        let expected_crc = le_u32(&cd_bytes, pos + 16)?;
+        let comp32 = le_u32(&cd_bytes, pos + 20)?;
+        let uncomp32 = le_u32(&cd_bytes, pos + 24)?;
+        let name_len = usize::from(le_u16(&cd_bytes, pos + 28)?);
+        let extra_len = usize::from(le_u16(&cd_bytes, pos + 30)?);
+        let comment_len = usize::from(le_u16(&cd_bytes, pos + 32)?);
+        let external_attr = le_u32(&cd_bytes, pos + 38)?;
+        let local_off32 = le_u32(&cd_bytes, pos + 42)?;
 
         let name_start = hdr_end;
         let name_end = name_start
@@ -361,15 +353,15 @@ fn decode_single_entry(
     if &lfh[0..4] != b"PK\x03\x04" {
         return Err(format!("invalid local file header signature for '{}'", rec.path));
     }
-    let lfh_method = read_u16_le(&lfh, 8)?;
+    let lfh_method = le_u16(&lfh, 8)?;
     if lfh_method != rec.method_id {
         return Err(format!(
             "zip local header compression method ({lfh_method}) disagrees with central directory ({}) for '{}'",
             rec.method_id, rec.path
         ));
     }
-    let lfh_name_len = u64::from(read_u16_le(&lfh, 26)?);
-    let lfh_extra_len = u64::from(read_u16_le(&lfh, 28)?);
+    let lfh_name_len = u64::from(le_u16(&lfh, 26)?);
+    let lfh_extra_len = u64::from(le_u16(&lfh, 28)?);
     let data_start = lfh_end
         .checked_add(lfh_name_len)
         .and_then(|v| v.checked_add(lfh_extra_len))

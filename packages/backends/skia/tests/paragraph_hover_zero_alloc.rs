@@ -57,7 +57,10 @@ fn inline_link_hover_toggle_is_zero_alloc_zero_relayout_single_chunk() {
         let mut hover_patch = RowPatch::new();
         hover_patch
             .set(Typography::COLOR, Rgba::rgb(220, 38, 38))
-            .set(Typography::TEXT_DECORATION, TextDecoration::UNDERLINE);
+            .set(Typography::TEXT_DECORATION, TextDecoration::UNDERLINE)
+            .set(Typography::TEXT_DECORATION_COLOR, Some(Rgba::rgb(37, 99, 235)))
+            .set(Typography::TEXT_DECORATION_THICKNESS, Length::percent(10.0))
+            .set(Typography::TEXT_UNDERLINE_OFFSET, Length::points(4.0));
         let rules = StyleRules::new(vec![StyleRule::state(
             InteractionState::HOVER,
             hover_patch,

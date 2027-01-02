@@ -18,13 +18,18 @@ use crate::theme::use_theme;
 
 /// The inputs of the position. `Copy`: every closure of the component takes one.
 #[derive(Clone, Copy)]
-pub(crate) struct HoverAnchor {
+pub struct HoverAnchor {
+    /// Opens and closes the content, and knows where the trigger is.
     pub intent: HoverIntentController,
     /// The element to stand beside, in place of the trigger.
     pub anchor_id: CopyProp<Option<Cow<'static, str>>>,
+    /// Where that element is, for a caller that knows it.
     pub anchor_rect: CopyProp<Option<Rect>>,
+    /// The size of the content, for a caller that knows it.
     pub overlay_size: CopyProp<Option<Size>>,
+    /// What the content has to stay inside of.
     pub viewport: CopyProp<Option<Viewport>>,
+    /// The side, the alignment and the distances.
     pub options: CopyProp<PositionOptions>,
     /// The size that counts until the content is measured, at a text scale of 1, and the largest scale it grows by.
     pub estimate: (Size, f32),
@@ -97,11 +102,16 @@ impl HoverAnchor {
 }
 
 /// The content at a [`nativeview_view::PortalTarget`], with the same hover, focus and `Escape` as the floating one.
-pub(crate) struct PlacedContent {
+pub struct PlacedContent {
+    /// The place, or `None` for content beside its trigger.
     pub portal: Option<PortalKey>,
+    /// Opens and closes the content.
     pub intent: HoverIntentController,
+    /// The `id` that the trigger refers to.
     pub id: String,
+    /// What the content is for a screen reader.
     pub role: AriaRole,
+    /// The `data-slot` of the content.
     pub slot: &'static str,
 }
 

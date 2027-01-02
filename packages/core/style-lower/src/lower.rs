@@ -15,6 +15,7 @@ use super::borders::{
     lower_stripe_color, lower_stripe_width,
 };
 use super::color_lower::{lower_color, semantic_color_tokens};
+use super::decoration::{decoration_length, lower_decoration_color};
 use super::filter::lower_filter;
 use super::grid::{
     lower_calc_expr, lower_grid_auto_flow, lower_grid_auto_track, lower_grid_template_call,
@@ -375,6 +376,15 @@ pub(crate) fn lower_utility(
         UtilityDecl::TextDecorationStyle(style) => {
             let ident = syn::Ident::new(&format!("{style:?}"), span);
             quote! { #target.text_decoration_style(#ms::TextDecorationStyle::#ident) }
+        }
+        UtilityDecl::TextDecorationColor(c) => lower_decoration_color(target, c, themed, span)?,
+        UtilityDecl::TextDecorationThickness(len) => {
+            let len = decoration_length(*len, themed);
+            quote! { #target.text_decoration_thickness(#len) }
+        }
+        UtilityDecl::TextUnderlineOffset(len) => {
+            let len = decoration_length(*len, themed);
+            quote! { #target.text_underline_offset(#len) }
         }
         UtilityDecl::ListStyleType(kind) => {
             let ms = quote! { ::nativeview_style::__macro_support::ListStyleType };

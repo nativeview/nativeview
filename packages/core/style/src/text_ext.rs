@@ -1,22 +1,23 @@
 //! The less common inherited typography on [`TypedStyle`], kept out of line: list markers
 //! (`list-style-type`, `list-style-position`, `::marker { content }`, `::marker { color }`), the
 //! line clamp (`line-clamp`) and the mark at its cut (`text-overflow`), superscript / subscript
-//! (`vertical-align`) and OpenType features (`font-feature-settings`, `font-variant-numeric`). All
-//! are inherited `Typography` fields, so setting them on a container styles every text inside it.
+//! (`vertical-align`), how decoration lines look (`text-decoration-*`, `text-underline-offset`)
+//! and OpenType features (`font-feature-settings`, `font-variant-numeric`). All are inherited
+//! `Typography` fields, so setting them on a container styles every text inside it.
 
 use crate::origins;
 use std::borrow::Cow;
 use std::num::NonZeroU16;
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::{NodeId, TextRes, Transaction};
+use nativeview_store::{Length, NodeId, Rgba, TextRes, Transaction};
 use nativeview_tables::font_settings::FontFeatures;
 use nativeview_tables::tables::{
     ListStylePosition, ListStyleType, TextDecorationStyle, TextOverflow, TextWrap, Typography,
     VerticalAlign,
 };
 
-use crate::payload::{scalars, TxTableSink};
+use crate::payload::{StyleWordSink, TxTableSink};
 use crate::TypedStyle;
 
 /// The out-of-line typography of a [`TypedStyle`]; `None` fields are left untouched.
@@ -40,6 +41,12 @@ pub struct TextExt {
     pub vertical_align: Option<VerticalAlign>,
     /// Decoration line stroke pattern (`text-decoration-style`).
     pub text_decoration_style: Option<TextDecorationStyle>,
+    /// Color of decoration lines (`text-decoration-color`; `Some(None)` = the color of the text).
+    pub text_decoration_color: Option<Option<ColorRgba>>,
+    /// Thickness of decoration lines (`text-decoration-thickness`).
+    pub text_decoration_thickness: Option<Length>,
+    /// Distance from the baseline to the underline (`text-underline-offset`).
+    pub text_underline_offset: Option<Length>,
     /// Line-wrapping algorithm (`text-wrap: wrap | nowrap | balance | pretty`).
     pub text_wrap: Option<TextWrap>,
     /// OpenType feature list (`font-feature-settings`; an empty list resets to `normal`).
@@ -57,6 +64,9 @@ macro_rules! text_ext_fields {
         $m!(text_overflow, text_overflow, clear_text_overflow, TEXT_OVERFLOW, |v| v);
         $m!(vertical_align, vertical_align, clear_vertical_align, VERTICAL_ALIGN, |v| v);
         $m!(text_decoration_style, text_decoration_style, clear_text_decoration_style, TEXT_DECORATION_STYLE, |v| v);
+        $m!(text_decoration_color, text_decoration_color, clear_text_decoration_color, TEXT_DECORATION_COLOR, |v| v.map(Rgba::from));
+        $m!(text_decoration_thickness, text_decoration_thickness, clear_text_decoration_thickness, TEXT_DECORATION_THICKNESS, |v| v);
+        $m!(text_underline_offset, text_underline_offset, clear_text_underline_offset, TEXT_UNDERLINE_OFFSET, |v| v);
         $m!(text_wrap, text_wrap, clear_text_wrap, TEXT_WRAP, |v| v);
     };
 }
@@ -74,6 +84,23 @@ macro_rules! text_ext_text_resources {
         $m!(marker, list_marker, list_marker_with, clear_list_marker);
         $m!(text_overflow_token, text_overflow_token, text_overflow_token_with, clear_text_overflow_token);
     };
+}
+
+/// Writes every scalar [`TextExt`] field that differs from `prev` into `sink`.
+#[inline]
+pub(crate) fn lower_text_ext_scalars(
+    ext: &TextExt,
+    prev: Option<&TextExt>,
+    sink: &mut impl StyleWordSink<Typography>,
+) {
+    macro_rules! lower {
+        ($f:ident, $set:ident, $clear:ident, $prop:ident, |$v:ident| $value:expr) => {
+            if let Some($v) = ext.$f.filter(|_| prev.is_none_or(|p| p.$f != ext.$f)) {
+                sink.set(Typography::$prop, $value);
+            }
+        };
+    }
+    text_ext_fields!(lower);
 }
 
 impl TextExt {
@@ -199,6 +226,35 @@ impl TypedStyle {
         self.text_decoration_style(TextDecorationStyle::Wavy)
     }
 
+    /// Sets the color of underlines, overlines and strike-throughs (`text-decoration-color`).
+    /// Without one they have the color of the text.
+    pub fn text_decoration_color(mut self, color: ColorRgba) -> Self {
+        self.text_ext_mut().text_decoration_color = Some(Some(color));
+        self
+    }
+
+    /// Gives decoration lines the color of the text again (`text-decoration-color: currentcolor`).
+    pub fn decoration_current(mut self) -> Self {
+        self.text_ext_mut().text_decoration_color = Some(None);
+        self
+    }
+
+    /// Sets how thick underlines, overlines and strike-throughs are
+    /// (`text-decoration-thickness`): [`Length::points`], [`Length::percent`] of the font size, or
+    /// [`Length::AUTO`]. A line is never thinner than one pixel of the screen.
+    pub fn text_decoration_thickness(mut self, thickness: Length) -> Self {
+        self.text_ext_mut().text_decoration_thickness = Some(thickness);
+        self
+    }
+
+    /// Sets how far the top edge of an underline is below the baseline (`text-underline-offset`):
+    /// [`Length::points`], [`Length::percent`] of the font size, or [`Length::AUTO`]. Overlines
+    /// and strike-throughs do not move.
+    pub fn text_underline_offset(mut self, offset: Length) -> Self {
+        self.text_ext_mut().text_underline_offset = Some(offset);
+        self
+    }
+
     /// Sets CSS `text-wrap` (`Wrap`, `NoWrap`, `Balance`, or `Pretty`).
     pub fn text_wrap(mut self, mode: TextWrap) -> Self {
         self.text_ext_mut().text_wrap = Some(mode);
@@ -234,19 +290,16 @@ impl TypedStyle {
     pub(crate) fn apply_text_ext(&self, prev: Option<&TypedStyle>, tx: &mut Transaction<'_>, node: NodeId) {
         let Some(e) = self.text_ext_value() else { return };
         let p = prev.and_then(TypedStyle::text_ext_value);
-        let has_scalar = e.list_kind.is_some_and(|_| p.is_none_or(|p| p.list_kind != e.list_kind))
-            || e.list_position.is_some_and(|_| p.is_none_or(|p| p.list_position != e.list_position))
-            || e.marker_color.is_some_and(|_| p.is_none_or(|p| p.marker_color != e.marker_color))
-            || e.max_lines.is_some_and(|_| p.is_none_or(|p| p.max_lines != e.max_lines))
-            || e.text_overflow.is_some_and(|_| p.is_none_or(|p| p.text_overflow != e.text_overflow))
-            || e.vertical_align.is_some_and(|_| p.is_none_or(|p| p.vertical_align != e.vertical_align))
-            || e.text_decoration_style
-                .is_some_and(|_| p.is_none_or(|p| p.text_decoration_style != e.text_decoration_style))
-            || e.text_wrap
-                .is_some_and(|_| p.is_none_or(|p| p.text_wrap != e.text_wrap));
+        let mut has_scalar = false;
+        macro_rules! differs {
+            ($f:ident, $($rest:tt)*) => {
+                has_scalar |= e.$f.is_some() && p.is_none_or(|p| p.$f != e.$f);
+            };
+        }
+        text_ext_fields!(differs);
         if has_scalar {
             let mut sink = TxTableSink::<Typography>::new(tx.edit_row_writer::<Typography>(node));
-            scalars::lower_text_ext_scalars(e, p, &mut sink);
+            lower_text_ext_scalars(e, p, &mut sink);
         }
         if nativeview_tables::usage::list_style_used()
             && let Some(v) = e.marker.as_deref().filter(|_| p.is_none_or(|p| p.marker != e.marker))

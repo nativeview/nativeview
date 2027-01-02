@@ -126,7 +126,7 @@ pub(super) fn emit_dev_registry_methods(
             }
         };
 
-        let init_var = format_ident!("__nv_dev_field_{idx}");
+        let init_var = format_ident!("__nv_dev_field_{}", idx);
         if is_children {
             build_field_inits.push(quote! {
                 let #init_var: #ty = if let ::core::option::Option::Some(__nv_ch) = __nv_children.take() {
@@ -194,7 +194,7 @@ pub(super) fn emit_dev_registry_methods(
     };
 
     let init_vars: Vec<Ident> = (0..prop_count)
-        .map(|i| format_ident!("__nv_dev_field_{i}"))
+        .map(|i| format_ident!("__nv_dev_field_{}", i))
         .collect();
 
     Some(quote! {

@@ -1,11 +1,12 @@
 //! Text declaration writers shared by the stylesheet, patch and inline paths: `font-style`,
-//! `text-transform`, `text-decoration-line`, `user-select`, the line clamp with its
+//! `text-transform`, `text-decoration-*`, `text-underline-offset`, `user-select`, the line clamp with its
 //! `text-overflow`, OpenType settings (`font-variation-settings` / `font-feature-settings`),
 //! superscript / subscript (`vertical-align`), CSS strings, and the `font-family` guard.
 
 use core::num::NonZeroU16;
 
 use nativeview_abi::num::{format_f64, write_u64};
+use nativeview_abi::ColorRgba;
 use nativeview_store::{Length, NodeStore, ResourceId};
 use nativeview_tables::font_settings::{
     Axes, Features, FontSetting, FontSettingKind, FontSettings, FontSettingsView,
@@ -99,6 +100,35 @@ pub fn write_text_decoration_css(deco: TextDecoration, out: &mut String) {
 pub fn write_text_decoration_style_css(style: TextDecorationStyle, out: &mut String) {
     out.push_str("text-decoration-style:");
     out.push_str(style.keyword());
+    out.push(';');
+}
+
+/// Emits CSS `text-decoration-color` (`None` = the color of the text).
+pub fn write_text_decoration_color_css(color: Option<ColorRgba>, out: &mut String) {
+    out.push_str("text-decoration-color:");
+    match color {
+        Some(color) => color.write_css(out),
+        None => out.push_str("currentcolor"),
+    }
+    out.push(';');
+}
+
+/// Emits CSS `text-decoration-thickness`.
+pub fn write_text_decoration_thickness_css(thickness: Length, out: &mut String) {
+    let valid = TextDecoration::thickness_points(thickness, 1.0).is_some();
+    write_decoration_length("text-decoration-thickness:", thickness, valid, out);
+}
+
+/// Emits CSS `text-underline-offset`.
+pub fn write_text_underline_offset_css(offset: Length, out: &mut String) {
+    let valid = TextDecoration::underline_offset_points(offset, 1.0).is_some();
+    write_decoration_length("text-underline-offset:", offset, valid, out);
+}
+
+/// What native hosts take for `auto` (a unit that text has no size for) is `auto` here too.
+fn write_decoration_length(property: &str, length: Length, valid: bool, out: &mut String) {
+    out.push_str(property);
+    super::write_compact_length(if valid { length } else { Length::AUTO }, out);
     out.push(';');
 }
 

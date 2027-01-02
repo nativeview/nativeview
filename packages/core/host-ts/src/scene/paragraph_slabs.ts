@@ -4,6 +4,9 @@
  */
 import {
   NV_PARAGRAPH_SPAN_LAYOUT,
+  NV_TEXT_DECORATION_SET_COLOR,
+  NV_TEXT_DECORATION_SET_OFFSET,
+  NV_TEXT_DECORATION_SET_THICKNESS,
   NV_TEXT_RUN_LAYOUT,
 } from '../generated/nv_abi.generated.ts';
 
@@ -51,6 +54,12 @@ export interface TextRun {
   readonly textDecoration: number;
   readonly runFlags: number;
   readonly textDecorationStyle: number;
+  /** RGBA color of the decoration lines (`null` = `color`). */
+  readonly textDecorationColor: number | null;
+  /** Thickness of the decoration lines in logical points (`null` = the host's own). */
+  readonly textDecorationThickness: number | null;
+  /** Distance from the baseline down to the underline in logical points (`null` = the host's own). */
+  readonly textUnderlineOffset: number | null;
   readonly fontVariations: number;
   /** `nv.res.font_features` resource id (`0` = normal). */
   readonly fontFeatures: number;
@@ -84,6 +93,7 @@ export function decodeParagraphRuns(paraRuns: DataView, runOff: number, runLen: 
   const out: TextRun[] = [];
   for (let k = 0; k < runLen; k++) {
     const at = (runOff + k) * RUN.size;
+    const set = paraRuns.getUint8(at + RUN.textDecorationSet);
     out.push({
       textOff: paraRuns.getUint32(at + RUN.textOff, true),
       textLen: paraRuns.getUint32(at + RUN.textLen, true),
@@ -101,6 +111,12 @@ export function decodeParagraphRuns(paraRuns: DataView, runOff: number, runLen: 
       textDecoration: paraRuns.getUint8(at + RUN.textDecoration),
       runFlags: paraRuns.getUint8(at + RUN.runFlags),
       textDecorationStyle: paraRuns.getUint8(at + RUN.textDecorationStyle),
+      textDecorationColor:
+        set & NV_TEXT_DECORATION_SET_COLOR ? paraRuns.getUint32(at + RUN.textDecorationColor, true) : null,
+      textDecorationThickness:
+        set & NV_TEXT_DECORATION_SET_THICKNESS ? paraRuns.getFloat32(at + RUN.textDecorationThickness, true) : null,
+      textUnderlineOffset:
+        set & NV_TEXT_DECORATION_SET_OFFSET ? paraRuns.getFloat32(at + RUN.textUnderlineOffset, true) : null,
       fontVariations: paraRuns.getUint32(at + RUN.fontVariations, true),
       fontFeatures: paraRuns.getUint32(at + RUN.fontFeatures, true),
       baselineShift: paraRuns.getFloat32(at + RUN.baselineShift, true),

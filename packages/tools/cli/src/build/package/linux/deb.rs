@@ -83,9 +83,8 @@ pub(crate) fn md5_hex(data: &[u8]) -> String {
 
     for chunk in padded.as_chunks::<64>().0 {
         let mut m = [0u32; 16];
-        for (i, slot) in m.iter_mut().enumerate() {
-            let off = i * 4;
-            *slot = u32::from_le_bytes([chunk[off], chunk[off + 1], chunk[off + 2], chunk[off + 3]]);
+        for (slot, word) in m.iter_mut().zip(chunk.as_chunks::<4>().0) {
+            *slot = u32::from_le_bytes(*word);
         }
         let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
         for i in 0..64 {

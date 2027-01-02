@@ -5,7 +5,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_backend_web::css::write_store_node_css;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::StoreBackend;
-use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatch};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::paint::{BackgroundFill, GradientStop};
 use nativeview_tables::rules::{StyleRule, StyleRules};
@@ -82,6 +82,54 @@ fn base_and_hover_emit_skew_conic_gradient_and_text_decoration_style() {
     assert!(ssr.style_css.contains("text-decoration-style:wavy;"), "SSR: {}", ssr.style_css);
     assert!(ssr.style_css.contains("text-decoration-style:dotted;"), "SSR hover: {}", ssr.style_css);
     assert!(ssr.style_css.contains("skewX(20deg)"), "SSR hover: {}", ssr.style_css);
+}
+
+#[test]
+fn decoration_lines_have_color_thickness_and_offset_in_css_and_rules() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = |tx: &mut nativeview_store::Transaction<'_>, color, thickness, offset| {
+        let id = tx.create();
+        tx.edit::<Typography>(id)
+            .text_decoration_color(color)
+            .text_decoration_thickness(thickness)
+            .text_underline_offset(offset);
+        id
+    };
+    let red = Some(Rgba::rgb(255, 0, 0));
+    let mut tx = store.tx();
+    let set = node(&mut tx, red, Length::points(2.5), Length::percent(-10.0));
+    let auto = node(&mut tx, None, Length::AUTO, Length::AUTO);
+    // No size that a text has: the same `auto` as on native hosts.
+    let odd = node(&mut tx, None, Length::points(-1.0), Length::vw(3.0));
+    let rules = StyleRules::new(vec![StyleRule::state(
+        InteractionState::HOVER,
+        RowPatch::new()
+            .decoration_current()
+            .text_decoration_thickness(Length::percent(12.0))
+            .text_underline_offset(Length::points(4.0)),
+    )]);
+    tx.edit::<Responsive>(set).style_rules(Some(&rules));
+    tx.set_children(NodeId::ROOT, &[set, auto, odd]);
+    tx.commit_into(&mut changes);
+
+    let css = |id| {
+        let mut css = String::new();
+        write_store_node_css(&store, id, true, &mut css);
+        css
+    };
+    let base = "text-decoration-color:#ff0000;text-decoration-thickness:2.5px;text-underline-offset:-10%;";
+    let initial = "text-decoration-color:currentcolor;text-decoration-thickness:auto;text-underline-offset:auto;";
+    assert!(css(set).contains(base), "{}", css(set));
+    assert!(css(auto).contains(initial), "{}", css(auto));
+    assert!(css(odd).contains(initial), "{}", css(odd));
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let page = web.render_ssr(&store).style_css;
+    let hover = "text-decoration-color:currentcolor;text-decoration-thickness:12%;text-underline-offset:4px;";
+    assert!(page.contains(hover), "{page}");
 }
 
 #[test]

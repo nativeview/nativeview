@@ -230,14 +230,11 @@ pub fn open_portable(
     }
     validate_magic_and_version(envelope, KIND_PORTABLE_ARGON2ID)?;
     let header = &envelope[..PORTABLE_HEADER_LEN];
-    let m_cost_kib = u32::from_le_bytes([header[6], header[7], header[8], header[9]]);
-    let t_cost = u32::from_le_bytes([header[10], header[11], header[12], header[13]]);
-    let p_cost = u32::from_le_bytes([header[14], header[15], header[16], header[17]]);
-    let params = KdfParams {
-        m_cost_kib,
-        t_cost,
-        p_cost,
+    let cost = |at: usize| {
+        nativeview_codec::read_le_u32(header, at)
+            .ok_or_else(|| VaultError::InvalidEnvelope("portable envelope too short".to_owned()))
     };
+    let params = KdfParams { m_cost_kib: cost(6)?, t_cost: cost(10)?, p_cost: cost(14)? };
     let argon_params = params.validate()?;
 
     let salt = &header[18..18 + SALT_LEN];

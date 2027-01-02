@@ -72,8 +72,8 @@ rule:
 id: rust-no-private-slice-byte-readers
 language: rust
 severity: error
-message: "Direct `from_le_bytes` binary decoding outside Tier-1/ABI allowlisted crates is banned; use `nativeview_codec::ByteReader`."
-note: "[stage: Post1B1D] Flags all hand-rolled `from_le_bytes` calls (free fns, `pub fn`, methods, closures, signed/float types) outside the explicit Tier-1/ABI/wire allowlist."
+message: "Do not put a number together from single bytes of a slice; use `nativeview_codec::ByteReader`, or `read_le_u32(bytes, off)` and its siblings."
+note: "Flags `from_le_bytes([b[0], b[1], …])` and `from_le_bytes(slice.try_into()…)`. Each such place checks the length by hand or panics. `from_le_bytes` of a whole array (`as_chunks`, `first_chunk`, a random number, a magic word) is no reader."
 files:
   - "packages/**/*.rs"
 ignores:
@@ -89,6 +89,9 @@ ignores:
   - "packages/framework/query/src/hydrate.rs"
   # Programs compiled by rustc_codegen_js to test its lowering of `core`'s own byte APIs.
   - "packages/tools/rustc-codegen-js/examples/**"
+  # Three places still to change, while the compiler has open changes of its owner (docs/BACKLOG.md).
+  - "packages/tools/rustc-codegen-js/backend/src/lower/consts/mod.rs"
+  - "packages/tools/rustc-codegen-js/backend/src/wbg/mod.rs"
   - "**/tests/**"
   - "**/benches/**"
   - "**/*_tests.rs"
@@ -100,6 +103,19 @@ rule:
   regex: '^from_le_bytes$'
   inside:
     kind: scoped_identifier
+    inside:
+      kind: call_expression
+      has:
+        field: arguments
+        any:
+          - has:
+              kind: array_expression
+              has:
+                kind: index_expression
+          - has:
+              stopBy: end
+              kind: field_identifier
+              regex: '^try_into$'
   not:
     matches: rust-in-test-code
 ---

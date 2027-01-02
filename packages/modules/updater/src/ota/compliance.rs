@@ -112,14 +112,11 @@ pub fn detect_native_binary_magic(bytes: &[u8]) -> Option<&'static str> {
         }
     }
     // Check full PE header via DOS `e_lfanew` pointer at offset 0x3C.
-    if bytes.len() >= 0x40 && bytes[0] == b'M' && bytes[1] == b'Z' {
-        let pe_offset =
-            u32::from_le_bytes([bytes[0x3C], bytes[0x3D], bytes[0x3E], bytes[0x3F]]) as usize;
-        if let Some(sig) = bytes.get(pe_offset..pe_offset.saturating_add(4))
-            && sig == b"PE\0\0"
-        {
-            return Some("PE");
-        }
+    if bytes.starts_with(b"MZ")
+        && let Some(pe_offset) = nativeview_codec::read_le_u32(bytes, 0x3C)
+        && bytes.get(pe_offset as usize..).is_some_and(|pe| pe.starts_with(b"PE\0\0"))
+    {
+        return Some("PE");
     }
     None
 }

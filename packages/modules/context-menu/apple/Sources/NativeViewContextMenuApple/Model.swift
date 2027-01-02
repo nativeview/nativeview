@@ -512,9 +512,9 @@ public struct NvContextMenuModel: Hashable, Sendable {
 
     public static var minWidthPx: Double { Double(NvContextMenuPolicy.contextMenuMinWidthPx) }
     public static var maxWidthPx: Double { Double(NvContextMenuPolicy.contextMenuMaxWidthPx) }
-    public static var cornerRadiusPx: Double { Double(NvContextMenuPolicy.contextMenuCornerRadiusPx) }
-    public static var previewDefaultRadiusPx: Double { Double(NvContextMenuPolicy.contextMenuPreviewDefaultRadiusPx) }
-    public static var longPressMs: Int { Int(NvContextMenuPolicy.contextMenuLongPressMs) }
+    public static var cornerRadiusPx: Double { Double(NvContextMenuPanelPolicy.contextMenuCornerRadiusPx) }
+    public static var previewDefaultRadiusPx: Double { Double(NvContextMenuPanelPolicy.contextMenuPreviewDefaultRadiusPx) }
+    public static var longPressMs: Int { Int(NvContextMenuPanelPolicy.contextMenuLongPressMs) }
 
     /// Resolves `spec.items`, splicing any resolved deferred entries in place.
     public func resolvedItems() -> [NvContextMenuItem] {

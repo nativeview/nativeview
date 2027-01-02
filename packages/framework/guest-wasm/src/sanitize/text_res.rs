@@ -21,13 +21,13 @@ impl Nv02Sanitizer {
         kind: Key64,
         blob: &[u8],
     ) -> Result<Option<Vec<u8>>, SanitizeError> {
-        if blob.len() < 4 {
+        let Some(byte_len) = nativeview_codec::read_le_u32(blob, 0) else {
             return Err(SanitizeError::MalformedResource {
                 kind: kind.0,
                 reason: "TextRes blob shorter than 1 word",
             });
-        }
-        let byte_len = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
+        };
+        let byte_len = byte_len as usize;
         if byte_len > MAX_TEXT_RES_BYTES {
             return Err(SanitizeError::MalformedResource {
                 kind: kind.0,

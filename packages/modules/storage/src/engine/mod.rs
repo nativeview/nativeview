@@ -218,7 +218,7 @@ impl KvStore {
             let db = reader.try_borrow().ok()?;
             match db.get_ref(key.as_bytes()).ok()? {
                 None => Some(0),
-                Some(bytes) => Some(u32::from_le_bytes(bytes.try_into().ok()?)),
+                Some(bytes) => Some(u32::from_le_bytes(*bytes.as_array()?)),
             }
         };
         let save = move |name: &str, count: u32| {

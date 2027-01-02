@@ -519,20 +519,56 @@ pub fn crc32_ieee(data: &[u8]) -> u32 {
     crc32_ieee_update(0, data)
 }
 
+/// The `N` bytes from `off` on, or `None` past the end of `bytes`.
+#[must_use]
+#[inline]
+const fn array_at<const N: usize>(bytes: &[u8], off: usize) -> Option<&[u8; N]> {
+    match bytes.split_at_checked(off) {
+        Some((_, tail)) => tail.first_chunk(),
+        None => None,
+    }
+}
+
 /// Reads a big-endian `u16` at `off`, or `None` past the end of `bytes`.
 #[must_use]
 #[inline]
 pub fn read_be_u16(bytes: &[u8], off: usize) -> Option<u16> {
-    let s = bytes.get(off..off.checked_add(2)?)?;
-    Some(u16::from_be_bytes([s[0], s[1]]))
+    array_at(bytes, off).copied().map(u16::from_be_bytes)
 }
 
 /// Reads a big-endian `u32` at `off`, or `None` past the end of `bytes`.
 #[must_use]
 #[inline]
 pub fn read_be_u32(bytes: &[u8], off: usize) -> Option<u32> {
-    let s = bytes.get(off..off.checked_add(4)?)?;
-    Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+    array_at(bytes, off).copied().map(u32::from_be_bytes)
+}
+
+/// Reads a big-endian `u64` at `off`, or `None` past the end of `bytes`.
+#[must_use]
+#[inline]
+pub fn read_be_u64(bytes: &[u8], off: usize) -> Option<u64> {
+    array_at(bytes, off).copied().map(u64::from_be_bytes)
+}
+
+/// Reads a little-endian `u16` at `off`, or `None` past the end of `bytes`.
+#[must_use]
+#[inline]
+pub fn read_le_u16(bytes: &[u8], off: usize) -> Option<u16> {
+    array_at(bytes, off).copied().map(u16::from_le_bytes)
+}
+
+/// Reads a little-endian `u32` at `off`, or `None` past the end of `bytes`.
+#[must_use]
+#[inline]
+pub fn read_le_u32(bytes: &[u8], off: usize) -> Option<u32> {
+    array_at(bytes, off).copied().map(u32::from_le_bytes)
+}
+
+/// Reads a little-endian `u64` at `off`, or `None` past the end of `bytes`.
+#[must_use]
+#[inline]
+pub fn read_le_u64(bytes: &[u8], off: usize) -> Option<u64> {
+    array_at(bytes, off).copied().map(u64::from_le_bytes)
 }
 
 /// Returns `true` for Unicode C1 controls (`U+0080..=U+009F`), Bidi overrides/isolates/marks

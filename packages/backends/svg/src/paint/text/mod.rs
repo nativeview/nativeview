@@ -10,9 +10,7 @@ use nativeview_compositor::SceneParagraph;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::tables::{CornerCurve, TextAlign};
 use nativeview_text::{
-    effective_paragraph_align, for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass,
-    sanitize_font_size, sanitize_font_weight, CosmicTextEngine, OutlineCommand, ShapedParagraph,
-    ShapedRuns,
+    CosmicTextEngine, effective_paragraph_align, for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass, OutlineCommand, sanitize_font_size, sanitize_font_weight, ShapedParagraph, ShapedRuns, TextDecorStroke,
 };
 
 use super::defs::DefRegistry;
@@ -135,6 +133,16 @@ pub(crate) fn paint_paragraph(
     for &(r, c) in &shaped.bg_rects {
         emit_offset_rect(body, rect, r, c);
     }
+    if TextDecorStroke::visible(&shaped.decor_rects, rect.height, false).next().is_some() {
+        // Outside the clip: an underline may lie below the box (`text-underline-offset`).
+        if needs_clip {
+            body.push_str("</g>");
+        }
+        emit_lines(body, rect, &shaped.decor_rects, false);
+        if needs_clip {
+            open_rect_clip(defs, body, rect);
+        }
+    }
 
     let mut group_open = false;
     let mut active_color = ColorRgba::TRANSPARENT;
@@ -184,10 +192,6 @@ pub(crate) fn paint_paragraph(
         body.push_str("</g>");
     }
 
-    for &s in &shaped.decor_rects {
-        emit_decor_stroke(body, rect, s);
-    }
-
     for &r in &shaped.focus_rects {
         let dst = LayoutRect { x: rect.x + r.x, y: rect.y + r.y, width: r.width, height: r.height };
         paint_border_rrect(body, dst, 2.0, 1.5, FOCUS_RING_COLOR, CornerCurve::Circular);
@@ -195,6 +199,17 @@ pub(crate) fn paint_paragraph(
 
     if needs_clip {
         body.push_str("</g>");
+    }
+
+    emit_lines(body, rect, &shaped.decor_rects, true);
+}
+
+/// Writes the lines of text that lie over the glyphs, or those behind them.
+fn emit_lines(body: &mut String, rect: LayoutRect, strokes: &[TextDecorStroke], over_text: bool) {
+    for s in TextDecorStroke::visible(strokes, rect.height, over_text) {
+        let (x0, x1) = (s.rect.x.max(0.0), (s.rect.x + s.rect.width).min(rect.width));
+        let visible = LayoutRect { x: x0, width: x1 - x0, ..s.rect };
+        emit_decor_stroke(body, rect, TextDecorStroke { rect: visible, ..s });
     }
 }
 
@@ -220,12 +235,7 @@ fn paragraph_needs_clip(rect: LayoutRect, para: &SceneParagraph, shaped: &Shaped
     if para.span.max_lines > 0 {
         return true;
     }
-    for r in shaped
-        .bg_rects
-        .iter()
-        .map(|&(r, _)| r)
-        .chain(shaped.decor_rects.iter().map(|s| s.rect))
-    {
+    for &(r, _) in &shaped.bg_rects {
         if r.x < -0.5
             || r.y < -0.5
             || r.x + r.width > rect.width + 0.5
@@ -397,7 +407,6 @@ mod tests {
     use nativeview_abi::ColorRgba;
     use nativeview_engine::LayoutRect;
     use nativeview_tables::tables::{TextAlign, TextDecorationStyle};
-    use nativeview_text::TextDecorStroke;
 
     #[test]
     fn wavy_decorations_are_bounded_by_the_serializable_geometry() {
@@ -405,7 +414,7 @@ mod tests {
         let rect = LayoutRect {x: 0., y:0.,width:100.,height:2.};
         let origin = LayoutRect{x:2_000_000., ..rect};
         decor::emit_decor_stroke(&mut out,origin,TextDecorStroke{
-            rect, color:ColorRgba::BLACK,style:TextDecorationStyle::Wavy,
+            rect, baseline: 0., color:ColorRgba::BLACK,style:TextDecorationStyle::Wavy, over_text: false,
         });
         assert!(out.is_empty(),"fully unrepresentable wave {out}");
     }
@@ -429,7 +438,7 @@ mod tests {
                     decor::emit_decor_stroke(
                         &mut out,
                         origin,
-                        TextDecorStroke { rect, color: ColorRgba::BLACK, style },
+                        TextDecorStroke { rect, baseline: 0., color: ColorRgba::BLACK, style, over_text: false },
                     );
                     assert!(out.is_empty(), "non-finite origin {origin:?} {style:?} emitted: {out}");
                 }

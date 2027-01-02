@@ -36,6 +36,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_checkbox::policy::CHECKBOX_POLICY,
     &nativeview_color_picker::policy::COLOR_PICKER_POLICY,
     &nativeview_context_menu::policy::CONTEXT_MENU_POLICY,
+    &nativeview_context_menu::policy::CONTEXT_MENU_PANEL_POLICY,
     &nativeview_context_menu::CONTEXT_MENU_WIRE_POLICY,
     &nativeview_date_picker::policy::DATE_PICKER_POLICY,
     &nativeview_lottie::policy::LOTTIE_POLICY,

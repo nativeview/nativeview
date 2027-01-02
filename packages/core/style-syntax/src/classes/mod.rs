@@ -12,6 +12,7 @@ mod layout;
 pub mod mask;
 pub(crate) mod parse_util;
 pub mod suggest;
+mod text;
 mod transform;
 mod types;
 pub mod utility;

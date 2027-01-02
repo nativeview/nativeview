@@ -56,6 +56,12 @@ pub struct TextStyle<F> {
     pub text_decoration: TextDecoration,
     /// Decoration line stroke pattern (`Solid`, `Double`, `Dotted`, `Dashed`, `Wavy`).
     pub text_decoration_style: TextDecorationStyle,
+    /// Color of the decoration lines (`None` = `color`).
+    pub text_decoration_color: Option<Rgba>,
+    /// Thickness of the decoration lines (`auto` = the host's own).
+    pub text_decoration_thickness: Length,
+    /// Distance from the baseline to the top edge of the underline (`auto` = the host's own).
+    pub text_underline_offset: Length,
     /// Text case transformation (`None`, `Uppercase`, `Lowercase`, `Capitalize`).
     pub text_transform: TextTransform,
     /// Maximum painted lines (`0` = unlimited); measured height never exceeds them.
@@ -102,6 +108,9 @@ impl<F: Default> Default for TextStyle<F> {
             text_align: TextAlign::Start,
             text_decoration: TextDecoration::EMPTY,
             text_decoration_style: TextDecorationStyle::Solid,
+            text_decoration_color: None,
+            text_decoration_thickness: Length::AUTO,
+            text_underline_offset: Length::AUTO,
             text_transform: TextTransform::None,
             max_lines: 0,
             font_variations: ResourceId::NONE,
@@ -132,6 +141,9 @@ impl<F> TextStyle<F> {
             text_align: self.text_align,
             text_decoration: self.text_decoration,
             text_decoration_style: self.text_decoration_style,
+            text_decoration_color: self.text_decoration_color,
+            text_decoration_thickness: self.text_decoration_thickness,
+            text_underline_offset: self.text_underline_offset,
             text_transform: self.text_transform,
             max_lines: self.max_lines,
             font_variations: self.font_variations,
@@ -192,6 +204,9 @@ impl<F: PartialEq> TextStyle<F> {
             && self.text_align == other.text_align
             && self.text_decoration == other.text_decoration
             && self.text_decoration_style == other.text_decoration_style
+            && self.text_decoration_color == other.text_decoration_color
+            && self.text_decoration_thickness == other.text_decoration_thickness
+            && self.text_underline_offset == other.text_underline_offset
             && self.baseline_shift.to_bits() == other.baseline_shift.to_bits()
             && self.list.color == other.list.color
             && self.text_overflow == other.text_overflow

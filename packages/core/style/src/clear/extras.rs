@@ -1,7 +1,7 @@
 //! Outlined cold sub-table diff-clearing helpers for [`TypedStyle`]: semantic colors, `Scroll`,
 //! `StyleExtension`, `Interaction`, and `Responsive` / `AnchorStyle`.
 
-use nativeview_store::{NodeId, Transaction};
+use nativeview_store::{NodeId, NvTable, Transaction};
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{
     AnchorFlags, AnchorPlacement, AnchorSizeMatch, Interaction, Overflow, OverflowAnchor,
@@ -21,6 +21,20 @@ use crate::mask::overrides::{
 use crate::apply::extras::write_hit_outset;
 use crate::TypedStyle;
 use nativeview_tables::tables::HitOutset;
+
+/// Detaches the `Scroll` row once nothing but its axes is in it. The style is not the only one who
+/// writes there: listeners, requested positions and the spacers of virtual lists have to outlive it.
+pub(crate) fn detach_unused_scroll(tx: &mut Transaction<'_>, node: NodeId) {
+    let is_unused = tx.store().words(node, Scroll::slot()).is_some_and(|row| {
+        row.iter().zip(Scroll::DESC.defaults).enumerate().all(|(at, (word, default))| {
+            let axes = if at == Scroll::AXES.word() as usize { Scroll::AXES.mask() } else { 0 };
+            (word ^ default) & !axes == 0
+        })
+    });
+    if is_unused {
+        tx.detach::<Scroll>(node);
+    }
+}
 
 impl TypedStyle {
     #[inline(never)]
@@ -114,13 +128,6 @@ impl TypedStyle {
             matches!(ox, Overflow::Auto | Overflow::Scroll)
                 || matches!(oy, Overflow::Auto | Overflow::Scroll)
         });
-        if (ov_extra & OVERRIDE_SCROLL_EXTRA_BITS == 0)
-            && !next_scrollable_overflow
-            && !next_has_scroll_extras
-        {
-            tx.detach::<Scroll>(node);
-            return;
-        }
         let extra = self.extra.as_deref();
         let drop_axes = (ov_extra & (OVERRIDE_SCROLL_AXES | OVERRIDE_SCROLL_OWNED) == 0)
             && self_scrollable_overflow
@@ -166,6 +173,12 @@ impl TypedStyle {
             if drop_spb { sc = sc.scroll_padding_bottom(0); }
             if drop_spl { sc = sc.scroll_padding_left(0); }
             let _ = sc;
+        }
+        if (ov_extra & OVERRIDE_SCROLL_EXTRA_BITS == 0)
+            && !next_scrollable_overflow
+            && !next_has_scroll_extras
+        {
+            detach_unused_scroll(tx, node);
         }
     }
 

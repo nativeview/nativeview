@@ -123,7 +123,7 @@ impl StylePayload {
             let mut sink = RowPatchSink(&mut patch);
             scalars::lower_typography_core_scalars(style, None, &mut sink);
             if let Some(te) = style.text_ext_value() {
-                scalars::lower_text_ext_scalars(te, None, &mut sink);
+                crate::text_ext::lower_text_ext_scalars(te, None, &mut sink);
             }
         }
         {

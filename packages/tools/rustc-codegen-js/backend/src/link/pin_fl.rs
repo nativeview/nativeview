@@ -288,10 +288,48 @@ fn seed_place_aggregates(
     }
     if let Some(scalars) = raw_scalars {
         let final_ty = peel_transparent(types, cur);
-        if matches!(types.get(final_ty).map(|i| &i.kind), Some(TypeKind::Scalar(_))) {
+        if matches!(types.get(final_ty).map(|i| &i.kind), Some(TypeKind::Scalar(_) | TypeKind::Ptr { .. })) {
             scalars.insert(final_ty);
         }
     }
+}
+
+fn place_derefs_slice(types: &TypeTable, ir_fn: &IrFn, place: &IrPlace) -> bool {
+    let Some(local) = ir_fn.locals.get(place.local as usize) else { return false };
+    let mut cur = local.ty;
+    for elem in &place.projections {
+        if matches!(elem, IrPlaceElem::Deref)
+            && let Some(TypeKind::Ptr { pointee, .. }) = types.get(peel_transparent(types, cur)).map(|i| &i.kind)
+            && matches!(types.get(peel_transparent(types, *pointee)).map(|i| &i.kind), Some(TypeKind::Slice(_)))
+        {
+            return true;
+        }
+        cur = step_place_elem(types, cur, elem);
+    }
+    false
+}
+
+fn ty_contains_raw_ptr(types: &TypeTable, root: TypeId) -> bool {
+    let mut seen = HashSet::new();
+    let mut stack = vec![root];
+    while let Some(ty) = stack.pop() {
+        let p = peel_transparent(types, ty);
+        if !seen.insert(p) { continue; }
+        let Some(info) = types.get(p) else { continue };
+        match &info.kind {
+            TypeKind::Ptr { is_raw: true, .. } => return true,
+            TypeKind::Struct { fields, .. }
+            | TypeKind::Tuple { fields }
+            | TypeKind::Closure { upvars: fields, .. }
+            | TypeKind::Union { fields, .. } => stack.extend(fields.iter().map(|f| f.ty)),
+            TypeKind::Array { elem, .. } | TypeKind::Slice(elem) => stack.push(*elem),
+            TypeKind::Enum { variants, .. } => {
+                for v in variants { stack.extend(v.fields.iter().map(|f| f.ty)); }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn place_final_ty(types: &TypeTable, ir_fn: &IrFn, place: &IrPlace) -> Option<TypeId> {
@@ -380,17 +418,43 @@ fn collect_active_pointees(
         }
     }
     if !zst_to_byte_fns.is_empty() && !offset_fns.is_empty() {
-        for (fn_name, zst_ty) in zst_to_byte_fns {
-            let direct = offset_fns.contains(fn_name);
-            let caller_offsets = reachable.iter().any(|c| {
-                table.get(c).is_some_and(|it| {
-                    it.refs.contains(fn_name)
-                        && (offset_fns.contains(c) || it.refs.iter().any(|r| offset_fns.contains(r)))
-                })
-            });
-            if direct || caller_offsets {
-                active.insert(zst_ty);
+        let mut reaches_offset: HashSet<&JsName> = offset_fns.clone();
+        loop {
+            let mut grew = false;
+            for c in reachable {
+                if reaches_offset.contains(c) { continue; }
+                if table.get(c).is_some_and(|it| it.refs.iter().any(|r| reaches_offset.contains(r))) {
+                    reaches_offset.insert(c);
+                    grew = true;
+                }
             }
+            if !grew { break; }
+        }
+        let passes_ptr_up = |fn_name: &JsName| -> bool {
+            let Some(IrItem::Fn(ir_fn)) = table.get(fn_name).and_then(|it| it.ir.as_ref()) else {
+                return true;
+            };
+            ir_fn.locals.first().is_some_and(|ret| ty_contains_raw_ptr(types, ret.ty))
+                || ir_fn.locals.iter().skip(1).take(ir_fn.arg_count).any(|arg| {
+                    matches!(
+                        types.get(peel_transparent(types, arg.ty)).map(|i| &i.kind),
+                        Some(TypeKind::Ptr { is_mut: true, pointee, .. }) if ty_contains_raw_ptr(types, *pointee)
+                    )
+                })
+        };
+        for (fn_name, zst_ty) in zst_to_byte_fns {
+            let mut seen: HashSet<&JsName> = HashSet::from([fn_name]);
+            let mut work: VecDeque<&JsName> = VecDeque::from([fn_name]);
+            let mut hit = reaches_offset.contains(fn_name);
+            while !hit && let Some(cur) = work.pop_front() {
+                if !passes_ptr_up(cur) { continue; }
+                for c in reachable {
+                    if !table.get(c).is_some_and(|it| it.refs.contains(cur)) { continue; }
+                    if reaches_offset.contains(c) { hit = true; break; }
+                    if seen.insert(c) { work.push_back(c); }
+                }
+            }
+            if hit { active.insert(zst_ty); }
         }
     }
     let mut q: VecDeque<TypeId> = active.iter().copied().collect();
@@ -431,6 +495,9 @@ fn collect_lift_parent_leaves_inner(
                             continue;
                         }
                         if place_final_ty(types, ir_fn, place).is_some_and(|t| active.contains(&t)) {
+                            if place_derefs_slice(types, ir_fn, place) {
+                                has_slice_to_raw = true;
+                            }
                             seed_place_aggregates(
                                 types, ir_fn, place, &mut parent_seeds, &mut child_seeds, &mut field_owners, Some(&mut raw_scalars),
                             );
@@ -452,7 +519,7 @@ fn collect_lift_parent_leaves_inner(
                             if !active.contains(&p) { continue; }
                             if is_aggregate_kind(types, p) {
                                 child_seeds.insert(p);
-                            } else if matches!(types.get(p).map(|i| &i.kind), Some(TypeKind::Scalar(_))) {
+                            } else if matches!(types.get(p).map(|i| &i.kind), Some(TypeKind::Scalar(_) | TypeKind::Ptr { .. })) {
                                 raw_scalars.insert(p);
                             } else if matches!(types.get(p).map(|i| &i.kind), Some(TypeKind::Slice(_))) {
                                 has_slice_to_raw = true;

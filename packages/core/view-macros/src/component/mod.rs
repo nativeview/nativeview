@@ -515,7 +515,7 @@ mod tests {
             "use_display_corner_radii",
             "use_window_display_corner_radii",
         ] {
-            let hook_ident = quote::format_ident!("{hook}");
+            let hook_ident = quote::format_ident!("{}", hook);
             let tokens = expand_component(
                 quote! {},
                 quote! {

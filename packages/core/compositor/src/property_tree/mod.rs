@@ -336,9 +336,39 @@ pub fn outline_outset_px_of(style: &nativeview_engine::snapshots::VisualSnapshot
     }
 }
 
+/// How far what the node itself paints lies outside of its box: outline, focus ring, and lines of
+/// its text with a thickness or an offset of their own.
+#[inline]
+pub fn node_outset_px_of<L: nativeview_layout::StoreLayoutEngine>(
+    store: &nativeview_store::NodeStore,
+    layout_scene: &nativeview_layout::LaidOutScene<L>,
+    id: NodeId,
+    style: &nativeview_engine::snapshots::VisualSnapshot,
+) -> u16 {
+    outline_outset_px_of(style)
+        .max(ring_outset_px_of(store, layout_scene, id))
+        .max(decoration_outset_px_of(layout_scene, id))
+}
+
+fn decoration_outset_px_of<L: nativeview_layout::StoreLayoutEngine>(
+    layout_scene: &nativeview_layout::LaidOutScene<L>,
+    id: NodeId,
+) -> u16 {
+    let Some(paragraphs) = layout_scene.paragraphs() else { return 0 };
+    let runs = paragraphs.paragraph_runs_slice(id).iter();
+    let measured = runs.filter(|r| r.text_decoration != 0).filter_map(|r| {
+        let (thickness, offset) = (r.decoration_thickness(), r.underline_offset());
+        // Two lines and the space between them, or the crests of a wave.
+        (thickness.is_some() || offset.is_some()).then(|| {
+            offset.unwrap_or(0.0).abs() + 3.0 * thickness.unwrap_or(r.font_size * 0.075).max(1.0) + 1.0
+        })
+    });
+    measured.fold(0.0f32, f32::max).ceil().min(f32::from(u16::MAX)) as u16
+}
+
 /// Computes the outward paint-outset contribution of a decoupled focus ring on `id`.
 #[inline]
-pub fn ring_outset_px_of<L: nativeview_layout::StoreLayoutEngine>(
+fn ring_outset_px_of<L: nativeview_layout::StoreLayoutEngine>(
     store: &nativeview_store::NodeStore,
     layout_scene: &nativeview_layout::LaidOutScene<L>,
     id: NodeId,

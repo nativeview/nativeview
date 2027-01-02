@@ -11,6 +11,8 @@ severity: error
 message: "FNV-1a magic constant is banned; standardize on `const fn xxh64` (`nativeview-hash` / `nativeview-abi`)."
 note: "Matches 32-bit and 64-bit hex/decimal FNV-1a constants in Rust sources."
 ignores:
+  # Programs that test how Rust becomes JavaScript, with hashers of their own.
+  - "packages/tools/rustc-codegen-js/examples/**"
   - "packages/tools/arch-invariants/**"
   - "**/tests/**"
   - "**/benches/**"

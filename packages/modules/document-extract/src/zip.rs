@@ -3,6 +3,7 @@
 use std::io::Read;
 
 use flate2::read::DeflateDecoder;
+use nativeview_codec::{read_le_u16, read_le_u32};
 
 use crate::error::ExtractError;
 
@@ -50,10 +51,10 @@ impl<'a> ZipArchive<'a> {
         }
 
         let eocd_offset = find_eocd(data)?;
-        let total_entries = usize::from(read_u16(data, eocd_offset + 10)?);
-        let cd_size = usize::try_from(read_u32(data, eocd_offset + 12)?)
+        let total_entries = usize::from(read_le_u16(data, eocd_offset + 10).ok_or_else(cut_off)?);
+        let cd_size = usize::try_from(read_le_u32(data, eocd_offset + 12).ok_or_else(cut_off)?)
             .map_err(|_| ExtractError::MalformedArchive("central directory size overflow".into()))?;
-        let cd_offset = usize::try_from(read_u32(data, eocd_offset + 16)?)
+        let cd_offset = usize::try_from(read_le_u32(data, eocd_offset + 16).ok_or_else(cut_off)?)
             .map_err(|_| ExtractError::MalformedArchive("central directory offset overflow".into()))?;
 
         if total_entries > MAX_ZIP_ENTRIES {
@@ -78,19 +79,19 @@ impl<'a> ZipArchive<'a> {
                     "truncated ZIP central directory header".into(),
                 ));
             }
-            let sig = read_u32(data, cursor)?;
+            let sig = read_le_u32(data, cursor).ok_or_else(cut_off)?;
             if sig != SIG_CENTRAL_DIR {
                 return Err(ExtractError::MalformedArchive(
                     "invalid ZIP central directory entry signature".into(),
                 ));
             }
-            let method = read_u16(data, cursor + 10)?;
-            let compressed_size = u64::from(read_u32(data, cursor + 20)?);
-            let uncompressed_size = u64::from(read_u32(data, cursor + 24)?);
-            let name_len = usize::from(read_u16(data, cursor + 28)?);
-            let extra_len = usize::from(read_u16(data, cursor + 30)?);
-            let comment_len = usize::from(read_u16(data, cursor + 32)?);
-            let local_header_offset = u64::from(read_u32(data, cursor + 42)?);
+            let method = read_le_u16(data, cursor + 10).ok_or_else(cut_off)?;
+            let compressed_size = u64::from(read_le_u32(data, cursor + 20).ok_or_else(cut_off)?);
+            let uncompressed_size = u64::from(read_le_u32(data, cursor + 24).ok_or_else(cut_off)?);
+            let name_len = usize::from(read_le_u16(data, cursor + 28).ok_or_else(cut_off)?);
+            let extra_len = usize::from(read_le_u16(data, cursor + 30).ok_or_else(cut_off)?);
+            let comment_len = usize::from(read_le_u16(data, cursor + 32).ok_or_else(cut_off)?);
+            let local_header_offset = u64::from(read_le_u32(data, cursor + 42).ok_or_else(cut_off)?);
 
             let name_start = cursor + 46;
             let name_end = name_start
@@ -157,13 +158,13 @@ impl<'a> ZipArchive<'a> {
                 "ZIP local file header out of bounds".into(),
             ));
         }
-        if read_u32(self.data, local_offset)? != SIG_LOCAL_HEADER {
+        if read_le_u32(self.data, local_offset).ok_or_else(cut_off)? != SIG_LOCAL_HEADER {
             return Err(ExtractError::MalformedArchive(
                 "invalid ZIP local file header signature".into(),
             ));
         }
-        let local_name_len = usize::from(read_u16(self.data, local_offset + 26)?);
-        let local_extra_len = usize::from(read_u16(self.data, local_offset + 28)?);
+        let local_name_len = usize::from(read_le_u16(self.data, local_offset + 26).ok_or_else(cut_off)?);
+        let local_extra_len = usize::from(read_le_u16(self.data, local_offset + 28).ok_or_else(cut_off)?);
         let data_start = local_offset
             .checked_add(30)
             .and_then(|v| v.checked_add(local_name_len))
@@ -232,8 +233,8 @@ fn find_eocd(data: &[u8]) -> Result<usize, ExtractError> {
     let min_start = data.len().saturating_sub(22 + 65_535);
     let mut pos = data.len() - 22;
     loop {
-        if read_u32(data, pos)? == SIG_EOCD {
-            let comment_len = usize::from(read_u16(data, pos + 20)?);
+        if read_le_u32(data, pos).ok_or_else(cut_off)? == SIG_EOCD {
+            let comment_len = usize::from(read_le_u16(data, pos + 20).ok_or_else(cut_off)?);
             if pos + 22 + comment_len == data.len() {
                 return Ok(pos);
             }
@@ -248,16 +249,6 @@ fn find_eocd(data: &[u8]) -> Result<usize, ExtractError> {
     ))
 }
 
-fn read_u16(data: &[u8], offset: usize) -> Result<u16, ExtractError> {
-    let slice = data
-        .get(offset..offset + 2)
-        .ok_or_else(|| ExtractError::MalformedArchive("unexpected EOF reading u16".into()))?;
-    Ok(u16::from_le_bytes([slice[0], slice[1]]))
-}
-
-fn read_u32(data: &[u8], offset: usize) -> Result<u32, ExtractError> {
-    let slice = data
-        .get(offset..offset + 4)
-        .ok_or_else(|| ExtractError::MalformedArchive("unexpected EOF reading u32".into()))?;
-    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+fn cut_off() -> ExtractError {
+    ExtractError::MalformedArchive("unexpected end of a ZIP header".into())
 }

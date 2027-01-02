@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use flate2::read::{DeflateDecoder, GzDecoder};
+use nativeview_codec::{read_le_u16, read_le_u32};
 
 use super::animated::MotionProfile;
 
@@ -232,13 +233,11 @@ impl<'a> RawCursor<'a> {
     }
 
     fn u16(&mut self) -> Result<u16, String> {
-        let b = self.take(2)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
+        read_le_u16(self.take(2)?, 0).ok_or_else(|| "unexpected EOF in ZIP".to_owned())
     }
 
     fn u32(&mut self) -> Result<u32, String> {
-        let b = self.take(4)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        read_le_u32(self.take(4)?, 0).ok_or_else(|| "unexpected EOF in ZIP".to_owned())
     }
 }
 

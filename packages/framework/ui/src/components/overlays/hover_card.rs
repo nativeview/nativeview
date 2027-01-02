@@ -18,8 +18,7 @@ use nativeview_view::{
 use crate::components::actions::is_activation_key;
 use crate::components::interactive::{InteractionProps, use_instance_id};
 use crate::components::overlays::apply_anchored_viewport_bounds;
-use crate::components::overlays::hover_anchor::{HoverAnchor, PlacedContent};
-use crate::parts::{
+use crate::parts::{HoverAnchor, PlacedContent, 
     OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec,
     resolve_visit_surface, use_is_rtl, use_overlay_motion_with,
 };

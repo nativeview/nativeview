@@ -22,7 +22,7 @@ use nativeview_tables::TestIdExt;
 use nativeview_test_support::rgb_l1;
 use nativeview_text_input::TextInputEventBufExt;
 
-use crate::common::{dispatch_press, press_test_id, register_all_skia_systems};
+use crate::common::{dispatch_press, press_test_id, register_all_skia_systems, text_of};
 
 fn new_skia_with_systems(vp: Viewport) -> SkiaBackend {
     let mut skia = SkiaBackend::new();
@@ -778,4 +778,42 @@ fn style_v2_showcase_skia_layout_subgrid_parity_and_interactive_states() {
         dump_ppm("skia-style-v2-editorial-dark.ppm", &buf_editorial);
         dump_ppm("skia-style-v2-narrow.ppm", &buf_narrow);
     }
+}
+
+#[test]
+fn a_guided_invitation_asks_for_the_phone_number_and_sends_the_greeting() {
+    let mut app = create_surface(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(SurfaceId::ROOT, Viewport { width: 1280.0, height: 840.0, scale_factor: 1.0 });
+    app.commit_to(FrameId(1), &mut headless).unwrap();
+    press_test_id(&mut app, &mut headless, "ks-nav-forms", 2);
+    let shown = |app: &nativeview_app::ReactiveRuntimeApp, id: &str| app.surface().store().get_by_test_id(id).is_ok();
+
+    // Without a number the first step stays and says why.
+    press_test_id(&mut app, &mut headless, "ks-guided-wizard-next", 3);
+    assert!(text_of(&app, "ks-guided-wizard-error").contains("ten digits"));
+    assert!(shown(&app, "ks-guided-phone"));
+
+    // The palette jumps over it, and the last step asks again before it sends.
+    press_test_id(&mut app, &mut headless, "ks-guided-palette-open", 4);
+    press_test_id(&mut app, &mut headless, "ks-guided-palette-listbox-row-2", 5);
+    assert!(!shown(&app, "ks-guided-palette-listbox"), "a choice closes the palette");
+    press_test_id(&mut app, &mut headless, "ks-guided-wizard-next", 6);
+    assert!(text_of(&app, "ks-guided-wizard-error").contains("ten digits"));
+    assert!(text_of(&app, "ks-guided-review").starts_with("Send "), "nothing was sent");
+
+    press_test_id(&mut app, &mut headless, "ks-guided-palette-open", 7);
+    press_test_id(&mut app, &mut headless, "ks-guided-palette-listbox-row-0", 8);
+    let phone = app.surface().store().get_by_test_id("ks-guided-phone").expect("phone field");
+    let mut batch = EventBatchBuf::new();
+    batch.push_text_change(SurfaceId::ROOT, phone, TimestampUs(144_000), "5551234567");
+    assert!(app.dispatch_events(batch.as_validated()));
+    app.commit_to(FrameId(9), &mut headless).unwrap();
+
+    press_test_id(&mut app, &mut headless, "ks-guided-wizard-next", 10);
+    press_test_id(&mut app, &mut headless, "ks-guided-greeting-cell-grinning", 11);
+    press_test_id(&mut app, &mut headless, "ks-guided-wizard-next", 12);
+    assert_eq!(text_of(&app, "ks-guided-review"), "Send \u{1F600} to (555) 123-4567");
+    press_test_id(&mut app, &mut headless, "ks-guided-wizard-next", 13);
+    assert_eq!(text_of(&app, "ks-guided-review"), "Sent \u{1F600} to (555) 123-4567");
 }

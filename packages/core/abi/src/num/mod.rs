@@ -268,6 +268,13 @@ pub fn percent_decode_strict(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// Decodes one name or value of `application/x-www-form-urlencoded` (a query string or a form body):
+/// `+` is a space, the rest as in [`percent_decode_strict`].
+#[must_use]
+pub fn form_decode_strict(raw: &str) -> Option<String> {
+    percent_decode_strict(&raw.replace('+', " "))
+}
+
 /// Percent-decodes `%XX` hex escapes into UTF-8 (preserving malformed escapes verbatim and
 /// replacing invalid UTF-8 sequences lossily).
 #[must_use]

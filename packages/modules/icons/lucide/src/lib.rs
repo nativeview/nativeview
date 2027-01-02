@@ -72,11 +72,11 @@ const fn decode_le_words<const N: usize>(bytes: &[u8]) -> [u32; N] {
         bytes.len() == N * 4,
         "bundled NVIP icon pack byte length must be a multiple of 4"
     );
+    let words = bytes.as_chunks().0;
     let mut out = [0u32; N];
     let mut i = 0;
     while i < N {
-        let b = i * 4;
-        out[i] = u32::from_le_bytes([bytes[b], bytes[b + 1], bytes[b + 2], bytes[b + 3]]);
+        out[i] = u32::from_le_bytes(words[i]);
         i += 1;
     }
     out
@@ -157,17 +157,22 @@ pub fn mount_global() {
 // Full `SvgPicture` op-stream decode, stroke/cap/join checks, bounding-box sanity, and byte-for-byte
 // builder reproducibility are verified by `tests/integrity.rs`.
 const _: () = {
+    const fn array_at<const N: usize>(bytes: &[u8], off: usize) -> [u8; N] {
+        let mut out = [0; N];
+        let mut i = 0;
+        while i < N {
+            out[i] = bytes[off + i];
+            i += 1;
+        }
+        out
+    }
+
     const fn read_u16_le(bytes: &[u8], off: usize) -> u16 {
-        u16::from_le_bytes([bytes[off], bytes[off + 1]])
+        u16::from_le_bytes(array_at(bytes, off))
     }
 
     const fn read_u32_le(bytes: &[u8], off: usize) -> u32 {
-        u32::from_le_bytes([
-            bytes[off],
-            bytes[off + 1],
-            bytes[off + 2],
-            bytes[off + 3],
-        ])
+        u32::from_le_bytes(array_at(bytes, off))
     }
 
     const fn bytes_lt(a: &[u8], b: &[u8]) -> bool {

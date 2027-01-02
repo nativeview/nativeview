@@ -6,6 +6,7 @@ use std::ops::Deref;
 use std::ptr::NonNull;
 use std::slice;
 
+use nativeview_abi::codec::{read_le_u16, read_le_u32};
 use nativeview_abi::DurationMs;
 
 /// One waveform visualization bucket covering a contiguous range of audio frames.
@@ -212,7 +213,7 @@ pub fn compute_rms_peak_pcm16_le(bytes: &[u8]) -> (f32, f32, bool) {
     let mut peak: f32 = 0.0;
     let mut clipped = false;
     for chunk in bytes.as_chunks::<2>().0 {
-        let sample = i16::from_le_bytes([chunk[0], chunk[1]]);
+        let sample = i16::from_le_bytes(*chunk);
         if sample == i16::MAX || sample == i16::MIN {
             clipped = true;
         }
@@ -346,9 +347,7 @@ pub fn extract_peaks_pcm16_le_into(
     let bytes_per_frame = channels.checked_mul(2).ok_or(WaveformError::InvalidChannels)?;
     extract_peaks_frames_into(bytes.len() / bytes_per_frame, channels, out, |frame, ch| {
         let off = frame * bytes_per_frame + ch * 2;
-        bytes
-            .get(off..off + 2)
-            .map_or(0.0, |pair| i16_to_f32(i16::from_le_bytes([pair[0], pair[1]])))
+        read_le_u16(bytes, off).map_or(0.0, |sample| i16_to_f32(sample.cast_signed()))
     })
 }
 
@@ -366,22 +365,17 @@ pub fn decode_wav_slice(wav: &[u8]) -> Result<WavView<'_>, WaveformError> {
     let mut pcm_bytes: Option<&[u8]> = None;
 
     while let Some(chunk_hdr) = wav.get(pos..pos.saturating_add(8)) {
-        if chunk_hdr.len() < 8 {
-            break;
-        }
         let chunk_id = &chunk_hdr[0..4];
-        let chunk_len = u32::from_le_bytes([chunk_hdr[4], chunk_hdr[5], chunk_hdr[6], chunk_hdr[7]]) as usize;
+        let chunk_len = read_le_u32(chunk_hdr, 4).ok_or(WaveformError::TruncatedData)? as usize;
         let data_start = pos.checked_add(8).ok_or(WaveformError::TruncatedData)?;
         let data_end = data_start.checked_add(chunk_len).ok_or(WaveformError::TruncatedData)?;
         let payload = wav.get(data_start..data_end).ok_or(WaveformError::TruncatedData)?;
         if chunk_id == b"fmt " {
-            let Some(hdr) = payload.first_chunk::<16>() else {
-                return Err(WaveformError::InvalidHeader);
-            };
-            fmt_tag = Some(u16::from_le_bytes([hdr[0], hdr[1]]));
-            channels = u16::from_le_bytes([hdr[2], hdr[3]]);
-            sample_rate = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
-            bits_per_sample = u16::from_le_bytes([hdr[14], hdr[15]]);
+            let short = |at: usize| read_le_u16(payload, at).ok_or(WaveformError::InvalidHeader);
+            fmt_tag = Some(short(0)?);
+            channels = short(2)?;
+            sample_rate = read_le_u32(payload, 4).ok_or(WaveformError::InvalidHeader)?;
+            bits_per_sample = short(14)?;
         } else if chunk_id == b"data" {
             pcm_bytes = Some(payload);
         }

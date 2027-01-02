@@ -108,6 +108,7 @@ pub use paragraph::{
     NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS,
     NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS,
     NV_PARAGRAPH_FLAG_MULTI_STYLE, NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NV_PARAGRAPH_NONE,
+    NV_TEXT_DECORATION_SET_COLOR, NV_TEXT_DECORATION_SET_OFFSET, NV_TEXT_DECORATION_SET_THICKNESS,
     NV_TEXT_RUN_FLAG_HIDDEN, NV_TEXT_RUN_FLAG_INTERACTIVE, NV_TEXT_RUN_FLAG_NOWRAP,
     NV_TEXT_RUN_FLAG_PLACEHOLDER, NV_TEXT_WRAP_BALANCE, NV_TEXT_WRAP_NOWRAP, NV_TEXT_WRAP_PRETTY,
     NV_TEXT_WRAP_WRAP,
@@ -137,8 +138,8 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_NODE_ROW_SIZE: usize = 32;
     /// Exact byte size of one `NvFontSetting` record (8 bytes).
     pub const NV_FONT_SETTING_SIZE: usize = 8;
-    /// Exact byte size of one `NvTextRun` record (72 bytes).
-    pub const NV_TEXT_RUN_SIZE: usize = 72;
+    /// Exact byte size of one `NvTextRun` record (84 bytes).
+    pub const NV_TEXT_RUN_SIZE: usize = 84;
     /// Exact byte size of one `NvParagraphSpan` record (40 bytes).
     pub const NV_PARAGRAPH_SPAN_SIZE: usize = 40;
     /// Exact byte size of one `NvOverlayItem` record (32 bytes).

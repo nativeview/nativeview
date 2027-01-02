@@ -7,7 +7,7 @@ use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout};
 use nativeview_layout_yoga::YogaLayoutEngine;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
-    AlignItems, FlexDirection, Layout, Overflow, TextContent, Typography, Visual,
+    AlignItems, FlexDirection, Layout, Overflow, Scroll, ScrollAxes, TextContent, Typography, Visual, WhiteSpace,
 };
 
 use crate::rect_parity::assert_rect_parity;
@@ -226,4 +226,78 @@ fn parity_horizontal_clipped_row_zero_width_preserves_child_width() {
         &changes,
         &[NodeId::ROOT, clip_row, content, inner],
     );
+}
+
+/// A strip of tabs that scrolls: a tab is a button with a largest width of 200 and a clipped title. Returns the
+/// strip, the tab, the button, the title and its text.
+fn strip_of_tabs(room: f32, height: Option<f32>, is_clipped: bool, max_width: Option<f32>) -> (NodeStore, ChangeSet, [NodeId; 5]) {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let [outer, strip, tab, button, title, text] = [(); 6].map(|()| tx.create());
+    tx.edit::<Layout>(outer).width(Length::points(room)).flex_direction(FlexDirection::Row);
+    if let Some(px) = height {
+        tx.edit::<Layout>(outer).height(Length::points(px));
+    }
+    tx.edit::<Layout>(strip)
+        .flex_direction(FlexDirection::Row)
+        .flex_grow(1.0)
+        .flex_basis(Length::points(0.0))
+        .min_width(Length::points(0.0));
+    tx.edit::<Scroll>(strip).axes(ScrollAxes::Horizontal);
+    tx.edit::<Layout>(tab).flex_direction(FlexDirection::Row).flex_shrink(0.0);
+    tx.edit::<Layout>(button)
+        .flex_direction(FlexDirection::Row)
+        .align_items(AlignItems::Center)
+        .min_width(Length::points(0.0))
+        .padding_left(Length::points(8.0))
+        .padding_right(Length::points(8.0));
+    if let Some(px) = max_width {
+        tx.edit::<Layout>(button).max_width(Length::points(px));
+    }
+    tx.edit::<Layout>(title).min_width(Length::points(0.0));
+    if is_clipped {
+        tx.edit::<Visual>(title).overflow_x(Overflow::Hidden).overflow_y(Overflow::Hidden);
+        tx.edit::<Typography>(title).white_space(WhiteSpace::NoWrap);
+    }
+    tx.edit::<TextContent>(text).text("Inbox");
+    for (parent, child) in [(NodeId::ROOT, outer), (outer, strip), (strip, tab), (tab, button), (button, title), (title, text)] {
+        tx.set_children(parent, &[child]);
+    }
+    tx.commit_into(&mut changes);
+    drop(tx);
+    (store, changes, [strip, tab, button, title, text])
+}
+
+const STRIP_VIEWPORT: Viewport = Viewport { width: 600.0, height: 400.0, scale_factor: 2.0 };
+
+#[test]
+fn a_tab_with_a_largest_width_is_as_wide_as_its_title() {
+    if !require_yoga_or_skip() {
+        return;
+    }
+    for room in [0.0, 30.0, 400.0] {
+        for height in [None, Some(1.0), Some(40.0)] {
+            for (is_clipped, max_width) in [(false, None), (false, Some(200.0)), (true, None), (true, Some(200.0))] {
+                let (store, changes, nodes) = strip_of_tabs(room, height, is_clipped, max_width);
+                let label = format!("room {room}x{height:?}, clipped {is_clipped}, max width {max_width:?}");
+                assert_store_parity(&label, STRIP_VIEWPORT, &store, &changes, &nodes);
+            }
+        }
+    }
+}
+
+/// Yoga does not measure a box without height and makes it as wide as it may be (docs/UPSTREAM.md). When this
+/// fails, Yoga measures it: delete this test, and `is_in_a_box_without_height` in the kitchen-sink parity tests.
+#[test]
+fn yoga_does_not_measure_what_lies_in_a_box_without_height() {
+    if !require_yoga_or_skip() {
+        return;
+    }
+    let (store, changes, [_, _, button, ..]) = strip_of_tabs(0.0, Some(0.0), true, Some(200.0));
+    let mut yoga = YogaLayoutEngine::new().expect("real RN Yoga");
+    yoga.sync_changes(&store, &changes);
+    assert!(yoga.compute_layout(&store, NodeId::ROOT, STRIP_VIEWPORT));
+    let rect = yoga.layout_of(button).expect("yoga rect");
+    assert_eq!((rect.width, rect.height), (200.0, 0.0));
 }

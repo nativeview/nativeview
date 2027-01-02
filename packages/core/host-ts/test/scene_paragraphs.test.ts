@@ -51,6 +51,10 @@ test('multi-run paragraphs and ingress rejections', () => {
   const r1 = NV_TEXT_RUN_LAYOUT.size;
   rd.setUint32(r1 + NV_TEXT_RUN_LAYOUT.textOff, 3, true);
   rd.setUint32(r1 + NV_TEXT_RUN_LAYOUT.textLen, 5, true);
+  rd.setUint8(r1 + NV_TEXT_RUN_LAYOUT.textDecorationSet, 7);
+  rd.setUint32(r1 + NV_TEXT_RUN_LAYOUT.textDecorationColor, 0xff0000ff, true);
+  rd.setFloat32(r1 + NV_TEXT_RUN_LAYOUT.textDecorationThickness, 2.5, true);
+  rd.setFloat32(r1 + NV_TEXT_RUN_LAYOUT.textUnderlineOffset, -1, true);
   rd.setUint32(r1 + NV_TEXT_RUN_LAYOUT.nodeId, owner2, true);
   rd.setUint32(r1 + NV_TEXT_RUN_LAYOUT.color, 0xff0000ff, true);
   rd.setFloat32(r1 + NV_TEXT_RUN_LAYOUT.fontSize, 20, true);
@@ -82,6 +86,11 @@ test('multi-run paragraphs and ingress rejections', () => {
   assert.equal(s.paragraphText(0), 'hé bold');
   assert.equal(s.paragraphSpan(0).maxLines, 4);
   const runs = s.paragraphRuns(0);
+  const lines = runs.map((r) => [r.textDecorationColor, r.textDecorationThickness, r.textUnderlineOffset]);
+  assert.deepEqual(lines, [
+    [null, null, null],
+    [0xff0000ff, 2.5, -1],
+  ]);
   assert.equal(runs.length, 2);
   assert.equal(s.runText(0, runs[0]!), 'hé');
   assert.equal(runs[0]!.fontFamily, 77);

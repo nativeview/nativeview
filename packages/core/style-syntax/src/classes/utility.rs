@@ -267,6 +267,13 @@ pub enum UtilityDecl {
     /// Text decoration stroke style (`decoration-solid`, `decoration-double`, `decoration-dotted`,
     /// `decoration-dashed`, `decoration-wavy`).
     TextDecorationStyle(TextDecorationStyleKind),
+    /// Text decoration color (`decoration-sky-500`, `decoration-primary/40`, `decoration-current`).
+    TextDecorationColor(ColorSpec),
+    /// Text decoration thickness (`decoration-2`, `decoration-[0.1em]`; `decoration-auto` = `None`).
+    TextDecorationThickness(Option<CssLength>),
+    /// Underline offset (`underline-offset-4`, `-underline-offset-1`, `underline-offset-[10%]`;
+    /// `underline-offset-auto` = `None`).
+    TextUnderlineOffset(Option<CssLength>),
     /// Text case transformation (`uppercase`, `lowercase`, `capitalize`, `normal-case`).
     TextTransform(TextTransformKind),
     /// List marker counter style (`list-none`, `list-disc`, `list-decimal`, `list-[upper-roman]`).

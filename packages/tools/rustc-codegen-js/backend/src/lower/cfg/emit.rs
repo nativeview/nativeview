@@ -49,7 +49,7 @@ pub(super) fn promoted_stack_locals(
             continue;
         }
         let writes = total_writes.get(&local.name).copied().unwrap_or(0);
-        if writes == 0 && (!local.is_param || local.spread_arity.is_some()) {
+        if writes == 0 && !local.is_param {
             continue;
         }
         if !(cx.is_js_boxed(idx) || is_owned_stack_agg(cx.types, local.ty)) {

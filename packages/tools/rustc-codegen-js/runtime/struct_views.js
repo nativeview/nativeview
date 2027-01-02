@@ -470,21 +470,28 @@
     return rt._known(p.buf, `wrap-slot:${p.off}:${key}`, () => ({ buf: wrapBuf, off: p.off }));
   };
 
-  // Lifts an offset or widened struct-field `of` (`of.key !== undefined`) to its enclosing
-  // container layout via `fo`/`fs`/`fl`, checking any enclosing array `_homes` / `_boxes`
-  // before falling back to a 1-element `rt.box(obj)` (`P0-6`, `P0-7`).
+  // Lifts an offset or widened struct-field `of` (`of.key !== undefined`) or `_homes`-pinned
+  // embedded array (`of.key === undefined`) to its enclosing container layout via `fo`/`fs`/`fl` (`P0-6`, `P0-10`).
   const liftFieldOf = (of, wantSize = 0) => {
-    if (of.key === undefined || of.fo === undefined) return undefined;
-    const arrayHome = (obj) => {
-      const h = rt._homes?.get(obj);
+    let obj, at, fs, fl;
+    if (of.key !== undefined && of.fo !== undefined) {
+      obj = of.buf; at = of.fo + of.at; fs = of.fs; fl = of.fl;
+    } else if (of.key === undefined) {
+      const h = rt._homes?.get(of.buf);
+      if (h === undefined || h.fo === undefined || rt._peek(h.buf, h.off) !== of.buf) return undefined;
+      obj = h.buf; at = h.fo + of.at; fs = h.fs; fl = h.fl;
+    } else {
+      return undefined;
+    }
+    const arrayHome = (o) => {
+      const h = rt._homes?.get(o);
       if (h !== undefined && h.fo === undefined && typeof h.off === "number" && Array.isArray(h.buf)
-          && rt._peek(h.buf, h.off) === obj) return h;
-      const b = rt._valid_box?.(obj);
+          && rt._peek(h.buf, h.off) === o) return h;
+      const b = rt._valid_box?.(o);
       if (b !== undefined && !rt._boxed.has(b.buf) && typeof b.off === "number" && Array.isArray(b.buf)
-          && rt._peek(b.buf, b.off) === obj) return b;
+          && rt._peek(b.buf, b.off) === o) return b;
       return undefined;
     };
-    let obj = of.buf, at = of.fo + of.at, fs = of.fs, fl = of.fl;
     for (let d = 0; d < 8; d++) {
       if (fs !== undefined && fl !== undefined && at >= 0 && at + wantSize <= fs) {
         const ah = arrayHome(obj);
@@ -523,7 +530,54 @@
     return undefined;
   };
 
+  // Resolves the `i`-th element slot of an offset/byte-recast field `ByteSlot` or multi-element
+  // struct-field window (`(&raw mut h.x) as *mut [u32; 2]`, `[u8; 8]`, `[S; 2]`) across sibling fields (`P0-5`, `P0-8`).
+  const fieldWindowSlot = (p, i, elemSz, kind) => {
+    const isBs = rt._is_byte_slot(p);
+    const of = isBs ? rt._place(p) : rt._storage(p, elemSz ?? p.es ?? 1, kind ?? p.k);
+    const k = kind ?? of.wk ?? (isBs ? undefined : of.kind) ?? p.k;
+    const step = elemSz ?? of.ws ?? (k !== undefined ? rt.elem_codec(k).size : (isBs ? of.size : (p.es ?? of.size))) ?? 1;
+    if (i === 0 && of.at === 0 && of.key !== undefined && (k === undefined || of.fl === undefined)
+        && (k === undefined || of.kind === undefined || rt._same_kind(of.kind, k))) {
+      return { buf: of.buf, off: of.key };
+    }
+    const base = (of.key !== undefined || rt._homes?.has(of.buf) ? liftFieldOf(of, (i + 1) * step) : undefined) ?? of;
+    const byteAt = base.at + i * step;
+    if (k !== undefined) return rt._typed_slot({ ...base, at: byteAt }, k);
+    if (base.leaves !== undefined) {
+      const n = Math.floor(byteAt / base.size);
+      const rel = byteAt - n * base.size;
+      const paths = [];
+      for (const [first, path, lkind, cnt] of base.leaves) {
+        const w = lkind === "" ? (cnt ?? 1) : lkind === "#" ? step : rt.elem_codec(lkind).size * (cnt ?? 1);
+        if (first >= rel && first + w <= rel + step) paths.push(path);
+      }
+      if (paths.length > 0) {
+        const lcp = paths[0].slice();
+        for (let j = 1; j < paths.length; j++) {
+          let m = 0;
+          while (m < lcp.length && m < paths[j].length && lcp[m] === paths[j][m]) m++;
+          lcp.length = m;
+        }
+        const sample = of.key !== undefined ? rt._peek(of.buf, of.key) : undefined;
+        const wantObj = sample !== null && typeof sample === "object";
+        let slot = { buf: base.buf, off: base.key ?? n };
+        for (let m = 0; m < lcp.length; m++) {
+          const nextBuf = slot.buf?.[slot.off];
+          if (nextBuf === null || typeof nextBuf !== "object") break;
+          if (paths.length === 1 && m === lcp.length - 1 && wantObj && (typeof nextBuf[lcp[m]] !== "object" || nextBuf[lcp[m]] === null)) break;
+          slot = { buf: nextBuf, off: lcp[m] };
+        }
+        if (slot.buf !== undefined) return slot;
+      }
+      const found = rt._value_at(base, byteAt);
+      if (found !== undefined) return { buf: found.buf, off: found.off };
+    }
+    return { buf: base.buf, off: base.key ?? Math.floor(byteAt / base.size) };
+  };
+
   rt._lift_field_of = liftFieldOf;
+  rt._field_window_slot = fieldWindowSlot;
   rt._compose_fields = composeFields;
   rt._map_restruct_leaves = mapRestructLeaves;
 })();

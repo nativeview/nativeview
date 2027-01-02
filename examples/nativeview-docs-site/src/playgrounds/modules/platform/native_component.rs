@@ -192,13 +192,13 @@ use nativeview_view::{AriaProps, View, component, view};
 const RATING_CARD: &str = "RatingCard";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ComponentKind {
+pub enum HostFactory {
     Registered,
     Unregistered,
 }
 
 #[component]
-pub fn HostRatingDemo(kind: LocalSignal<ComponentKind>) -> impl View {
+pub fn HostRatingDemo(kind: LocalSignal<HostFactory>) -> impl View {
     let rating = LocalSignal::new(4_u8);
     let on_rate = Callback::new(move |stars: u8| {
         if (1..=5).contains(&stars) {
@@ -209,7 +209,7 @@ pub fn HostRatingDemo(kind: LocalSignal<ComponentKind>) -> impl View {
     view! {
         Node(style: TypedStyle::col().width_px(330.0).max_width_pct(100.0).gap(12.0)) {
             {nativeview_view::Show::new(
-                move || kind.get() == ComponentKind::Registered,
+                move || kind.get() == HostFactory::Registered,
                 move || {
                     NativeComponentView::new(RATING_CARD, move || {
                         let stars = rating.get();
@@ -247,8 +247,8 @@ pub fn HostRatingDemo(kind: LocalSignal<ComponentKind>) -> impl View {
             ) {
                 Text(
                     move || match kind.get() {
-                        ComponentKind::Registered => format!("Rust state: {} / 5 stars", rating.get()),
-                        ComponentKind::Unregistered => "No factory registered — fallback shown".to_owned(),
+                        HostFactory::Registered => format!("Rust state: {} / 5 stars", rating.get()),
+                        HostFactory::Unregistered => "No factory registered — fallback shown".to_owned(),
                     },
                     test_id: "native-comp-status",
                     aria: AriaProps::new().live(AriaLive::Polite),
@@ -261,7 +261,7 @@ pub fn HostRatingDemo(kind: LocalSignal<ComponentKind>) -> impl View {
                             .color(use_theme().text.secondary)
                     },
                 )
-                if kind.get() == ComponentKind::Registered {
+                if kind.get() == HostFactory::Registered {
                     Node(style: TypedStyle::new().flex_shrink(0.0)) {
                         Button(
                             label: "Reset to 4★",
@@ -279,9 +279,9 @@ pub fn HostRatingDemo(kind: LocalSignal<ComponentKind>) -> impl View {
 }
 // endregion: demo
 
-const KINDS: [(ComponentKind, &str, &str); 2] = [
-    (ComponentKind::Registered, "registered", "Registered"),
-    (ComponentKind::Unregistered, "unregistered", "Unregistered"),
+const KINDS: [(HostFactory, &str, &str); 2] = [
+    (HostFactory::Registered, "registered", "Registered"),
+    (HostFactory::Unregistered, "unregistered", "Unregistered"),
 ];
 
 /// The file whose region `demo` the page shows.
@@ -291,7 +291,7 @@ pub(super) const FILE: &str = file!();
 pub fn ModuleNativeComponentDemo() -> impl View {
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
     nv_define_rating_card();
-    let kind = LocalSignal::new(ComponentKind::Registered);
+    let kind = LocalSignal::new(HostFactory::Registered);
     DemoPanel::new("pg-mod-native-component-root")
         .control(demo_choice(
             "pg-mod-native-component-kind",

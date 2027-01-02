@@ -24,16 +24,17 @@
   // dangling alignment slots through unchanged. Uses `_peek` so past-the-end lazy spare-slot
   // getters are never triggered (`P0-3`), and scales by `size / p.w` for array windows (`P1-2`).
   rt.tail_rec = (p, size) => {
-    if (p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined
-        && !rt._dangling_of.has(p.buf) && p.buf._origin_size === undefined) {
-      const obj = size !== undefined ? rt._peek(p.buf, p.off) : p.buf[p.off];
+    if (p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined) {
       const stride = p.w > 0 && size > 0 ? size / p.w : size;
-      if (obj !== null && typeof obj === "object") {
-        if (stride !== undefined && !rt._isBuf(obj)) rt._settle_in(obj, p, stride);
-        else if (rt._valid_box(obj) === undefined) {
-          rt._boxes.set(obj, stride > 0 && p.es === undefined && typeof p.off === "number" ? { buf: p.buf, off: p.off, es: stride } : p);
+      if (!rt._dangling_of.has(p.buf) && p.buf._origin_size === undefined) {
+        const obj = size !== undefined ? rt._peek(p.buf, p.off) : p.buf[p.off];
+        if (obj !== null && typeof obj === "object") {
+          if (stride !== undefined && !rt._isBuf(obj)) rt._settle_in(obj, p, stride);
+          else if (rt._valid_box(obj) === undefined) {
+            rt._boxes.set(obj, stride > 0 && p.es === undefined && typeof p.off === "number" ? { buf: p.buf, off: p.off, es: stride } : p);
+          }
+          return obj;
         }
-        return obj;
       }
       if (stride > 0 && p.es === undefined && typeof p.off === "number" && !rt._is_recast(p)) {
         return rt.erase(p, stride);
@@ -201,9 +202,15 @@
       if (el !== undefined && el.size > 0 && (el.leaves !== undefined || el.kind !== undefined)) {
         if (typeof at.off === "string") {
           const val = rt._peek(at.buf, at.off);
-          if (val && typeof val === "object") {
-            return { buf: [val], key: undefined, kind: el.kind, size: el.size, leaves: el.leaves, at: 0 };
-          }
+          const h = val !== null && typeof val === "object" ? rt._homes?.get(val) : undefined;
+          const useH = h !== undefined && h.buf === at.buf && h.off === at.off;
+          return {
+            buf: at.buf, key: at.off,
+            fo: at.fo ?? (useH ? h.fo : undefined),
+            fs: at.fs ?? (useH ? h.fs : undefined),
+            fl: at.fl ?? (useH ? h.fl : undefined),
+            kind: el.kind, size: el.size, leaves: el.leaves, at: 0,
+          };
         }
         return { buf: at.buf, key: undefined, kind: el.kind, size: el.size, leaves: el.leaves, at: (at.off | 0) * el.size };
       }
@@ -215,7 +222,7 @@
         : srcLayout(found, false))
       : undefined;
     const compat = found !== undefined && (srcOf === undefined || srcOf.leaves === undefined || srcOf.at % srcOf.size !== 0
-      || rt._addr_views?.leavesCompatible(srcOf.leaves, srcOf.size, leaves, size, { buf: srcOf.buf, off: srcOf.at / srcOf.size }, found));
+      || rt._addr_views?.leavesCompatible(srcOf.leaves, srcOf.size, leaves, size, { buf: srcOf.buf, off: srcOf.key ?? srcOf.at / srcOf.size }, found));
     if (found !== undefined && compat) return found;
     if (srcOf !== undefined && rt._addr_views?.aggregateView !== undefined) {
       return rt._addr_views.aggregateView(srcOf, size, leaves);
@@ -250,9 +257,12 @@
     if (typeof p === "number" && p > 0 && p < 4096) p = rt._dangling(p);
     else if (typeof p === "number" || kind !== undefined) p = rt.lin_slot(p, kind ?? "u8");
     if (p === null || typeof p !== "object" || p.buf === undefined) return p;
-    // Preserve offset struct-field `ByteSlot` (`to === null`) with `w: width` instead of stripping `key`/`fo` (`P1-4`, `P0-5`).
-    if (rt._is_byte_slot(p) && p.to === null) {
-      return rt._byte_slot({ ...p.of, w: width, kind: p.of.kind ?? kind, size: elemSz ?? p.of.size, at: p.off }, null);
+    // Preserve offset/field `ByteSlot` (`to === null` or `of.key !== undefined`, incl. `[u8; N]`
+    // windows over byte-recast struct fields) without materializing a field-only recast view (`P0-5`, `P0-8`).
+    if (rt._is_byte_slot(p) && (p.to === null || p.of.key !== undefined)) {
+      const wk = kind ?? (p.to !== null ? p.to : (p.of.wk ?? p.of.kind));
+      const ws = elemSz ?? (wk !== undefined ? rt.elem_codec(wk).size : (p.of.ws ?? p.of.size));
+      return rt._byte_slot({ ...p.of, w: width, wk, ws, at: p.off }, null);
     }
     const out = { buf: p.buf, off: typeof p.off === "number" ? (p.off | 0) : p.off, w: width };
     if (p.fo !== undefined) { out.fo = p.fo; if (p.fs !== undefined) out.fs = p.fs; if (p.fl !== undefined) out.fl = p.fl; }
@@ -320,8 +330,9 @@
     if (rt._isBuf(p)) return { buf: p, off: 0 };
     if (rt._is_byte_slot(p)) {
       const of = rt._place(p);
+      const effK = kind ?? of.wk;
       const base = (of.key !== undefined ? rt._lift_field_of?.(of, n * size) : undefined) ?? of;
-      return kind !== undefined ? rt._typed_slot(base, kind) : rt.unscale(p, size, null, kind);
+      return effK !== undefined ? rt._typed_slot(base, effK) : rt.unscale(p, size, null, effK);
     }
     if (rt._strided_of.get(p.buf)?.w !== undefined) return rt._below(p);
     if (kind !== undefined && rt.lin_addr(p) >= 0) return rt.lin_slot(p, kind);

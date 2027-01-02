@@ -158,9 +158,10 @@ pub const fn validate_spirv_bytes(bytes: &[u8]) -> Result<(), ShaderValidationEr
     if bytes.len() < SHADER_SPIRV_MIN_WORDS * 4 {
         return Err(ShaderValidationError::InvalidSpirv);
     }
-    let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    let bound = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
-    let schema = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let words = bytes.as_chunks().0;
+    let magic = u32::from_le_bytes(words[0]);
+    let bound = u32::from_le_bytes(words[3]);
+    let schema = u32::from_le_bytes(words[4]);
     if magic != SHADER_SPIRV_MAGIC || bound == 0 || schema != 0 {
         return Err(ShaderValidationError::InvalidSpirv);
     }

@@ -11,6 +11,7 @@ use nativeview_tables::tables::{
     Interaction, Responsive, Scroll, ScrollAxes, Visual,
 };
 
+use crate::clear::extras::detach_unused_scroll;
 use crate::mask::S_BG;
 use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS,
@@ -410,11 +411,11 @@ impl TypedStyle {
             })
             .flatten();
         if allow_axes && has_scroll && self.overflow.is_some() && derived_axes.is_none() {
+            tx.edit_unmarked::<Scroll>(node).axes(ScrollAxes::None);
             if !has_any_extra && (ov_extra & crate::OVERRIDE_SCROLL_EXTRA_BITS == 0) {
-                tx.detach::<Scroll>(node);
+                detach_unused_scroll(tx, node);
                 return;
             }
-            tx.edit_unmarked::<Scroll>(node).axes(ScrollAxes::None);
         }
         if !has_any_extra && !materialize_for_rules && !(has_scroll && derived_axes.is_some()) {
             return;

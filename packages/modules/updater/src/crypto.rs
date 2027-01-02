@@ -183,11 +183,10 @@ pub fn sha256_hex_bytes(bytes: &[u8]) -> String {
     sha256_hex(bytes)
 }
 
-/// Normalizes a trimmed hex string into lowercase ASCII in-place without an extra allocation.
+/// `raw` without the space around it, in lower case.
+#[expect(clippy::disallowed_methods, reason = "the digest is kept in lower case")]
 pub(crate) fn normalize_hex_lower(raw: &str) -> String {
-    let mut s = raw.trim().to_owned();
-    s.make_ascii_lowercase();
-    s
+    raw.trim().to_ascii_lowercase()
 }
 
 fn is_ascii_sha256_hex(s: &str) -> bool {

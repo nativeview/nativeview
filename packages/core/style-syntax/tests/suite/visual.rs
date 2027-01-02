@@ -9,6 +9,53 @@ use nativeview_style_syntax::{
 };
 
 #[test]
+fn decoration_color_thickness_and_underline_offset() {
+    let one = |class: &str| parse_class_token(class, 0).map(|c| c.utility);
+    let px = |v| CssLength::new(v, LengthUnit::Px);
+    let color = |color, alpha| UtilityDecl::TextDecorationColor(ColorSpec { color, alpha });
+    for (class, expected) in [
+        ("decoration-2", UtilityDecl::TextDecorationThickness(Some(px(2.0)))),
+        ("decoration-0", UtilityDecl::TextDecorationThickness(Some(px(0.0)))),
+        ("decoration-[1.5px]", UtilityDecl::TextDecorationThickness(Some(px(1.5)))),
+        ("decoration-[0.1em]", UtilityDecl::TextDecorationThickness(Some(CssLength::new(0.1, LengthUnit::Em)))),
+        ("decoration-[10%]", UtilityDecl::TextDecorationThickness(Some(CssLength::new(10.0, LengthUnit::Percent)))),
+        ("decoration-auto", UtilityDecl::TextDecorationThickness(None)),
+        ("underline-offset-4", UtilityDecl::TextUnderlineOffset(Some(px(4.0)))),
+        ("-underline-offset-1", UtilityDecl::TextUnderlineOffset(Some(px(-1.0)))),
+        ("underline-offset-[-2px]", UtilityDecl::TextUnderlineOffset(Some(px(-2.0)))),
+        ("underline-offset-auto", UtilityDecl::TextUnderlineOffset(None)),
+        ("decoration-current", color(ColorValue::Current, None)),
+        ("decoration-transparent", color(ColorValue::Transparent, None)),
+        ("decoration-primary", color(ColorValue::Semantic(SemanticColor::Primary), None)),
+        (
+            "decoration-sky-500",
+            color(ColorValue::Palette { family: PaletteFamily::Sky, shade: PaletteShade::S500 }, None),
+        ),
+    ] {
+        assert_eq!(one(class).as_ref(), Ok(&expected), "{class}");
+    }
+    assert!(matches!(
+        one("decoration-[#ff0000]/50"),
+        Ok(UtilityDecl::TextDecorationColor(ColorSpec { color: ColorValue::Arbitrary(_), alpha: Some(_) }))
+    ));
+    for bad in [
+        "decoration-[-1px]",
+        "decoration-[2vw]",
+        "decoration-2px",
+        "decoration-inherit",
+        "decoration-current/50",
+        "decoration-nope",
+        "decoration-from-font",
+        "underline-offset-",
+        "underline-offset-x",
+        "underline-offset-[1vh]",
+        "-underline-offset-auto",
+    ] {
+        assert!(one(bad).is_err(), "{bad} must be an error");
+    }
+}
+
+#[test]
 fn all_semantic_colors_and_alpha_modifiers() {
     let semantic_names = [
         ("background", SemanticColor::Background),

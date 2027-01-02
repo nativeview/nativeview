@@ -1,7 +1,7 @@
 //! Diff-clearing of dropped [`TypedStyle`] properties and tables from `NodeStore` while
 //! preserving every standalone fast-lane modifier recorded in [`StyleOverrideMask`].
 
-mod extras;
+pub(crate) mod extras;
 
 use nativeview_abi::FlexDirection;
 use nativeview_store::{GridLine, Length, NodeId, Rgba, Transaction};

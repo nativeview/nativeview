@@ -197,31 +197,31 @@ fn emit_origins_mount_body(
     let prop_tys: Vec<&syn::Type> = props.iter().map(|p| &p.ty).collect();
     let cap_vars: Vec<Ident> = indices
         .iter()
-        .map(|i| format_ident!("__nv_cap_{i}"))
+        .map(|i| format_ident!("__nv_cap_{}", i))
         .collect();
     let mk_vars: Vec<Ident> = indices
         .iter()
-        .map(|i| format_ident!("__nv_mk_{i}"))
+        .map(|i| format_ident!("__nv_mk_{}", i))
         .collect();
     let mk_remount_vars: Vec<Ident> = indices
         .iter()
-        .map(|i| format_ident!("__nv_mk_rm_{i}"))
+        .map(|i| format_ident!("__nv_mk_rm_{}", i))
         .collect();
     let live_slot_vars: Vec<Ident> = indices
         .iter()
-        .map(|i| format_ident!("__nv_lslot_{i}"))
+        .map(|i| format_ident!("__nv_lslot_{}", i))
         .collect();
     let combined_remount_vars: Vec<Ident> = indices
         .iter()
-        .map(|i| format_ident!("__nv_rm_src_{i}"))
+        .map(|i| format_ident!("__nv_rm_src_{}", i))
         .collect();
     let ov_vars: Vec<Ident> = indices
         .iter()
-        .map(|i| format_ident!("__nv_ov_arg_{i}"))
+        .map(|i| format_ident!("__nv_ov_arg_{}", i))
         .collect();
     let rm_vars: Vec<Ident> = indices
         .iter()
-        .map(|i| format_ident!("__nv_rm_arg_{i}"))
+        .map(|i| format_ident!("__nv_rm_arg_{}", i))
         .collect();
 
     quote! {

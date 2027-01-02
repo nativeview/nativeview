@@ -9,6 +9,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use nativeview_codec::{read_be_u16, read_be_u32, read_le_u16, read_le_u32};
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 use serde::{Deserialize, Serialize};
 
@@ -133,8 +134,8 @@ pub(crate) fn detect_native_binary_arch(path: &Path) -> Option<&'static str> {
     let hdr = &bytes[..n];
     if hdr.len() >= 20 && &hdr[0..4] == b"\x7fELF" {
         let machine = match hdr[5] {
-            1 => u16::from_le_bytes([hdr[18], hdr[19]]),
-            2 => u16::from_be_bytes([hdr[18], hdr[19]]),
+            1 => read_le_u16(hdr, 18)?,
+            2 => read_be_u16(hdr, 18)?,
             _ => return None,
         };
         return match machine {
@@ -147,11 +148,11 @@ pub(crate) fn detect_native_binary_arch(path: &Path) -> Option<&'static str> {
         };
     }
     if hdr.len() >= 64 && &hdr[0..2] == b"MZ" {
-        let pe_off = u32::from_le_bytes([hdr[60], hdr[61], hdr[62], hdr[63]]) as usize;
+        let pe_off = read_le_u32(hdr, 60)? as usize;
         if let Some(sig) = hdr.get(pe_off..pe_off.saturating_add(6))
             && &sig[0..4] == b"PE\0\0"
         {
-            let machine = u16::from_le_bytes([sig[4], sig[5]]);
+            let machine = read_le_u16(sig, 4)?;
             return match machine {
                 0x8664 => Some("x86_64"),
                 0xAA64 => Some("aarch64"),
@@ -165,7 +166,7 @@ pub(crate) fn detect_native_binary_arch(path: &Path) -> Option<&'static str> {
             if file.seek(SeekFrom::Start(pe_off as u64)).is_ok() {
                 let mut pe_hdr = [0u8; 6];
                 if file.read_exact(&mut pe_hdr).is_ok() && &pe_hdr[0..4] == b"PE\0\0" {
-                    let machine = u16::from_le_bytes([pe_hdr[4], pe_hdr[5]]);
+                    let machine = read_le_u16(&pe_hdr, 4)?;
                     return match machine {
                         0x8664 => Some("x86_64"),
                         0xAA64 => Some("aarch64"),
@@ -190,10 +191,10 @@ pub(crate) fn detect_native_binary_arch(path: &Path) -> Option<&'static str> {
         }
         let cputype = match magic {
             [0xCF, 0xFA, 0xED, 0xFE] | [0xCE, 0xFA, 0xED, 0xFE] => {
-                u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]])
+                read_le_u32(hdr, 4)?
             }
             [0xFE, 0xED, 0xFA, 0xCF] | [0xFE, 0xED, 0xFA, 0xCE] => {
-                u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]])
+                read_be_u32(hdr, 4)?
             }
             _ => return None,
         };

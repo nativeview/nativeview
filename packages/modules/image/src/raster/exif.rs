@@ -1,6 +1,7 @@
 //! EXIF orientation (`1..=8`) parser (JPEG `APP1`, WebP `EXIF`, PNG `eXIf`) and exact lossless
 //! RGBA8888 pixel orientation transforms.
 
+use nativeview_codec::{read_be_u16, read_be_u32, read_le_u16, read_le_u32};
 use crate::cache::{checked_rgba_len, DecodedImage};
 use crate::raster::ImageRasterError;
 
@@ -107,8 +108,7 @@ fn parse_webp_exif(bytes: &[u8]) -> Option<ExifOrientation> {
     let mut i = 12usize;
     while i + 8 <= bytes.len() {
         let fourcc = &bytes[i..i + 4];
-        let chunk_len =
-            u32::from_le_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]]) as usize;
+        let chunk_len = read_le_u32(bytes, i + 4)? as usize;
         let payload_start = i + 8;
         let payload_end = payload_start.checked_add(chunk_len)?;
         if payload_end > bytes.len() {
@@ -161,24 +161,8 @@ pub fn parse_tiff_orientation(tiff: &[u8]) -> Option<ExifOrientation> {
         b"MM" => false,
         _ => return None,
     };
-    let read_u16 = |off: usize| -> Option<u16> {
-        let end = off.checked_add(2)?;
-        let b = tiff.get(off..end)?;
-        Some(if little {
-            u16::from_le_bytes([b[0], b[1]])
-        } else {
-            u16::from_be_bytes([b[0], b[1]])
-        })
-    };
-    let read_u32 = |off: usize| -> Option<u32> {
-        let end = off.checked_add(4)?;
-        let b = tiff.get(off..end)?;
-        Some(if little {
-            u32::from_le_bytes([b[0], b[1], b[2], b[3]])
-        } else {
-            u32::from_be_bytes([b[0], b[1], b[2], b[3]])
-        })
-    };
+    let read_u16 = |off: usize| if little { read_le_u16(tiff, off) } else { read_be_u16(tiff, off) };
+    let read_u32 = |off: usize| if little { read_le_u32(tiff, off) } else { read_be_u32(tiff, off) };
     if read_u16(2)? != 42 {
         return None;
     }

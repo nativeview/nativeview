@@ -6,6 +6,8 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
+use nativeview_codec::{read_le_u16, read_le_u32};
+
 use crate::error::UpdaterError;
 use crate::native::materialize::{
     MAX_EXTRACTED_FILES, MAX_EXTRACTED_TOTAL_BYTES, MAX_SINGLE_FILE_BYTES, validate_archive_rel_path,
@@ -27,9 +29,9 @@ pub(crate) fn extract_zip_secure(zip_path: &Path, dest_root: &Path) -> Result<()
     let eocd_off = find_eocd(&raw).ok_or_else(|| {
         UpdaterError::InvalidArg("invalid ZIP archive: End of Central Directory not found".into())
     })?;
-    let total_entries = read_u16(&raw, eocd_off + 10)? as usize;
-    let cd_size = read_u32(&raw, eocd_off + 12)? as usize;
-    let cd_offset = read_u32(&raw, eocd_off + 16)? as usize;
+    let total_entries = read_le_u16(&raw, eocd_off + 10).ok_or_else(cut_off)? as usize;
+    let cd_size = read_le_u32(&raw, eocd_off + 12).ok_or_else(cut_off)? as usize;
+    let cd_offset = read_le_u32(&raw, eocd_off + 16).ok_or_else(cut_off)? as usize;
 
     if total_entries > MAX_EXTRACTED_FILES {
         return Err(UpdaterError::PayloadTooLarge {
@@ -47,22 +49,22 @@ pub(crate) fn extract_zip_secure(zip_path: &Path, dest_root: &Path) -> Result<()
     let mut total_written = 0u64;
 
     for _ in 0..total_entries {
-        if cursor + 46 > cd_end || read_u32(&raw, cursor)? != CD_SIG {
+        if cursor + 46 > cd_end || read_le_u32(&raw, cursor).ok_or_else(cut_off)? != CD_SIG {
             return Err(UpdaterError::InvalidArg(
                 "corrupt ZIP central directory entry".into(),
             ));
         }
-        let version_made_by = read_u16(&raw, cursor + 4)?;
-        let flags = read_u16(&raw, cursor + 8)?;
-        let method = read_u16(&raw, cursor + 10)?;
-        let expected_crc = read_u32(&raw, cursor + 16)?;
-        let comp_size = read_u32(&raw, cursor + 20)? as usize;
-        let uncomp_size = read_u32(&raw, cursor + 24)? as u64;
-        let name_len = read_u16(&raw, cursor + 28)? as usize;
-        let extra_len = read_u16(&raw, cursor + 30)? as usize;
-        let comment_len = read_u16(&raw, cursor + 32)? as usize;
-        let ext_attrs = read_u32(&raw, cursor + 38)?;
-        let lfh_offset = read_u32(&raw, cursor + 42)? as usize;
+        let version_made_by = read_le_u16(&raw, cursor + 4).ok_or_else(cut_off)?;
+        let flags = read_le_u16(&raw, cursor + 8).ok_or_else(cut_off)?;
+        let method = read_le_u16(&raw, cursor + 10).ok_or_else(cut_off)?;
+        let expected_crc = read_le_u32(&raw, cursor + 16).ok_or_else(cut_off)?;
+        let comp_size = read_le_u32(&raw, cursor + 20).ok_or_else(cut_off)? as usize;
+        let uncomp_size = read_le_u32(&raw, cursor + 24).ok_or_else(cut_off)? as u64;
+        let name_len = read_le_u16(&raw, cursor + 28).ok_or_else(cut_off)? as usize;
+        let extra_len = read_le_u16(&raw, cursor + 30).ok_or_else(cut_off)? as usize;
+        let comment_len = read_le_u16(&raw, cursor + 32).ok_or_else(cut_off)? as usize;
+        let ext_attrs = read_le_u32(&raw, cursor + 38).ok_or_else(cut_off)?;
+        let lfh_offset = read_le_u32(&raw, cursor + 42).ok_or_else(cut_off)? as usize;
 
         if flags & 0x0001 != 0 {
             return Err(UpdaterError::InvalidArg(
@@ -119,11 +121,11 @@ pub(crate) fn extract_zip_secure(zip_path: &Path, dest_root: &Path) -> Result<()
             });
         }
 
-        if lfh_offset + 30 > raw.len() || read_u32(&raw, lfh_offset)? != LFH_SIG {
+        if lfh_offset + 30 > raw.len() || read_le_u32(&raw, lfh_offset).ok_or_else(cut_off)? != LFH_SIG {
             return Err(UpdaterError::InvalidArg("corrupt ZIP local file header".into()));
         }
-        let lfh_name_len = read_u16(&raw, lfh_offset + 26)? as usize;
-        let lfh_extra_len = read_u16(&raw, lfh_offset + 28)? as usize;
+        let lfh_name_len = read_le_u16(&raw, lfh_offset + 26).ok_or_else(cut_off)? as usize;
+        let lfh_extra_len = read_le_u16(&raw, lfh_offset + 28).ok_or_else(cut_off)? as usize;
         let data_start = lfh_offset
             .checked_add(30)
             .and_then(|v| v.checked_add(lfh_name_len))
@@ -188,8 +190,8 @@ fn find_eocd(raw: &[u8]) -> Option<usize> {
     let min_off = raw.len().saturating_sub(22 + 65_535);
     let mut i = raw.len() - 22;
     loop {
-        if read_u32(raw, i).ok() == Some(EOCD_SIG) {
-            let comment_len = read_u16(raw, i + 20).ok()? as usize;
+        if read_le_u32(raw, i) == Some(EOCD_SIG) {
+            let comment_len = read_le_u16(raw, i + 20)? as usize;
             if i + 22 + comment_len == raw.len() {
                 return Some(i);
             }
@@ -202,20 +204,8 @@ fn find_eocd(raw: &[u8]) -> Option<usize> {
     None
 }
 
-fn read_u16(buf: &[u8], off: usize) -> Result<u16, UpdaterError> {
-    let b: [u8; 2] = buf
-        .get(off..off + 2)
-        .and_then(|s| s.try_into().ok())
-        .ok_or_else(|| UpdaterError::InvalidArg("unexpected EOF in ZIP header".into()))?;
-    Ok(u16::from_le_bytes(b))
-}
-
-fn read_u32(buf: &[u8], off: usize) -> Result<u32, UpdaterError> {
-    let b: [u8; 4] = buf
-        .get(off..off + 4)
-        .and_then(|s| s.try_into().ok())
-        .ok_or_else(|| UpdaterError::InvalidArg("unexpected EOF in ZIP header".into()))?;
-    Ok(u32::from_le_bytes(b))
+fn cut_off() -> UpdaterError {
+    UpdaterError::InvalidArg("unexpected EOF in ZIP header".into())
 }
 
 /// Standard IEEE 802.3 CRC-32 used by ZIP archives.

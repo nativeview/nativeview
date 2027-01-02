@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use nativeview_abi::NvModStatus;
-use nativeview_codec::{ByteReader, ByteSink, ByteWriter};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError};
 
 /// Decoded HTTP response returned by the JS `nv_query_fetch` host import.
 pub(super) struct WasmHttpResponse {
@@ -46,6 +46,18 @@ pub(super) fn build_rpc_url(base_url: &str, rpc_prefix: &str, proc_name: &str) -
     }
 }
 
+fn encode_request(url: &str, bearer_token: Option<&str>, body: &[u8], timeout_ms: u32) -> Result<ByteWriter, CodecError> {
+    let mut w = ByteWriter::new();
+    w.write_str(url)?;
+    w.write_bool(bearer_token.is_some());
+    if let Some(token) = bearer_token {
+        w.write_str(token)?;
+    }
+    w.write_bytes(body)?;
+    w.write_u32(timeout_ms);
+    Ok(w)
+}
+
 pub(super) fn start_rpc(
     request_id: u64,
     url: &str,
@@ -54,24 +66,15 @@ pub(super) fn start_rpc(
     timeout_ms: u32,
     on_done: impl FnOnce(Result<WasmHttpResponse, NvModStatus>) + 'static,
 ) {
-    let mut w = ByteWriter::new();
-    let _ = w.put_str(url);
-    match bearer_token {
-        Some(tok) if !tok.is_empty() => {
-            let _ = w.put_u8(1);
-            let _ = w.put_str(tok);
-        }
-        _ => {
-            let _ = w.put_u8(0);
-        }
-    }
-    let _ = w.put_bytes(body);
-    let _ = w.put_u32(timeout_ms);
+    let Ok(request) = encode_request(url, bearer_token.filter(|token| !token.is_empty()), body, timeout_ms) else {
+        on_done(Err(NvModStatus::Codec));
+        return;
+    };
 
     INFLIGHT.with(|slot| {
         slot.borrow_mut().insert(request_id, Box::new(on_done));
     });
-    let bytes = w.as_slice();
+    let bytes = request.as_slice();
     let ptr = if bytes.is_empty() {
         core::ptr::null()
     } else {

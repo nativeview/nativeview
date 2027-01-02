@@ -178,6 +178,12 @@ pub trait StylePatchExt: Sized {
         text_decoration(decoration: TextDecoration) => Typography::TEXT_DECORATION, decoration;
         /// Sets `Typography::text_decoration_style`.
         text_decoration_style(style: TextDecorationStyle) => Typography::TEXT_DECORATION_STYLE, style;
+        /// Sets `Typography::text_decoration_color`.
+        text_decoration_color(color: ColorRgba) => Typography::TEXT_DECORATION_COLOR, Some(Rgba::from(color));
+        /// Sets `Typography::text_decoration_thickness` (points or a percentage of the font size).
+        text_decoration_thickness(thickness: Length) => Typography::TEXT_DECORATION_THICKNESS, thickness;
+        /// Sets `Typography::text_underline_offset` (points or a percentage of the font size).
+        text_underline_offset(offset: Length) => Typography::TEXT_UNDERLINE_OFFSET, offset;
         /// Sets `Typography::text_transform`.
         text_transform(transform: TextTransform) => Typography::TEXT_TRANSFORM, transform;
         /// Sets `Typography::list_style_type`.
@@ -449,6 +455,13 @@ pub trait StylePatchExt: Sized {
             crate::usage::COLOR_SCHEME.mark();
         }
         self.row_patch_mut().set(Visual::COLOR_SCHEME, hint);
+        self
+    }
+
+    /// Sets `Typography::text_decoration_color` back to the color of the text.
+    #[inline]
+    fn decoration_current(mut self) -> Self {
+        self.row_patch_mut().set(Typography::TEXT_DECORATION_COLOR, None);
         self
     }
 

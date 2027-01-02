@@ -43,7 +43,8 @@ pub use paint::{
 };
 pub use text::{
     write_font_family_css, write_font_settings, write_font_style_css, write_text_decoration_css,
-    write_text_decoration_style_css, write_text_transform_css, write_text_wrap_css,
+    write_text_decoration_color_css, write_text_decoration_style_css,
+    write_text_decoration_thickness_css, write_text_transform_css, write_text_underline_offset_css, write_text_wrap_css,
     write_user_select_css, FontSettingCss,
 };
 pub use tokens::write_semantic_color_var;
@@ -113,6 +114,9 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(body){display:flex;flex-direction:column;min-height:100dvh}",
     ":where(#app){display:flex;flex-direction:column;flex:1 1 auto;width:100%}",
     ":where(.nv){display:flex;flex-direction:column;min-width:0;min-height:0}",
+    // How a decoration line looks is inherited, as on native hosts. A line of the node itself then
+    // has what a container says, and `currentcolor` stays the color of its own text.
+    ":where(.nv){text-decoration-color:inherit;text-decoration-style:inherit;text-decoration-thickness:inherit}",
     // The defaults of `Visual`, so a rule can set one part of a border alone: CSS starts from the
     // color of the text, `medium` and `none`. No rule below may use the `border` shorthand, which
     // takes the color back. Controls that the browser draws keep its border.
@@ -154,7 +158,7 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     // A heading is as large and as bold as its style says. Without one it looks like the text around it, as on native hosts.
     ":where(h1.nv,h2.nv,h3.nv,h4.nv,h5.nv,h6.nv){font-size:inherit;font-weight:inherit}",
     ":where(pre.nv>code){display:flex;flex-direction:column;width:100%;min-width:0}",
-    ":where(a.nv){color:inherit;text-decoration:none}",
+    ":where(a.nv){color:inherit;text-decoration-line:none}",
     ":where(button.nv){background:none;padding:0;font-family:inherit;color:inherit;text-align:inherit;cursor:pointer}",
     ":where(button.nv:disabled,.nv[aria-disabled=\"true\"]){cursor:not-allowed}",
     ":where([data-nv-capture=\"primary\"]){touch-action:none;user-select:none}",

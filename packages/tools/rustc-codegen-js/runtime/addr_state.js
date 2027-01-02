@@ -16,6 +16,10 @@ globalThis.__rt._exposed = new Map();
   const isHeapOwned = (buf) => {
     let cur = buf;
     for (let d = 0; d < 12 && cur !== null && typeof cur === "object"; d++) {
+      if (rt._boxed?.has(cur) && Array.isArray(cur) && cur.length === 1) {
+        const inner = rt._peek(cur, 0);
+        if (inner !== null && typeof inner === "object") { cur = inner; continue; }
+      }
       if (rt._heap_owned?.has(cur)) return true;
       const blk = rt._blocks.get(cur);
       if (blk !== undefined) return !blk.stack;
@@ -379,12 +383,14 @@ globalThis.__rt._exposed = new Map();
   const rootCoversAt = (meta, at) => meta.unit !== undefined
     && (meta.leaves !== undefined ? covers(meta.leaves, meta.unit, at) : meta.kind !== undefined);
 
+  const unwrapBox = (obj) => (rt._boxed?.has(obj) && Array.isArray(obj) && obj.length === 1 ? rt._peek(obj, 0) : obj);
+
   // Walks `_homes` from `obj` up to an element of `rangeBuf`, returning `{ elemIdx, elemPath }` so
-  // `isOtherLive` / `pruneStaleOthers` track `slice::swap` / `swap_remove` / `mem::replace` (`P0-1`, `P0-12`).
+  // `isOtherLive` / `pruneStaleOthers` track `slice::swap` / `swap_remove` / `mem::replace` (`P0-1`, `P0-4`).
   const resolveElemPath = (rangeBuf, obj, key) => {
     if (!Array.isArray(rangeBuf) || obj === null || typeof obj !== "object" || obj === rangeBuf) return undefined;
     const path = key !== undefined ? [key] : [];
-    let cur = obj;
+    let cur = unwrapBox(obj);
     for (let d = 0; d < 12 && cur !== null && typeof cur === "object"; d++) {
       const h = rt._homes?.get(cur);
       if (h !== undefined && rt._peek(h.buf, h.off) === cur) {
@@ -405,12 +411,14 @@ globalThis.__rt._exposed = new Map();
   const isOtherLive = (entry, rangeBuf) => {
     const of = entry.of;
     if (of === undefined) return true;
+    const target = unwrapBox(of.buf);
     if (entry.elemPath !== undefined && entry.elemIdx !== undefined && Array.isArray(rangeBuf)) {
+      const limit = of.key !== undefined ? entry.elemPath.length - 1 : entry.elemPath.length;
       let obj = rt._peek(rangeBuf, entry.elemIdx);
-      for (let k = 0; k < entry.elemPath.length - 1 && obj != null; k++) obj = obj[entry.elemPath[k]];
-      if (obj !== of.buf) return false;
+      for (let k = 0; k < limit && obj != null; k++) obj = obj[entry.elemPath[k]];
+      if (obj !== target) return false;
     } else {
-      let cur = of.buf;
+      let cur = target;
       for (let d = 0; d < 16 && cur !== null && typeof cur === "object" && cur !== rangeBuf; d++) {
         const h = rt._homes?.get(cur) ?? rt._valid_box(cur);
         if (h === undefined) {
@@ -465,17 +473,26 @@ globalThis.__rt._exposed = new Map();
           const isField = ent.of?.key !== undefined;
           const limit = isField ? ent.elemPath.length - 1 : ent.elemPath.length;
           let obj = rt._peek(rangeBuf, ent.elemIdx);
-          for (let k = 0; k < limit && obj != null; k++) obj = obj[ent.elemPath[k]];
+          for (let k = 0; k < limit && obj != null; k++) {
+            const parent = obj, key = ent.elemPath[k];
+            obj = parent[key];
+            if (obj !== null && typeof obj === "object" && rt._homes?.get(obj)?.buf !== parent) {
+              rt._homes.set(obj, { buf: parent, off: key });
+            }
+          }
+          const wasBoxed = !isField && rt._boxed?.has(ent.of.buf);
+          const curTarget = unwrapBox(ent.of.buf);
           const tagOk = obj !== null && typeof obj === "object"
             && (!isField || ent.tag === undefined || ("TAG" in obj ? obj.TAG : obj.$) === ent.tag);
-          if (tagOk && obj !== ent.of.buf) {
+          if (tagOk && obj !== curTarget) {
             if (isField) {
               const key = ent.elemPath[ent.elemPath.length - 1];
               ent.of = { ...ent.of, buf: obj, key };
               ent.p = rt._is_byte_slot(ent.p) ? rt._byte_slot({ ...ent.p.of, buf: obj, key, at: ent.p.off }, ent.p.to) : { ...ent.p, buf: obj, off: key };
             } else {
-              ent.of = { ...ent.of, buf: obj };
-              ent.p = rt._is_byte_slot(ent.p) ? rt._byte_slot({ ...ent.p.of, buf: obj, at: ent.p.off }, ent.p.to) : { ...ent.p, buf: obj };
+              const nextBuf = wasBoxed ? rt.box(obj).buf : obj;
+              ent.of = { ...ent.of, buf: nextBuf };
+              ent.p = rt._is_byte_slot(ent.p) ? rt._byte_slot({ ...ent.p.of, buf: nextBuf, at: ent.p.off }, ent.p.to) : { ...ent.p, buf: nextBuf };
             }
             ent.linear = ent.allocBase = ent.linSize = ent.boundObj = undefined;
             continue;
@@ -583,9 +600,14 @@ globalThis.__rt._exposed = new Map();
           const vb = rt._valid_box(v);
           if (vb === undefined || rt._boxed.has(vb.buf)) { freePromotedBuf(v); rt._vacate(v); }
         } else if (blk.stack) {
-          if (blk.linear !== undefined && rt.lin_is_live(blk.linear)) rt.lin_dealloc(blk.linear, blk.bytes, 1);
-          freePromotedBuf(v);
-          rt._retire(v);
+          if (blk.linear !== undefined) {
+            if (rt.lin_is_live(blk.linear)) rt.lin_dealloc(blk.linear, blk.bytes, 1);
+            freePromotedBuf(v);
+            rt._retire(v);
+          } else {
+            freePromotedBuf(v);
+            rt._vacate(v);
+          }
         }
       }
     }

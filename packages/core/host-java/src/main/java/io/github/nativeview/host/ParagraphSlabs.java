@@ -312,6 +312,29 @@ public final class ParagraphSlabs {
         return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_STYLE)) & 0xFF;
     }
 
+    /** {@code TEXT_DECORATION_SET_*} bits: which values of the decoration lines the run has of its own. */
+    public int runDecorationSet(int runIndex) {
+        return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_SET)) & 0xFF;
+    }
+
+    /** Color of the decoration lines: their own, else that of the text. */
+    public int runDecorationColor(int runIndex) {
+        return (runDecorationSet(runIndex) & NvRuntimeAbi.TEXT_DECORATION_SET_COLOR) != 0
+                ? runs.getInt(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_COLOR)) : runColor(runIndex);
+    }
+
+    /** Thickness of the decoration lines in logical points ({@code NaN} = the host's own). */
+    public float runDecorationThickness(int runIndex) {
+        return (runDecorationSet(runIndex) & NvRuntimeAbi.TEXT_DECORATION_SET_THICKNESS) != 0
+                ? runs.getFloat(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_THICKNESS)) : Float.NaN;
+    }
+
+    /** Distance from the baseline down to the underline in logical points ({@code NaN} = the host's own). */
+    public float runUnderlineOffset(int runIndex) {
+        return (runDecorationSet(runIndex) & NvRuntimeAbi.TEXT_DECORATION_SET_OFFSET) != 0
+                ? runs.getFloat(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_UNDERLINE_OFFSET)) : Float.NaN;
+    }
+
     public int runFlags(int runIndex) {
         return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS)) & 0xFF;
     }

@@ -10,6 +10,7 @@ use std::path::Path;
 
 use flate2::read::DeflateDecoder;
 use flate2::Crc;
+use nativeview_codec::{read_le_u16, read_le_u32};
 
 use crate::build::package::zip::read_zip_entry_bytes;
 
@@ -309,14 +310,6 @@ fn validate_nested_pkg_filename(raw: &str) -> Result<String, String> {
     Ok(norm)
 }
 
-fn le_u16(b: &[u8], off: usize) -> Option<u16> {
-    b.get(off..off.checked_add(2)?).map(|s| u16::from_le_bytes([s[0], s[1]]))
-}
-
-fn le_u32(b: &[u8], off: usize) -> Option<u32> {
-    b.get(off..off.checked_add(4)?).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-
 fn read_zip_entry_from_bytes(bytes: &[u8], wanted_name: &str, max_entry_bytes: u64) -> Result<Option<Vec<u8>>, String> {
     if bytes.len() < 22 {
         return Err("nested MSIX archive too short for ZIP EOCD".to_owned());
@@ -326,9 +319,9 @@ fn read_zip_entry_from_bytes(bytes: &[u8], wanted_name: &str, max_entry_bytes: u
         .rev()
         .find(|&p| &bytes[p..p + 4] == b"PK\x05\x06")
         .ok_or_else(|| "nested MSIX archive missing ZIP EOCD".to_owned())?;
-    let total_entries = usize::from(le_u16(bytes, eocd + 10).ok_or("truncated EOCD")?);
-    let cd_size = le_u32(bytes, eocd + 12).ok_or("truncated EOCD")? as usize;
-    let cd_off = le_u32(bytes, eocd + 16).ok_or("truncated EOCD")? as usize;
+    let total_entries = usize::from(read_le_u16(bytes, eocd + 10).ok_or("truncated EOCD")?);
+    let cd_size = read_le_u32(bytes, eocd + 12).ok_or("truncated EOCD")? as usize;
+    let cd_off = read_le_u32(bytes, eocd + 16).ok_or("truncated EOCD")? as usize;
     if total_entries > MAX_NESTED_MSIX_ENTRIES {
         return Err(format!("nested MSIX entry count {total_entries} exceeds limit"));
     }
@@ -341,14 +334,14 @@ fn read_zip_entry_from_bytes(bytes: &[u8], wanted_name: &str, max_entry_bytes: u
         if cd.get(pos..pos + 4) != Some(b"PK\x01\x02") || pos + 46 > cd.len() {
             return Err("invalid central directory entry in nested MSIX".to_owned());
         }
-        let method = le_u16(cd, pos + 10).ok_or("truncated CD")?;
-        let expected_crc = le_u32(cd, pos + 16).ok_or("truncated CD")?;
-        let comp32 = le_u32(cd, pos + 20).ok_or("truncated CD")?;
-        let uncomp32 = le_u32(cd, pos + 24).ok_or("truncated CD")?;
-        let name_len = usize::from(le_u16(cd, pos + 28).ok_or("truncated CD")?);
-        let extra_len = usize::from(le_u16(cd, pos + 30).ok_or("truncated CD")?);
-        let comment_len = usize::from(le_u16(cd, pos + 32).ok_or("truncated CD")?);
-        let local_off32 = le_u32(cd, pos + 42).ok_or("truncated CD")?;
+        let method = read_le_u16(cd, pos + 10).ok_or("truncated CD")?;
+        let expected_crc = read_le_u32(cd, pos + 16).ok_or("truncated CD")?;
+        let comp32 = read_le_u32(cd, pos + 20).ok_or("truncated CD")?;
+        let uncomp32 = read_le_u32(cd, pos + 24).ok_or("truncated CD")?;
+        let name_len = usize::from(read_le_u16(cd, pos + 28).ok_or("truncated CD")?);
+        let extra_len = usize::from(read_le_u16(cd, pos + 30).ok_or("truncated CD")?);
+        let comment_len = usize::from(read_le_u16(cd, pos + 32).ok_or("truncated CD")?);
+        let local_off32 = read_le_u32(cd, pos + 42).ok_or("truncated CD")?;
         let name_end = pos + 46 + name_len;
         let name_raw = std::str::from_utf8(cd.get(pos + 46..name_end).ok_or("truncated CD name")?)
             .map_err(|_| "non-UTF-8 entry name in nested MSIX".to_owned())?;
@@ -369,8 +362,8 @@ fn read_zip_entry_from_bytes(bytes: &[u8], wanted_name: &str, max_entry_bytes: u
         }
         let data_start = local_off
             .checked_add(30)
-            .and_then(|v| v.checked_add(usize::from(le_u16(lfh, 26).unwrap_or(0))))
-            .and_then(|v| v.checked_add(usize::from(le_u16(lfh, 28).unwrap_or(0))))
+            .and_then(|v| v.checked_add(usize::from(read_le_u16(lfh, 26).unwrap_or(0))))
+            .and_then(|v| v.checked_add(usize::from(read_le_u16(lfh, 28).unwrap_or(0))))
             .ok_or("nested MSIX LFH overflow")?;
         let payload = bytes
             .get(data_start..data_start.checked_add(comp).ok_or("nested payload overflow")?)

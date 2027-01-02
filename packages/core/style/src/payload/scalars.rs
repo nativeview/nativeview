@@ -33,7 +33,7 @@ use crate::mask::{
     S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS,
     S_Z_INDEX,
 };
-use crate::{pack_media_query, TextExt, TypedStyle};
+use crate::{pack_media_query, TypedStyle};
 
 use super::StyleWordSink;
 
@@ -469,57 +469,6 @@ pub(crate) fn lower_typography_core_scalars(
     }
     if let Some(us) = style.user_select.filter(|_| ov_extra & OVERRIDE_USER_SELECT == 0) {
         sink.set(Typography::USER_SELECT, us);
-    }
-}
-
-/// Lowers every scalar [`TextExt`] field (skipping fields unchanged from `prev`) into `sink`.
-#[inline]
-pub(crate) fn lower_text_ext_scalars(
-    ext: &TextExt,
-    prev: Option<&TextExt>,
-    sink: &mut impl StyleWordSink<Typography>,
-) {
-    if let Some(v) = ext.list_kind.filter(|_| prev.is_none_or(|p| p.list_kind != ext.list_kind)) {
-        sink.set(Typography::LIST_STYLE_TYPE, v);
-    }
-    if let Some(v) = ext
-        .list_position
-        .filter(|_| prev.is_none_or(|p| p.list_position != ext.list_position))
-    {
-        sink.set(Typography::LIST_STYLE_POSITION, v);
-    }
-    if let Some(v) = ext
-        .marker_color
-        .filter(|_| prev.is_none_or(|p| p.marker_color != ext.marker_color))
-    {
-        sink.set(Typography::MARKER_COLOR, Some(Rgba::from(v)));
-    }
-    if let Some(v) = ext.max_lines.filter(|_| prev.is_none_or(|p| p.max_lines != ext.max_lines)) {
-        sink.set(Typography::MAX_LINES, v);
-    }
-    if let Some(v) = ext
-        .text_overflow
-        .filter(|_| prev.is_none_or(|p| p.text_overflow != ext.text_overflow))
-    {
-        sink.set(Typography::TEXT_OVERFLOW, v);
-    }
-    if let Some(v) = ext
-        .vertical_align
-        .filter(|_| prev.is_none_or(|p| p.vertical_align != ext.vertical_align))
-    {
-        sink.set(Typography::VERTICAL_ALIGN, v);
-    }
-    if let Some(v) = ext
-        .text_decoration_style
-        .filter(|_| prev.is_none_or(|p| p.text_decoration_style != ext.text_decoration_style))
-    {
-        sink.set(Typography::TEXT_DECORATION_STYLE, v);
-    }
-    if let Some(v) = ext
-        .text_wrap
-        .filter(|_| prev.is_none_or(|p| p.text_wrap != ext.text_wrap))
-    {
-        sink.set(Typography::TEXT_WRAP, v);
     }
 }
 

@@ -1,5 +1,6 @@
 //! Tests for `fading-edge-*` utilities and conditional-only scroll-rule `Scroll` materialization.
 
+use nativeview_abi::ScrollEvent;
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_style::{StyleEnv, ThemeOverride, ThemeValues, TokenId, tw};
 use nativeview_tables::StyleRules;
@@ -254,4 +255,41 @@ fn split_scroll_chrome_and_viewport_separates_inner_flex_layout_and_mirrors_dire
     assert_eq!(il.justify_content(), nativeview_tables::tables::JustifyContent::Center);
     assert_eq!(il.align_items(), nativeview_tables::tables::AlignItems::Center);
     assert_eq!(il.direction(), nativeview_tables::tables::Direction::Rtl);
+}
+
+/// A box that scrolls only some of the time, for example beside a text in a wide window.
+#[test]
+fn a_box_that_scrolls_no_more_keeps_who_listens_and_where_the_app_wants_it_to_be() {
+    register_core_tables();
+    let (theme, env) = (ThemeValues::light(), StyleEnv::default());
+    let scrolls = tw!("overflow-y-auto fading-edge-6").resolve(&theme, &env);
+    let stands = tw!("overflow-visible").resolve(&theme, &env);
+    for owner in ["a listener", "a request", "a virtual list", "nobody"] {
+        let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+        let mut tx = store.tx();
+        let node = tx.create();
+        scrolls.apply_to_tx(&mut tx, node);
+        let row = tx.edit::<Scroll>(node);
+        let _ = match owner {
+            "a listener" => row.listen(ScrollEvent::Scroll),
+            "a request" => row.requested_scroll_y(Some(40.0)).requested_scroll_seq(3),
+            "a virtual list" => row.virtual_total_height(Some(900.0)),
+            _ => row,
+        };
+        let kept = |tx: &nativeview_store::Transaction<'_>| {
+            let row = tx.store().row::<Scroll>(node);
+            (row.listeners().contains(ScrollEvent::Scroll), row.requested_scroll_y(), row.requested_scroll_seq(), row.virtual_total_height())
+        };
+        let before = kept(&tx);
+        for (from, to, axes, edge) in [(&scrolls, &stands, ScrollAxes::None, 0.0), (&stands, &scrolls, ScrollAxes::Vertical, 24.0)] {
+            from.clear_diff_from(Some(to), &mut tx, node, None);
+            to.apply_to_tx_with_prev(Some(from), &mut tx, node, None);
+            if let Some(row) = tx.store().try_row::<Scroll>(node) {
+                assert_eq!((row.axes(), row.fading_edge_length()), (axes, edge), "{owner}");
+            }
+            assert_eq!(kept(&tx), before, "{owner}");
+            assert_eq!(tx.store().has::<Scroll>(node), owner != "nobody" || axes != ScrollAxes::None, "{owner}");
+        }
+        tx.commit_into(&mut changes);
+    }
 }

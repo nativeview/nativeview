@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use nativeview_codec::read_le_u32;
 use nativeview_hash::xxh64;
 
 use crate::error::ChronoError;
@@ -112,22 +113,15 @@ pub struct FileArchiveReader<'a> {
 impl<'a> FileArchiveReader<'a> {
     /// Parses and validates a `0xD1561A71` `FileArchive` buffer.
     pub fn open(data: &'a [u8]) -> Result<Self, ChronoError> {
+        let cut_off = ChronoError::Truncated("file shorter than header + trailer");
         if data.len() < HEADER_BYTES + TRAILER_BYTES {
-            return Err(ChronoError::Truncated("file shorter than header + trailer"));
+            return Err(cut_off);
         }
         let trailer_start = data.len() - TRAILER_BYTES;
-        let count = u32::from_le_bytes([
-            data[trailer_start],
-            data[trailer_start + 1],
-            data[trailer_start + 2],
-            data[trailer_start + 3],
-        ]) as usize;
-        let magic = u32::from_le_bytes([
-            data[trailer_start + 4],
-            data[trailer_start + 5],
-            data[trailer_start + 6],
-            data[trailer_start + 7],
-        ]);
+        let (Some(count), Some(magic)) = (read_le_u32(data, trailer_start), read_le_u32(data, trailer_start + 4)) else {
+            return Err(cut_off);
+        };
+        let count = count as usize;
         if magic != CHRONO_ARCHIVE_MAGIC {
             return Err(ChronoError::InvalidMagic(magic));
         }

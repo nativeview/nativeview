@@ -16,6 +16,7 @@ mod analyze;
 mod borders;
 mod color_lower;
 mod const_pack;
+mod decoration;
 mod filter;
 mod gradient;
 mod grid;

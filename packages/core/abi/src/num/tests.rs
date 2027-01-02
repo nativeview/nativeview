@@ -355,3 +355,22 @@ fn finite_non_neg_f32_and_hex_nibble_cover_edges() {
         assert_eq!(crate::hex_nibble(b), want, "byte {b:#x}");
     }
 }
+
+#[test]
+fn form_values_decode_plus_as_space_and_keep_an_escaped_plus() {
+    use super::form_decode_strict;
+    for (raw, decoded) in [
+        ("", Some("")),
+        ("hello+world", Some("hello world")),
+        ("a%2Bb+c", Some("a+b c")),
+        ("++", Some("  ")),
+        ("%C3%BC", Some("\u{fc}")),
+        ("100%", None),
+        ("%4", None),
+        ("%+1", None),
+        ("%ZZ", None),
+        ("%FF", None),
+    ] {
+        assert_eq!(form_decode_strict(raw).as_deref(), decoded, "{raw}");
+    }
+}

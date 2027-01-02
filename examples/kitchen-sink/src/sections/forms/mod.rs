@@ -5,6 +5,7 @@
 
 pub mod core_controls_card;
 pub mod extras;
+pub mod guided_card;
 pub mod native_controls;
 pub mod primitives_card;
 
@@ -21,6 +22,7 @@ use nativeview_view::{component, view, AriaProps, View};
 
 use self::core_controls_card::CoreControlsCard;
 use self::extras::{MobileAutofillSelectionCard, UndoRedoHistoryCard};
+use self::guided_card::GuidedInvitationCard;
 use self::native_controls::NativeControlsCard;
 use self::primitives_card::HeadlessFormPrimitivesCard;
 use crate::i18n_copy::copy;
@@ -414,6 +416,8 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                     CoreControlsCard(pseudo: pseudo)
                 }
             }
+
+            GuidedInvitationCard(pseudo: pseudo)
 
             HeadlessFormPrimitivesCard(pseudo: pseudo)
 

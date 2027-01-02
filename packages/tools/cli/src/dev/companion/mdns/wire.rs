@@ -175,14 +175,11 @@ pub(crate) fn resolve_srv_target_labels(record: &MdnsServiceRecord) -> Vec<Strin
         ];
     }
     let trimmed = record.host.trim_end_matches('.');
+    #[expect(clippy::disallowed_methods, reason = "mDNS answers carry the labels in lower case")]
     let mut labels: Vec<String> = trimmed
         .split('.')
         .filter(|seg| !seg.is_empty())
-        .map(|seg| {
-            let mut label = seg.to_owned();
-            label.make_ascii_lowercase();
-            label
-        })
+        .map(str::to_ascii_lowercase)
         .collect();
     if labels.is_empty() {
         return vec![

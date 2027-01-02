@@ -266,7 +266,7 @@ const unwrapViewHome = (p) => {
   const rt = globalThis.__rt;
   while (p !== null && typeof p === "object" && p.buf !== undefined) {
     const vh = rt._view_home?.get(p.buf);
-    if (vh === undefined || (typeof vh.off !== "number" && ((p.off | 0) !== 0 || (vh.at | 0) !== 0))) break;
+    if (vh === undefined || (vh.at | 0) !== 0 || (typeof vh.off !== "number" && (p.off | 0) !== 0)) break;
     const off = typeof vh.off === "number" ? vh.off + (p.off | 0) : vh.off;
     p = vh.fo !== undefined
       ? { buf: vh.buf, off, fo: vh.fo, fs: vh.fs, fl: vh.fl, es: p.es }
@@ -277,7 +277,7 @@ const unwrapViewHome = (p) => {
 
 const fieldPlace = (p) => {
   const rt = globalThis.__rt;
-  const { _boxed, _dangling_of, _elem_stride, _homes, _is_view, _place, _stride, _strided_of, _valid_box, box } = rt;
+  const { _boxed, _dangling_of, _elem_stride, _homes, _is_view, _place, _stride, _strided_of, _valid_box, _view_home, box } = rt;
   const validHome = (obj) => {
     if (obj === null || typeof obj !== "object") return undefined;
     const h = _homes.get(obj);
@@ -286,6 +286,18 @@ const fieldPlace = (p) => {
   let at = 0;
   for (let d = 0; d < 16 && p !== null && typeof p === "object"; d++) {
     p = unwrapViewHome(p);
+    if (p.buf !== undefined) {
+      const vh = _view_home?.get(p.buf);
+      if (vh !== undefined) {
+        const step = p.es ?? vh.es ?? 0;
+        if (typeof p.off === "number" && p.off !== 0 && step <= 0) return undefined;
+        at += (vh.at | 0) + (typeof p.off === "number" ? p.off * step : 0);
+        p = vh.fo !== undefined
+          ? { buf: vh.buf, off: vh.off, fo: vh.fo, fs: vh.fs, fl: vh.fl }
+          : { buf: vh.buf, off: vh.off, es: vh.es };
+        continue;
+      }
+    }
     if (p.buf !== undefined && _dangling_of.has(p.buf)) return undefined;
     if (_is_view(p)) {
       const pl = _place(p);
@@ -366,6 +378,7 @@ globalThis.__rt.ptr_eq = (a, b) => {
       return a.off === b.off;
     }
     if (_struct_views.has(a.buf) || _struct_views.has(b.buf) || _boxed.has(a.buf) || _boxed.has(b.buf)
+        || rt._view_home?.has(a.buf) || rt._view_home?.has(b.buf)
         || _homes.has(a.buf) || _homes.has(b.buf) || _valid_box(a.buf) !== undefined || _valid_box(b.buf) !== undefined
         || _homes.has(a) || _homes.has(b) || _valid_box(a) !== undefined || _valid_box(b) !== undefined) {
       const x = fieldPlace(a), y = fieldPlace(b);

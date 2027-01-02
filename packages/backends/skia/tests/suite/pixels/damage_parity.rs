@@ -17,7 +17,7 @@ use nativeview_tables::tables::{
 
 const CLEAR: ColorRgba = ColorRgba::rgb(12, 18, 30);
 
-fn assert_damage_parity(
+pub(super) fn assert_damage_parity(
     inc_surface: &mut CpuSkiaSurface,
     backend: &SkiaBackend,
     width: u32,
@@ -70,7 +70,7 @@ fn assert_damage_parity(
     }
 }
 
-fn setup_backend(w: f32, h: f32, scale: f32) -> (SkiaBackend, CpuSkiaSurface) {
+pub(super) fn setup_backend(w: f32, h: f32, scale: f32) -> (SkiaBackend, CpuSkiaSurface) {
     let mut backend = SkiaBackend::new();
     backend.set_viewport(
         SurfaceId::ROOT,

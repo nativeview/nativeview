@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use wasmparser::{DataKind, ElementItems, ElementKind, Operator};
 
+use nativeview_abi::codec::read_le_u32;
 use super::code_refs::{self, CodeRef};
 use super::ops::{eval_const_i32, operator_memarg, read_leb_i64, read_leb_u64};
 use super::parse::ParsedModule;
@@ -190,16 +191,10 @@ pub(crate) fn analyze_table_slots(
         else {
             return Ok(None);
         };
-        if seg_off + 4 > seg.bytes.len() {
+        let Some(raw_val) = read_le_u32(seg.bytes, seg_off) else {
             return Ok(None);
-        }
+        };
         let mem_addr = seg.mem_base.wrapping_add(seg_off as u32);
-        let raw_val = u32::from_le_bytes([
-            seg.bytes[seg_off],
-            seg.bytes[seg_off + 1],
-            seg.bytes[seg_off + 2],
-            seg.bytes[seg_off + 3],
-        ]);
         let src_obj = lookup_data_obj(&data_objects, mem_addr);
 
         match entry.rtype {

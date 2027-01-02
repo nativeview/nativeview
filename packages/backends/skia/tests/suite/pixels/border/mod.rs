@@ -3,6 +3,9 @@
 //! `BorderRing` (CSS border box minus the padding box): square inner miter, inner arc radius
 //! `r - w`, sub-pixel widths, and widths of at least half the box filling it.
 
+mod shape;
+mod shape_edges;
+
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, SurfaceId};

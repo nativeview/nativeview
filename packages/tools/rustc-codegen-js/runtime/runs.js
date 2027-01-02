@@ -469,24 +469,6 @@ globalThis.__rt.swap = (x, y, clone) => {
   rebox(y);
 };
 
-// Resolves the `i`-th element slot of an offset field `ByteSlot` (`to === null`) or multi-element
-// struct-field window (`(&raw mut h.x) as *mut [u32; 2]`) across sibling fields (`P0-5`).
-const fieldWindowSlot = (p, i, elemSz, kind) => {
-  const rt = globalThis.__rt;
-  const isBs = rt._is_byte_slot(p);
-  const of = isBs ? rt._place(p) : rt._storage(p, elemSz ?? p.es ?? 1, kind ?? p.k);
-  const k = kind ?? of.kind ?? p.k;
-  const step = elemSz ?? (k !== undefined ? rt.elem_codec(k).size : of.size) ?? 1;
-  if (i === 0 && of.at === 0 && of.key !== undefined && (k === undefined || of.kind === undefined || rt._same_kind(of.kind, k))) {
-    return { buf: of.buf, off: of.key };
-  }
-  const base = (of.key !== undefined ? rt._lift_field_of?.(of, (i + 1) * step) : undefined) ?? of;
-  const byteAt = base.at + i * step;
-  if (k !== undefined) return rt._typed_slot({ ...base, at: byteAt }, k);
-  const found = base.leaves !== undefined ? rt._value_at(base, byteAt) : undefined;
-  return found !== undefined ? { buf: found.buf, off: found.off } : { buf: base.buf, off: base.key ?? Math.floor(byteAt / base.size) };
-};
-
 // read_array(p, n): the `n` elements at `p` as a JavaScript array, which is
 // what a read through a window slot (`*const [E; N]`) produces.
 //
@@ -502,7 +484,7 @@ globalThis.__rt.read_array = (p, n) => {
   if (globalThis.__rt._is_byte_slot(p) || (p.w !== undefined && typeof p.off !== "number" && n > 1)) {
     const out = new Array(n);
     for (let i = 0; i < n; i++) {
-      const s = fieldWindowSlot(p, i);
+      const s = globalThis.__rt._field_window_slot(p, i);
       out[i] = s.buf[s.off];
     }
     return out;
@@ -534,7 +516,7 @@ globalThis.__rt.array_ref = (p, n, kind) => {
   }
   if (rt._is_byte_slot(p)) {
     const of = rt._place(p);
-    return rt._element_view(of.buf, of.key ?? 0, n, of.fo, of.fs, of.fl, es ?? of.size, kind ?? of.kind, of.at);
+    return rt._element_view(of.buf, of.key ?? 0, n, of.fo, of.fs, of.fl, es ?? of.ws ?? of.size, kind ?? of.wk ?? of.kind, of.at);
   }
   if (p.w === undefined) {
     if (rt._isBuf(p)) { if (es > 0 && !rt._elem_stride.has(p)) rt._elem_stride.set(p, es); return p; }
@@ -568,18 +550,18 @@ globalThis.__rt._element_view = (buf, off, n, fo, fs, fl, es, kind, byteAt = 0) 
     throw new Error("rustc_codegen_js: this pointer names no buffer to take an array out of");
   }
   if ((Array.isArray(buf) || buf instanceof Uint8Array) && off === 0 && byteAt === 0 && buf.length === n) return buf;
-  const isFieldSpan = typeof off !== "number" && (n > 1 || byteAt !== 0);
+  const isFieldSpan = typeof off !== "number" && (n > 1 || byteAt !== 0 || (kind !== undefined && fl !== undefined));
   const key = isFieldSpan ? `elements-fw:${typeof off}:${off}:${n}:${byteAt}:${es ?? 0}:${kind ?? ""}` : `elements:${typeof off}:${off}:${n}`;
   const view = globalThis.__rt._known(buf, key, () => {
     const v = new Array(n);
     if (isFieldSpan) {
       const baseP = byteAt !== 0
-        ? globalThis.__rt._byte_slot({ buf, key: off, fo, fs, fl, kind, size: es ?? 1, at: byteAt }, null)
+        ? globalThis.__rt._byte_slot({ buf, key: off, fo, fs, fl, kind, wk: kind, ws: es, size: es ?? 1, at: byteAt }, null)
         : { buf, off, fo, fs, fl, es, k: kind };
       for (let i = 0; i < n; i++) {
         Object.defineProperty(v, i, {
-          get: () => { const s = fieldWindowSlot(baseP, i, es, kind); return s.buf[s.off]; },
-          set: (value) => { const s = fieldWindowSlot(baseP, i, es, kind); s.buf[s.off] = value; },
+          get: () => { const s = globalThis.__rt._field_window_slot(baseP, i, es, kind); return s.buf[s.off]; },
+          set: (value) => { const s = globalThis.__rt._field_window_slot(baseP, i, es, kind); s.buf[s.off] = value; },
           enumerable: true, configurable: true,
         });
       }
@@ -593,6 +575,7 @@ globalThis.__rt._element_view = (buf, off, n, fo, fs, fl, es, kind, byteAt = 0) 
       }
     }
     const vh = fo !== undefined ? { buf, off, fo, fs, fl } : { buf, off };
+    if (es !== undefined) vh.es = es;
     if (byteAt !== 0) vh.at = byteAt;
     globalThis.__rt._view_home.set(v, vh);
     return v;
@@ -613,7 +596,7 @@ globalThis.__rt.write_array = (p, values) => {
   }
   if (globalThis.__rt._is_byte_slot(p) || (p.w !== undefined && typeof p.off !== "number" && values.length > 1)) {
     for (let i = 0; i < values.length; i++) {
-      const s = fieldWindowSlot(p, i);
+      const s = globalThis.__rt._field_window_slot(p, i);
       s.buf[s.off] = values[i];
     }
     return;

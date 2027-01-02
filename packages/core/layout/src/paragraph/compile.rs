@@ -250,28 +250,10 @@ impl ParagraphStore {
                                 text_off: ArenaOffset(off),
                                 text_len: ByteLen(len),
                                 node_id: nid,
-                                color: 0,
-                                background: 0,
-                                font_size: 0.0,
-                                letter_spacing: 0.0,
-                                line_height: 0.0,
-                                font_family_off: ArenaOffset(0),
-                                font_family_len: ByteLen(0),
                                 font_weight: 400,
                                 line_height_unit: widget_va as u8,
-                                font_style: 0,
-                                text_decoration: 0,
                                 run_flags,
-                                text_decoration_style: 0,
-                                _reserved: 0,
-                                font_variations: 0,
-                                font_var_off: 0,
-                                font_var_len: 0,
-                                font_features: 0,
-                                font_feat_off: 0,
-                                font_feat_len: 0,
-                                baseline_shift: 0.0,
-                                font_family: 0,
+                                ..NvTextRun::default()
                             });
                             any_placeholder = true;
                         }
@@ -494,6 +476,10 @@ impl ParagraphStore {
                     dst.background = src.background;
                     dst.text_decoration = src.text_decoration;
                     dst.text_decoration_style = src.text_decoration_style;
+                    dst.text_decoration_set = src.text_decoration_set;
+                    dst.text_decoration_color = src.text_decoration_color;
+                    dst.text_decoration_thickness = src.text_decoration_thickness;
+                    dst.text_underline_offset = src.text_underline_offset;
                     dst.run_flags = src.run_flags;
                     dst.font_family = src.font_family;
                     dst.font_family_off = src.font_family_off;

@@ -7,6 +7,7 @@ use nativeview_style_syntax::{
 };
 
 use super::analyze::ClassifiedVariants;
+use super::decoration::{decoration_color_is_static, decoration_length_is_static};
 use crate::color_lower::math::color_expr_is_dynamic;
 
 /// Returns `true` when EVERY parsed class in `classes` can be lowered to a pure static `TypedStyle`
@@ -172,6 +173,10 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         }
         UtilityDecl::FontSize { size, line_height } => {
             font_size_is_static(size) && line_height.as_ref().is_none_or(line_height_is_static)
+        }
+        UtilityDecl::TextDecorationColor(c) => decoration_color_is_static(c),
+        UtilityDecl::TextDecorationThickness(len) | UtilityDecl::TextUnderlineOffset(len) => {
+            decoration_length_is_static(len)
         }
         UtilityDecl::FontFamily(_) => false,
         UtilityDecl::LineHeight(lh) => line_height_is_static(lh),

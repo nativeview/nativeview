@@ -3,6 +3,7 @@
 // and single-source policy accessors shared across Apple, GTK4, Qt 6, and Windows leaves.
 #pragma once
 
+#include <nv/context_menu/nv_context_menu_panel_policy.generated.h>
 #include <nv/context_menu/nv_context_menu_policy.generated.h>
 #include <nv/context_menu/nv_context_menu_tables.generated.h>
 #include <nv/context_menu/nv_context_menu_wire_policy.generated.h>

@@ -358,7 +358,7 @@ pub(crate) fn lower_live_block(
     let mut slot_bindings = Vec::with_capacity(builder.child_slots.len());
     let mut slot_closures = Vec::with_capacity(builder.child_slots.len());
     for (i, slot) in builder.child_slots.into_iter().enumerate() {
-        let var = format_ident!("__nv_slot_{i}");
+        let var = format_ident!("__nv_slot_{}", i);
         match slot {
             ChildSlot::Plain { expr } => {
                 slot_bindings.push(quote! {
@@ -407,7 +407,7 @@ pub(crate) fn lower_live_block(
     let mut open_bindings = Vec::with_capacity(builder.open_slots.len());
     let mut open_closures = Vec::with_capacity(builder.open_slots.len());
     for (i, open) in builder.open_slots.into_iter().enumerate() {
-        let var = format_ident!("__nv_open_{i}");
+        let var = format_ident!("__nv_open_{}", i);
         let shell_expr = open.shell_expr;
         let witness_stmt = if open.is_static {
             quote! {}

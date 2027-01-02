@@ -28,6 +28,15 @@ valid:
     pub fn encode_fixture(t: &FixtureTask) -> u64 {
         t.id
     }
+  - |
+    // `bench_case` holds the `black_box`.
+    #[path = "scenes.rs"]
+    mod scenes;
+    fn bench_svg(c: &mut Criterion) {
+        bench_case(c, "svg", "24", svg_fixture(24.0));
+    }
+    criterion_group!(benches, bench_svg);
+    criterion_main!(benches);
 invalid:
   - |
     use criterion::{criterion_group, criterion_main, Criterion};

@@ -161,10 +161,29 @@ pub struct ParagraphGlyph {
 pub struct TextDecorStroke {
     /// Paragraph-local decoration strip (`height` = stroke thickness).
     pub rect: LayoutRect,
-    /// Foreground RGBA stroke color.
+    /// Paragraph-local baseline of the line of text it belongs to.
+    pub baseline: f32,
+    /// RGBA stroke color.
     pub color: ColorRgba,
-    /// Stroke pattern (`Solid`, `Double`, `Dotted`, `Dashed`, or `Wavy`).
+    /// Stroke pattern. A `Double` line comes as two `Solid` strokes.
     pub style: TextDecorationStyle,
+    /// A strike-through lies over the glyphs, underlines and overlines lie behind them.
+    pub over_text: bool,
+}
+
+impl TextDecorStroke {
+    /// Whether its line of text begins inside a box of `height`. An underline may lie below that
+    /// box (`text-underline-offset`), but the line of a clipped text goes with its text.
+    #[inline]
+    pub fn is_visible_in(&self, height: f32) -> bool {
+        self.baseline <= height
+    }
+
+    /// The strokes of `strokes` that [show](Self::is_visible_in) in a box of `height`, over the
+    /// glyphs or behind them.
+    pub fn visible(strokes: &[Self], height: f32, over_text: bool) -> impl Iterator<Item = Self> + '_ {
+        strokes.iter().copied().filter(move |s| s.over_text == over_text && s.is_visible_in(height))
+    }
 }
 
 /// Backend-neutral shaped multi-run paragraph geometry ready for glyph rendering (Skia

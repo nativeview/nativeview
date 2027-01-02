@@ -309,10 +309,9 @@ impl CookieJarState {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "the domain is the key of a stored cookie")]
 fn normalize_ascii_domain(raw: &str) -> String {
-    let mut s = raw.strip_prefix('.').unwrap_or(raw).to_owned();
-    s.make_ascii_lowercase();
-    s
+    raw.strip_prefix('.').unwrap_or(raw).to_ascii_lowercase()
 }
 
 fn domain_matches(host: &str, cookie_domain: &str) -> bool {

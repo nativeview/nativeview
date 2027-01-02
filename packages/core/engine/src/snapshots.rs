@@ -399,7 +399,7 @@ fn apply_layout_ext_words(
 /// Stack buffer size for one `Visual` row (and its write mask) in patch snapshots.
 pub const VISUAL_WORDS_MAX: usize = 24;
 /// Stack buffer size for one `Typography` row (and its write mask) in patch snapshots.
-pub const TYPOGRAPHY_WORDS_MAX: usize = 14;
+pub const TYPOGRAPHY_WORDS_MAX: usize = 17;
 
 const _: () = {
     assert!(Visual::DESC.words() <= VISUAL_WORDS_MAX);

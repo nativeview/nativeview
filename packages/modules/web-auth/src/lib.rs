@@ -82,7 +82,8 @@ pub use spec::{
     WebAuthResult, WebAuthService, NV_MOD_WEB_AUTH_SCHEMA_HASH, NV_MOD_WEB_AUTH_SERVICE_ID,
 };
 
-use nativeview_abi::{hex_nibble, NvModStatus};
+use nativeview_abi::NvModStatus;
+use nativeview_abi::num::form_decode_strict;
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_WEB_AUTH};
 
 /// Wire method ID for [`WebAuthBackend::can_authenticate`].
@@ -203,37 +204,11 @@ pub fn extract_query_param(callback_url: &str, key: &str) -> Option<String> {
             Some((k, v)) => (k, v),
             None => (pair, ""),
         };
-        if percent_decode(raw_k).as_deref() == Some(key) {
-            return percent_decode(raw_v);
+        if form_decode_strict(raw_k).as_deref() == Some(key) {
+            return form_decode_strict(raw_v);
         }
     }
     None
-}
-
-fn percent_decode(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                let hi = hex_nibble(bytes[i + 1])?;
-                let lo = hex_nibble(bytes[i + 2])?;
-                out.push((hi << 4) | lo);
-                i += 3;
-            }
-            b'%' => return None,
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 impl ServiceSlot for WebAuthService {

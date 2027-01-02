@@ -22,7 +22,7 @@
         rt.lin_init();
         const k = block ? (block.kind ?? (block.fresh || block.es === 1 ? "u8" : kind ?? "u8")) : (kind ?? "u8");
         const lin = rt.lin_alloc_guarded(size, align, !!block?.zeroed);
-        rt._settle(buf, lin, k);
+        rt._settle(buf, lin, k, !rt._is_heap_owned?.(buf));
         if (block !== undefined) Object.assign(rt._blocks.get(buf), { bytes: block.bytes, align: block.align, leaves: block.leaves });
         return { lin, size };
       }
@@ -113,16 +113,27 @@
   };
 
   const isTaggedEnum = (o) => o !== null && typeof o === "object" && ("TAG" in o || "$" in o);
-  // Binds every non-enum enclosing struct/array container hop between `obj` and `rangeBuf` so
-  // direct field/struct overwrites (`arr[0].inner = ...`) sync into linear memory (`P0-2`).
-  const bindEnclosingHops = (obj, rangeBuf) => {
-    let cur = obj;
+  // Binds every non-enum enclosing struct/array container hop between `obj` and `rangeBuf` (both
+  // upward via `_homes` and top-down via `elemIdx`/`elemPath` for unpinned replacements, `P0-2`, `P0-5`, `P0-6`).
+  const bindEnclosingHops = (obj, rangeBuf, elemIdx, elemPath) => {
+    let cur = rt._boxed?.has(obj) && Array.isArray(obj) && obj.length === 1 ? rt._peek(obj, 0) : obj;
     for (let d = 0; d < 12 && cur !== null && typeof cur === "object" && cur !== rangeBuf; d++) {
       if (isTaggedEnum(cur)) break;
       const h = rt._homes?.get(cur);
       if (h === undefined || h.buf === null || typeof h.buf !== "object" || rt._peek(h.buf, h.off) !== cur) break;
       if (!isTaggedEnum(h.buf)) bindContainer(h.buf, h.off, cur);
       cur = h.buf;
+    }
+    if (elemIdx !== undefined && elemPath !== undefined && Array.isArray(rangeBuf)) {
+      let parent = rangeBuf, key = elemIdx, child = rt._peek(rangeBuf, elemIdx);
+      if (child !== null && typeof child === "object" && !isTaggedEnum(child)) {
+        bindContainer(parent, key, child);
+        for (let k = 0; k < elemPath.length && child != null; k++) {
+          parent = child; key = elemPath[k]; child = parent[key];
+          if (child === null || typeof child !== "object" || isTaggedEnum(child)) break;
+          bindContainer(parent, key, child);
+        }
+      }
     }
   };
 
@@ -166,7 +177,7 @@
       } else {
         rt.lin_init();
         const lin = rt._move_field(of.buf, of.key, rt.lin_alloc_guarded(ksz, align), k);
-        bindEnclosingHops(of.buf, rangeBuf);
+        bindEnclosingHops(of.buf, rangeBuf, chosen.elemIdx, chosen.elemPath);
         chosen.linear = chosen.allocBase = lin;
         chosen.linSize = ksz;
         recordLinAlias(lin, ksz, range.base + chosen.at, range);
@@ -181,7 +192,7 @@
         chosen.boundObj = of.buf[of.key];
         bindContainer(of.buf, of.key, chosen.boundObj);
       }
-      bindEnclosingHops(of.buf, rangeBuf);
+      bindEnclosingHops(of.buf, rangeBuf, chosen.elemIdx, chosen.elemPath);
       const span = Math.max(chosen.size ?? 0, of.size ?? 0, lsz);
       chosen.allocBase = lin;
       chosen.linear = (lin + (of.key === undefined ? of.at : 0)) >>> 0;
@@ -291,14 +302,16 @@
       ebuf, false, info.bestSize, undefined, info.bestLeaves, Math.max(align, 8), undefined,
     );
     const h = info.bestHome;
+    const ep = h !== undefined ? resolveElemPath(info.rootBuf, h.buf, h.off) : resolveElemPath(info.rootBuf, info.bestObj, undefined);
     if (h !== undefined) {
       bindContainer(h.buf, h.off, info.bestObj);
-      bindEnclosingHops(h.buf, info.rootBuf);
+      bindEnclosingHops(h.buf, info.rootBuf, ep?.elemIdx, ep?.elemPath);
+    } else {
+      bindEnclosingHops(info.bestObj, info.rootBuf, ep?.elemIdx, ep?.elemPath);
     }
     const of = h !== undefined
       ? { buf: h.buf, key: h.off, fo: h.fo, fs: h.fs, fl: h.fl, kind: undefined, size: info.bestSize, leaves: info.bestLeaves, at: 0 }
       : { buf: ebuf, key: undefined, kind: undefined, size: info.bestSize, leaves: info.bestLeaves, at: 0 };
-    const ep = h !== undefined ? resolveElemPath(info.rootBuf, h.buf, h.off) : undefined;
     const ent = {
       at: info.bestOff, size: info.bestSize, p: h ?? { buf: ebuf, off: 0 }, kind: undefined,
       leaves: info.bestLeaves, of, linear: lin, allocBase: lin, linSize: lsz, boundObj: info.bestObj,
@@ -357,13 +370,16 @@
       if (sub?.linear !== undefined && rt.lin_is_live(sub.linear)) return sub.linear;
       rt.lin_init();
       const lin = rt.lin_alloc_guarded(Math.max(1, bytes), align);
-      rt._settle(buf, lin, kind);
+      rt._settle(buf, lin, kind, !rt._is_heap_owned?.(buf));
+      const ep = resolveElemPath(info.rootBuf, buf, undefined);
       if (sub === undefined) {
-        sub = { start: info.totalOff, buf, bytes: Math.max(1, bytes), unit: elemSize, kind, leaves: undefined, linear: lin };
+        sub = { start: info.totalOff, buf, bytes: Math.max(1, bytes), unit: elemSize, kind, leaves: undefined, linear: lin, elemIdx: ep?.elemIdx, elemPath: ep?.elemPath };
         (range.subBufs ??= []).push(sub);
       } else {
         sub.linear = lin;
+        if (sub.elemIdx === undefined && ep !== undefined) { sub.elemIdx = ep.elemIdx; sub.elemPath = ep.elemPath; }
       }
+      bindEnclosingHops(buf, info.rootBuf, sub.elemIdx, sub.elemPath);
       recordLinAlias(lin, Math.max(1, bytes), range.base + info.totalOff, range);
       return lin;
     }
@@ -393,8 +409,8 @@
       const range = ensureRange(info.rootBuf, info.rootSize ?? p.fs, undefined);
       const of = { buf: p.buf, key: p.off, fo: p.fo, fs: p.fs, fl: p.fl, kind, size: ksz, leaves: undefined, at: 0 };
       const lin = rt._move_field(p.buf, p.off, rt.lin_alloc_guarded(ksz, align), kind);
-      bindEnclosingHops(p.buf, info.rootBuf);
       const ep = resolveElemPath(info.rootBuf, p.buf, p.off);
+      bindEnclosingHops(p.buf, info.rootBuf, ep?.elemIdx, ep?.elemPath);
       const ent = { at: info.totalOff, size: ksz, p, kind, leaves: undefined, of, linear: lin, allocBase: lin, linSize: ksz, elemIdx: ep?.elemIdx, elemPath: ep?.elemPath };
       if (p.buf !== null && typeof p.buf === "object") {
         if ("TAG" in p.buf) ent.tag = p.buf.TAG;
@@ -426,13 +442,16 @@
     if (rangeBuf === buf) {
       range.linear = lin;
     } else {
+      const ep = resolveElemPath(rangeBuf, buf, undefined);
       let sub = range.subBufs?.find((s) => s.buf === buf);
       if (sub === undefined) {
-        sub = { start: synth - range.base, buf, bytes, unit: elemSize, kind, leaves: undefined, linear: lin };
+        sub = { start: synth - range.base, buf, bytes, unit: elemSize, kind, leaves: undefined, linear: lin, elemIdx: ep?.elemIdx, elemPath: ep?.elemPath };
         (range.subBufs ??= []).push(sub);
       } else {
         sub.linear = lin;
+        if (sub.elemIdx === undefined && ep !== undefined) { sub.elemIdx = ep.elemIdx; sub.elemPath = ep.elemPath; }
       }
+      bindEnclosingHops(buf, rangeBuf, sub.elemIdx, sub.elemPath);
     }
     recordLinAlias(lin, Math.max(1, bytes), synth, range);
   };
@@ -484,8 +503,13 @@
           if (!covers(sleaves, sunit, subAt)) continue;
           const { lin, size: lsz } = promoteToLinear(sub.buf, false, sunit, skind, sleaves, align, sblk);
           sub.linear = lin;
+          if (sub.elemIdx === undefined) {
+            const ep = resolveElemPath(buf, sub.buf, undefined);
+            if (ep !== undefined) { sub.elemIdx = ep.elemIdx; sub.elemPath = ep.elemPath; }
+          }
           const subHome = validHome(sub.buf);
           if (subHome !== undefined) bindContainer(subHome.buf, subHome.off, sub.buf);
+          bindEnclosingHops(sub.buf, buf, sub.elemIdx, sub.elemPath);
           recordLinAlias(lin, lsz, range.base + sub.start, range);
           return (lin + subAt) >>> 0;
         }

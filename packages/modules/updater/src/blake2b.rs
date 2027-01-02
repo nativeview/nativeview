@@ -101,18 +101,8 @@ impl Blake2b512 {
 
     fn compress(&mut self, block: &[u8; 128], last: bool) {
         let mut m = [0u64; 16];
-        for (i, slot) in m.iter_mut().enumerate() {
-            let off = i * 8;
-            *slot = u64::from_le_bytes([
-                block[off],
-                block[off + 1],
-                block[off + 2],
-                block[off + 3],
-                block[off + 4],
-                block[off + 5],
-                block[off + 6],
-                block[off + 7],
-            ]);
+        for (slot, word) in m.iter_mut().zip(block.as_chunks::<8>().0) {
+            *slot = u64::from_le_bytes(*word);
         }
 
         let mut v = [0u64; 16];

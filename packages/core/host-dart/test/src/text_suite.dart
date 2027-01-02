@@ -58,7 +58,7 @@ void runText(Check c) {
   c.eq(p.runText(run(6, 99)), '', 'out-of-range run text is empty, never a throw');
   c.that(p.runVariations(run(0, 1, varOff: 2, varLen: 2)).isEmpty, 'out-of-range axes are empty');
 
-  // `TextRun.decode` reads the 18-word ABI layout: `font_var_{off,len}` in word 13,
+  // `TextRun.decode` reads the 21-word ABI layout: `font_var_{off,len}` in word 13,
   // `font_feat_{off,len}` in word 15, the baseline shift in word 16, `font_family` in word 17.
   final words = Uint32List(textRunWords);
   final f = Float32List.sublistView(words);
@@ -72,9 +72,12 @@ void runText(Check c) {
     ..[13] = 5 | (3 << 16)
     ..[14] = 77
     ..[15] = 8 | (2 << 16)
-    ..[17] = 99;
+    ..[17] = 99
+    ..[18] = 0xFF0000FF;
   f[5] = 13.5;
   f[16] = 4.5;
+  f[19] = 2.5;
+  f[20] = -1.0;
   final d = TextRun.decode(words, f, 0);
   c.that(d.textOff == 3 && d.textLen == 4 && d.nodeId == 9 && d.fontSize == 13.5, 'decode offsets / size');
   c.that(d.fontWeight == 600 && d.lineHeightUnit == 1 && d.fontStyle == 1, 'decode packed word 10');
@@ -83,4 +86,10 @@ void runText(Check c) {
   c.that(d.fontFeatures == 77 && d.fontFeatOff == 8 && d.fontFeatLen == 2, 'decode font feature words');
   c.that(d.baselineShift == 4.5, 'decode baseline shift');
   c.that(d.fontFamily == 99, 'decode font family resource id');
+  c.that(d.textDecorationColor == null && d.textDecorationThickness == null && d.textUnderlineOffset == null,
+      'decoration values without their bit are unset');
+  words[11] |= 7 << 24;
+  final lines = TextRun.decode(words, f, 0);
+  c.that(lines.textDecorationStyle == 0 && lines.textDecorationColor == 0xFF0000FF, 'decode decoration color');
+  c.that(lines.textDecorationThickness == 2.5 && lines.textUnderlineOffset == -1.0, 'decode thickness and offset');
 }

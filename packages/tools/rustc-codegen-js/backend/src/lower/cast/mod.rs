@@ -127,7 +127,7 @@ pub(super) fn lower_cast(
             // A function has no pointee, and any size will do for it.
             let addr = match from_p {
                 Some(pointee) if cx.byte_set.contains(pointee) => {
-                    jsast::rt_call("addr", vec![val, jsast::num(1)])
+                    jsast::rt_call("expose", vec![val, jsast::num(1)])
                 }
                 Some(pointee) => address(cx, "expose", val, pointee),
                 None => jsast::rt_call("expose", vec![val, jsast::num(1)]),
@@ -377,7 +377,7 @@ pub(super) fn convert_ptr_rep(
                 let mut args = vec![elems, jsast::num(*len as f64)];
                 if let Some(kind) = cx.elem_kind(*elem) {
                     args.push(kind);
-                } else if *len == 0 {
+                } else {
                     let es = cx.type_size(*elem);
                     if es > 0 {
                         args.push(jsast::num(f64::from(es)));

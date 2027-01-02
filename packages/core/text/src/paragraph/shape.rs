@@ -1,7 +1,7 @@
 //! Backend-neutral multi-run [`SceneParagraph`] shaping, decoration and alignment.
 
 use cosmic_text::{Attrs, Stretch, Style, Weight};
-use nativeview_abi::{ColorRgba, NvFontSetting, TextRunFlags};
+use nativeview_abi::{ColorRgba, NvFontSetting, NvTextRun, TextRunFlags};
 use nativeview_compositor::SceneParagraph;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
@@ -66,6 +66,61 @@ pub(super) fn apply_variation_attrs<'a>(
     attrs
 }
 
+/// Appends the decoration lines of `run` between `x` and `x + width` on the line at `line_y`.
+///
+/// A thickness of its own keeps the edge towards the text where it was (an underline grows down, an
+/// overline up) and the middle of a strike-through.
+pub(super) fn push_decor_strokes(
+    run: &NvTextRun,
+    x: f32,
+    width: f32,
+    line_y: f32,
+    out: &mut Vec<TextDecorStroke>,
+) {
+    let deco = TextDecoration::from_bits_truncate(run.text_decoration);
+    let color = ColorRgba::from_u32(run.decoration_color());
+    if deco.is_empty() || color.a == 0 || run.run_flags.contains(TextRunFlags::HIDDEN) || width <= 0.0 {
+        return;
+    }
+    let fs = sanitize_font_size(run.font_size);
+    let baseline = line_y - run.baseline_shift;
+    let own = (fs * 0.075).max(1.0);
+    let thickness = run.decoration_thickness().unwrap_or(own);
+    let measured = run.decoration_thickness().is_some() || run.underline_offset().is_some();
+    let style = TextDecorationStyle::from_word(u32::from(run.text_decoration_style));
+    // `towards` is the side a second line lies on: below an underline, above an overline, on both
+    // sides of the middle of a strike-through.
+    let mut push = |top: f32, towards: f32| {
+        let mut stroke = |y: f32, height: f32, style| {
+            let rect = LayoutRect { x, y, width, height };
+            out.push(TextDecorStroke { rect, baseline, color, style, over_text: towards == 0.0 });
+        };
+        if style != TextDecorationStyle::Double {
+            stroke(top, thickness, style);
+        } else if measured {
+            let apart = thickness + 1.0;
+            let first = top - (1.0 - towards.abs()) * apart * 0.5;
+            let second = first + if towards < 0.0 { -apart } else { apart };
+            stroke(first, thickness, TextDecorationStyle::Solid);
+            stroke(second, thickness, TextDecorationStyle::Solid);
+        } else {
+            let gap = (own * 2.2).max(2.2);
+            let bar = (own * 0.75).max(1.0);
+            stroke(top - gap * 0.5, bar, TextDecorationStyle::Solid);
+            stroke(top + gap * 0.5, bar, TextDecorationStyle::Solid);
+        }
+    };
+    if deco.contains(TextDecoration::UNDERLINE) {
+        push(baseline + run.underline_offset().unwrap_or((fs * 0.14).max(1.5)), 1.0);
+    }
+    if deco.contains(TextDecoration::OVERLINE) {
+        push(baseline - fs * 0.85 + own - thickness, -1.0);
+    }
+    if deco.contains(TextDecoration::LINE_THROUGH) {
+        push(baseline - fs * 0.30 + (own - thickness) * 0.5, 0.0);
+    }
+}
+
 /// Appends background, underline, strikethrough, and focus rects for one laid-out visual line.
 #[allow(clippy::too_many_arguments)]
 fn collect_line_span_rects(
@@ -110,50 +165,7 @@ fn collect_line_span_rects(
                     bg,
                 ));
             }
-            let fg = ColorRgba::from_u32(run.color);
-            let fs = sanitize_font_size(run.font_size);
-            let vshift = -run.baseline_shift;
-            if !hidden && fg.a > 0 {
-                let thickness = (fs * 0.075).max(1.0);
-                let deco = TextDecoration::from_bits_truncate(run.text_decoration);
-                let style = TextDecorationStyle::from_word(u32::from(run.text_decoration_style));
-                if deco.contains(TextDecoration::UNDERLINE) {
-                    decor_rects.push(TextDecorStroke {
-                        rect: LayoutRect {
-                            x: x0,
-                            y: line_y + vshift + (fs * 0.14).max(1.5),
-                            width: seg_w,
-                            height: thickness,
-                        },
-                        color: fg,
-                        style,
-                    });
-                }
-                if deco.contains(TextDecoration::OVERLINE) {
-                    decor_rects.push(TextDecorStroke {
-                        rect: LayoutRect {
-                            x: x0,
-                            y: line_y + vshift - fs * 0.85,
-                            width: seg_w,
-                            height: thickness,
-                        },
-                        color: fg,
-                        style,
-                    });
-                }
-                if deco.contains(TextDecoration::LINE_THROUGH) {
-                    decor_rects.push(TextDecorStroke {
-                        rect: LayoutRect {
-                            x: x0,
-                            y: line_y + vshift - fs * 0.30,
-                            width: seg_w,
-                            height: thickness,
-                        },
-                        color: fg,
-                        style,
-                    });
-                }
-            }
+            push_decor_strokes(run, x0, seg_w, line_y, decor_rects);
             if para.is_run_focused(run_idx) {
                 focus_rects.push(LayoutRect {
                     x: (x0 - 1.0).max(0.0),

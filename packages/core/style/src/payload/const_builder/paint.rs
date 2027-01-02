@@ -354,6 +354,30 @@ impl ConstStyleBuilder {
         self
     }
 
+    /// Sets `Typography::TEXT_DECORATION_COLOR`.
+    pub const fn text_decoration_color(mut self, c: Rgba) -> Self {
+        self.buf = set_wide_opt(self.buf, Typography::TEXT_DECORATION_COLOR, true, c.0);
+        self
+    }
+
+    /// Resets `Typography::TEXT_DECORATION_COLOR` to the color of the text.
+    pub const fn decoration_current(mut self) -> Self {
+        self.buf = set_wide_opt(self.buf, Typography::TEXT_DECORATION_COLOR, false, 0);
+        self
+    }
+
+    /// Sets `Typography::TEXT_DECORATION_THICKNESS`.
+    pub const fn text_decoration_thickness(mut self, v: Length) -> Self {
+        self.buf = set_prop(self.buf, Typography::TEXT_DECORATION_THICKNESS, v.0);
+        self
+    }
+
+    /// Sets `Typography::TEXT_UNDERLINE_OFFSET`.
+    pub const fn text_underline_offset(mut self, v: Length) -> Self {
+        self.buf = set_prop(self.buf, Typography::TEXT_UNDERLINE_OFFSET, v.0);
+        self
+    }
+
     /// Sets `Typography::TEXT_WRAP`.
     pub const fn text_wrap(mut self, v: nativeview_tables::tables::TextWrap) -> Self {
         self.buf = set_prop(self.buf, Typography::TEXT_WRAP, v as u32);

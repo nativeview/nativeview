@@ -397,7 +397,7 @@ fn transform2d_skew_math_singularity_clamping_and_3d_unprojection() {
     assert_eq!(TRANSFORM_WORDS, 16, "Transform table must fit within 16 words");
     assert!(
         <Typography as NvTable>::DESC.words() <= 17,
-        "TextDecorationStyle must add 0 extra words to Typography"
+        "three words for the color, thickness and offset of decoration lines, none for their style"
     );
 
     // 1. Safe skew clamping away from +/-90 deg singularities & non-finite inputs.

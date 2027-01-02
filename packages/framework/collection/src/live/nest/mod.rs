@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use crate::batch::{Batch, Changed};
 use crate::column::{Cell, NO_CODE};
 
-use super::tree::{Block, Node, Rows, Shape};
+use super::tree::{Block, Branch, Rows, Shape};
 use links::Links;
 pub(crate) use links::NONE;
 
@@ -192,7 +192,7 @@ impl Nest {
     pub(super) fn leave(
         &mut self,
         shape: &Shape,
-        root: &mut Node,
+        root: &mut Branch,
         rows: Rows<'_>,
         batch: &Batch,
         matters: impl Fn(&Changed<'_>) -> bool,
@@ -265,13 +265,13 @@ impl Nest {
     }
 
     /// Counts a row that is shown in, or out.
-    fn count(&self, shape: &Shape, root: &mut Node, rows: Rows<'_>, row: u32, comes: bool) {
+    fn count(&self, shape: &Shape, root: &mut Branch, rows: Rows<'_>, row: u32, comes: bool) {
         let block = Block { root: self.top(row), rows: &[row], is_placed: false };
         shape.note(root, 0, rows, Some(self), block, comes);
     }
 
     /// Takes out a row and everything below it.
-    fn take_out(&mut self, shape: &Shape, root: &mut Node, rows: Rows<'_>, row: u32) {
+    fn take_out(&mut self, shape: &Shape, root: &mut Branch, rows: Rows<'_>, row: u32) {
         let (top, len) = (self.top(row), self.place(row).below + 1);
         let from = self.out.len();
         let standing = shape.standing(root, rows, self, top, row, len as usize);
@@ -302,7 +302,7 @@ impl Nest {
     pub(super) fn enter(
         &mut self,
         shape: &Shape,
-        root: &mut Node,
+        root: &mut Branch,
         rows: Rows<'_>,
         changed: impl Iterator<Item = u32>,
         lets_in: impl Fn(u32) -> bool,

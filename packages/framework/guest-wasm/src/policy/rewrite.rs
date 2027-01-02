@@ -5,13 +5,12 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use nativeview_abi::{BatchError, NvModStatus, NV_DIRECT_METHOD_SUBMIT_BATCH};
-use nativeview_codec::{ByteReader, ByteSink, ByteWriter, DEFAULT_MAX_BYTES};
+use nativeview_codec::{ByteReader, ByteSink, ByteWriter, DEFAULT_MAX_BYTES, read_le_u32};
 use nativeview_storage::spec::{
     StorageBatchIter, StorageBatchOpRef, StorageHybrid, NV_MOD_STORAGE_METHOD_DELETE,
     NV_MOD_STORAGE_METHOD_GET, NV_MOD_STORAGE_METHOD_PUT,
 };
 
-use super::events::read_u32_head;
 use super::store::Capability;
 use super::web_net::is_allowed_linking_url;
 use super::{
@@ -174,7 +173,7 @@ impl OriginPolicyProxy {
                 if req.len() < CPU_FRAME_DESCRIPTOR_BYTES {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 }
-                let Some(sid) = read_u32_head(req) else {
+                let Some(sid) = read_le_u32(req, 0) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 };
                 if !self.owns_surface_id(sid) {
@@ -301,7 +300,7 @@ impl OriginPolicyProxy {
                             *quota = quota.saturating_sub(prev_len);
                         }
                         let mut w = ByteWriter::with_capacity(1);
-                        let _ = w.put_bool(existed);
+                        w.write_bool(existed);
                         ProxyAction::LocalReply {
                             status: NvModStatus::Ok,
                             payload: w.into_bytes(),

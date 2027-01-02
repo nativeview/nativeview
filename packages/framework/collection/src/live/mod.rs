@@ -21,7 +21,7 @@ use level::{Divide, Key, Level};
 use nest::Nest;
 use ranges::Ranges;
 use totals::TotalOf;
-use tree::{Block, Node, Rows, Shape};
+use tree::{Block, Branch, Rows, Shape};
 
 /// Why a view cannot open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +65,7 @@ pub(crate) struct LiveView {
     pub(crate) spec: ViewSpec,
     pub(crate) shape: Shape,
     pub(crate) uses: Uses,
-    pub(crate) root: Node,
+    pub(crate) root: Branch,
     /// Counts the changes of what the view shows.
     pub(crate) revision: u64,
     /// The field that holds the order, if people set it by hand.

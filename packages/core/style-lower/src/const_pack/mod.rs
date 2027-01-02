@@ -19,6 +19,7 @@ use quote::{quote, quote_spanned};
 
 use super::analyze::ClassifiedVariants;
 use super::borders::is_divide_utility;
+use super::decoration::{decoration_color_is_static, decoration_length_is_static};
 use super::Layer;
 
 use lower::lower_const_utility;
@@ -197,6 +198,10 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::OutlineColor(c) => color_is_const_or_semantic(c),
         UtilityDecl::BorderWidth(w) | UtilityDecl::OutlineWidth(w) => stroke_is_const(*w),
         UtilityDecl::OutlineOffset(len) => css_length_is_const_px(*len),
+        UtilityDecl::TextDecorationColor(c) => decoration_color_is_static(c),
+        UtilityDecl::TextDecorationThickness(len) | UtilityDecl::TextUnderlineOffset(len) => {
+            decoration_length_is_static(len)
+        }
         UtilityDecl::BorderRadius(r) => radius_is_const(*r),
         UtilityDecl::CornerRadiusConcentric(min) => {
             min.as_ref().is_none_or(|l| css_length_is_const_px(*l))

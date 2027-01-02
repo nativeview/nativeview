@@ -74,30 +74,24 @@ enum Endian {
 }
 
 fn read_u16(bytes: &[u8], off: usize, endian: Endian) -> Option<u16> {
-    let b = bytes.get(off..off + 2)?;
-    let arr = [b[0], b[1]];
-    Some(match endian {
-        Endian::Little => u16::from_le_bytes(arr),
-        Endian::Big => u16::from_be_bytes(arr),
-    })
+    match endian {
+        Endian::Little => nativeview_codec::read_le_u16(bytes, off),
+        Endian::Big => nativeview_codec::read_be_u16(bytes, off),
+    }
 }
 
 fn read_u32(bytes: &[u8], off: usize, endian: Endian) -> Option<u32> {
-    let b = bytes.get(off..off + 4)?;
-    let arr = [b[0], b[1], b[2], b[3]];
-    Some(match endian {
-        Endian::Little => u32::from_le_bytes(arr),
-        Endian::Big => u32::from_be_bytes(arr),
-    })
+    match endian {
+        Endian::Little => nativeview_codec::read_le_u32(bytes, off),
+        Endian::Big => nativeview_codec::read_be_u32(bytes, off),
+    }
 }
 
 fn read_u64(bytes: &[u8], off: usize, endian: Endian) -> Option<u64> {
-    let b = bytes.get(off..off + 8)?;
-    let arr = [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]];
-    Some(match endian {
-        Endian::Little => u64::from_le_bytes(arr),
-        Endian::Big => u64::from_be_bytes(arr),
-    })
+    match endian {
+        Endian::Little => nativeview_codec::read_le_u64(bytes, off),
+        Endian::Big => nativeview_codec::read_be_u64(bytes, off),
+    }
 }
 
 /// Parses all `PT_LOAD` program headers from the start of an ELF32 or ELF64 binary.

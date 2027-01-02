@@ -96,19 +96,6 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **`hit_outset` beside a border** (`nativeview-backend-web`): the grown area counts from the outside of the border, as on native hosts. It was smaller by the width of the border.
 - **`hit_outset` on containers** (`nativeview-backend-web`): the grown area lies behind what is in the view. It used to cover children without a position of their own and took their clicks. A view with a `hit_outset` is now a stacking context.
 
-## The App Guest of the Docs Site Fits Again, and Stays Open on Long Visits
-
-- **Size**: the guest of `nativeview.org` had 17.9 MB, and a Companion refuses more than 16 MiB, so the site could not be deployed. It now has 16.4 MB, and nothing was taken out of it.
-  - **Shaders** (`nativeview-shader`, feature `packed`): `shader!` and `include_shader!` can keep the sources of a shader compressed and unpack them at the first use. The guest turns this on.
-  - **`wasm-opt`**: guests get 13 more passes that make them smaller and cost no speed in an interpreter.
-- **Crash after a few pages**: a guest has 64 MiB of memory, and the app ended on the seventh large page. It now stays below 56 MB, also after 540 pages.
-  - **Docs pages** (`nativeview-docs`): a guest keeps no hidden pages. A page that returns is built again, with its state.
-  - **`KeepAliveSwitch`** (`nativeview-view`): a view that is not kept goes before the next one is built, so that two large pages do not need memory at once.
-  - **Scopes** (`nativeview-reactive`): what a large scope needed is given back when it ends. Every later scope in its place used to hold on to it, so each page made an app a little larger, on every system.
-  - **Any guest** (`nativeview-engine`) watches its memory and lets go of hidden views as it grows.
-- **A guest above the limit is not published** (`nv build -t wasm-guest --release`): the build fails, warns from 90 % on, says what to do, and lists the size of each crate. A new workflow shows on each pull request what the guest gained or lost since `main`.
-
-
 ## The First Paint Has the Colors of the Appearance in Every State
 
 - **Hover, focus, small screens** (`nativeview-backend-web`, `ssr_variants`): a page from the server that was rendered in one appearance and opened in another took the colors of the other one only where they always apply. A color under the pointer, with the focus, in a `@media` or a `@container` rule stayed that of the first appearance until hydration, and without JavaScript for good. A node with another color of its own lost these states altogether, because the overrides stood above all of them.
@@ -125,6 +112,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Keyboard**: after `Space`, arrows go through the same places in the same order: the sides, the middle, the place below it, the next group, and at the end the edge of the dock. Right-to-left layouts, `Escape`, touch and screen readers work as for the other places.
 - **From code**: `swap_panels` and `move_panel_to_edge` on `DockHandle` and `DockTreeState`. Saved layouts keep their form.
 - **Changed**: `DockDropTarget` is an enum (`Zone`, `Swap`, `Edge`), and `DockAction` has `Swapped` and `MovedToEdge`. `DockLabels::drop_label` replaces `drop_zone_label` and there are labels for the new places. `DockZone::mirrored` is gone. The sides of a dock are a `Side`, as for overlays, and `Side` no longer needs the feature `overlays`.
+
+## The App Guest of the Docs Site Fits Again, and Stays Open on Long Visits
+
+- **Size**: the guest of `nativeview.org` had 17.9 MB, and a Companion refuses more than 16 MiB, so the site could not be deployed. It now has 16.4 MB, and nothing was taken out of it.
+  - **Shaders** (`nativeview-shader`, feature `packed`): `shader!` and `include_shader!` can keep the sources of a shader compressed and unpack them at the first use. The guest turns this on.
+  - **`wasm-opt`**: guests get 13 more passes that make them smaller and cost no speed in an interpreter.
+- **Crash after a few pages**: a guest has 64 MiB of memory, and the app ended on the seventh large page. It now stays below 56 MB, also after 540 pages.
+  - **Docs pages** (`nativeview-docs`): a guest keeps no hidden pages. A page that returns is built again, with its state.
+  - **`KeepAliveSwitch`** (`nativeview-view`): a view that is not kept goes before the next one is built, so that two large pages do not need memory at once.
+  - **Scopes** (`nativeview-reactive`): what a large scope needed is given back when it ends. Every later scope in its place used to hold on to it, so each page made an app a little larger, on every system.
+  - **Any guest** (`nativeview-engine`) watches its memory and lets go of hidden views as it grows.
+- **A guest above the limit is not published** (`nv build -t wasm-guest --release`): the build fails, warns from 90 % on, says what to do, and lists the size of each crate. A new workflow shows on each pull request what the guest gained or lost since `main`.
+
 
 ## Dividers in Logical Pixels, and a Click That Does Nothing (`SplitPane`, `DockLayout`)
 

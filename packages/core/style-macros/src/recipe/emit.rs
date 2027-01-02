@@ -132,7 +132,7 @@ pub(crate) fn build_axis_meta(def: &RecipeDef, vg: &VariantGroup) -> syn::Result
 
     let enum_name_str =
         nativeview_style_syntax::recipe_variant_enum_name(&def.name.to_string(), &vg.name.to_string());
-    let enum_name = format_ident!("{enum_name_str}");
+    let enum_name = format_ident!("{}", enum_name_str);
     let mut variants = Vec::with_capacity(vg.arms.len());
     let mut seen_variants = BTreeSet::new();
     for arm in &vg.arms {

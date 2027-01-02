@@ -297,8 +297,12 @@ pub(crate) fn compute_scene_paragraph_hashes(
             r.font_style,
             r.text_decoration,
             r.text_decoration_style,
+            r.text_decoration_set,
             r.run_flags.raw(),
         ]);
+        h.update_u32(r.text_decoration_color);
+        h.update_u32(r.text_decoration_thickness.to_bits());
+        h.update_u32(r.text_underline_offset.to_bits());
         h.update_u32(r.baseline_shift.to_bits());
         h.update(&r.font_var_off.to_le_bytes());
         h.update(&r.font_var_len.to_le_bytes());

@@ -457,19 +457,11 @@ pub fn decode_navigation_path_with_limits<R: Routable>(
         return Err(PathDecodeError::Truncated);
     }
 
-    let body_len = bytes.len() - 8;
-    let body = &bytes[..body_len];
+    let Some((body, sum)) = bytes.split_last_chunk() else {
+        return Err(PathDecodeError::Truncated);
+    };
     let expected_sum = xxh64(body, 0);
-    let stored_sum = u64::from_le_bytes([
-        bytes[body_len],
-        bytes[body_len + 1],
-        bytes[body_len + 2],
-        bytes[body_len + 3],
-        bytes[body_len + 4],
-        bytes[body_len + 5],
-        bytes[body_len + 6],
-        bytes[body_len + 7],
-    ]);
+    let stored_sum = u64::from_le_bytes(*sum);
     if stored_sum != expected_sum {
         return Err(PathDecodeError::ChecksumMismatch);
     }

@@ -439,6 +439,19 @@ fn decode_typography_table(
     if prop_written(m, Typography::TEXT_DECORATION_STYLE) {
         *out = core::mem::take(out).text_decoration_style(Typography::TEXT_DECORATION_STYLE.get(r));
     }
+    if prop_written(m, Typography::TEXT_DECORATION_COLOR) {
+        let style = core::mem::take(out);
+        *out = match Typography::TEXT_DECORATION_COLOR.get(r) {
+            Some(color) => style.text_decoration_color(ColorRgba::from(color)),
+            None => style.decoration_current(),
+        };
+    }
+    if prop_written(m, Typography::TEXT_DECORATION_THICKNESS) {
+        *out = core::mem::take(out).text_decoration_thickness(Typography::TEXT_DECORATION_THICKNESS.get(r));
+    }
+    if prop_written(m, Typography::TEXT_UNDERLINE_OFFSET) {
+        *out = core::mem::take(out).text_underline_offset(Typography::TEXT_UNDERLINE_OFFSET.get(r));
+    }
     if prop_written(m, Typography::TEXT_WRAP) {
         *out = core::mem::take(out).text_wrap(Typography::TEXT_WRAP.get(r));
     }

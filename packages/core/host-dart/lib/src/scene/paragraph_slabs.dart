@@ -3,6 +3,9 @@ library;
 
 import 'dart:typed_data';
 
+import '../generated/nv_abi_const.generated.dart'
+    show nvTextDecorationSetColor, nvTextDecorationSetOffset, nvTextDecorationSetThickness;
+
 /// `NvTextRun.run_flags`: run is an inline embedded widget box placeholder (`Display::InlineBlock` / `InlineFlex`).
 const int textRunFlagPlaceholder = 1 << 0;
 
@@ -97,6 +100,9 @@ final class TextRun {
     required this.textDecoration,
     required this.runFlags,
     this.textDecorationStyle = 0,
+    this.textDecorationColor,
+    this.textDecorationThickness,
+    this.textUnderlineOffset,
     this.fontVariations = 0,
     this.fontVarOff = 0,
     this.fontVarLen = 0,
@@ -107,12 +113,13 @@ final class TextRun {
     this.fontFamily = 0,
   });
 
-  /// Decodes the 18-word `NvTextRun` at word [b] of [w] ([f] aliases the same words as `f32`).
+  /// Decodes the 21-word `NvTextRun` at word [b] of [w] ([f] aliases the same words as `f32`).
   factory TextRun.decode(Uint32List w, Float32List f, int b) {
     final w10 = w[b + 10];
     final w11 = w[b + 11];
     final w13 = w[b + 13];
     final w15 = w[b + 15];
+    final set = w11 >>> 24;
     return TextRun(
       textOff: w[b],
       textLen: w[b + 1],
@@ -130,6 +137,9 @@ final class TextRun {
       textDecoration: w11 & 0xFF,
       runFlags: (w11 >>> 8) & 0xFF,
       textDecorationStyle: (w11 >>> 16) & 0xFF,
+      textDecorationColor: set & nvTextDecorationSetColor != 0 ? w[b + 18] : null,
+      textDecorationThickness: set & nvTextDecorationSetThickness != 0 ? f[b + 19] : null,
+      textUnderlineOffset: set & nvTextDecorationSetOffset != 0 ? f[b + 20] : null,
       fontVariations: w[b + 12],
       fontVarOff: w13 & 0xFFFF,
       fontVarLen: w13 >>> 16,
@@ -157,6 +167,15 @@ final class TextRun {
   final int textDecoration;
   final int runFlags;
   final int textDecorationStyle;
+
+  /// RGBA color of the decoration lines (`null` = [color]).
+  final int? textDecorationColor;
+
+  /// Thickness of the decoration lines in logical points (`null` = the host's own).
+  final double? textDecorationThickness;
+
+  /// Distance from the baseline down to the underline in logical points (`null` = the host's own).
+  final double? textUnderlineOffset;
   final int fontVariations;
 
   /// Start index of this run's axes in a measured paragraph's `fontSettings`.

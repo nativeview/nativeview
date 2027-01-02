@@ -120,6 +120,8 @@ pub use self::sheet::floating::sheet_safe_area_insets;
 #[cfg(feature = "overlays")]
 pub use self::sheet::metrics::{SheetDockMetrics, build_dock_drag_pan};
 #[cfg(feature = "overlays")]
+pub use crate::components::overlays::hover_anchor::{HoverAnchor, PlacedContent};
+#[cfg(feature = "overlays")]
 pub use crate::components::overlays::{
     TrapCleanupState, anchored_position_data, apply_anchored_viewport_bounds,
     lookup_popover_anchor_rect, register_trap_cleanup, resolve_anchored_position,

@@ -7,6 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nativeview_codec::{read_be_u32, read_le_u32};
 use crate::build::apple::macos_bundle::set_mode;
 use crate::build::companion::{
     companion_cmake_configure_args, companion_host_cache_dir, companion_runtime_spec,
@@ -93,11 +94,7 @@ pub(crate) fn parse_macho_universal_arches(path: &Path) -> Result<Option<Vec<&'s
         MACHO_FAT64_CIGAM_LE => (true, true),
         _ => return Ok(None),
     };
-    let nfat = if swapped {
-        u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]])
-    } else {
-        u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]])
-    };
+    let nfat = if swapped { read_le_u32(&hdr, 4) } else { read_be_u32(&hdr, 4) }.unwrap_or(0);
     if nfat == 0 || nfat > 32 {
         return Err(format!(
             "Mach-O universal binary '{}' has invalid slice count {nfat}",

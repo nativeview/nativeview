@@ -9,6 +9,7 @@ use std::sync::RwLock;
 use std::thread::{self, JoinHandle};
 
 use nativeview_abi::ReprEnum;
+use nativeview_codec::ByteReader;
 use nativeview_storage::KvStoreManager;
 
 use super::OriginId;
@@ -448,17 +449,8 @@ fn secure_index_key(origin: &OriginId, prefixed_service: &str, account: &str) ->
 }
 
 fn decode_secure_index_val(bytes: &[u8]) -> Option<(String, String)> {
-    if bytes.len() < 8 {
-        return None;
-    }
-    let s_len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
-    let rest = bytes.get(4..)?;
-    let svc = core::str::from_utf8(rest.get(..s_len)?).ok()?;
-    let after_svc = rest.get(s_len..)?;
-    if after_svc.len() < 4 {
-        return None;
-    }
-    let a_len = u32::from_le_bytes([after_svc[0], after_svc[1], after_svc[2], after_svc[3]]) as usize;
-    let acct = core::str::from_utf8(after_svc.get(4..4 + a_len)?).ok()?;
-    Some((svc.to_owned(), acct.to_owned()))
+    let mut r = ByteReader::new(bytes);
+    let service = r.read_str(bytes.len()).ok()?;
+    let account = r.read_str(bytes.len()).ok()?;
+    Some((service.to_owned(), account.to_owned()))
 }

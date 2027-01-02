@@ -24,6 +24,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Percentage widths resolve against `FitContent` upper bound during flex-basis measurement**
   - **Observed**: In `CalculateLayout.cpp` (`computeFlexBasisForChildren` / `computeFlexBasisForChild`), Yoga passes finite `availableInnerWidth` as `ownerWidth` even when `widthSizingMode == SizingMode::FitContent` (indefinite auto width), so a descendant with `width: 100%` inside an auto-sized (`flex-basis: auto`) flex item of a wrapping row resolves to the outer row's full width instead of behaving as `auto` per CSS Sizing Level 3 §5.2.1.
   - **Mitigation**: Give wrapping responsive flex columns that contain percentage-sized descendants an explicit `flex_basis` (e.g. `flex_basis_px(200.0)` alongside `min_width_px(200.0).flex_grow(1.0)`) so both Taffy and Yoga resolve a definite column basis symmetrically.
+- **A box without height takes the whole width that it may have**
+  - **Observed**: When the height available to a box is 0, `CalculateLayout.cpp` (`measureNodeWithFixedSize`) does not measure what is in it and returns the available width. A tab with `max-width: 200px` and a title of 35 px is then 200 px wide, in a browser 51 px.
+  - **Mitigation**: none. Such a box shows nothing, and with any height its width is right. `clipped_parity::yoga_does_not_measure_what_lies_in_a_box_without_height` fails once Yoga measures it, and the parity test of the kitchen sink leaves these boxes out.
 
 ### `web-transport-quinn 0.14.0` vs `rind-rustls 0.23.4`
 

@@ -45,8 +45,9 @@ rule:
       has:
         field: function
         any:
+          # `benches/skia/scenes.rs`: measures a fixture behind `black_box` for the files beside it.
           - kind: identifier
-            regex: '^black_box$'
+            regex: '^(?:black_box|bench_case)$'
           - kind: scoped_identifier
             has:
               field: name

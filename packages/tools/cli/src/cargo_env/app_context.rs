@@ -235,15 +235,12 @@ fn reachable_packages<'a>(meta: &'a CargoMetadata, root_pkg_id: &'a str) -> Vec<
 
 /// Unique sorted `[package.metadata.nativeview] host_module` tokens (lowercased) across packages
 /// reachable from `root_pkg_id`.
+#[expect(clippy::disallowed_methods, reason = "the names are sorted and returned")]
 pub fn collect_host_modules(meta: &CargoMetadata, root_pkg_id: &str) -> Vec<String> {
     let modules: BTreeSet<String> = reachable_packages(meta, root_pkg_id)
         .into_iter()
         .filter_map(|pkg| pkg.host_module.as_deref())
-        .map(|s| {
-            let mut out = s.to_owned();
-            out.make_ascii_lowercase();
-            out
-        })
+        .map(str::to_ascii_lowercase)
         .collect();
     modules.into_iter().collect()
 }

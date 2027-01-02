@@ -193,6 +193,45 @@ Form controls take their current value and an `on_change` callback. Keep the val
 
 You can also try the Rolling OTP Input demo in the demos gallery to see grouped slots, error recovery, and verification feedback together.
 
+## Format a value while typing
+
+`InputMask` adds the fixed characters of a phone number, a date, or a card number as the user types, and removes them again on paste. `MaskPattern` has patterns for common formats, and `parse` reads your own. In a pattern, `9` stands for a digit and `a` for a letter. The pattern `999-aaa` takes three of each.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/guided_input.rs region=input_mask
+```
+
+</LangOnly>
+
+Use `raw_value` for the characters without the mask, or `value` for the text as it is shown. `on_complete` runs when the last slot is filled. See the [input mask reference](/api/nativeview-ui/struct.InputMask) for all props.
+
+## Pick an emoji
+
+`EmojiPicker` shows a searchable grid with categories, skin tones, and the emoji picked last. The arrow keys move through the grid.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/guided_input.rs region=emoji_picker
+```
+
+</LangOnly>
+
+`on_select` receives the emoji with the chosen skin tone applied. For a smaller picker, turn off parts of it, such as `show_search` or `show_preview`. Put it in a `Popover` to open it from a button.
+
+## Lead through several steps
+
+`Wizard` shows one step at a time with its progress and the Back, Skip, and Next buttons. `on_validate` runs before the user leaves a step. Return `WizardValidationResult::Invalid` to stay on the step and show the message.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/guided_input.rs region=wizard
+```
+
+</LangOnly>
+
+Steps marked with `with_optional(true)` get a Skip button. On narrow screens, a progress bar replaces the list of steps. Create the state with `use_wizard` and pass it as `handle` when your own buttons move between steps, or when a check runs on a server.
+
 ## Use a fluid slider
 
 Set `style: SliderStyle::Fluid` on `Slider` for a thumbless capsule track that expands while pressed and rubber-band stretches past either bound.
@@ -341,6 +380,19 @@ Pass a custom `trigger` view to `Popover` or a dropdown menu while keeping its l
 ```
 
 </LangOnly>
+
+## Search for a command
+
+`CommandPalette` opens a search field over the screen and filters a list of commands while the user types. Each `CommandItem` has an id, a label, and optionally a category, a shortcut to show, and further words to find it by.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/guided_input.rs region=command_palette
+```
+
+</LangOnly>
+
+The palette shows shortcuts but does not listen for them. Register the keys with [`use_shortcut`](/modules/shortcuts), including the one that opens the palette.
 
 ## Schedule events on a time grid
 
@@ -588,9 +640,9 @@ The dock handle does the same from code. `swap_panels` exchanges two panels, and
 |---|---|
 | Layout | [Stack](/api/nativeview-ui/struct.Stack), [Row](/api/nativeview-ui/struct.Row), [Col](/api/nativeview-ui/struct.Col), [Card](/api/nativeview-ui/struct.Card), [Separator](/api/nativeview-ui/struct.Separator), [ScrollArea](/api/nativeview-ui/struct.ScrollArea), [SplitPane](/api/nativeview-ui/struct.SplitPane), [DockLayout](/api/nativeview-ui/struct.DockLayout), [RoundedScreen](/api/nativeview-ui/struct.RoundedScreen), [EmptyState](/api/nativeview-ui/struct.EmptyState) |
 | Actions | [Button](/api/nativeview-ui/struct.Button), [IconButton](/api/nativeview-ui/struct.IconButton), [Toggle](/api/nativeview-ui/struct.Toggle), [ToggleGroup](/api/nativeview-ui/struct.ToggleGroup), [HoldToConfirm](/api/nativeview-ui/struct.HoldToConfirm), [Badge](/api/nativeview-ui/struct.Badge), [Progress](/api/nativeview-ui/struct.Progress), [Spinner](/api/nativeview-ui/struct.Spinner), [Skeleton](/api/nativeview-ui/struct.Skeleton) |
-| Forms | [Input](/api/nativeview-ui/struct.Input), [PasswordInput](/api/nativeview-ui/struct.PasswordInput), [PinInput](/api/nativeview-ui/struct.PinInput), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
-| Navigation | [SkipLink](/api/nativeview-ui/struct.SkipLink), [Breadcrumb](/api/nativeview-ui/struct.Breadcrumb), [Pagination](/api/nativeview-ui/struct.Pagination), [SidebarLayout](/api/nativeview-ui/struct.SidebarLayout), [Sidebar](/api/nativeview-ui/struct.Sidebar), [GlideScope](/api/nativeview-ui/struct.GlideScope), [ScrollAway](/api/nativeview-ui/struct.ScrollAway), [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
-| Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [AlertDialog](/api/nativeview-ui/struct.AlertDialog), [Sheet](/api/nativeview-ui/struct.Sheet), [Drawer](/api/nativeview-ui/struct.Drawer), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
+| Forms | [Input](/api/nativeview-ui/struct.Input), [PasswordInput](/api/nativeview-ui/struct.PasswordInput), [PinInput](/api/nativeview-ui/struct.PinInput), [InputMask](/api/nativeview-ui/struct.InputMask), [EmojiPicker](/api/nativeview-ui/struct.EmojiPicker), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
+| Navigation | [SkipLink](/api/nativeview-ui/struct.SkipLink), [Breadcrumb](/api/nativeview-ui/struct.Breadcrumb), [Pagination](/api/nativeview-ui/struct.Pagination), [SidebarLayout](/api/nativeview-ui/struct.SidebarLayout), [Sidebar](/api/nativeview-ui/struct.Sidebar), [GlideScope](/api/nativeview-ui/struct.GlideScope), [ScrollAway](/api/nativeview-ui/struct.ScrollAway), [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [Wizard](/api/nativeview-ui/struct.Wizard), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
+| Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [AlertDialog](/api/nativeview-ui/struct.AlertDialog), [Sheet](/api/nativeview-ui/struct.Sheet), [Drawer](/api/nativeview-ui/struct.Drawer), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [CommandPalette](/api/nativeview-ui/struct.CommandPalette), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
 | Data | [Avatar](/api/nativeview-ui/struct.Avatar), [AvatarGroup](/api/nativeview-ui/struct.AvatarGroup), [MediaHeader](/api/nativeview-ui/struct.MediaHeader), [LinkifiedText](/api/nativeview-ui/struct.LinkifiedText), [Table](/api/nativeview-ui/struct.Table), [CollectionView](/api/nativeview-ui/struct.CollectionView), [DataTable](/api/nativeview-ui/struct.DataTable), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList), [TimeGridScheduleView](/api/nativeview-ui/struct.TimeGridScheduleView), [CellPaintGrid](/api/nativeview-ui/struct.CellPaintGrid) |
 
 Each name links to its API reference with the full list of props.

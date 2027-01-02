@@ -138,7 +138,9 @@ globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
     const here = of.at % of.size === 0 && (of.key === undefined || of.at === 0) ? rt._slot_of(of) : undefined;
     const isField = of.key !== undefined && !rt._isBuf(of.buf);
     const isFirstField = isField && of.at === 0 && (of.fo === undefined || of.fo === 0);
-    const lifted = isField && (of.at !== 0 || size > of.size) ? rt._lift_field_of(of, size) : undefined;
+    const lifted = ((isField && (of.at !== 0 || size > of.size))
+      || (!isField && (of.at < 0 || size > of.size) && rt._homes?.has(of.buf)))
+      ? rt._lift_field_of(of, size) : undefined;
     const found = here === undefined ? undefined
       : size < of.size ? rt._fit(here, mk)
       : size > of.size ? (isFirstField ? rt._fit(rt.box(of.buf), mk, true) : undefined)
@@ -331,7 +333,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       const elemAt = typeof off === "number" ? off * step : 0;
       return {
         buf: vh.buf, key: isField ? vh.off : undefined, fo: vh.fo, fs: vh.fs, fl: vh.fl, w, kind, size, leaves,
-        at: isField ? elemAt : (vh.off + (typeof off === "number" ? off : 0)) * step,
+        at: (vh.at | 0) + (isField ? elemAt : (vh.off + (typeof off === "number" ? off : 0)) * step),
       };
     }
     const isField = typeof off === "string" || fo !== undefined;
@@ -393,7 +395,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       };
       for (const name of path) into(name, typeof name === "number" ? 0 : undefined);
       if (count !== undefined && kind !== "") into(i, count);
-      return { ...slot, kind, size: width, span: kind === "" ? (count ?? 1) : width, start: n * size + first + i * width };
+      return { ...slot, kind, size: width, span: kind === "" ? (count ?? 1) - i : width, start: n * size + first + i * width };
     }
     return undefined;
   };
@@ -560,6 +562,12 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
     const cast = (q) => (p.len === undefined || q === p ? q : { buf: q.buf, off: q.off, len: p.len });
     let erased;
     if (from === undefined && p !== null && typeof p === "object") {
+      const el = rt.lin_addr(p) < 0 ? rt._erased_layout?.get(p) : undefined;
+      if (el !== undefined && el.size > 0 && el.leaves !== undefined) {
+        const slot = p.buf === undefined && p.ptr === undefined && !rt._isBuf(p)
+          ? (rt._valid_box(p) ?? rt.box(p)) : p;
+        return cast(typedSlot(rt._aggregate(slot, el.size, el.leaves), to));
+      }
       const isObject = p.buf === undefined && p.ptr === undefined && !rt._isBuf(p);
       if (isObject && to === "u8") {
         // The bytes of an object are where it is. One that is nowhere can still be freed.

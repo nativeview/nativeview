@@ -53,6 +53,7 @@ use std::fmt::{self, Write as _};
 use std::net::Ipv6Addr;
 
 use nativeview_abi::strip_prefix_ignore_ascii_case;
+use nativeview_codec::{read_le_u32, read_le_u64};
 use nativeview_hash::hex_lower;
 use nativeview_resources::{validate_relative_asset_path, AssetError};
 
@@ -431,18 +432,18 @@ impl AssetManifest {
         if &bytes[0..8] != ASSET_MANIFEST_MAGIC {
             return Err(AssetManifestError::InvalidMagic);
         }
-        let entry_count = read_u32_le(bytes, 8)? as usize;
+        let entry_count = read_le_u32(bytes, 8).ok_or(AssetManifestError::Truncated)? as usize;
         if entry_count > MAX_MANIFEST_ENTRIES {
             return Err(AssetManifestError::LimitExceeded("entry_count"));
         }
-        let base_url_len = read_u32_le(bytes, 12)? as usize;
+        let base_url_len = read_le_u32(bytes, 12).ok_or(AssetManifestError::Truncated)? as usize;
         if base_url_len > MAX_BASE_URL_BYTES {
             return Err(AssetManifestError::LimitExceeded("base_url"));
         }
-        let entries_offset = read_u32_le(bytes, 16)? as usize;
-        let string_pool_offset = read_u32_le(bytes, 20)? as usize;
-        let string_pool_len = read_u32_le(bytes, 24)? as usize;
-        let reserved = read_u32_le(bytes, 28)?;
+        let entries_offset = read_le_u32(bytes, 16).ok_or(AssetManifestError::Truncated)? as usize;
+        let string_pool_offset = read_le_u32(bytes, 20).ok_or(AssetManifestError::Truncated)? as usize;
+        let string_pool_len = read_le_u32(bytes, 24).ok_or(AssetManifestError::Truncated)? as usize;
+        let reserved = read_le_u32(bytes, 28).ok_or(AssetManifestError::Truncated)?;
         if reserved != 0 {
             return Err(AssetManifestError::InvalidLayout("non-zero header reserved field"));
         }
@@ -486,14 +487,14 @@ impl AssetManifest {
 
         for i in 0..entry_count {
             let off = entries_offset + i * ASSET_MANIFEST_ENTRY_STRIDE;
-            let path_hash = read_u64_le(bytes, off)?;
+            let path_hash = read_le_u64(bytes, off).ok_or(AssetManifestError::Truncated)?;
             let mut sha256 = [0u8; 32];
             sha256.copy_from_slice(&bytes[off + 8..off + 40]);
-            let size = read_u64_le(bytes, off + 40)?;
-            let flags = read_u32_le(bytes, off + 48)?;
-            let path_offset = read_u32_le(bytes, off + 52)? as usize;
-            let path_len = read_u32_le(bytes, off + 56)? as usize;
-            let pad = read_u32_le(bytes, off + 60)?;
+            let size = read_le_u64(bytes, off + 40).ok_or(AssetManifestError::Truncated)?;
+            let flags = read_le_u32(bytes, off + 48).ok_or(AssetManifestError::Truncated)?;
+            let path_offset = read_le_u32(bytes, off + 52).ok_or(AssetManifestError::Truncated)? as usize;
+            let path_len = read_le_u32(bytes, off + 56).ok_or(AssetManifestError::Truncated)? as usize;
+            let pad = read_le_u32(bytes, off + 60).ok_or(AssetManifestError::Truncated)?;
             if pad != 0 {
                 return Err(AssetManifestError::InvalidLayout("non-zero entry pad field"));
             }
@@ -592,16 +593,6 @@ fn encode_url_rel_path(out: &mut String, rel_path: &str) {
             let _ = write!(out, "%{byte:02X}");
         }
     }
-}
-
-fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, AssetManifestError> {
-    let s = bytes.get(offset..offset + 4).ok_or(AssetManifestError::Truncated)?;
-    Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-
-fn read_u64_le(bytes: &[u8], offset: usize) -> Result<u64, AssetManifestError> {
-    let s = bytes.get(offset..offset + 8).ok_or(AssetManifestError::Truncated)?;
-    Ok(u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
 }
 
 impl From<AssetManifestError> for AssetError {

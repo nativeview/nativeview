@@ -30,7 +30,6 @@ pub(crate) const MAX_PARAGRAPH_BLOB_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub(crate) enum CachedDecorGeom {
     Solid,
-    Double,
     Dotted(Option<PathEffect>),
     Dashed(Option<PathEffect>),
     Wavy(Path),
@@ -54,10 +53,9 @@ pub(crate) struct CachedParagraphBlobs {
 }
 
 fn build_cached_decor_stroke(stroke: TextDecorStroke) -> CachedDecorStroke {
-    let h = stroke.rect.height.max(1.0);
+    let h = stroke.rect.height;
     let geom = match stroke.style {
-        TextDecorationStyle::Solid => CachedDecorGeom::Solid,
-        TextDecorationStyle::Double => CachedDecorGeom::Double,
+        TextDecorationStyle::Solid | TextDecorationStyle::Double => CachedDecorGeom::Solid,
         TextDecorationStyle::Dotted => {
             CachedDecorGeom::Dotted(PathEffect::dash(&[0.01, (h * 2.4).max(2.5)], 0.0))
         }
@@ -279,8 +277,11 @@ pub(crate) fn paint_paragraph_cached(
         draw_selection_handles(canvas, rect, &caches.para_shaped_scratch.handles, &mut paints.fill);
         return;
     };
-    canvas.save();
-    canvas.clip_rect(Rect::from_xywh(rect.x, rect.y, rect.width, rect.height), ClipOp::Intersect, true);
+    let clip_to_box = || {
+        canvas.save();
+        canvas.clip_rect(Rect::from_xywh(rect.x, rect.y, rect.width, rect.height), ClipOp::Intersect, true);
+    };
+    clip_to_box();
     let draw_rects = |rects: &[(LayoutRect, ColorRgba)], paint: &mut Paint| {
         for &(r, c) in rects {
             paint.set_color(to_skia_color(c));
@@ -315,6 +316,11 @@ pub(crate) fn paint_paragraph_cached(
             &mut caches.para_shaped_scratch.handles,
         );
     }
+    if cached.decor_strokes.iter().any(|d| !d.stroke.over_text) {
+        canvas.restore();
+        draw_decor_strokes(canvas, rect, &cached.decor_strokes, false, &mut paints.fill);
+        clip_to_box();
+    }
     for (color, blob) in &cached.color_blobs {
         paints.text.set_color(to_skia_color(*color));
         canvas.draw_text_blob(blob, (rect.x, rect.y), &paints.text);
@@ -324,26 +330,7 @@ pub(crate) fn paint_paragraph_cached(
         draw_border_rrect(canvas, &mut paints.fill, dst, 2.0, 1.5, FOCUS_RING_COLOR);
     }
     canvas.restore();
-    // Draw visible text decorations with horizontal box clipping and a thickness-scaled vertical
-    // ink-overflow margin so wavy/double underlines on tight single-line text boxes are not sliced
-    // while height-clamped multiline paragraphs never bleed clipped lines below `rect.height`.
-    let max_visible_h = cached
-        .decor_strokes
-        .iter()
-        .filter(|d| d.stroke.rect.y <= rect.height)
-        .map(|d| d.stroke.rect.height.max(1.0))
-        .fold(0.0f32, f32::max);
-    if max_visible_h > 0.0 {
-        let margin = (2.0 * max_visible_h).max(4.0);
-        canvas.save();
-        canvas.clip_rect(
-            Rect::from_xywh(rect.x, rect.y - margin, rect.width, rect.height + 2.0 * margin),
-            ClipOp::Intersect,
-            true,
-        );
-        draw_decor_strokes(canvas, rect, &cached.decor_strokes, &mut paints.fill);
-        canvas.restore();
-    }
+    draw_decor_strokes(canvas, rect, &cached.decor_strokes, true, &mut paints.fill);
     draw_selection_handles(canvas, rect, &caches.para_shaped_scratch.handles, &mut paints.fill);
 }
 
@@ -401,21 +388,42 @@ fn draw_selection_handles(
     }
 }
 
+/// Draws the lines of text that lie over the glyphs, or those behind them.
+///
+/// They are clipped to the width of the box and to a margin above and below it, so that the waves of
+/// a tight single line are not cut, while a paragraph of limited height shows no line of a cut line
+/// of text. An underline of a visible line may lie as far below the box as its offset says.
 fn draw_decor_strokes(
     canvas: &Canvas,
     origin: LayoutRect,
     strokes: &[CachedDecorStroke],
+    over_text: bool,
     paint: &mut Paint,
 ) {
-    for entry in strokes {
+    let visible = || strokes.iter().filter(|d| d.stroke.over_text == over_text && d.stroke.is_visible_in(origin.height));
+    let (top, bottom, thickest) = visible().fold((0.0f32, origin.height, 0.0f32), |(top, bottom, h), d| {
+        let r = d.stroke.rect;
+        (top.min(r.y), bottom.max(r.y + r.height), h.max(r.height.max(1.0)))
+    });
+    if thickest <= 0.0 {
+        return;
+    }
+    let margin = (2.0 * thickest).max(4.0);
+    canvas.save();
+    canvas.clip_rect(
+        Rect::from_ltrb(origin.x, origin.y + top - margin, origin.x + origin.width, origin.y + bottom + margin),
+        ClipOp::Intersect,
+        true,
+    );
+    // A line is never thinner than one pixel of the screen.
+    let scale = canvas.local_to_device_as_3x3().map_radius(1.0);
+    let pixel = scale.filter(|s| s.is_finite() && *s > 0.0).map_or(1.0, f32::recip);
+    for entry in visible() {
         let s = entry.stroke;
-        if s.rect.y > origin.height {
-            continue;
-        }
         let x = origin.x + s.rect.x;
         let y = origin.y + s.rect.y;
         let w = s.rect.width;
-        let h = s.rect.height.max(1.0);
+        let h = s.rect.height.max(pixel);
         if w <= 0.0 || !x.is_finite() || !y.is_finite() || !w.is_finite() {
             continue;
         }
@@ -425,14 +433,6 @@ fn draw_decor_strokes(
                 paint.set_style(PaintStyle::Fill);
                 paint.set_path_effect(None);
                 canvas.draw_rect(Rect::from_xywh(x, y, w, h), paint);
-            }
-            CachedDecorGeom::Double => {
-                paint.set_style(PaintStyle::Fill);
-                paint.set_path_effect(None);
-                let gap = (h * 2.2).max(2.2);
-                let bar = (h * 0.75).max(1.0);
-                canvas.draw_rect(Rect::from_xywh(x, y - gap * 0.5, w, bar), paint);
-                canvas.draw_rect(Rect::from_xywh(x, y + gap * 0.5, w, bar), paint);
             }
             CachedDecorGeom::Dotted(effect) => {
                 let cy = y + h * 0.5;
@@ -457,7 +457,7 @@ fn draw_decor_strokes(
             }
             CachedDecorGeom::Wavy(path) => {
                 paint.set_style(PaintStyle::Stroke);
-                paint.set_stroke_width((h * 0.95).max(1.0));
+                paint.set_stroke_width((h * 0.95).max(pixel));
                 paint.set_stroke_cap(PaintCap::Round);
                 paint.set_path_effect(None);
                 canvas.save();
@@ -469,4 +469,5 @@ fn draw_decor_strokes(
             }
         }
     }
+    canvas.restore();
 }
