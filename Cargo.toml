@@ -219,6 +219,7 @@ members = [
     "packages/modules/lottie/tui",
     "packages/modules/lottie/web",
     "packages/modules/map",
+    "packages/modules/map/web",
     "packages/modules/media-fit",
     "packages/modules/media-picker",
     "packages/modules/media-picker/skia",
@@ -545,6 +546,7 @@ nativeview-lottie = { version = "=0.2.0", path = "packages/modules/lottie" }
 nativeview-lottie-skia = { version = "=0.2.0", path = "packages/modules/lottie/skia" }
 nativeview-lottie-tui = { version = "=0.2.0", path = "packages/modules/lottie/tui" }
 nativeview-lottie-web = { version = "=0.2.0", path = "packages/modules/lottie/web" }
+nativeview-map = { version = "=0.2.0", path = "packages/modules/map" }
 nativeview-media-fit = { version = "=0.2.0", path = "packages/modules/media-fit" }
 nativeview-media-picker = { version = "=0.2.0", path = "packages/modules/media-picker" }
 nativeview-media-picker-web = { version = "=0.2.0", path = "packages/modules/media-picker/web" }

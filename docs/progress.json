@@ -1576,11 +1576,13 @@
         "category": "ui-primitive",
         "level": "L0",
         "direct_spec": false,
-        "leaves": {},
+        "leaves": {
+          "web": "cross-verified"
+        },
         "disposition": "implement",
-        "summary": "Camera fitting, Web Mercator projection and point clustering.",
+        "summary": "Web maps, camera fitting, Web Mercator projection and point clustering.",
         "gaps": [
-          "Mount the interactive map on each host and verify on real devices."
+          "Mount and verify the interactive map on native hosts."
         ]
       },
       {

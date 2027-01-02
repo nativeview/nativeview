@@ -28,7 +28,15 @@ Pass the size of the whole view and the space covered on each side in logical pi
 
 `cluster_points` groups positions into grid cells at a given zoom. It returns the number of places and the projected center of each occupied cell. The grid wraps across the date line.
 
-The crate currently provides camera calculations and map data. It does not display a basemap.
+## Show a map in the browser
+
+Add `nativeview-map-web` to your app. Use its `Map` component to display a place and its `Marker` component for annotations. Set the initial position with `MapCamera` from `nativeview-map`. The browser loads MapLibre when the map appears. Each marker wraps ordinary child views. Set the view height with the style property. Use arrow keys to pan and plus or minus to zoom.
+
+`on_tap` and `on_long_press` receive a geographic position. `on_moved` reports the camera and whether a gesture caused the change. `on_idle` runs when rendering has settled. Set `duration_ms` to animate a camera change. Reduced motion skips the animation.
+
+Pass a GeoJSON feature collection to `geojson` for lines, filled polygons and points. Enable `heat` for point density. The `buildings` option uses the default map's building heights.
+
+The first WebAssembly build fetches pinned npm archives using curl and extracts the verified contents with tar. For offline builds, set `MAPLIBRE_GL_ARCHIVE` and `PMTILES_ARCHIVE` to local copies of the maplibre-gl 5.15.0 and pmtiles 4.5.0 npm tarballs.
 
 
 ## Follow the device position
@@ -56,3 +64,26 @@ To update a marker as the device moves, start a Location watch after the user gr
 ```
 
 </LangTabs>
+
+## Serve your own tiles
+
+[OpenFreeMap](https://openfreemap.org/) provides the default map. Its public service allows commercial use without a key and offers no uptime guarantee. Map requests reveal the area on screen to the tile host. The map keeps attribution visible.
+
+For your own domain use the [VersaTiles Rust server](https://docs.versatiles.org/guides/local_server_debian.html) with the standard frontend. Download the [Shortbread planet archive](https://download.versatiles.org/osm-vector/osm-vector.versatiles) and the [frontend archive](https://github.com/versatiles-org/versatiles-frontend/releases/latest/download/frontend.br.tar.gz). Serve the two files together with `versatiles serve -s frontend.br.tar.gz "[osm-vector]osm-vector.versatiles"`. Put the service behind HTTPS and ensure the style's tiles, sprites and fonts point to your own host. Allow requests from your app origin.
+
+Budget about 67 GB for the planet and 91 MB for the standard frontend. Keep another archive's worth of space for updates. Traffic depends on the area, zoom and cache. For example, 100,000 visits that each fetch 30 uncached tiles averaging 40 kB transfer 120 GB, plus fonts, sprites and styles.
+
+<LangOnly lang="rust">
+
+Choose the server with the `source` property.
+
+```rust file=../web/examples/map_surface.rs region=source
+```
+
+</LangOnly>
+
+This choice uses the server's Colorful and Colorful Dark styles. The [public VersaTiles server](https://versatiles.org/terms/) is a rate-limited demonstration service. Use your own origin for deployed apps.
+
+## Read an offline region
+
+Use the [PMTiles command line tool](https://docs.protomaps.com/pmtiles/cli) to extract a bounding box from a planet archive. Supply a local style with a `pmtiles://` source pointing to the extracted archive and keep the layer names consistent with the archive's schema. For a file selected in a browser, prefix its object URL with `pmtiles://` and keep that URL alive until the map closes. Bundle all glyphs and sprite assets used by the style. A local archive alone does not make remote fonts or styles available offline.

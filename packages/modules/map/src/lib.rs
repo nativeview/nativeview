@@ -5,8 +5,10 @@ pub use nativeview_location::GeoBounds;
 use nativeview_location::validate_lat_lon;
 mod cluster;
 mod motion;
+mod source;
 pub use cluster::*;
 pub use motion::CameraMotion;
+pub use source::MapSource;
 
 /// Visual base style for an embedded native map view.
 #[repr(u8)]
@@ -24,7 +26,7 @@ use std::f64::consts::PI;
 
 /// Canonical `nv.native_component` registration name for native map view adapters
 /// (`MKMapView` on Apple, MapLibre/Google Maps on Android and Web, or pure-Rust fallback).
-pub const MAP_VIEW_COMPONENT: &str = "NvMapView";
+pub const MAP_VIEW_COMPONENT: &str = "nv-map";
 
 /// Maximum latitude representable by standard square Web Mercator tiles (`atan(sinh(pi))`).
 pub const MAX_MERCATOR_LAT: f64 = 85.051_128_779_806_6;
@@ -104,6 +106,15 @@ impl Default for MapCamera {
 }
 
 impl MapCamera {
+    /// Write camera fields into a host property map.
+    pub fn write_props(self, m: &mut nativeview_abi::BinMapWriter<'_>) {
+        m.key("centerLat").f64(self.center_lat);
+        m.key("centerLon").f64(self.center_lon);
+        m.key("zoom").f64(self.zoom);
+        m.key("bearingDeg").f64(self.bearing_deg);
+        m.key("pitchDeg").f64(self.pitch_deg);
+    }
+
     pub fn validate(&self) -> Result<(), NvModStatus> {
         validate_lat_lon(self.center_lat, self.center_lon)?;
         if !self.zoom.is_finite()
@@ -204,11 +215,7 @@ impl MapViewSpec {
     pub fn encode_props(&self) -> Result<Vec<u8>, DecodeError> {
         let mut w = BinWriter::new();
         w.map(|m| {
-            m.key("centerLat").f64(self.camera.center_lat);
-            m.key("centerLon").f64(self.camera.center_lon);
-            m.key("zoom").f64(self.camera.zoom);
-            m.key("bearingDeg").f64(self.camera.bearing_deg);
-            m.key("pitchDeg").f64(self.camera.pitch_deg);
+            self.camera.write_props(m);
             m.key("style").i64(i64::from(self.style as u8));
             m.key("showsUserLocation").bool(self.shows_user_location);
             m.key("showsCompass").bool(self.shows_compass);
