@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Map coordinates moved out of Location
+
+- **Breaking change.** The public `nativeview_location::map` module was removed. Import camera, marker, projection and map view types from `nativeview_map` in the `nativeview-map` crate. Location still provides device positions, permissions and geofences.
+- `MapAdapter` and `MapAdapterRegistry` are gone. Remove calls that register a map provider. Zoom zero now spans 512 logical pixels. To keep the same scale as the earlier 256-pixel projection, subtract one from the old zoom where the minimum zoom permits it.
+
 ## Recipe Variants Share Their Base Style
 
 - `recipe!` now emits one shared builder for slot combinations that use the same kind of resolver. Each variant selects its own changes in declaration order. The docs Companion guest shrank by 331,514 bytes after WebAssembly optimization and 4,084 bytes after Brotli compression. All 378,432 slot results across 43 UI recipes, four skins and four palettes matched the previous output.
