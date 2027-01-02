@@ -269,8 +269,9 @@ impl StrokeOutline {
         let dt_us = pt.time_us - prev_raw.time_us;
 
         if dist < self.style.min_distance {
-            self.last_raw = Some(InkPoint { time_us: pt.time_us, ..prev_raw });
             // Stationary press on a tap dot can widen the dot if pressure increases.
+            // Rejected samples (`accepted_samples == 0`) must leave all outline state — including
+            // `last_raw.time_us` — untouched so the live outline matches committed replay exactly.
             if self.spine.len() == 1
                 && let Some(p) = pt.pressure
             {
@@ -282,6 +283,7 @@ impl StrokeOutline {
                 ) * 0.5)
                     .max(self.spine[0].radius);
                 if (r - self.spine[0].radius).abs() > 1e-4 {
+                    self.last_raw = Some(InkPoint { time_us: pt.time_us, ..prev_raw });
                     self.spine[0].radius = r;
                     self.smoothed_radius = r;
                     self.refresh_vertex(0);

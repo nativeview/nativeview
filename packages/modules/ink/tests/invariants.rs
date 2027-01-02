@@ -250,3 +250,108 @@ fn random_resize_undo_redo_clear_matches_snapshot_model() {
         assert_eq!(session.strokes(), model.strokes.as_slice(), "step {step} strokes mismatch");
     }
 }
+#[test]
+fn rejected_stationary_sample_does_not_shift_speed_or_change_width_on_commit() {
+    // Exact Finding I repro: mouse samples (20,0), (20,99000), (30,100000).
+    let mut session = InkSession::new(200.0, 200.0);
+    assert!(session.begin(1, PointerKind::Mouse, InkPoint::new(20.0, 20.0, 0, None), None));
+    let _ = session.extend(1, PointerKind::Mouse, InkPoint::new(20.0, 20.0, 99_000, None));
+    let _ = session.extend(1, PointerKind::Mouse, InkPoint::new(30.0, 20.0, 100_000, None));
+
+    let live = session.active_outline().expect("live outline").clone();
+    assert!(session.end(1));
+    let stored = session.strokes()[0].outline();
+
+    assert_eq!(live.spine(), stored.spine(), "live vs stored spine mismatch");
+    assert_eq!(live.left_edge(), stored.left_edge());
+    assert_eq!(live.right_edge(), stored.right_edge());
+    assert_eq!(live.bounds(), stored.bounds());
+}
+
+#[test]
+fn random_strokes_live_outline_matches_stored_outline_exactly() {
+    let mut rng = Rng64(0x51A7_E012_3456_789A);
+
+    for trial in 0..120 {
+        let style = StrokeStyle {
+            min_width: rng.f32_range(0.5, 3.0),
+            max_width: rng.f32_range(3.5, 14.0),
+            pressure_gamma: rng.f32_range(0.5, 2.0),
+            smoothing: rng.f32_range(0.0, 0.9),
+            velocity_sensitivity: rng.f32_range(0.0, 1.0),
+            velocity_max_px_per_s: rng.f32_range(400.0, 3_000.0),
+            min_distance: if trial % 10 == 0 { 0.0 } else { rng.f32_range(0.1, 2.5) },
+            ..StrokeStyle::signature()
+        };
+        let kind = match rng.usize(3) {
+            0 => PointerKind::Mouse,
+            1 => PointerKind::Pen,
+            _ => PointerKind::Touch,
+        };
+        let mut session = InkSession::new(320.0, 240.0).with_style(style);
+        let mut x = rng.f32_range(20.0, 300.0);
+        let mut y = rng.f32_range(20.0, 220.0);
+        let mut t = 10_000u64;
+        let p0 = (kind != PointerKind::Mouse && rng.usize(3) != 0).then(|| rng.f32_range(0.0, 1.0));
+        assert!(session.begin(1, kind, InkPoint::new(x, y, t, p0), None));
+
+        let sample_count = rng.usize(40);
+        for _ in 0..sample_count {
+            let mode = rng.usize(8);
+            let (nx, ny, nt, np) = match mode {
+                // Exact stationary sample (same place, later time — triggers Finding I).
+                0 => {
+                    t += 500 + (rng.next_u64() % 120_000);
+                    let p = (kind != PointerKind::Mouse && rng.usize(2) == 0)
+                        .then(|| rng.f32_range(0.0, 1.0));
+                    (x, y, t, p)
+                }
+                // Sub-min_distance micro jitter.
+                1 => {
+                    t += rng.next_u64() % 40_000;
+                    let jx = x + rng.f32_range(-0.08, 0.08);
+                    let jy = y + rng.f32_range(-0.08, 0.08);
+                    let p = (kind != PointerKind::Mouse && rng.usize(2) == 0)
+                        .then(|| rng.f32_range(0.0, 1.0));
+                    (jx, jy, t, p)
+                }
+                // Out-of-order timestamp (must be inert).
+                2 => (x + 15.0, y + 10.0, t.saturating_sub(1_000), None),
+                // NaN coordinate (must be inert).
+                3 => (f32::NAN, y, t + 1_000, Some(0.5)),
+                // Same timestamp (dt == 0), different position.
+                4 => {
+                    x = (x + rng.f32_range(-30.0, 30.0)).clamp(0.0, 320.0);
+                    y = (y + rng.f32_range(-30.0, 30.0)).clamp(0.0, 240.0);
+                    let p = (kind != PointerKind::Mouse && rng.usize(3) != 0)
+                        .then(|| rng.f32_range(0.0, 1.0));
+                    (x, y, t, p)
+                }
+                // Ordinary or fast move (including hairpins).
+                _ => {
+                    t += 100 + (rng.next_u64() % 40_000);
+                    x = (x + rng.f32_range(-90.0, 90.0)).clamp(0.0, 320.0);
+                    y = (y + rng.f32_range(-90.0, 90.0)).clamp(0.0, 240.0);
+                    let p = (kind != PointerKind::Mouse && rng.usize(4) != 0)
+                        .then(|| rng.f32_range(0.0, 1.0));
+                    (x, y, t, p)
+                }
+            };
+            let _ = session.extend(1, kind, InkPoint { x: nx, y: ny, time_us: nt, pressure: np });
+        }
+
+        let live = session.active_outline().expect("live outline").clone();
+        assert!(session.end(1));
+        let stored = session.strokes().last().expect("stored stroke").outline();
+
+        assert_eq!(live.spine(), stored.spine(), "trial {trial} spine mismatch");
+        assert_eq!(live.left_edge(), stored.left_edge(), "trial {trial} left_edge mismatch");
+        assert_eq!(live.right_edge(), stored.right_edge(), "trial {trial} right_edge mismatch");
+        assert_eq!(live.bounds(), stored.bounds(), "trial {trial} bounds mismatch");
+        assert_eq!(
+            live.to_path_commands(),
+            stored.to_path_commands(),
+            "trial {trial} path commands mismatch"
+        );
+    }
+}
