@@ -52,6 +52,7 @@ pub(crate) mod text_blob;
 pub mod vulkan;
 
 use std::fmt;
+use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 
@@ -268,7 +269,7 @@ pub struct FrameTelemetry {
     /// Cumulative number of swapchain recreations since creation.
     pub swapchain_recreations: u64,
     /// Optional reason CPU raster fallback was chosen instead of a hardware GPU backend.
-    pub fallback_reason: Option<String>,
+    pub fallback_reason: Option<Arc<str>>,
 }
 
 /// Explicit state machine enforcing the `begin_frame -> render -> submit -> present` frame contract.

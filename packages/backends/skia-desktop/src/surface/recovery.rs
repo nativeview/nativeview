@@ -1,6 +1,7 @@
 //! Bounded GPU context-loss recovery state machine, safe teardown-before-rebuild orchestration,
 //! `Softbuffer` CPU degradation, and `ControlFlow::WaitUntil` backoff scheduling.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nativeview_backend_skia::gpu::{
@@ -236,9 +237,9 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                 self.sync_title();
             }
             RecoveryDecision::DegradeToCpu => {
-                self.degrade_to_softbuffer(format!(
+                self.degrade_to_softbuffer(Arc::from(format!(
                     "GPU context lost ({reason}); degraded to CPU"
-                ));
+                )));
             }
         }
     }
@@ -269,7 +270,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                 match self.recovery.on_rebuild_failed(now) {
                     RecoveryDecision::ScheduleRetry(_) => self.sync_title(),
                     RecoveryDecision::DegradeToCpu => {
-                        self.degrade_to_softbuffer(format!("GPU recovery failed: {err}"));
+                        self.degrade_to_softbuffer(Arc::from(format!("GPU recovery failed: {err}")));
                     }
                     RecoveryDecision::RebuildNow => {}
                 }
@@ -279,7 +280,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
 
     /// Falls back cleanly to `WindowPresenter::Softbuffer` + `OffscreenMode::CpuOnly` (creating
     /// `GpuSurface::new_cpu` instead of touching the broken hardware GPU).
-    pub(crate) fn degrade_to_softbuffer(&mut self, reason: String) {
+    pub(crate) fn degrade_to_softbuffer(&mut self, reason: Arc<str>) {
         if let WindowPresenter::Hardware(ref mut sw) = self.presenter {
             sw.evict_and_abandon_for_loss(
                 self.recovery
@@ -361,7 +362,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                 }
                 Err(err) => {
                     eprintln!("[nativeview-backend-skia-desktop] failed to rebuild presenter on wake: {err}");
-                    self.degrade_to_softbuffer(format!("wake presenter fallback: {err}"));
+                    self.degrade_to_softbuffer(Arc::from(format!("wake presenter fallback: {err}")));
                 }
             }
         }

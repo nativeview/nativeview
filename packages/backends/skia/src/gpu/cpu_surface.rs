@@ -1,6 +1,7 @@
 //! CPU-backed Skia raster surface (`CpuSkiaSurface`), [`GpuSurfaceBackend`] trait, and
 //! zero-copy-readback pixel extraction.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use nativeview_abi::ColorRgba;
@@ -73,7 +74,7 @@ pub struct CpuSkiaSurface {
     record_us: u64,
     submit_us: u64,
     last_telemetry: Option<FrameTelemetry>,
-    fallback_reason: Option<String>,
+    fallback_reason: Option<Arc<str>>,
     retained_frame: Option<RetainedSurfaceState>,
     last_damage: nativeview_compositor::DamageRegion,
 }
@@ -250,13 +251,18 @@ impl CpuSkiaSurface {
     }
 
     /// Records the human-readable reason this CPU surface was chosen as a GPU fallback.
-    pub fn set_fallback_reason(&mut self, reason: Option<String>) {
-        self.fallback_reason = reason;
+    pub fn set_fallback_reason(&mut self, reason: Option<impl Into<Arc<str>>>) {
+        self.fallback_reason = reason.map(Into::into);
     }
 
     /// Returns the recorded GPU fallback reason, if this surface was created as a fallback.
     pub fn fallback_reason(&self) -> Option<&str> {
         self.fallback_reason.as_deref()
+    }
+
+    /// Returns a shared handle to the recorded GPU fallback reason without allocating.
+    pub fn fallback_reason_shared(&self) -> Option<Arc<str>> {
+        self.fallback_reason.clone()
     }
 
     /// Returns the underlying Skia [`Canvas`] for direct drawing.

@@ -89,13 +89,13 @@ pub(crate) enum WindowPresenter {
     IoSurface {
         presenter: Box<crate::iosurface_presenter::IoSurfacePresenter>,
         renderer: Box<SkiaCanvasRenderer>,
-        fallback_reason: Option<String>,
+        fallback_reason: Option<Arc<str>>,
     },
     Softbuffer {
         _context: Context<Arc<Window>>,
         surface: Surface<Arc<Window>, Arc<Window>>,
         renderer: Box<SkiaCanvasRenderer>,
-        fallback_reason: Option<String>,
+        fallback_reason: Option<Arc<str>>,
     },
     /// No active presenter (suspended on backgrounding or awaiting bounded GPU recovery backoff).
     Vacant,
@@ -345,7 +345,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                         pw,
                         ph,
                         row_bytes,
-                        fallback_reason.as_deref(),
+                        fallback_reason.clone(),
                     )
                 }) {
                     Ok(Ok((mut tel, present_us))) => {
@@ -376,7 +376,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                         &mut frame,
                         pw,
                         ph,
-                        fallback_reason.as_deref(),
+                        fallback_reason.clone(),
                     ) {
                         Ok(tel) => Some(tel),
                         Err(err) => {
@@ -493,7 +493,7 @@ pub(crate) fn attach_hardware_presenter(
 
 pub(crate) fn create_softbuffer_presenter(
     window: &Arc<Window>,
-    fallback_reason: Option<String>,
+    fallback_reason: Option<Arc<str>>,
 ) -> Result<WindowPresenter, DesktopHostError> {
     let context = Context::new(window.clone())
         .map_err(|e| DesktopHostError::Surface(format!("softbuffer context: {e}")))?;
@@ -509,7 +509,7 @@ pub(crate) fn create_softbuffer_presenter(
 
 pub(crate) fn create_cpu_presenter(
     window: &Arc<Window>,
-    fallback_reason: Option<String>,
+    fallback_reason: Option<Arc<str>>,
 ) -> Result<WindowPresenter, DesktopHostError> {
     #[cfg(target_os = "macos")]
     {
@@ -545,7 +545,7 @@ pub(crate) fn create_presenter(
                     "[nativeview-backend-skia-desktop] warning: hardware GPU backend '{kind}' is not compiled in; \
                      falling back to CPU presenter (rebuild with `--features skia-metal|skia-vulkan|skia-d3d`)"
                 );
-                Some(format!("{kind} backend not compiled"))
+                Some(Arc::from(format!("{kind} backend not compiled")))
             } else {
                 None
             }
@@ -555,7 +555,7 @@ pub(crate) fn create_presenter(
                 "[nativeview-backend-skia-desktop] warning: hardware GPU swapchain unavailable ({err}); \
                  falling back to CPU presenter"
             );
-            Some(err.to_string())
+            Some(Arc::from(err.to_string()))
         }
     };
     create_cpu_presenter(window, fallback_reason)

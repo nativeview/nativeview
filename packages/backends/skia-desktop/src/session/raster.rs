@@ -2,6 +2,7 @@
 //! [`DesktopSession`].
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use nativeview_abi::{ColorRgba, SurfaceId};
@@ -173,7 +174,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         height: u32,
         scale: f32,
         record_us: u64,
-        fallback_reason: Option<&str>,
+        fallback_reason: Option<Arc<str>>,
     ) -> FrameTelemetry {
         self.pixel_buffer_dirty = false;
         self.frame_counter = self.frame_counter.next();
@@ -189,7 +190,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             present_us: 0,
             total_us: record_us,
             swapchain_recreations: 0,
-            fallback_reason: fallback_reason.map(str::to_owned),
+            fallback_reason,
         };
         self.last_telemetry = Some(telemetry.clone());
         telemetry
@@ -201,7 +202,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         target: CpuPresentTarget<'_>,
         width: u32,
         height: u32,
-        fallback_reason: Option<&str>,
+        fallback_reason: Option<Arc<str>>,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
         let (t0, scale, clear) = (Instant::now(), self.viewport.scale_factor, self.clear_color);
         self.with_frame_paint_layers(|store, backend, overlays| {
@@ -231,7 +232,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         width: u32,
         height: u32,
         row_bytes: usize,
-        fallback_reason: Option<&str>,
+        fallback_reason: Option<Arc<str>>,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
         self.present_cpu_scene(renderer, CpuPresentTarget::Bgra8888 { bytes, row_bytes }, width, height, fallback_reason)
     }
@@ -244,7 +245,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         pixels: &mut [u32],
         width: u32,
         height: u32,
-        fallback_reason: Option<&str>,
+        fallback_reason: Option<Arc<str>>,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
         self.present_cpu_scene(renderer, CpuPresentTarget::Xrgb8888 { pixels }, width, height, fallback_reason)
     }
@@ -301,7 +302,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let rendered = self.render_onto(&mut surface, &mut pixels);
         self.pixel_buffer = pixels;
         let kind = surface.kind();
-        let fallback_reason = surface.fallback_reason().map(str::to_owned);
+        let fallback_reason = surface.fallback_reason_shared();
         match rendered {
             // A lost GPU context drops the surface; the next frame re-runs the selection ladder.
             Err(err) if surface.is_context_lost() => {

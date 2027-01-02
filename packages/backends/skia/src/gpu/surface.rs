@@ -2,6 +2,8 @@
 //! offscreen hardware GPU render targets when `skia-metal` / `skia-vulkan` / `skia-d3d` are
 //! active, with automatic fallback to [`CpuSkiaSurface`].
 
+use std::sync::Arc;
+
 use nativeview_abi::ColorRgba;
 
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
@@ -98,6 +100,19 @@ impl GpuSurface {
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
             Self::Direct3D12(sw) => sw.fallback_reason(),
             Self::CpuRaster(cpu) => cpu.fallback_reason(),
+        }
+    }
+
+    /// Returns a shared handle to the CPU fallback reason without allocating on every frame.
+    pub fn fallback_reason_shared(&self) -> Option<Arc<str>> {
+        match self {
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            Self::Metal(_) => None,
+            #[cfg(feature = "skia-vulkan")]
+            Self::Vulkan(_) => None,
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            Self::Direct3D12(_) => None,
+            Self::CpuRaster(cpu) => cpu.fallback_reason_shared(),
         }
     }
 

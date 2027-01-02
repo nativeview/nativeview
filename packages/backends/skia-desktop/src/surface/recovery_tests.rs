@@ -335,7 +335,13 @@ fn hardware_window_session_skips_offscreen_gpu_surface_and_pixel_buffer_but_supp
     let renderer = nativeview_backend_skia::SkiaCanvasRenderer::new();
     let mut softbuf = vec![0u32; 160 * 120];
     let tel = session
-        .present_to_softbuffer_pixels(&renderer, &mut softbuf, 160, 120, Some("test fallback"))
+        .present_to_softbuffer_pixels(
+            &renderer,
+            &mut softbuf,
+            160,
+            120,
+            Some(std::sync::Arc::from("test fallback")),
+        )
         .expect("zero-copy softbuffer present");
     assert_eq!(tel.backend, GpuBackendKind::CpuRaster);
     assert_eq!(tel.fallback_reason.as_deref(), Some("test fallback"));

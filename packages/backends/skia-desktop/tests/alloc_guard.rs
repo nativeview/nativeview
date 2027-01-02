@@ -475,3 +475,68 @@ fn scroll_snap_tick_input_pointer_and_reduced_motion_dispatch_zero_alloc() {
         "reduce_animations=true must immediately dispatch ScrollEvent::Snap"
     );
 }
+
+#[test]
+fn cpu_fallback_telemetry_with_fallback_reason_is_zero_alloc() {
+    use nativeview_backend_skia::gpu::{CpuSkiaSurface, GpuFramePresenter, SkiaCanvasRenderer};
+    use nativeview_backend_skia::DisplayList;
+
+    CosmicTextEngine::shared().ensure_full_system_fonts_loaded();
+    let mut session = DesktopSession::new(
+        CleanSceneApp::new(),
+        SurfaceId::ROOT,
+        Viewport {
+            width: 160.0,
+            height: 120.0,
+            scale_factor: 1.0,
+        },
+        ColorRgba::rgb(15, 23, 42),
+        false,
+    );
+    session.ingest_frame().expect("initial ingest");
+
+    let renderer = SkiaCanvasRenderer::new();
+    let mut softbuf = vec![0u32; 160 * 120];
+    let reason: Arc<str> = Arc::from("vulkan: not compiled for this target");
+    let empty_dl = DisplayList::default();
+    let clear = ColorRgba::rgb(15, 23, 42);
+
+    // Warm up softbuffer present path and CpuSkiaSurface presenter path.
+    let _ = session
+        .present_to_softbuffer_pixels(&renderer, &mut softbuf, 160, 120, Some(Arc::clone(&reason)))
+        .expect("warm softbuffer present");
+
+    let mut cpu = CpuSkiaSurface::new(160, 120).expect("cpu surface");
+    cpu.set_fallback_reason(Some(Arc::clone(&reason)));
+    cpu.begin_frame().expect("warm begin");
+    cpu.render_display_list(&empty_dl, 1.0, clear, None).expect("warm render");
+    cpu.submit_frame().expect("warm submit");
+    let _ = cpu.present_frame().expect("warm present");
+
+    let ((), allocs) = trace_allocs(|| {
+        for _ in 0..4 {
+            let tel = session
+                .present_to_softbuffer_pixels(
+                    &renderer,
+                    &mut softbuf,
+                    160,
+                    120,
+                    Some(Arc::clone(&reason)),
+                )
+                .expect("steady softbuffer present");
+            assert_eq!(tel.fallback_reason.as_deref(), Some("vulkan: not compiled for this target"));
+
+            cpu.begin_frame().expect("steady begin");
+            cpu.render_display_list(&empty_dl, 1.0, clear, None).expect("steady render");
+            cpu.submit_frame().expect("steady submit");
+            let ctel = cpu.present_frame().expect("steady present");
+            assert_eq!(ctel.fallback_reason.as_deref(), Some("vulkan: not compiled for this target"));
+        }
+    });
+    assert!(
+        allocs.is_empty(),
+        "CPU fallback telemetry must not allocate per frame: {} times, first\n{}",
+        allocs.len(),
+        allocs[0]
+    );
+}
