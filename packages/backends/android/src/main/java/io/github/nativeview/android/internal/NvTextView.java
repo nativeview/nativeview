@@ -77,6 +77,11 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
     private int resolvedTextDecoration;
     private int resolvedTextDecorationStyle = NvTables.Values.TextDecorationStyle.SOLID;
     private NvTextLines textLines;
+    private NvTextLines.Span plainLineSpan;
+    private NvTextLines.Span[] cachedLineSpans;
+    private int[] cachedLineBounds;
+    private int cachedLineCount;
+    private boolean cachedLineHasBg;
     private boolean plainTextMode = true;
 
     public NvTextView(Context context) {
@@ -261,6 +266,10 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         lastRunSettingsRes = null;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setFontVariationSettings(null);
         setFontFeatureSettings(null);
+        cachedLineSpans = null;
+        cachedLineBounds = null;
+        cachedLineCount = 0;
+        cachedLineHasBg = false;
         clearHandedOffLayout();
     }
 
@@ -321,6 +330,34 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
     public void setText(CharSequence text, BufferType type) {
         clearHandedOffLayout();
         super.setText(text, type);
+        cacheLineSpans(getText());
+    }
+
+    private void cacheLineSpans(CharSequence cs) {
+        cachedLineCount = 0;
+        cachedLineHasBg = false;
+        if (!(cs instanceof Spanned)) {
+            cachedLineSpans = null;
+            return;
+        }
+        final Spanned sp = (Spanned) cs;
+        final NvTextLines.Span[] spans = sp.getSpans(0, sp.length(), NvTextLines.Span.class);
+        if (spans == null || spans.length == 0) {
+            cachedLineSpans = null;
+            return;
+        }
+        cachedLineSpans = spans;
+        final int needed = spans.length * 2;
+        if (cachedLineBounds == null || cachedLineBounds.length < needed) cachedLineBounds = new int[needed];
+        boolean hasBg = false;
+        for (int i = 0; i < spans.length; i++) {
+            final NvTextLines.Span span = spans[i];
+            cachedLineBounds[i << 1] = sp.getSpanStart(span);
+            cachedLineBounds[(i << 1) | 1] = sp.getSpanEnd(span);
+            if ((span.bgArgb >>> 24) != 0) hasBg = true;
+        }
+        cachedLineCount = spans.length;
+        cachedLineHasBg = hasBg;
     }
 
     @Override
@@ -359,22 +396,29 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         drawLines(canvas, false);
     }
 
-    /** Underlines and overlines lie behind the glyphs, a strike-through over them. */
+    /** Underlines and overlines lie behind the glyphs (after deferred run backgrounds), strike-through over them. */
     private void drawLines(Canvas canvas, boolean behind) {
         final Layout layout = getLayout();
         if (layout == null || layout.getLineCount() == 0) return;
-        final CharSequence cs = getText();
         if (plainTextMode) {
-            final int custom = DecorationStroke.custom(resolvedTextDecoration, resolvedTextDecorationStyle, false);
+            final int custom = DecorationStroke.custom(resolvedTextDecoration, resolvedTextDecorationStyle, 0);
             if (custom == 0) return;
-            lines().draw(canvas, this, layout, 0, cs.length(), new NvTextLines.Span(custom, resolvedTextDecorationStyle,
-                    getCurrentTextColor(), Float.NaN, Float.NaN, 1f, getTextSize(), 0, false), behind);
+            if (plainLineSpan == null) plainLineSpan = new NvTextLines.Span();
+            plainLineSpan.set(custom, resolvedTextDecorationStyle, getCurrentTextColor(),
+                    Float.NaN, Float.NaN, 1f, getTextSize(), 0, 0);
+            lines().draw(canvas, this, layout, 0, getText().length(), plainLineSpan, behind);
             return;
         }
-        if (!(cs instanceof Spanned)) return;
-        final Spanned sp = (Spanned) cs;
-        for (NvTextLines.Span span : sp.getSpans(0, sp.length(), NvTextLines.Span.class)) {
-            lines().draw(canvas, this, layout, sp.getSpanStart(span), sp.getSpanEnd(span), span, behind);
+        final int count = cachedLineCount;
+        if (count == 0) return;
+        final NvTextLines drawer = lines();
+        if (behind && cachedLineHasBg) {
+            for (int i = 0; i < count; i++) {
+                drawer.drawBackground(canvas, this, layout, cachedLineBounds[i << 1], cachedLineBounds[(i << 1) | 1], cachedLineSpans[i]);
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            drawer.draw(canvas, this, layout, cachedLineBounds[i << 1], cachedLineBounds[(i << 1) | 1], cachedLineSpans[i], behind);
         }
     }
 
@@ -406,7 +450,12 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
             final int fg = hidden ? Color.TRANSPARENT : Rgba.toArgb(ps.runColor(idx));
             sb.setSpan(new ForegroundColorSpan(fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             final int bg = ps.runBackground(idx);
-            if (!hidden && (bg >>> 24) != 0) sb.setSpan(new BackgroundColorSpan(Rgba.toArgb(bg)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            final int deco = hidden ? 0 : ps.runTextDecoration(idx), decoStyle = ps.runTextDecorationStyle(idx);
+            final int custom = DecorationStroke.custom(deco, decoStyle, ps.runDecorationSet(idx));
+            final int decoArgb = Rgba.toArgb(ps.runDecorationColor(idx));
+            final int bgArgb = (!hidden && (bg >>> 24) != 0) ? Rgba.toArgb(bg) : 0;
+            final boolean ownBg = bgArgb != 0 && (custom & ~NvTables.Values.TextDecoration.LINE_THROUGH) != 0 && (decoArgb >>> 24) != 0;
+            if (bgArgb != 0 && !ownBg) sb.setSpan(new BackgroundColorSpan(bgArgb), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             final RunMetricSpan metrics = new RunMetricSpan(ps.runFontSize(idx), ps.runFontWeight(idx),
                     ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL,
                     FontSettings.resolveTextRes(surface, ps.runFontFamily(idx)),
@@ -414,14 +463,12 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
                     FontSettings.resolveAndroidSettings(surface, ps.runFontFeatures(idx), true),
                     ps.runLetterSpacing(idx), ps.runBaselineShift(idx), density, fontScale);
             sb.setSpan(metrics, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            final int deco = hidden ? 0 : ps.runTextDecoration(idx), decoStyle = ps.runTextDecorationStyle(idx);
-            final int custom = DecorationStroke.custom(deco, decoStyle, DecorationStroke.hasOwn(deco, ps.runDecorationSet(idx)));
             final int system = deco & ~custom;
             if ((system & NvTables.Values.TextDecoration.UNDERLINE) != 0) sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if ((system & NvTables.Values.TextDecoration.LINE_THROUGH) != 0) sb.setSpan(new StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (custom != 0) {
-                sb.setSpan(new NvTextLines.Span(custom, decoStyle, Rgba.toArgb(ps.runDecorationColor(idx)), ps.runDecorationThickness(idx),
-                        ps.runUnderlineOffset(idx), density * fontScale, metrics.sizePx, metrics.baselineShiftPx, (bg >>> 24) != 0),
+                sb.setSpan(new NvTextLines.Span(custom, decoStyle, decoArgb, ps.runDecorationThickness(idx),
+                        ps.runUnderlineOffset(idx), density * fontScale, metrics.sizePx, metrics.baselineShiftPx, ownBg ? bgArgb : 0),
                         start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }

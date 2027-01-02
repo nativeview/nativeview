@@ -32,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -274,5 +275,128 @@ class NvTextDecorationComposeTest {
         compose.runOnIdle { linkLines = 0 }
         assertEquals("blue cleared when decoration removed", 0, drawAndCount(isBlue))
         assertTrue("outer green underline still present", drawAndCount(isGreen) > 10)
+    }
+
+    private fun loadSharedCases(): List<List<String>> {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").canonicalFile
+        while (dir != null && !File(dir, "packages/core/text/fixtures/text_lines_cases.tsv").isFile) {
+            dir = dir.parentFile
+        }
+        val file = File(requireNotNull(dir) { "repo root not found" }, "packages/core/text/fixtures/text_lines_cases.tsv")
+        return file.readLines().filter { it.isNotEmpty() && !it.startsWith("#") }.map { it.split('\t') }.also {
+            assertTrue("shared fixture cases loaded", it.size >= 9)
+        }
+    }
+
+    private fun xSpans(bmp: Bitmap, yRange: IntRange, pred: (Int) -> Boolean): List<IntRange> {
+        val cols = BooleanArray(bmp.width) { x -> yRange.any { y -> pred(bmp.getPixel(x, y)) } }
+        val out = ArrayList<IntRange>()
+        var x = 0
+        while (x < cols.size) {
+            if (!cols[x]) { x++; continue }
+            var e = x + 1
+            while (e < cols.size && cols[e]) e++
+            if (e - x >= 2) out += (x until e)
+            x = e
+        }
+        return out
+    }
+
+    /** Shared fixture cases: BiDi disjoint visual intervals, inline background z-order, double zero hairline, per-bit offset. */
+    @Test
+    fun sharedCasesBidiBgZOrderAndPerBitOffset() {
+        val cases = loadSharedCases()
+        val red = Rgba.pack(255, 0, 0, 255)
+        val blue = Rgba.pack(0, 0, 255, 255)
+        val black = Rgba.pack(0, 0, 0, 255)
+        val white = Rgba.pack(255, 255, 255, 255)
+        val isRed = { p: Int -> Color.red(p) > 200 && Color.green(p) < 60 && Color.blue(p) < 60 && Color.alpha(p) > 200 }
+        val isBlue = { p: Int -> Color.blue(p) > 200 && Color.red(p) < 60 && Color.green(p) < 60 && Color.alpha(p) > 200 }
+        val isWhite = { p: Int -> Color.red(p) > 200 && Color.green(p) > 200 && Color.blue(p) > 200 && Color.alpha(p) > 200 }
+
+        var activeRuns by mutableStateOf(listOf(NvTextRun("init", black, 0, 20f, 400, false, 0f, 0, false)))
+        lateinit var view: View
+        var lastLayout: TextLayoutResult? = null
+        compose.setContent {
+            view = LocalView.current
+            val node = NvNode(
+                1, NvNodeKind.TEXT, 0f, 0f, 260f, 70f, NvBox(), NvSemantics(), pressable = false, children = emptyList(),
+                text = activeRuns.joinToString("") { it.text }, runs = activeRuns,
+            )
+            lastLayout = rememberTextMeasurer().measure(
+                node.runs.toAnnotatedString(LocalDensity.current, 1f),
+                TextStyle(fontSize = 20.sp),
+                constraints = Constraints.fixedWidth(260),
+            )
+            NvLeafText(node, Modifier.size(260.dp, 70.dp), visible = true, density = LocalDensity.current, fontScale = 1f)
+        }
+        fun render(runs: List<NvTextRun>): Bitmap {
+            compose.runOnIdle { activeRuns = runs }
+            compose.waitForIdle()
+            val bmp = Bitmap.createBitmap(260, 70, Bitmap.Config.ARGB_8888)
+            compose.runOnIdle { view.draw(Canvas(bmp)) }
+            return bmp
+        }
+
+        for (c in cases) {
+            when (c[0]) {
+                "bidi_single_rtl" -> {
+                    val bmp = render(listOf(
+                        NvTextRun(c[1], black, 0, 20f, 400, false, 0f, 0, false),
+                        NvTextRun(c[2], black, 0, 20f, 400, false, 0f, TextDecoration.UNDERLINE, false,
+                            decorationStyle = TextDecorationStyle.SOLID, decorationLine = NvTextLine(red, 3f, 3f)),
+                        NvTextRun(c[3], black, 0, 20f, 400, false, 0f, 0, false),
+                    ))
+                    val redRows = (0 until 70).filter { y -> (0 until 260).count { x -> isRed(bmp.getPixel(x, y)) } > 2 }
+                    assertTrue("bidi_single_rtl has red rows", redRows.isNotEmpty())
+                    val spans = xSpans(bmp, redRows.first()..redRows.last(), isRed)
+                    assertEquals("bidi_single_rtl: 1 interval", c[11].toInt(), spans.size)
+                    val box = requireNotNull(lastLayout).getBoundingBox(4)
+                    assertEquals("bidi_single_rtl left: $spans vs $box", box.left, spans[0].first.toFloat(), 2.5f)
+                    assertEquals("bidi_single_rtl right: $spans vs $box", box.right, spans[0].last.toFloat(), 2.5f)
+                }
+                "bidi_split_prefix" -> {
+                    val bmp = render(listOf(
+                        NvTextRun(c[2], black, 0, 20f, 400, false, 0f, TextDecoration.UNDERLINE, false,
+                            decorationStyle = TextDecorationStyle.SOLID, decorationLine = NvTextLine(red, 3f, 3f)),
+                        NvTextRun(c[3], black, 0, 20f, 400, false, 0f, 0, false),
+                    ))
+                    val redRows = (0 until 70).filter { y -> (0 until 260).count { x -> isRed(bmp.getPixel(x, y)) } > 2 }
+                    assertTrue("bidi_split_prefix has red rows", redRows.isNotEmpty())
+                    val spans = xSpans(bmp, redRows.first()..redRows.last(), isRed)
+                    assertEquals("bidi_split_prefix: 2 disjoint intervals, got $spans", c[11].toInt(), spans.size)
+                    assertTrue("undecorated gap over 'גב': $spans", spans[1].first - spans[0].last >= 6)
+                }
+                "bg_z_order" -> {
+                    val bmp = render(listOf(
+                        NvTextRun("MMMM", white, blue, 20f, 400, false, 0f, TextDecoration.UNDERLINE, false,
+                            decorationStyle = TextDecorationStyle.SOLID, decorationLine = NvTextLine(red, 4f, -6f)),
+                    ))
+                    val redRows = (0 until 70).filter { y -> (0 until 260).count { x -> isRed(bmp.getPixel(x, y)) } > 6 }
+                    assertEquals("bg_z_order: red underline shows 4 rows", 4, redRows.size)
+                    val mid = redRows[redRows.size / 2]
+                    val whitePx = (0 until 260).count { x -> isWhite(bmp.getPixel(x, mid)) }
+                    val bluePx = (0 until 70).sumOf { y -> (0 until 260).count { x -> isBlue(bmp.getPixel(x, y)) } }
+                    assertTrue("bg_z_order: blue background visible ($bluePx)", bluePx > 20)
+                    assertTrue("bg_z_order: white glyphs must paint over red underline (whitePx=$whitePx)", whitePx > 4)
+                }
+                "double_zero_hairline" -> {
+                    val bmp = render(listOf(
+                        NvTextRun("nnnn", black, 0, 20f, 400, false, 0f, TextDecoration.UNDERLINE, false,
+                            decorationStyle = TextDecorationStyle.DOUBLE, decorationLine = NvTextLine(red, 0f, 4f)),
+                    ))
+                    val redRows = (0 until 70).filter { y -> (0 until 260).count { x -> isRed(bmp.getPixel(x, y)) } > 6 }
+                    assertEquals("double_zero_hairline at 1x has 2 rows: $redRows", 2, redRows.size)
+                    assertTrue("double_zero_hairline leaves a gap: $redRows", redRows[1] - redRows[0] >= 2)
+                }
+                "offset_keeps_strike_solid" -> {
+                    val run = NvTextRun("word", black, 0, 20f, 400, false, 0f,
+                        TextDecoration.UNDERLINE or TextDecoration.LINE_THROUGH, false,
+                        decorationStyle = TextDecorationStyle.SOLID, decorationLine = NvTextLine(underlineOffset = 3f))
+                    assertEquals("underline offset claims only underline, not line-through",
+                        TextDecoration.UNDERLINE, run.customLines)
+                }
+            }
+        }
     }
 }

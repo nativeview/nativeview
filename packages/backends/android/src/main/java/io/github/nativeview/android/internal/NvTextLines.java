@@ -17,43 +17,101 @@ final class NvTextLines {
 
     /** The lines of one run; see {@link DecorationStroke#place} for the values. */
     static final class Span {
-        final int lines, style, argb, shiftPx;
-        final float thickness, offset, scale, sizePx;
-        /** {@link #lines} behind the glyphs. Those over the background of a run lie over its glyphs too. */
-        final int behind;
+        int lines, style, argb, shiftPx, bgArgb, behind;
+        float thickness, offset, scale, sizePx;
+
+        Span() {}
 
         Span(int lines, int style, int argb, float thickness, float offset, float scale, float sizePx, int shiftPx,
-                boolean filled) {
+                int bgArgb) {
+            set(lines, style, argb, thickness, offset, scale, sizePx, shiftPx, bgArgb);
+        }
+
+        void set(int lines, int style, int argb, float thickness, float offset, float scale, float sizePx, int shiftPx,
+                int bgArgb) {
             this.lines = lines; this.style = style; this.argb = argb; this.shiftPx = shiftPx;
             this.thickness = thickness; this.offset = offset; this.scale = scale; this.sizePx = sizePx;
-            behind = filled ? 0 : lines & ~TextDecoration.LINE_THROUGH;
+            this.bgArgb = bgArgb;
+            this.behind = lines & ~TextDecoration.LINE_THROUGH;
         }
     }
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path wave = new Path();
     private final DecorationStroke stroke = new DecorationStroke();
+    private final DecorationStroke.Intervals intervals = new DecorationStroke.Intervals();
     private DashPathEffect dotted, dashed;
     private float effectThickness = -1f;
 
+    /** Collects sorted, merged visual X intervals for logical {@code [start, end)} on {@code line}. */
+    private void collectVisualIntervals(Layout layout, int line, int start, int end) {
+        intervals.clear();
+        final int lineStart = layout.getLineStart(line);
+        final int lineVisEnd = layout.getLineVisibleEnd(line);
+        final int segStart = Math.max(start, lineStart);
+        final int segEnd = Math.min(end, lineVisEnd);
+        if (segEnd <= segStart) return;
+        if (segStart == lineStart && segEnd == lineVisEnd) {
+            intervals.add(layout.getLineLeft(line), layout.getLineRight(line));
+            return;
+        }
+        final boolean paraRtl = layout.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT;
+        final int lineEnd = layout.getLineEnd(line);
+        for (int a = segStart; a < segEnd; ) {
+            final boolean runRtl = layout.isRtlCharAt(a);
+            int b = a + 1;
+            while (b < segEnd && layout.isRtlCharAt(b) == runRtl) b++;
+            final boolean sameAsPara = (runRtl == paraRtl);
+            final float xA = sameAsPara ? layout.getPrimaryHorizontal(a) : layout.getSecondaryHorizontal(a);
+            final float xB;
+            if (sameAsPara) {
+                xB = (b == lineEnd) ? (paraRtl ? layout.getLineLeft(line) : layout.getLineRight(line))
+                        : layout.getPrimaryHorizontal(b);
+            } else {
+                xB = layout.getSecondaryHorizontal(b);
+            }
+            intervals.add(xA, xB);
+            a = b;
+        }
+        intervals.sortAndMerge(0.5f);
+    }
+
+    /** Paints deferred inline run backgrounds strictly before behind-glyph lines. */
+    void drawBackground(Canvas canvas, TextView view, Layout layout, int start, int end, Span span) {
+        if ((span.bgArgb >>> 24) == 0 || start < 0 || end <= start) return;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setPathEffect(null);
+        paint.setColor(span.bgArgb);
+        final int left = view.getTotalPaddingLeft(), above = view.getTotalPaddingTop();
+        for (int line = layout.getLineForOffset(start), last = layout.getLineForOffset(end - 1); line <= last; line++) {
+            collectVisualIntervals(layout, line, start, end);
+            final int count = intervals.size();
+            if (count == 0) continue;
+            final float top = layout.getLineTop(line) + above, bottom = layout.getLineBottom(line) + above;
+            for (int i = 0; i < count; i++) {
+                canvas.drawRect(intervals.start(i) + left, top, intervals.end(i) + left, bottom, paint);
+            }
+        }
+    }
+
     void draw(Canvas canvas, TextView view, Layout layout, int start, int end, Span span, boolean behind) {
-        final int lines = behind ? span.behind : span.lines & ~span.behind;
+        final int lines = behind ? span.behind : (span.lines & TextDecoration.LINE_THROUGH);
         if (lines == 0 || (span.argb >>> 24) == 0 || start < 0 || end <= start) return;
         paint.setColor(span.argb);
         final int left = view.getTotalPaddingLeft(), above = view.getTotalPaddingTop();
         for (int line = layout.getLineForOffset(start), last = layout.getLineForOffset(end - 1); line <= last; line++) {
-            final boolean rtl = layout.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT;
-            final float lineLeft = layout.getLineLeft(line), lineRight = layout.getLineRight(line);
-            final float from = start <= layout.getLineStart(line) ? (rtl ? lineRight : lineLeft) : layout.getPrimaryHorizontal(start);
-            final float to = end >= layout.getLineVisibleEnd(line) ? (rtl ? lineLeft : lineRight) : layout.getPrimaryHorizontal(end);
-            if (from == to) continue;
+            collectVisualIntervals(layout, line, start, end);
+            final int count = intervals.size();
+            if (count == 0) continue;
             final float baseline = layout.getLineBaseline(line);
+            final float top = layout.getLineTop(line) - baseline, bottom = layout.getLineBottom(line) - baseline;
             for (int kind : LINES) {
                 if ((lines & kind) == 0) continue;
-                stroke.place(kind, span.style, span.thickness, span.offset, span.scale, span.sizePx,
-                        layout.getLineTop(line) - baseline, layout.getLineBottom(line) - baseline);
-                rule(canvas, Math.min(from, to) + left, Math.max(from, to) + left,
-                        baseline + above + span.shiftPx + stroke.center, span.style);
+                stroke.place(kind, span.style, span.thickness, span.offset, span.scale, span.sizePx, top, bottom);
+                final float y = baseline + above + span.shiftPx + stroke.center;
+                for (int i = 0; i < count; i++) {
+                    rule(canvas, intervals.start(i) + left, intervals.end(i) + left, y, span.style);
+                }
             }
         }
     }

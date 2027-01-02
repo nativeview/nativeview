@@ -142,11 +142,21 @@ data class NvTextRun(
     val placeholderHeight: Float = 0f,
     val placeholderAlign: Int = 0,
 ) {
-    /** The lines drawn by [nvStyledTextDecorations] instead of by Compose. */
+    /** The lines drawn by [nvStyledTextDecorations] instead of by Compose (per-bit). */
     internal val customLines: Int get() {
-        val own = decorationLine.color != null || !decorationLine.thickness.isNaN() ||
-            (!decorationLine.underlineOffset.isNaN() && (decoration and NvTables.Values.TextDecoration.UNDERLINE) != 0)
-        return DecorationStroke.custom(decoration, decorationStyle, own)
+        var set = 0
+        if (decorationLine.color != null) set = set or NvRuntimeAbi.TEXT_DECORATION_SET_COLOR
+        if (!decorationLine.thickness.isNaN()) set = set or NvRuntimeAbi.TEXT_DECORATION_SET_THICKNESS
+        if (!decorationLine.underlineOffset.isNaN()) set = set or NvRuntimeAbi.TEXT_DECORATION_SET_OFFSET
+        return DecorationStroke.custom(decoration, decorationStyle, set)
+    }
+
+    /** True when this run's background is painted by [nvStyledTextDecorations] below its behind-glyph lines. */
+    internal val ownsBackgroundPaint: Boolean get() {
+        if (hidden || (background ushr 24) == 0) return false
+        val behind = customLines and NvTables.Values.TextDecoration.LINE_THROUGH.inv()
+        val lineColor = decorationLine.color ?: color
+        return behind != 0 && (lineColor ushr 24) != 0
     }
 }
 

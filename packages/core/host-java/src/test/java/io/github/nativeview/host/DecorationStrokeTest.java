@@ -12,14 +12,35 @@ final class DecorationStrokeTest {
 
     static void run(Check c) {
         final int all = TextDecoration.UNDERLINE | TextDecoration.OVERLINE | TextDecoration.LINE_THROUGH;
-        c.that(DecorationStroke.custom(all, TextDecorationStyle.SOLID, false) == TextDecoration.OVERLINE, "solid: only the overline");
-        c.that(DecorationStroke.custom(all, TextDecorationStyle.SOLID, true) == all, "own values: every line");
-        c.that(DecorationStroke.custom(all, TextDecorationStyle.WAVY, false) == all, "another style: every line");
-        c.that(DecorationStroke.custom(0, TextDecorationStyle.WAVY, true) == 0, "no line stays no line");
-        c.that(!DecorationStroke.hasOwn(TextDecoration.LINE_THROUGH, NvRuntimeAbi.TEXT_DECORATION_SET_OFFSET),
-                "underline offset alone does not claim line-through");
-        c.that(DecorationStroke.hasOwn(TextDecoration.UNDERLINE, NvRuntimeAbi.TEXT_DECORATION_SET_OFFSET),
-                "underline offset claims underline");
+        c.that(DecorationStroke.custom(all, TextDecorationStyle.SOLID, 0) == TextDecoration.OVERLINE, "solid: only the overline");
+        c.that(DecorationStroke.custom(all, TextDecorationStyle.SOLID, NvRuntimeAbi.TEXT_DECORATION_SET_COLOR) == all,
+                "own color: every line");
+        c.that(DecorationStroke.custom(all, TextDecorationStyle.SOLID, NvRuntimeAbi.TEXT_DECORATION_SET_THICKNESS) == all,
+                "own thickness: every line");
+        c.that(DecorationStroke.custom(all, TextDecorationStyle.WAVY, 0) == all, "another style: every line");
+        c.that(DecorationStroke.custom(0, TextDecorationStyle.WAVY, NvRuntimeAbi.TEXT_DECORATION_SET_COLOR) == 0,
+                "no line stays no line");
+        c.that(DecorationStroke.custom(TextDecoration.LINE_THROUGH, TextDecorationStyle.SOLID,
+                NvRuntimeAbi.TEXT_DECORATION_SET_OFFSET) == 0, "underline offset alone does not claim line-through");
+        c.that(DecorationStroke.custom(TextDecoration.UNDERLINE | TextDecoration.LINE_THROUGH, TextDecorationStyle.SOLID,
+                NvRuntimeAbi.TEXT_DECORATION_SET_OFFSET) == TextDecoration.UNDERLINE,
+                "underline offset claims only underline, leaving line-through on native path");
+        c.that(DecorationStroke.custom(TextDecoration.UNDERLINE, TextDecorationStyle.SOLID,
+                NvRuntimeAbi.TEXT_DECORATION_SET_OFFSET) == TextDecoration.UNDERLINE, "underline offset claims underline");
+
+        final DecorationStroke.Intervals iv = new DecorationStroke.Intervals();
+        iv.add(50f, 58f);
+        iv.add(0f, 18f);
+        iv.add(18.2f, 38f);
+        iv.add(58f, 50f);
+        iv.add(10f, 10f);
+        iv.add(Float.NaN, 5f);
+        iv.sortAndMerge(0.5f);
+        c.that(iv.size() == 2, "two disjoint visual intervals");
+        near(c, iv.start(0), 0f, "first start");
+        near(c, iv.end(0), 38f, "first end");
+        near(c, iv.start(1), 50f, "second start");
+        near(c, iv.end(1), 58f, "second end");
 
         final DecorationStroke s = new DecorationStroke();
         final int under = TextDecoration.UNDERLINE, solid = TextDecorationStyle.SOLID;

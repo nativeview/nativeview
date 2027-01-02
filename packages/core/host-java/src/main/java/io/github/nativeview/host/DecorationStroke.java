@@ -4,6 +4,8 @@ import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables.Values.TextDecoration;
 import io.github.nativeview.host.generated.NvTables.Values.TextDecorationStyle;
 
+import java.util.Arrays;
+
 /**
  * Where a host draws one line of {@code text-decoration} itself, in pixels. One instance is reused
  * for every line, so that drawing allocates nothing.
@@ -21,22 +23,74 @@ public final class DecorationStroke {
     public float waveHalf, waveAmplitude;
 
     /**
-     * Whether {@code set} ({@code TEXT_DECORATION_SET_*}) carries an override that applies to
-     * {@code lines} (an underline offset only applies when {@code UNDERLINE} is set).
+     * Reusable zero-allocation collector that sorts visual horizontal intervals {@code [x0, x1]}
+     * left-to-right and merges touching/overlapping pieces while preserving undecorated BiDi gaps.
      */
-    public static boolean hasOwn(int lines, int set) {
-        return (set & (NvRuntimeAbi.TEXT_DECORATION_SET_COLOR | NvRuntimeAbi.TEXT_DECORATION_SET_THICKNESS)) != 0
-                || ((set & NvRuntimeAbi.TEXT_DECORATION_SET_OFFSET) != 0 && (lines & TextDecoration.UNDERLINE) != 0);
+    public static final class Intervals {
+        private float[] coords = new float[8];
+        private int count;
+
+        public void clear() { count = 0; }
+        public int size() { return count; }
+        public float start(int i) { return coords[i << 1]; }
+        public float end(int i) { return coords[(i << 1) | 1]; }
+
+        public void add(float a, float b) {
+            final float lo = Math.min(a, b), hi = Math.max(a, b);
+            if (!(hi > lo) || !Float.isFinite(lo) || !Float.isFinite(hi)) return;
+            final int pos = count << 1;
+            if (pos + 2 > coords.length) coords = Arrays.copyOf(coords, coords.length << 1);
+            coords[pos] = lo;
+            coords[pos + 1] = hi;
+            count++;
+        }
+
+        public void sortAndMerge(float eps) {
+            for (int i = 1; i < count; i++) {
+                final float lo = coords[i << 1], hi = coords[(i << 1) | 1];
+                int j = i - 1;
+                while (j >= 0 && coords[j << 1] > lo) {
+                    coords[(j + 1) << 1] = coords[j << 1];
+                    coords[((j + 1) << 1) | 1] = coords[(j << 1) | 1];
+                    j--;
+                }
+                coords[(j + 1) << 1] = lo;
+                coords[((j + 1) << 1) | 1] = hi;
+            }
+            if (count <= 1) return;
+            int w = 0;
+            for (int r = 1; r < count; r++) {
+                final float rLo = coords[r << 1], rHi = coords[(r << 1) | 1];
+                final int wHiIdx = (w << 1) | 1;
+                if (rLo <= coords[wHiIdx] + eps) {
+                    if (rHi > coords[wHiIdx]) coords[wHiIdx] = rHi;
+                } else {
+                    w++;
+                    coords[w << 1] = rLo;
+                    coords[(w << 1) | 1] = rHi;
+                }
+            }
+            count = w + 1;
+        }
     }
 
     /**
      * The lines of {@code lines} that the text stack of the system cannot draw: it knows neither
-     * overlines nor other styles than {@code solid}, and no color, thickness or offset of a line.
+     * overlines nor styles other than {@code solid}, and no custom color, thickness, or underline
+     * offset. Per-bit: an underline offset claims only {@link TextDecoration#UNDERLINE}, leaving
+     * {@link TextDecoration#LINE_THROUGH} on the native path when color/thickness/style are default.
      *
-     * @param own whether the run has any applicable color, thickness, or underline offset
+     * @param set {@code TEXT_DECORATION_SET_*} bitmask of explicitly set overrides
      */
-    public static int custom(int lines, int style, boolean own) {
-        return own || style != TextDecorationStyle.SOLID ? lines : lines & TextDecoration.OVERLINE;
+    public static int custom(int lines, int style, int set) {
+        if (lines == 0) return 0;
+        if (style != TextDecorationStyle.SOLID
+                || (set & (NvRuntimeAbi.TEXT_DECORATION_SET_COLOR | NvRuntimeAbi.TEXT_DECORATION_SET_THICKNESS)) != 0) {
+            return lines;
+        }
+        int mask = TextDecoration.OVERLINE;
+        if ((set & NvRuntimeAbi.TEXT_DECORATION_SET_OFFSET) != 0) mask |= TextDecoration.UNDERLINE;
+        return lines & mask;
     }
 
     /**

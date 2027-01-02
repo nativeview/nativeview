@@ -316,7 +316,7 @@ internal fun List<NvTextRun>.toAnnotatedString(
             addStyle(
                 SpanStyle(
                     color = if (run.hidden) Color.Transparent else argb(run.color),
-                    background = if (!run.hidden && (run.background ushr 24) != 0) argb(run.background) else Color.Unspecified,
+                    background = if (!run.hidden && (run.background ushr 24) != 0 && !run.ownsBackgroundPaint) argb(run.background) else Color.Unspecified,
                     fontSize = (run.fontSize * scale).dp.toSp(),
                     fontWeight = weight,
                     fontStyle = style,

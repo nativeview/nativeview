@@ -18,6 +18,7 @@ import kotlin.math.round
 internal class NvDecoStrokeCache {
     val wavePath: Path = Path()
     val stroke = DecorationStroke()
+    val intervals = DecorationStroke.Intervals()
     private val dotted = HashMap<Int, PathEffect>(4)
     private val dashed = HashMap<Int, PathEffect>(4)
 
@@ -96,7 +97,7 @@ internal fun Modifier.nvStyledTextDecorations(
     val hasCustom = if (node.runs.isNotEmpty()) {
         node.runs.any { !it.hidden && it.customLines != 0 }
     } else {
-        DecorationStroke.custom(node.textStyle.decoration, node.textStyle.decorationStyle, false) != 0
+        DecorationStroke.custom(node.textStyle.decoration, node.textStyle.decorationStyle, 0) != 0
     }
     if (!hasCustom) return this
     return drawWithContent {
@@ -106,21 +107,34 @@ internal fun Modifier.nvStyledTextDecorations(
     }
 }
 
-/** Underlines and overlines lie behind the glyphs, but over the background of their run. */
+/** Collects sorted, merged visual X intervals for logical {@code [start, last]} on {@code line}. */
+private fun collectVisualIntervals(
+    layout: TextLayoutResult, line: Int, s: Int, e: Int, intervals: DecorationStroke.Intervals,
+) {
+    intervals.clear()
+    val start = maxOf(s, layout.getLineStart(line))
+    val last = minOf(e, layout.getLineEnd(line, visibleEnd = true)) - 1
+    if (last < start) return
+    for (i in start..last) {
+        val box = layout.getBoundingBox(i)
+        intervals.add(box.left, box.right)
+    }
+    intervals.sortAndMerge(0.5f)
+}
+
+/** Paints deferred inline run backgrounds, then behind-glyph lines (`behind = true`), or line-through (`behind = false`). */
 private fun DrawScope.drawNodeLines(
     node: NvNode, layoutState: TextLayoutResult?, scalePx: Float, cache: NvDecoStrokeCache, behind: Boolean,
 ) {
-    fun pass(lines: Int, filled: Boolean): Int {
-        val under = if (filled) 0 else lines and TextDecoration.LINE_THROUGH.inv()
-        return if (behind) under else lines and under.inv()
-    }
+    val mask = if (behind) TextDecoration.LINE_THROUGH.inv() else TextDecoration.LINE_THROUGH
     val layout = layoutState ?: return
     if (node.runs.isEmpty()) {
-        val custom = DecorationStroke.custom(node.textStyle.decoration, node.textStyle.decorationStyle, false)
+        val custom = DecorationStroke.custom(node.textStyle.decoration, node.textStyle.decorationStyle, 0) and mask
+        if (custom == 0) return
         val col = argb(node.textStyle.color)
         for (line in 0 until layout.lineCount) {
             drawLines(
-                layout, line, layout.getLineLeft(line), layout.getLineRight(line), pass(custom, false),
+                layout, line, layout.getLineLeft(line), layout.getLineRight(line), custom,
                 node.textStyle.decorationStyle, col, NvTextLine.Auto, scalePx, node.textStyle.fontSize * scalePx, 0f, cache,
             )
         }
@@ -128,34 +142,51 @@ private fun DrawScope.drawNodeLines(
     }
     val textLen = layout.layoutInput.text.length
     if (textLen <= 0) return
+    if (behind) {
+        var bgOff = 0
+        for (run in node.runs) {
+            val len = run.text.length
+            val end = bgOff + len
+            if (len > 0 && run.ownsBackgroundPaint) {
+                val s = bgOff.coerceIn(0, textLen)
+                val e = end.coerceIn(s, textLen)
+                if (e > s) {
+                    val bg = argb(run.background)
+                    for (line in layout.getLineForOffset(s)..layout.getLineForOffset(e - 1)) {
+                        collectVisualIntervals(layout, line, s, e, cache.intervals)
+                        val top = layout.getLineTop(line)
+                        val h = layout.getLineBottom(line) - top
+                        for (k in 0 until cache.intervals.size()) {
+                            val x0 = cache.intervals.start(k)
+                            drawRect(bg, Offset(x0, top), Size(cache.intervals.end(k) - x0, h))
+                        }
+                    }
+                }
+            }
+            bgOff = end
+        }
+    }
     var off = 0
     for (run in node.runs) {
         val len = run.text.length
         val end = off + len
-        if (len > 0 && !run.hidden && run.customLines != 0) {
-            val s = off.coerceIn(0, textLen)
-            val e = end.coerceIn(s, textLen)
-            if (e > s) {
-                val firstLine = layout.getLineForOffset(s)
-                val lastLine = layout.getLineForOffset(e - 1)
-                val col = argb(run.decorationLine.color ?: run.color)
-                val runSize = if (run.fontSize.isFinite() && run.fontSize > 0f) run.fontSize else node.textStyle.fontSize
-                val passed = pass(run.customLines, (run.background ushr 24) != 0)
-                if (passed != 0) {
-                    for (line in firstLine..lastLine) {
-                        // Letter boxes, not cursor positions: at the end of a line of the other
-                        // direction a cursor stands on the paragraph's side, not on the letter's.
-                        val start = maxOf(s, layout.getLineStart(line))
-                        val last = minOf(e, layout.getLineEnd(line, visibleEnd = true)) - 1
-                        if (last < start) continue // A blank line.
-                        val from = layout.getBoundingBox(start)
-                        val to = layout.getBoundingBox(last)
-                        val x0 = minOf(from.left, to.left)
-                        val x1 = maxOf(from.right, to.right)
-                        drawLines(
-                            layout, line, x0, x1, passed, run.decorationStyle, col, run.decorationLine,
-                            scalePx, runSize * scalePx, run.baselineShift * scalePx, cache,
-                        )
+        if (len > 0 && !run.hidden) {
+            val passed = run.customLines and mask
+            if (passed != 0) {
+                val s = off.coerceIn(0, textLen)
+                val e = end.coerceIn(s, textLen)
+                if (e > s) {
+                    val col = argb(run.decorationLine.color ?: run.color)
+                    val runSize = if (run.fontSize.isFinite() && run.fontSize > 0f) run.fontSize else node.textStyle.fontSize
+                    for (line in layout.getLineForOffset(s)..layout.getLineForOffset(e - 1)) {
+                        collectVisualIntervals(layout, line, s, e, cache.intervals)
+                        for (k in 0 until cache.intervals.size()) {
+                            drawLines(
+                                layout, line, cache.intervals.start(k), cache.intervals.end(k), passed,
+                                run.decorationStyle, col, run.decorationLine, scalePx, runSize * scalePx,
+                                run.baselineShift * scalePx, cache,
+                            )
+                        }
                     }
                 }
             }
