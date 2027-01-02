@@ -57,6 +57,10 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
+      - name: Setup Clang for Skia
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/setup-windows-clang
+
       - name: Pin MSVC link.exe ahead of Git Bash /usr/bin/link.exe
         if: runner.os == 'Windows'
         shell: pwsh

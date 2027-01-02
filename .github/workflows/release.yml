@@ -558,6 +558,10 @@ jobs:
           cp "target/${TARGET}/release/nativeview-skia-shell" "${SKIA_STAGE}/nv-skia-shell"
           tar --zstd -cf "dist/release/nv-skia-shell-v${VERSION}-${TARGET}.tar.zst" -C dist/stage "nv-skia-shell-v${VERSION}-${TARGET}"
 
+      - name: Setup Clang for Skia
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/setup-windows-clang
+
       - name: Build & package Windows CLI, runtime, nv-skia-shell, and nv_accessibility_windows
         if: matrix.kind == 'windows-desktop'
         shell: pwsh

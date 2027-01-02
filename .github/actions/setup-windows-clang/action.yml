@@ -1,0 +1,22 @@
+name: Setup Windows Clang
+description: >-
+  Lets Skia and bindgen use the Clang of the installed Visual Studio. Its C++ headers refuse an older
+  Clang, and the one of the runner image in `C:\Program Files\LLVM` is older.
+
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath
+        if (-not $vs) { throw "No Visual Studio with the Clang tools is installed" }
+        $llvm = "$vs\VC\Tools\Llvm\x64"
+        foreach ($file in "clang-cl.exe", "libclang.dll") {
+          if (-not (Test-Path "$llvm\bin\$file")) { throw "$llvm\bin\$file is missing" }
+        }
+        & "$llvm\bin\clang-cl.exe" --version
+        "LLVM_HOME=$llvm" >> $env:GITHUB_ENV
+        "LIBCLANG_PATH=$llvm\bin" >> $env:GITHUB_ENV
+        # Skia's sources have paths that are longer than 260 characters.
+        git config --global core.longpaths true

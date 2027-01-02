@@ -105,7 +105,10 @@ jobs:
             libgtk-4-dev \
             xvfb \
             default-jdk \
-            mingw-w64
+            mingw-w64 \
+            fonts-noto-core \
+            fonts-noto-cjk \
+            fonts-noto-color-emoji
 
       # Qt >= 6.7 (Qt SVG filter effects blur the Qt host's box shadows); Ubuntu 24.04 ships 6.4.
       - name: Install Qt 6.8 LTS (qtbase + qtdeclarative + qtsvg)
@@ -748,6 +751,9 @@ jobs:
 
       - name: Setup MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Setup Clang for Skia
+        uses: ./.github/actions/setup-windows-clang
 
       # Every step after this one runs also when another one has failed, so that a run shows all that is broken.
       - name: Generate the bindings and build what the tests load
