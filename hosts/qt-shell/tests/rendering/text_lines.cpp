@@ -308,6 +308,59 @@ void test_shared_cases_bidi_bg_hairline_and_offset() {
   }
 }
 
+void test_elided_line_keeps_strike_and_background() {
+  auto render_elided = [](uint32_t lines) {
+    const std::string_view phrase = "I I I I I I I I I I";
+    NvTextRun run = h::make_text_run(0u, static_cast<uint32_t>(phrase.size()), 20.0f, 400u);
+    run.color = h::rgba(0, 0, 0);
+    run.background = h::rgba(0, 0, 255);
+    run.text_decoration = static_cast<uint8_t>(lines);
+    run.text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
+    run.text_decoration_set = NV_TEXT_DECORATION_SET_OFFSET;
+    run.text_underline_offset = 4.0f;
+    NvTextParagraphView para = h::make_single_run_paragraph(phrase, &run);
+    para.max_lines = 1u;
+
+    QString text;
+    QList<QTextLayout::FormatRange> formats;
+    build_paragraph_formats(para, true, text, formats);
+    QtTextStyle style = text_style(para, run);
+    style.color = QColor(0, 0, 0);
+
+    QImage img(180, 90, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::white);
+    QPainter p(&img);
+    TextLayoutCache cache;
+    cache.paint(text, style, 65.0, &p, QPointF(10.0, 20.0), formats);
+    p.end();
+    return img;
+  };
+  const QImage both = render_elided(NV_TEXT_DECORATION_UNDERLINE | NV_TEXT_DECORATION_LINE_THROUGH);
+  const QImage ul_only = render_elided(NV_TEXT_DECORATION_UNDERLINE);
+  int blue = 0, past_width = 0, ul_dark = 0;
+  int peak_mid_both = 0, peak_mid_ul = 0;
+  for (int y = 0; y < both.height(); ++y) {
+    int row_both = 0, row_ul = 0;
+    for (int x = 0; x < both.width(); ++x) {
+      const QColor c = both.pixelColor(x, y);
+      blue += is_blue(c);
+      if (x >= 90 && (is_blue(c) || is_dark(c))) ++past_width;
+      if (y >= 22 && y <= 38) {
+        row_both += is_dark(c);
+        row_ul += is_dark(ul_only.pixelColor(x, y));
+      } else if (y >= 40 && y <= 58) {
+        ul_dark += is_dark(c);
+      }
+    }
+    if (row_both > peak_mid_both) peak_mid_both = row_both;
+    if (row_ul > peak_mid_ul) peak_mid_ul = row_ul;
+  }
+  NV_CHECK(past_width == 0);
+  NV_CHECK(blue > 200);
+  NV_CHECK(ul_dark > 20);
+  NV_CHECK(peak_mid_both >= peak_mid_ul + 15);
+}
+
 }  // namespace
 
 void nv_test_qt_text_lines() {
@@ -316,4 +369,5 @@ void nv_test_qt_text_lines() {
   test_negative_offset_behind_glyphs_and_line_through_above();
   test_nested_link_and_wrapped_lines();
   test_shared_cases_bidi_bg_hairline_and_offset();
+  test_elided_line_keeps_strike_and_background();
 }

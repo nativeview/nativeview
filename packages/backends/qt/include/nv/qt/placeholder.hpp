@@ -135,6 +135,36 @@ inline bool formats_have_own_lines(const QList<QTextLayout::FormatRange>& format
   return std::any_of(formats.begin(), formats.end(), [](const auto& fr) { return fr.format.hasProperty(kLineSetProp); });
 }
 
+/// Slices layout-absolute `formats` onto the elided tail string beginning at `ls`, extending the
+/// trailing run (or the first overlapping run when only "…" fits) across the ellipsis glyph.
+inline QList<QTextLayout::FormatRange> build_elided_formats(
+    const QList<QTextLayout::FormatRange>& formats, int ls, const QString& elided) {
+  QList<QTextLayout::FormatRange> out;
+  if (formats.isEmpty() || elided.isEmpty()) return out;
+  const int elided_len = static_cast<int>(elided.size());
+  const bool has_ellipsis = elided.endsWith(QChar(0x2026));
+  const int kept_len = has_ellipsis ? elided_len - 1 : elided_len;
+  out.reserve(formats.size());
+  for (const auto& fr : formats) {
+    const int rs = std::max(0, fr.start - ls);
+    const int re = std::min(kept_len, fr.start + fr.length - ls);
+    if (re > rs) out.push_back(QTextLayout::FormatRange{rs, re - rs, fr.format});
+  }
+  if (has_ellipsis) {
+    if (!out.isEmpty() && out.back().start + out.back().length == kept_len) {
+      ++out.back().length;
+    } else {
+      for (const auto& fr : formats) {
+        if (fr.start <= ls && ls < fr.start + fr.length) {
+          out.push_back(QTextLayout::FormatRange{kept_len, 1, fr.format});
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
 inline qreal text_lines_reach(const QList<QTextLayout::FormatRange>& formats) noexcept {
   qreal reach = 0.0;
   for (const auto& fr : formats) {
