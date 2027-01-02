@@ -114,8 +114,13 @@ impl CrashReporterGuard {
             return;
         }
         self.active = false;
-        let mut guard = lock_unpoisoned(&RECORDERS);
-        guard.retain(|(entry_id, _)| *entry_id != self.id);
+        // The recorder goes after the lock: what it owns may panic when it is dropped, and the panic hook
+        // needs the lock, or it may remove another recorder.
+        let removed = {
+            let mut recorders = lock_unpoisoned(&RECORDERS);
+            recorders.iter().position(|(id, _)| *id == self.id).map(|at| recorders.remove(at))
+        };
+        drop(removed);
     }
 }
 
@@ -128,6 +133,10 @@ impl Drop for CrashReporterGuard {
 /// Installs the global `std::panic::set_hook` bridge (at most once per process, chaining to the
 /// previous hook) and registers `recorder` for all [`CrashReport`] events until the returned
 /// [`CrashReporterGuard`] is dropped.
+///
+/// `recorder` runs on the thread that panicked, and that thread still holds its locks. A recorder that
+/// waits for one of them freezes the thread, so let it send the report or use `try_lock`. When it panics
+/// itself during a Rust panic, the standard library ends the process.
 ///
 /// On `wasm32` browsers, prefer [`crate::install_crash_reporter`], which additionally attaches
 /// `window` `error` and `unhandledrejection` listeners with matching RAII teardown.
@@ -144,8 +153,8 @@ where
 }
 
 /// Dispatches `report` to every active recorder and (on `wasm32`) to `window.__nvOnCrash`,
-/// protected by a thread-local re-entrancy guard so recursive errors or panics inside a crash
-/// hook never cause infinite recursion or a double-panic abort.
+/// protected by a thread-local re-entrancy guard so recursive errors inside a crash hook never cause
+/// infinite recursion. Outside of a panic, a recorder that panics does not keep the others from running.
 ///
 /// Returns `true` when dispatched, or `false` if suppressed due to active re-entrancy.
 pub fn record_crash(report: &CrashReport) -> bool {
@@ -268,108 +277,148 @@ fn ensure_panic_hook_installed() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::Duration;
 
-    #[test]
-    fn record_crash_fans_out_and_guard_drop_removes_only_self() {
-        let seen_a = Arc::new(Mutex::new(Vec::<CrashReport>::new()));
-        let seen_b = Arc::new(Mutex::new(Vec::<CrashReport>::new()));
-        let a_ref = Arc::clone(&seen_a);
-        let b_ref = Arc::clone(&seen_b);
-
-        let guard_a = install_panic_reporter(move |r| {
-            lock_unpoisoned(&a_ref).push(r.clone());
+    /// Registers a recorder that sends on the reports whose message begins with `tag`: every test of the
+    /// process, and every panic in it, reaches the recorders of all others.
+    fn reporter(tag: &'static str) -> (CrashReporterGuard, Receiver<CrashReport>) {
+        let (sender, reports) = channel();
+        let guard = install_panic_reporter(move |report| {
+            if report.message.starts_with(tag) {
+                let _ = sender.send(report.clone());
+            }
         });
-        let guard_b = install_panic_reporter(move |r| {
-            lock_unpoisoned(&b_ref).push(r.clone());
-        });
+        (guard, reports)
+    }
 
-        let report1 = CrashReport {
+    fn report(message: &str) -> CrashReport {
+        CrashReport {
             kind: CrashKind::WindowError,
-            message: "ReferenceError: boom".into(),
+            message: message.into(),
             location: Some("app.js:10:4".into()),
             stack: Some("at init (app.js:10:4)".into()),
             fatal: false,
-        };
-        assert!(record_crash(&report1));
-        assert_eq!(lock_unpoisoned(&seen_a).len(), 1);
-        assert_eq!(lock_unpoisoned(&seen_b).len(), 1);
+        }
+    }
 
-        drop(guard_a);
-        assert!(report_wasm_trap("unreachable executed", Some("wasm-func[1]".into())));
-        assert_eq!(lock_unpoisoned(&seen_a).len(), 1, "dropped guard must not receive further reports");
-        let b_list = lock_unpoisoned(&seen_b);
-        assert_eq!(b_list.len(), 2);
-        assert_eq!(b_list[1].kind, CrashKind::WasmTrap);
-        assert!(b_list[1].fatal);
-        drop(b_list);
-        drop(guard_b);
+    /// Runs `work` on a thread of its own and fails when it does not end.
+    fn ends(work: impl FnOnce() + Send + 'static) {
+        let (sender, done) = channel();
+        std::thread::spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+            let _ = sender.send(());
+        });
+        done.recv_timeout(Duration::from_secs(20)).expect("the crash code waits for itself");
     }
 
     #[test]
-    fn reentrant_crash_and_panicking_recorder_do_not_recurse_or_stick_guard() {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let calls_ref = Arc::clone(&calls);
+    fn record_crash_fans_out_and_guard_drop_removes_only_self() {
+        let (guard_a, seen_a) = reporter("fan-out");
+        let (guard_b, seen_b) = reporter("fan-out");
 
+        let first = report("fan-out: ReferenceError");
+        assert!(record_crash(&first));
+        assert_eq!(seen_a.try_iter().collect::<Vec<_>>(), [first.clone()]);
+        assert_eq!(seen_b.try_iter().collect::<Vec<_>>(), [first]);
+
+        drop(guard_a);
+        assert!(report_wasm_trap("fan-out: unreachable executed", Some("wasm-func[1]".into())));
+        assert_eq!(seen_a.try_iter().count(), 0, "a dropped guard gets no further reports");
+        let trap = seen_b.try_recv().unwrap();
+        assert_eq!((trap.kind, trap.fatal), (CrashKind::WasmTrap, true));
+        assert!(seen_b.try_recv().is_err());
+
+        guard_b.uninstall();
+        assert!(record_crash(&report("fan-out: nobody listens")));
+        assert_eq!(seen_b.try_iter().count(), 0);
+    }
+
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn reentrant_crash_and_panicking_recorder_do_not_recurse_or_stick_guard() {
+        let (sender, nested) = channel();
         let _guard = install_panic_reporter(move |r| {
-            calls_ref.fetch_add(1, AtomicOrdering::SeqCst);
-            let nested = record_crash(r);
-            assert!(!nested, "re-entrant record_crash must be suppressed");
-            if r.message == "trigger-recorder-panic" {
-                panic!("recorder threw inside crash hook");
+            if r.message.starts_with("reentrant") {
+                let _ = sender.send(record_crash(r));
+                assert!(r.message != "reentrant: panic", "recorder threw inside crash hook");
             }
         });
+        let (_later, seen_later) = reporter("reentrant");
 
-        let r1 = CrashReport {
-            kind: CrashKind::UnhandledRejection,
-            message: "trigger-recorder-panic".into(),
-            location: None,
-            stack: None,
-            fatal: false,
-        };
-        assert!(record_crash(&r1));
-        assert_eq!(calls.load(AtomicOrdering::SeqCst), 1);
+        assert!(record_crash(&report("reentrant: panic")));
+        assert_eq!(nested.try_iter().collect::<Vec<_>>(), [false], "a crash inside the handler is suppressed");
+        assert_eq!(seen_later.try_iter().count(), 1, "the next recorder still gets the report");
 
-        // Re-entrancy flag MUST be cleared even after the recorder panicked!
-        let r2 = CrashReport {
-            kind: CrashKind::WindowError,
-            message: "after-recovery".into(),
-            location: None,
-            stack: None,
-            fatal: false,
-        };
-        assert!(record_crash(&r2));
-        assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
+        assert!(record_crash(&report("reentrant: after it")), "the panic did not leave the handler closed");
+        assert_eq!(nested.try_iter().collect::<Vec<_>>(), [false]);
     }
 
     #[cfg(panic = "unwind")]
     #[test]
     fn panic_hook_captures_rust_panic_message_and_location() {
-        let captured = Arc::new(Mutex::new(Vec::<CrashReport>::new()));
-        let cap_ref = Arc::clone(&captured);
-        let _guard = install_panic_reporter(move |r| {
-            if r.message == "nv-crash-test-panic" {
-                lock_unpoisoned(&cap_ref).push(r.clone());
-            }
-        });
-
-        let res = std::panic::catch_unwind(|| {
-            panic!("nv-crash-test-panic");
-        });
-        assert!(res.is_err());
-
-        let reports = lock_unpoisoned(&captured);
+        let (_guard, seen) = reporter("hook");
+        assert!(std::panic::catch_unwind(|| panic!("hook: a panic")).is_err());
+        let reports: Vec<_> = seen.try_iter().collect();
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].kind, CrashKind::RustPanic);
-        assert_eq!(reports[0].message, "nv-crash-test-panic");
-        assert!(
-            reports[0]
-                .location
-                .as_deref()
-                .is_some_and(|loc| loc.contains("crash.rs")),
-            "expected file:line:col location, got {:?}",
-            reports[0].location
-        );
+        assert_eq!(reports[0].message, "hook: a panic");
+        let location = reports[0].location.as_deref();
+        assert!(location.is_some_and(|loc| loc.contains("crash.rs")), "file:line:col, got {location:?}");
+    }
+
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn threads_that_panic_together_do_not_wait_for_each_other() {
+        const THREADS: usize = 8;
+        const PANICS: usize = 50;
+        let (_guard, seen) = reporter("together");
+        ends(|| {
+            std::thread::scope(|scope| {
+                for _ in 0..THREADS {
+                    scope.spawn(|| {
+                        for _ in 0..PANICS {
+                            // Recorders come and go meanwhile.
+                            let _mine = install_panic_reporter(|_| {});
+                            let _ = std::panic::catch_unwind(|| panic!("together"));
+                        }
+                    });
+                }
+            });
+        });
+        assert_eq!(seen.try_iter().count(), THREADS * PANICS, "no report is lost");
+    }
+
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn a_recorder_whose_captures_panic_on_drop_does_not_freeze_the_thread() {
+        struct PanicsOnDrop;
+        impl Drop for PanicsOnDrop {
+            fn drop(&mut self) {
+                panic!("on-drop: a panic");
+            }
+        }
+        let (_guard, seen) = reporter("on-drop");
+        ends(|| {
+            let captured = PanicsOnDrop;
+            install_panic_reporter(move |_| {
+                let _ = &captured;
+            })
+            .uninstall();
+        });
+        assert_eq!(seen.try_iter().count(), 1);
+    }
+
+    #[test]
+    fn a_recorder_may_own_the_guard_of_another_one() {
+        let (inner, seen) = reporter("owned");
+        ends(move || {
+            drop(install_panic_reporter(move |_| {
+                let _ = &inner;
+            }));
+        });
+        assert!(record_crash(&report("owned")));
+        assert_eq!(seen.try_iter().count(), 0, "both are gone");
     }
 
     #[test]
