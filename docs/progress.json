@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-28",
+  "updated": "2027-01-01",
   "rubric": {
     "L0": {
       "name": "Stub / Mock / Spec-Only",
@@ -728,6 +728,27 @@
         ]
       },
       {
+        "id": "app-lifecycle",
+        "category": "os-service",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "linux": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Foreground and background state, page cache transitions in browsers, guards for unsaved work, and background tasks (BGTaskScheduler, WorkManager).",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
+        ]
+      },
+      {
         "id": "app-scene",
         "category": "os-service",
         "level": "L2",
@@ -772,6 +793,48 @@
         ],
         "disposition": "keep",
         "summary": "asset://<rel> bundle resolution: BundleAssetSource registered in AssetSourceChain::global() by skia-shell (Apple NSBundle ObjC core: macOS Contents/Resources, iOS <bundle>/assets; <exe dir>/assets on Linux/Windows; symlink-contained, regular-file-only, 32 MiB-capped reads), the header-only C++ resolver (cxx/, nv::assets_cxx, live MSVC /W4 /WX verified on Windows) shared by the GTK, Qt and Windows image leaves, and one URI-trim + relative-path policy (ASCII-only trim, no ':'/NTFS streams, no Windows device names) shared by Rust, C/C++, Swift, Java and Dart via common fixtures. Image-leaf asset:// on Apple, GTK, Qt, Windows, Android (AssetManager), Flutter (AssetBundle assets/<rel>) and web (base-relative assets/<rel>, staged by nv build --target web, hosts/web-shell/build.sh, nativeview-docs-site, and served by nv dev)."
+      },
+      {
+        "id": "audio",
+        "category": "media",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "linux": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Audio playback, Now Playing controls, microphone capture with levels, waveform peaks, and speech to text.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
+        ]
+      },
+      {
+        "id": "biometrics",
+        "category": "os-service",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "linux": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Device authentication and WebAuthn ceremonies.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
+        ]
       },
       {
         "id": "button",
@@ -1093,6 +1156,29 @@
         ]
       },
       {
+        "id": "drag-out",
+        "category": "os-service",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "gtk": "cross-verified",
+          "linux": "cross-verified",
+          "qt": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Drags of files, images, URLs and text out of the app, with the drag source of each OS and a custom preview.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
+        ]
+      },
+      {
         "id": "filesystem",
         "category": "os-service",
         "level": "L2",
@@ -1118,6 +1204,27 @@
         "gaps": [
           "dart/ returns Unsupported for Android standard paths and pickers unless an external delegate is attached.",
           "Live Linux XDG FileChooser portal / GTK4 / Qt 6, real Android SAF, and iOS Simulator UIDocumentPickerViewController QA remain pending."
+        ]
+      },
+      {
+        "id": "fonts",
+        "category": "graphics",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "linux": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Registration of fonts with the OS, OpenType metadata, and font subsetting with CSS at build time.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
         ]
       },
       {
@@ -1407,6 +1514,27 @@
         ]
       },
       {
+        "id": "location",
+        "category": "os-service",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "linux": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Position, continuous watches, circular geofences and reverse geocoding, with map projection in Rust.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
+        ]
+      },
+      {
         "id": "lottie",
         "category": "graphics",
         "level": "L1",
@@ -1524,6 +1652,27 @@
         ]
       },
       {
+        "id": "network",
+        "category": "os-service",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "linux": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Cached state of the default route, with notifications when it changes.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
+        ]
+      },
+      {
         "id": "notifications",
         "category": "os-service",
         "level": "L2",
@@ -1594,6 +1743,49 @@
         "summary": "Declarative particle emitter table (`nv.particles`), zero-alloc deterministic simulation pool, view modifiers, and platform leaves.",
         "gaps": [
           "Live real-target visual and runtime verification across platform leaves has not been recorded yet."
+        ]
+      },
+      {
+        "id": "permissions",
+        "category": "os-service",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "linux": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Checks and prompts for OS permissions, and changes of those checked before.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
+        ]
+      },
+      {
+        "id": "print",
+        "category": "os-service",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "gtk": "cross-verified",
+          "linux": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Print dialogs of the OS for PDF and HTML, with pagination.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
         ]
       },
       {
@@ -1710,6 +1902,27 @@
         "gaps": [
           "select/skia is purely a static read-only painter with zero dropdown popup, zero keyboard/pointer option selection, and zero SelectEvent::Change emission.",
           "qt/Quick.cpp is a static QQuickPaintedItem (Qt::NoButton) with no dropdown menu; select/web rebuilds all <option> nodes via set_inner_html on every selected_index change."
+        ]
+      },
+      {
+        "id": "sensors",
+        "category": "os-service",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "linux": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Motion and orientation sensors at a chosen rate, with filters in Rust.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
         ]
       },
       {
@@ -2151,6 +2364,24 @@
         "summary": "Standalone nv.web_html NvTable + nv.res.data_attrs FlatResource + nv.stream_boundary NvTable (NvStreamSlot / StreamSlotRole) for semantic HTML, form attributes, and DSD streaming slots in nativeview-web-html-web."
       },
       {
+        "id": "websocket",
+        "category": "os-service",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "web": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "WebSocket client for application servers, native and in browsers.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
+        ]
+      },
+      {
         "id": "webview",
         "category": "media",
         "level": "L2",
@@ -2308,6 +2539,15 @@
         "summary": "Test-only crate whose build.rs runs `nv codegen import-rn` over Flow and TypeScript React Native Fabric spec fixtures; its tests mount the generated typed view! components (children, signals, typed callbacks, enum / keyword / reserved-name edge cases) and a bench measures them."
       },
       {
+        "id": "lsp",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "Language server: completion, diagnostics, previews and color swatches.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
+        ]
+      },
+      {
         "id": "module-build",
         "level": "L3",
         "disposition": "keep",
@@ -2347,6 +2587,15 @@
         "summary": "Shared Flutter scaffolding (`nativeview_showcase`) for NativeView module showcase apps: status badges, cached scene stage render box, and caller-or-owned controller state.",
         "gaps": [
           "Live real-target verification has not been recorded yet."
+        ]
+      },
+      {
+        "id": "test-driver",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "Semantic UI tests, deterministic input and route checks for apps.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
         ]
       },
       {
@@ -2498,6 +2747,15 @@
         ]
       },
       {
+        "id": "crm",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "The CRM demo as an app of its own, for every native host.",
+        "gaps": [
+          "Live checks on real targets are not recorded yet."
+        ]
+      },
+      {
         "id": "demos",
         "level": "L2",
         "disposition": "keep",
@@ -2535,24 +2793,7 @@
       }
     ]
   },
-  "deferred_modules": [
-    {
-      "id": "audio",
-      "reason": "Deleted pure-L0 stub (Unsupported on all methods); re-introduce only with real CoreAudio/WASAPI/AAudio/WebAudio backends."
-    },
-    {
-      "id": "fonts",
-      "reason": "Deleted pure-L0 in-memory metadata map with zero OS font registration; re-introduce only with real CoreText/DirectWrite/Fontconfig backends."
-    },
-    {
-      "id": "location",
-      "reason": "Deleted pure-L0 stub with hardcoded coordinates; re-introduce only with real CoreLocation/FusedLocation/Geolocation backends."
-    },
-    {
-      "id": "sensors",
-      "reason": "Deleted pure-L0 stub; re-introduce only with real CoreMotion/SensorManager backends."
-    }
-  ],
+  "deferred_modules": [],
   "ui_maturity": {
     "tiers": [
       {
