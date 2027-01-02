@@ -154,7 +154,7 @@ struct SceneFacts {
 struct SceneFactsTable {
 {%- for f in m.facts %}
 {%- if f.per_node %}
-  std::vector<uint8_t> {{ f.name }};
+  std::vector<uint8_t> {{ f.name }}{};
 {%- else %}
   uint32_t {{ f.name }} = 0u;
 {%- endif %}
