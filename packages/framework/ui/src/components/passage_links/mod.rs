@@ -97,6 +97,7 @@ impl Surface {
     }
 
     /// The left and the right edge of a passage.
+    #[cfg(feature = "svg")]
     fn sides(&self, key: &str) -> Option<(f32, f32)> {
         let parts = self.passages.get(key)?;
         let left = parts.iter().map(|(_, part)| part.x).reduce(f32::min)?;
