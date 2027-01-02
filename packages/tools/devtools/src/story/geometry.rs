@@ -5,16 +5,16 @@
 use std::collections::BTreeMap;
 
 use nativeview_abi::NodeId;
+use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{
-    LaidOutScene, LayoutWarningFlags, ResolvedTextStyle, StoreLayoutEngine,
-    compute_layout_warnings, resolve_fallback_box_edges, resolve_inherited_text,
+    LaidOutScene, LayoutWarningFlags, ResolvedTextStyle, ResponsivePatches, StoreLayoutEngine,
+    StyleCascade, compute_layout_warnings, resolve_fallback_box_edges, resolve_inherited_text,
 };
 use nativeview_store::{MAX_TREE_DEPTH, NodeStore};
 use nativeview_tables::tables::{
-    Accessibility, Display, Interaction, Layout as NvLayout, Overflow, PointerEvents, Position,
-    Scroll, TextContent, TextOverflow, Typography, Visual, is_closed_overlay,
-    resolve_inherited_text_overflow,
+    Accessibility, Interaction, Overflow, PointerEvents, Position, Scroll, TextContent,
+    TextOverflow, Typography, Visual, resolve_inherited_text_overflow,
 };
 use nativeview_view::ReactiveSurface;
 
@@ -56,13 +56,14 @@ pub(super) struct EffectiveTree {
 impl EffectiveTree {
     /// Walks `store` from `NodeId::ROOT`, pruning `display: none` and closed overlay subtrees
     /// while propagating CSS `Visibility::resolve`, `opacity <= 0.0`, `inert`, `aria-hidden`, and
-    /// `pointer-events: none`.
-    pub(super) fn collect(store: &NodeStore) -> Self {
+    /// `pointer-events: none` through `styles`.
+    pub(super) fn collect(store: &NodeStore, styles: &dyn SemanticStyleOracle) -> Self {
         let mut nodes = Vec::new();
         let mut index = BTreeMap::new();
         if store.is_live(NodeId::ROOT) {
             walk_effective(
                 store,
+                styles,
                 NodeId::ROOT,
                 0,
                 NodeVisState::default(),
@@ -86,27 +87,19 @@ impl EffectiveTree {
 
 fn walk_effective(
     store: &NodeStore,
+    styles: &dyn SemanticStyleOracle,
     id: NodeId,
     depth: usize,
     parent: NodeVisState,
     out: &mut Vec<(NodeId, NodeVisState)>,
     index: &mut BTreeMap<NodeId, NodeVisState>,
 ) {
-    if depth > MAX_TREE_DEPTH || !store.is_live(id) || is_closed_overlay(store, id) {
-        return;
-    }
-    if store
-        .try_row::<NvLayout>(id)
-        .is_some_and(|l| l.display() == Display::None)
-    {
+    if depth > MAX_TREE_DEPTH || !store.is_live(id) || styles.is_display_none(store, id) {
         return;
     }
 
-    let vis_row = store.try_row::<Visual>(id);
-    let vis_hidden = vis_row
-        .as_ref()
-        .map_or(parent.vis_hidden, |v| v.visibility().resolve(parent.vis_hidden));
-    let zero_opacity = parent.zero_opacity || vis_row.as_ref().is_some_and(|v| v.opacity() <= 0.0);
+    let vis_hidden = styles.visibility(store, id).resolve(parent.vis_hidden);
+    let zero_opacity = parent.zero_opacity || styles.opacity(store, id) <= 0.0;
     let inter = store.try_row::<Interaction>(id);
     let inert = parent.inert || inter.as_ref().is_some_and(|i| i.inert());
     let pe_none = inter
@@ -127,7 +120,7 @@ fn walk_effective(
     index.insert(id, state);
 
     for &child in store.children(id) {
-        walk_effective(store, child, depth + 1, state, out, index);
+        walk_effective(store, styles, child, depth + 1, state, out, index);
     }
 }
 
@@ -256,6 +249,7 @@ pub(super) fn detect_sibling_overlaps<E: StoreLayoutEngine>(
     hits: &mut BTreeMap<FindingKey, FindingSample>,
 ) {
     let store = surface.store();
+    let cascade = scene.style_cascade();
     let eps = cfg.overlap_epsilon_px;
     let mut flow_children: Vec<(NodeId, LayoutRect)> = Vec::new();
 
@@ -263,15 +257,11 @@ pub(super) fn detect_sibling_overlaps<E: StoreLayoutEngine>(
         if !parent_vis.is_painted() {
             continue;
         }
-        if parent != NodeId::ROOT
-            && store
-                .try_row::<NvLayout>(parent)
-                .is_some_and(|l| l.display() == Display::Contents)
-        {
+        if cascade.is_display_contents(store, parent) {
             continue;
         }
         flow_children.clear();
-        collect_flow_siblings(store, scene, tree, parent, eps, 0, &mut flow_children);
+        collect_flow_siblings(store, scene, &cascade, tree, parent, eps, 0, &mut flow_children);
         if flow_children.len() < 2 {
             continue;
         }
@@ -316,9 +306,11 @@ pub(super) fn detect_sibling_overlaps<E: StoreLayoutEngine>(
     }
 }
 
-fn collect_flow_siblings<E: StoreLayoutEngine>(
+#[allow(clippy::too_many_arguments)]
+fn collect_flow_siblings<E: StoreLayoutEngine, R: ResponsivePatches + ?Sized>(
     store: &NodeStore,
     scene: &LaidOutScene<E>,
+    cascade: &StyleCascade<'_, R>,
     tree: &EffectiveTree,
     parent: NodeId,
     eps: f32,
@@ -332,16 +324,15 @@ fn collect_flow_siblings<E: StoreLayoutEngine>(
         let Some(vis) = tree.state_of(child) else {
             continue;
         };
-        let layout = store.try_row::<NvLayout>(child);
-        if layout.as_ref().is_some_and(|l| l.display() == Display::Contents) {
-            collect_flow_siblings(store, scene, tree, child, eps, depth + 1, out);
+        let eff = cascade.effective_box(store, child);
+        if eff.is_contents() {
+            collect_flow_siblings(store, scene, cascade, tree, child, eps, depth + 1, out);
             continue;
         }
         if !vis.is_painted() {
             continue;
         }
-        let pos = layout.map_or(Position::Relative, |l| l.position());
-        if matches!(pos, Position::Absolute | Position::Fixed | Position::Sticky) {
+        if matches!(eff.position, Position::Absolute | Position::Fixed | Position::Sticky) {
             continue;
         }
         if let Some(r) = scene.visual_rect_of(store, child).or_else(|| scene.layout_of(child))
@@ -353,14 +344,31 @@ fn collect_flow_siblings<E: StoreLayoutEngine>(
     }
 }
 
-fn ancestor_overflow_axes(store: &NodeStore, anc: NodeId) -> (Overflow, Overflow) {
-    if let Some(scroll) = store.try_row::<Scroll>(anc) {
-        return scroll.axes().to_overflow();
+fn ancestor_overflow_axes<R: ResponsivePatches + ?Sized>(
+    store: &NodeStore,
+    cascade: &StyleCascade<'_, R>,
+    anc: NodeId,
+) -> (Overflow, Overflow) {
+    let mut axes = store.try_row::<Scroll>(anc).map(|s| s.axes());
+    let (mut ox, mut oy) = store.try_row::<Visual>(anc).map_or(
+        (Overflow::Visible, Overflow::Visible),
+        |v| (v.overflow_x(), v.overflow_y()),
+    );
+    cascade.visit(store, anc, |_, pv| {
+        if let Some(a) = pv.get_prop(Scroll::AXES) {
+            axes = Some(a);
+        }
+        if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) {
+            ox = x;
+        }
+        if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) {
+            oy = y;
+        }
+    });
+    if let Some(a) = axes {
+        return a.to_overflow();
     }
-    if let Some(vis) = store.try_row::<Visual>(anc) {
-        return (vis.overflow_x(), vis.overflow_y());
-    }
-    (Overflow::Visible, Overflow::Visible)
+    (ox, oy)
 }
 
 fn has_intentional_text_truncation(store: &NodeStore, id: NodeId) -> bool {
@@ -406,6 +414,7 @@ pub(super) fn detect_clipping_and_overflow<E: StoreLayoutEngine>(
     hits: &mut BTreeMap<FindingKey, FindingSample>,
 ) {
     let store = surface.store();
+    let cascade = scene.style_cascade();
     let eps = cfg.clip_epsilon_px;
 
     for &(id, vis_state) in tree.nodes() {
@@ -431,7 +440,7 @@ pub(super) fn detect_clipping_and_overflow<E: StoreLayoutEngine>(
             if anc.is_null() {
                 break;
             }
-            let (ox, oy) = ancestor_overflow_axes(store, anc);
+            let (ox, oy) = ancestor_overflow_axes(store, &cascade, anc);
             let scroll_x = ox.is_scrollable();
             let scroll_y = oy.is_scrollable();
             let clip_x = !inside_scrollable_x && !scroll_x && ox.clips();
@@ -526,7 +535,7 @@ pub(super) fn detect_clipping_and_overflow<E: StoreLayoutEngine>(
         // 3. Check `LayoutWarningFlags::OVERFLOW_CLIP` for self-clipped boxes using captured
         //    Taffy `ResolvedBoxEdges` (with fallback edges only when the engine omits them).
         if !intentional_ellipsis {
-            let (ox, oy) = ancestor_overflow_axes(store, id);
+            let (ox, oy) = ancestor_overflow_axes(store, &cascade, id);
             let is_scroll = ox.is_scrollable() || oy.is_scrollable();
             let clips = ox.clips() || oy.clips();
             if clips && !is_scroll {

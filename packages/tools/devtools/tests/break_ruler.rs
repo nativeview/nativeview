@@ -9,6 +9,8 @@ use nativeview_devtools::{
 };
 use nativeview_interop::traits::{ContainerSize, reactive::use_trait};
 use nativeview_style::{SemanticColor, ThemeValues, TypedStyle};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, Display, Overflow, ScrollAxes, TextOverflow, Visibility};
 use nativeview_view::prelude::*;
 
@@ -292,6 +294,107 @@ fn hidden_ancestor_subtrees_produce_zero_false_positives() {
         report.is_clean(),
         "hidden subtrees must not emit findings: {:?}",
         report.findings
+    );
+}
+
+#[test]
+fn responsive_rules_control_visibility_for_break_ruler_and_a11y_audits() {
+    let ruler = BreakRuler::new(
+        BreakRulerConfig::new(360, 640)
+            .with_step(280)
+            .with_theme_bypass(false),
+    );
+    let ctx = StoryContext::desktop();
+
+    let report = ruler.sweep_view("Responsive Rules Audit", &ctx, || {
+        Node::new()
+            .style(TypedStyle::col().width_pct(100.0).gap(8.0))
+            // Base `display: none` revealed to `flex` at >= 600px: unnamed + small target.
+            .child(
+                Node::new()
+                    .test_id("revealed-by-media")
+                    .aria(AriaProps::new().role(AriaRole::Button))
+                    .on_press(|_| {})
+                    .style(
+                        TypedStyle::new()
+                            .display(Display::None)
+                            .width_px(16.0)
+                            .height_px(16.0)
+                            .at_with(MediaQuery::min_width(600), |p| p.display(Display::Flex)),
+                    ),
+            )
+            // Base visible small button faded to `opacity: 0` at >= 600px.
+            .child(
+                Node::new()
+                    .test_id("faded-by-media")
+                    .aria(AriaProps::new().role(AriaRole::Button).label("Faded"))
+                    .on_press(|_| {})
+                    .style(
+                        TypedStyle::new()
+                            .width_px(16.0)
+                            .height_px(16.0)
+                            .at_with(MediaQuery::min_width(600), |p| p.opacity(0.0)),
+                    ),
+            )
+            // Base visible small button hidden via `visibility: hidden` at >= 600px.
+            .child(
+                Node::new()
+                    .test_id("vis-hidden-by-media")
+                    .aria(AriaProps::new().role(AriaRole::Button).label("Hidden"))
+                    .on_press(|_| {})
+                    .style(
+                        TypedStyle::new()
+                            .width_px(16.0)
+                            .height_px(16.0)
+                            .at_with(
+                                MediaQuery::min_width(600),
+                                |p| p.visibility(Visibility::Hidden),
+                            ),
+                    ),
+            )
+    });
+
+    let at_360 = report.findings_at_width(360);
+    let at_640 = report.findings_at_width(640);
+
+    assert!(
+        !at_360
+            .iter()
+            .any(|f| f.test_id.as_deref() == Some("revealed-by-media")),
+        "hidden at 360px must not emit findings: {at_360:?}"
+    );
+    assert!(
+        at_640.iter().any(|f| {
+            f.test_id.as_deref() == Some("revealed-by-media")
+                && f.kind == FindingKind::MissingA11yName
+        }),
+        "revealed unnamed button at 640px must emit MissingA11yName: {at_640:?}"
+    );
+    assert!(
+        at_640.iter().any(|f| {
+            f.test_id.as_deref() == Some("revealed-by-media")
+                && f.kind == FindingKind::TouchTargetTooSmall
+        }),
+        "revealed 16x16 button at 640px must emit TouchTargetTooSmall: {at_640:?}"
+    );
+    assert!(
+        at_360.iter().any(|f| {
+            f.test_id.as_deref() == Some("faded-by-media")
+                && f.kind == FindingKind::TouchTargetTooSmall
+        }),
+        "visible 16x16 button at 360px must emit TouchTargetTooSmall: {at_360:?}"
+    );
+    assert!(
+        !at_640
+            .iter()
+            .any(|f| f.test_id.as_deref() == Some("faded-by-media")),
+        "opacity-0 button at 640px must not emit findings: {at_640:?}"
+    );
+    assert!(
+        !at_640
+            .iter()
+            .any(|f| f.test_id.as_deref() == Some("vis-hidden-by-media")),
+        "visibility-hidden button at 640px must not emit findings: {at_640:?}"
     );
 }
 

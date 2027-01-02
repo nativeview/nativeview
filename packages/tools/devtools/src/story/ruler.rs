@@ -168,7 +168,8 @@ impl BreakRuler {
                 &mut merged_changes,
             );
 
-            let tree = EffectiveTree::collect(surface.store());
+            let cascade = scene.style_cascade();
+            let tree = EffectiveTree::collect(surface.store(), &cascade);
             let mut active: BTreeMap<FindingKey, FindingSample> = BTreeMap::new();
             detect_line_wraps(&surface, &scene, &tree, &cfg, &mut baseline_text, &mut active);
             detect_sibling_overlaps(&surface, &scene, &tree, &cfg, &mut active);
