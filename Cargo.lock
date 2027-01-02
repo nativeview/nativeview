@@ -7218,8 +7218,10 @@ dependencies = [
  "rustls-native-certs",
  "security-framework",
  "sha2 0.11.3",
+ "socket2",
  "windows",
  "windows-future",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

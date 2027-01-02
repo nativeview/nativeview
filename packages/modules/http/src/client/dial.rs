@@ -1,10 +1,9 @@
 //! DNS resolution, SSRF validation, interruptible TCP dialing, TLS handshake, and socket slicing.
 
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crate::connect::connect_interruptible;
+use crate::connect::connect_any;
 use crate::error::HttpError;
 use crate::framing::{IoGuard, downcast_http_io_err};
 use crate::pool::{PooledConn, TransportStream};
@@ -116,48 +115,19 @@ impl HttpClient {
             }
         }
 
-        let mut last_err = None;
-        for addr in addrs {
-            guard.check()?;
-            let conn_start = Instant::now();
-            match connect_interruptible(addr, connect_timeout, guard.deadline, guard.cancel) {
-                Ok(stream) => {
-                    metrics.add_connect_ms(elapsed_u32(conn_start));
-                    let _ = stream.set_nodelay(true);
-                    configure_tcp_slice(&stream, guard);
-                    return Ok((stream, addr));
+        let conn_start = Instant::now();
+        let (stream, addr) = connect_any(&addrs, connect_timeout, guard.deadline, guard.cancel).map_err(|err| {
+            downcast_http_io_err(&err).unwrap_or_else(|| match err.kind() {
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
+                    HttpError::Timeout(format!("TCP connect to {host}:{port} timed out: {err}"))
                 }
-                Err(err) => {
-                    if let Some(http_err) = downcast_http_io_err(&err) {
-                        return Err(http_err);
-                    }
-                    if guard.cancel.load(Ordering::Acquire) {
-                        return Err(HttpError::Cancelled);
-                    }
-                    last_err = Some(err);
-                }
-            }
-        }
-
-        if let Some(err) = last_err {
-            if matches!(
-                err.kind(),
-                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-            ) {
-                return Err(HttpError::Timeout(format!(
-                    "TCP connect to {}:{} timed out: {err}",
-                    host, port
-                )));
-            }
-            return Err(HttpError::Io(format!(
-                "TCP connect to {}:{} failed: {err}",
-                host, port
-            )));
-        }
-        Err(HttpError::Io(format!(
-            "TCP connect to {}:{} failed: no resolved addresses",
-            host, port
-        )))
+                _ => HttpError::Io(format!("TCP connect to {host}:{port} failed: {err}")),
+            })
+        })?;
+        metrics.add_connect_ms(elapsed_u32(conn_start));
+        let _ = stream.set_nodelay(true);
+        configure_tcp_slice(&stream, guard);
+        Ok((stream, addr))
     }
 
     #[cfg(feature = "https")]

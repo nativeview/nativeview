@@ -13,10 +13,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **`PassageLinks::scroll_timeline`**: a minimap, a progress line or anything else can follow one of the texts.
 - **`Key64::unique`** (`nativeview-abi`): a key for what has no name of its own.
 
+## The HTTP Client Reaches Slow Servers on Windows, and Does Not Wait for IPv6
+
+- **Windows** (`nativeview-http`, without the feature `native`): a server that took longer than half a second to accept a connection was never reached, because the client started anew every 500 ms. For the same reason `localhost` took 10 seconds when a server only listens on IPv4.
+- **Every system**: the client tries the addresses of a host side by side, each 250 ms after the one before, IPv6 and IPv4 in turn (RFC 8305). A network without working IPv6 costs a quarter of a second instead of the whole `connect_timeout_ms`.
+- **Changed**: `connect_timeout_ms` is the limit for all addresses of a host together. It used to apply to each of them.
+
 ## A Docs Page That Does Not Arrive Says So
 
 - **Pages and search** (`nativeview-docs`): a page that could not be loaded said "Loading documentation page…" for good, and search found nothing without a word. Both now say what happened and offer "Try again", in the language of the site. They load again by themselves when the network returns. A site that was deployed again in the meantime offers to reload the page instead, because the old file is gone.
-- **For hosts of the docs app**: report a failure with `DocsAppState::fail_remote_page` or `fail_search_index` and a `RemoteLoadError`, and load only while `page_load()` or `search_load()` is `is_wanted()`. `DocsUiStrings` has nine new texts.
+- **For hosts of the docs app**: report a failure with `DocsAppState::fail_remote_page` or `fail_search_index` and a `RemoteLoadError`, and load only while `page_load()` or `search_load()` is `is_wanted()`. `DocsUiStrings` has eight new texts.
 
 ## A View That Moves Keeps Its Scroll Position in Browsers
 
