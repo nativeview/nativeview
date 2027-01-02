@@ -1,17 +1,8 @@
 //! On-demand browser fetchers for SSG-native binary pages (`pages/<slug>.<h>.nv-page`) and
 //! binary datasets (`data/progress.<h>.nv-data`, `data/benchmarks.<h>.nv-data`).
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
-use std::rc::{Rc, Weak};
-
-use wasm_bindgen::JsCast;
-use wasm_bindgen::closure::Closure;
-use wasm_bindgen::prelude::JsValue;
-
-use crate::host::DocsHost;
-
-use super::{DocsWebSession, schedule_session_repaint};
+use super::DocsWebSession;
+use super::fetch::SiteFile;
 
 /// Parsed content-hashed relative URLs for `data/progress.<h>.nv-data` and
 /// `data/benchmarks.<h>.nv-data`.
@@ -42,246 +33,52 @@ pub(super) fn parse_data_srcs(raw: Option<&str>) -> DataAssetPaths {
     paths
 }
 
-fn asset_url(base_path: &str, rel: &str) -> String {
-    let trimmed = base_path.trim().trim_matches('/');
-    let rel = rel.trim_start_matches('/');
-    if trimmed.is_empty() {
-        format!("/{rel}")
-    } else {
-        format!("/{trimmed}/{rel}")
-    }
-}
-
-use super::promise_then2;
-
-fn warn(tag: &str, msg: &str) {
-    web_sys::console::warn_1(&JsValue::from_str(&format!("[nativeview-docs-site {tag}] {msg}")));
-}
-
-/// Fetches a single binary `pages/<slug>.<h>.nv-page` on SPA navigation and installs it into the
-/// live `DocsStateHandle`.
-pub(super) fn fetch_and_install_remote_page(
-    base_path: &str,
-    asset_rel: &str,
-    host: Weak<DocsHost>,
-    session: Weak<RefCell<DocsWebSession>>,
-    in_flight: Rc<RefCell<HashSet<String>>>,
-    failed: Rc<RefCell<HashSet<String>>>,
-) {
-    if in_flight.borrow().contains(asset_rel) || failed.borrow().contains(asset_rel) {
-        return;
-    }
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let key = asset_rel.to_owned();
-    in_flight.borrow_mut().insert(key.clone());
-    let url = asset_url(base_path, asset_rel);
-
-    let in_flight_err = Rc::clone(&in_flight);
-    let failed_err = Rc::clone(&failed);
-    let key_err = key.clone();
-    let url_err = url.clone();
-    let on_err = Closure::once_into_js(move |err: JsValue| {
-        in_flight_err.borrow_mut().remove(&key_err);
-        failed_err.borrow_mut().insert(key_err);
-        warn("remote-page", &format!("fetch '{url_err}' rejected: {err:?}"));
-    });
-
-    let in_flight_resp = Rc::clone(&in_flight);
-    let failed_resp = Rc::clone(&failed);
-    let key_resp = key;
-    let url_resp = url.clone();
-    let on_resp = Closure::once_into_js(move |val: JsValue| {
-        if session.upgrade().is_none() {
-            in_flight_resp.borrow_mut().remove(&key_resp);
-            return;
-        }
-        let Ok(resp) = val.dyn_into::<web_sys::Response>() else {
-            in_flight_resp.borrow_mut().remove(&key_resp);
-            failed_resp.borrow_mut().insert(key_resp);
-            return;
-        };
-        if !resp.ok() {
-            in_flight_resp.borrow_mut().remove(&key_resp);
-            failed_resp.borrow_mut().insert(key_resp);
-            warn("remote-page", &format!("GET '{url_resp}' returned HTTP {}", resp.status()));
-            return;
-        }
-        let Ok(buf_promise) = resp.array_buffer() else {
-            in_flight_resp.borrow_mut().remove(&key_resp);
-            failed_resp.borrow_mut().insert(key_resp);
-            return;
-        };
-
-        let in_flight_be = Rc::clone(&in_flight_resp);
-        let failed_be = Rc::clone(&failed_resp);
-        let key_be = key_resp.clone();
-        let on_buf_err = Closure::once_into_js(move |_: JsValue| {
-            in_flight_be.borrow_mut().remove(&key_be);
-            failed_be.borrow_mut().insert(key_be);
-        });
-
-        let in_flight_b = Rc::clone(&in_flight_resp);
-        let failed_b = Rc::clone(&failed_resp);
-        let key_b = key_resp;
-        let on_buf = Closure::once_into_js(move |buf: JsValue| {
-            in_flight_b.borrow_mut().remove(&key_b);
-            let Some(host_strong) = host.upgrade() else {
-                return;
-            };
-            let bytes = js_sys::Uint8Array::new(&buf).to_vec();
-            match host_strong.state_handle().install_remote_page_bytes(&bytes) {
-                Some(Ok(true)) => schedule_session_repaint(session),
-                Some(Ok(false)) | None => {}
-                Some(Err(err)) => {
-                    failed_b.borrow_mut().insert(key_b);
-                    warn("remote-page", &format!("decode '{url_resp}': {err}"));
-                }
-            }
-        });
-        promise_then2(&buf_promise, &on_buf, &on_buf_err);
-    });
-
-    let promise = window.fetch_with_str(&url);
-    promise_then2(&promise, &on_resp, &on_err);
-}
-
-/// Triggers on-demand fetches for unloaded remote docs pages (`pages/*.nv-page`) and binary
-/// datasets (`data/progress.*.nv-data`, `data/benchmarks.*.nv-data`) on the active route.
+/// Loads what the active route needs: its page (`pages/*.nv-page`) and its binary dataset
+/// (`data/progress.*.nv-data`, `data/benchmarks.*.nv-data`).
 pub(super) fn sync_remote_assets(session: &DocsWebSession) {
-    let missing_page_asset = session.host.state_handle().read_with(|s| {
-        if s.is_current_page_loaded() {
-            None
-        } else {
-            s.remote_page_asset_path(s.active_route.as_str()).map(str::to_owned)
-        }
-    }).flatten();
-    if let Some(asset_rel) = missing_page_asset {
-        fetch_and_install_remote_page(
-            &session.base_path,
-            &asset_rel,
-            Rc::downgrade(&session.host),
-            session.self_weak.clone(),
-            Rc::clone(&session.fetches.pages_in_flight),
-            Rc::clone(&session.fetches.pages_failed),
-        );
+    let missing_page = session.host.state_handle().read_with(|s| {
+        let is_missing = !s.is_current_page_loaded() && s.page_load().is_wanted();
+        is_missing.then(|| s.remote_page_asset_path(s.active_route.as_str()).map(str::to_owned)).flatten()
+    });
+    if let Some(path) = missing_page.flatten() {
+        session.fetches.forget(&path);
+        session.load(SiteFile {
+            path,
+            install: |host, bytes| match host.state_handle().install_remote_page_bytes(bytes) {
+                Some(Err(err)) => Err(err.to_string()),
+                Some(Ok(false)) => Err("it is not a page of this site".to_owned()),
+                Some(Ok(true)) | None => Ok(()),
+            },
+            on_failure: Some(|host, path, error| {
+                host.state_handle().write_with(|s| s.fail_remote_page(path, error));
+            }),
+        });
     }
 
-    let norm_route = session.last_route.trim_end_matches('/');
-    if (norm_route.is_empty() || norm_route == "/progress")
+    let route = session.last_route.trim_end_matches('/');
+    let shows = |page: &str| route.is_empty() || route == page;
+    if shows("/progress")
         && !crate::progress::data::is_progress_dataset_loaded()
-        && let Some(ref rel) = session.fetches.data_paths.progress
+        && let Some(path) = session.data_paths.progress.clone()
     {
-        fetch_and_install_dataset(
-            "progress-data",
-            &session.base_path,
-            rel,
-            session.self_weak.clone(),
-            Rc::clone(&session.fetches.progress_in_flight),
-            Rc::clone(&session.fetches.progress_unavailable),
-            |b| {
-                crate::progress::data::install_progress_dataset_bytes(b)
-                    .map_err(|e| e.to_string())
+        session.load(SiteFile {
+            path,
+            install: |_, bytes| {
+                crate::progress::data::install_progress_dataset_bytes(bytes).map_err(|e| e.to_string())
             },
-        );
+            on_failure: None,
+        });
     }
-    if (norm_route.is_empty() || norm_route == "/benchmarks")
+    if shows("/benchmarks")
         && !crate::benchmarks::data::is_benchmarks_dataset_loaded()
-        && let Some(ref rel) = session.fetches.data_paths.benchmarks
+        && let Some(path) = session.data_paths.benchmarks.clone()
     {
-        fetch_and_install_dataset(
-            "benchmarks-data",
-            &session.base_path,
-            rel,
-            session.self_weak.clone(),
-            Rc::clone(&session.fetches.bench_in_flight),
-            Rc::clone(&session.fetches.bench_unavailable),
-            |b| {
-                crate::benchmarks::data::install_benchmarks_dataset_bytes(b)
-                    .map_err(|e| e.to_string())
+        session.load(SiteFile {
+            path,
+            install: |_, bytes| {
+                crate::benchmarks::data::install_benchmarks_dataset_bytes(bytes).map_err(|e| e.to_string())
             },
-        );
-    }
-}
-
-/// Fetches a binary dataset (`data/progress.<h>.nv-data` or `data/benchmarks.<h>.nv-data`) once
-/// on SPA navigation, installs it via `install`, and schedules a repaint.
-pub(super) fn fetch_and_install_dataset(
-    tag: &'static str,
-    base_path: &str,
-    asset_rel: &str,
-    session: Weak<RefCell<DocsWebSession>>,
-    in_flight: Rc<Cell<bool>>,
-    unavailable: Rc<Cell<bool>>,
-    install: fn(&[u8]) -> Result<(), String>,
-) {
-    if in_flight.get() || unavailable.get() {
-        return;
-    }
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    in_flight.set(true);
-    let url = asset_url(base_path, asset_rel);
-
-    let in_flight_err = Rc::clone(&in_flight);
-    let unavailable_err = Rc::clone(&unavailable);
-    let url_err = url.clone();
-    let on_err = Closure::once_into_js(move |err: JsValue| {
-        in_flight_err.set(false);
-        unavailable_err.set(true);
-        warn(tag, &format!("fetch '{url_err}' rejected: {err:?}"));
-    });
-
-    let in_flight_resp = Rc::clone(&in_flight);
-    let unavailable_resp = Rc::clone(&unavailable);
-    let url_resp = url.clone();
-    let on_resp = Closure::once_into_js(move |val: JsValue| {
-        if session.upgrade().is_none() {
-            in_flight_resp.set(false);
-            return;
-        }
-        let Ok(resp) = val.dyn_into::<web_sys::Response>() else {
-            in_flight_resp.set(false);
-            unavailable_resp.set(true);
-            return;
-        };
-        if !resp.ok() {
-            in_flight_resp.set(false);
-            unavailable_resp.set(true);
-            warn(tag, &format!("GET '{url_resp}' returned HTTP {}", resp.status()));
-            return;
-        }
-        let Ok(buf_promise) = resp.array_buffer() else {
-            in_flight_resp.set(false);
-            unavailable_resp.set(true);
-            return;
-        };
-
-        let in_flight_be = Rc::clone(&in_flight_resp);
-        let unavailable_be = Rc::clone(&unavailable_resp);
-        let on_buf_err = Closure::once_into_js(move |_: JsValue| {
-            in_flight_be.set(false);
-            unavailable_be.set(true);
+            on_failure: None,
         });
-
-        let in_flight_b = Rc::clone(&in_flight_resp);
-        let unavailable_b = Rc::clone(&unavailable_resp);
-        let on_buf = Closure::once_into_js(move |buf: JsValue| {
-            in_flight_b.set(false);
-            let bytes = js_sys::Uint8Array::new(&buf).to_vec();
-            match install(&bytes) {
-                Ok(()) => schedule_session_repaint(session),
-                Err(err) => {
-                    unavailable_b.set(true);
-                    warn(tag, &format!("decode '{url_resp}': {err}"));
-                }
-            }
-        });
-        promise_then2(&buf_promise, &on_buf, &on_buf_err);
-    });
-
-    let promise = window.fetch_with_str(&url);
-    promise_then2(&promise, &on_resp, &on_err);
+    }
 }

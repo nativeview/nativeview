@@ -5,6 +5,7 @@ mod disclosure;
 mod history;
 mod language;
 mod nav_helpers;
+mod remote_load;
 mod remote_pages;
 pub(crate) mod search;
 mod stage;
@@ -44,6 +45,7 @@ pub use language::{
     SDKS_ROUTE,
 };
 use nav_helpers::find_breadcrumbs;
+pub use remote_load::{RemoteLoad, RemoteLoadError};
 pub use stage::{
     chapter_slug_for_content_route, provide_stage_context, stage_key_for, stage_slot_for_state,
     try_use_stage_context, use_stage_context, StageCommand, StageContext, StageSlot, StageStatus,
@@ -105,8 +107,10 @@ pub struct DocsAppState {
     pub viewport: DocsViewport,
     /// Monotonic revision bumped whenever `viewport` dimensions change.
     pub viewport_rev: u64,
-    /// Monotonic revision bumped whenever a remote `*.nv-page` finishes loading.
+    /// Monotonic revision bumped whenever a remote `*.nv-page` finishes or fails to load.
     pub page_rev: u64,
+    page_load: RemoteLoad,
+    search_load: RemoteLoad,
     /// Whether the mobile slide-over sidebar drawer is currently open.
     pub mobile_drawer_open: bool,
     /// Whether the desktop left sidebar is collapsed (`⌘\` or navbar toggle).
@@ -221,7 +225,8 @@ impl DocsAppState {
             entity_search_loading: false, entity_search_error: None, theme_mode: ThemeModeCell::default(),
             language: DocsLanguageCell::default(), appearance, text_scale,
             platform_look: PlatformLook::Auto, reduced_motion, inspector_open: false,
-            viewport, viewport_rev: 0, page_rev: 0, mobile_drawer_open: false,
+            viewport, viewport_rev: 0, page_rev: 0, page_load: RemoteLoad::Idle,
+            search_load: RemoteLoad::Idle, mobile_drawer_open: false,
             sidebar_collapsed, sidebar_user_pinned: None, sidebar, search_open: false,
             search_query: String::new(), search_selected: 0, active_tabs: BTreeMap::new(),
             copied_code_key: None, copied_code_seq: 0, active_anchor, anchor_nav_seq: 0,
@@ -251,6 +256,7 @@ impl DocsAppState {
             search::LocaleSearchVisibility::build(&self.site, &index, &self.config);
         self.search_index = index;
         self.search_index_source = source;
+        self.set_search_load(RemoteLoad::Idle);
     }
 
     /// Decode a binary `search.nv-idx` payload, verify its XXH64 checksum, install it as
@@ -362,6 +368,9 @@ impl DocsAppState {
                 self.locale = detected;
                 search_invalidated = true;
             }
+        }
+        if self.active_route != route {
+            self.page_load = RemoteLoad::Idle;
         }
         self.active_route = route;
         self.adopt_sdk_route_language();

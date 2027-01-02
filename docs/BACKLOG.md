@@ -21,7 +21,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 
 ## P1 — Live Bugs & Regressions
 
-- [ ] **A docs page that cannot be loaded says "Loading documentation page…" forever** (browser): `examples/nativeview-docs-site/src/wasm/remote.rs` records the failure in `pages_failed`, and nothing shows it or tries again. Tell `DocsState` about it, so that `packages/framework/docs/src/shell/stage_host.rs` can show what happened with "Try again", and try again when the network returns. Search has the same gap (`wasm/search_index.rs`).
 - [ ] **Get `main` green again** (checked 2.1.2027):
   - **Architecture rules**: 38 tests in `packages/tools/arch-invariants` fail.
   - **Yoga**: `parity_kitchen_sink_forms_overlays_layout_and_vertical_slider` (`examples/kitchen-sink`). The tab list of the docking workspace has no width before the first measurement, and its row of tabs is then 52 px wide with Taffy and 201 px with Yoga.

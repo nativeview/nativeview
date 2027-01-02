@@ -1,5 +1,5 @@
 //! Browser listeners of the hydrated docs session: same-origin link clicks (SPA navigation),
-//! Back / Forward (`popstate`) and viewport resizes. [`DocsListeners`] removes them on drop.
+//! Back / Forward (`popstate`), viewport resizes and the return of the network. [`DocsListeners`] removes them on drop.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -12,7 +12,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
 use super::chrome::{device_pixel_ratio, measure_browser_viewport};
-use super::pump::schedule_session_retry;
+use super::pump::{schedule_session_repaint, schedule_session_retry};
 use super::{DOCS_SURFACE_ID, DocsWebSession};
 
 impl DocsWebSession {
@@ -32,6 +32,7 @@ pub(super) struct DocsListeners {
     container: web_sys::Element,
     link_interceptor: Closure<dyn FnMut(web_sys::MouseEvent)>,
     resize_listener: Closure<dyn FnMut(web_sys::Event)>,
+    online_listener: Closure<dyn FnMut()>,
 }
 
 impl Drop for DocsListeners {
@@ -45,6 +46,10 @@ impl Drop for DocsListeners {
             let _ = window.remove_event_listener_with_callback(
                 "resize",
                 self.resize_listener.as_ref().unchecked_ref(),
+            );
+            let _ = window.remove_event_listener_with_callback(
+                "online",
+                self.online_listener.as_ref().unchecked_ref(),
             );
         }
     }
@@ -63,6 +68,18 @@ fn restore_history_entry_soon(session: Weak<RefCell<DocsWebSession>>) {
             "[nativeview-docs-site popstate] {err}"
         )));
     }
+}
+
+fn load_failures_again(session: Weak<RefCell<DocsWebSession>>) {
+    let Some(strong) = session.upgrade() else { return };
+    let Ok(guard) = strong.try_borrow() else {
+        schedule_session_retry(session, load_failures_again);
+        return;
+    };
+    guard.fetches.forget_failures();
+    let _ = guard.host.state_handle().write_with(|s| s.retry_failed_loads());
+    drop(guard);
+    schedule_session_repaint(session);
 }
 
 /// Installs the session's listeners on `container` and `window`.
@@ -156,6 +173,11 @@ pub(super) fn install(
         resize_listener.as_ref().unchecked_ref(),
     );
 
+    // The network is back: what failed without it is loaded again.
+    let session_online = Rc::downgrade(session);
+    let online_listener = Closure::<dyn FnMut()>::new(move || load_failures_again(session_online.clone()));
+    let _ = window.add_event_listener_with_callback("online", online_listener.as_ref().unchecked_ref());
+
     // Browser Back / Forward.
     let session_pop = Rc::downgrade(session);
     let _ = session
@@ -164,5 +186,5 @@ pub(super) fn install(
         .backend_mut()
         .register_popstate(move || restore_history_entry_soon(session_pop.clone()));
 
-    DocsListeners { container: container.clone(), link_interceptor, resize_listener }
+    DocsListeners { container: container.clone(), link_interceptor, resize_listener, online_listener }
 }

@@ -4,7 +4,7 @@ use nativeview_mdx::{CompiledPage, PageCodec, PageCodecError, normalize_route};
 
 use crate::scroll_spy::PageScroll;
 
-use super::{DocsAppState, first_toc_heading, page_toc_for_route};
+use super::{DocsAppState, RemoteLoad, first_toc_heading, page_toc_for_route};
 
 impl DocsAppState {
     /// Installs a pre-compiled remote [`CompiledPage`] into `self.site`, bumping `page_rev` and
@@ -22,6 +22,7 @@ impl DocsAppState {
             .effective_content_route(self.active_route.as_str())
             .is_some_and(|(cr, _)| normalize_route(&cr) == installed_route)
         {
+            self.page_load = RemoteLoad::Idle;
             self.active_anchor = first_toc_heading(&self.site, &self.config, &self.active_route);
             let toc = page_toc_for_route(&self.site, &self.config, &self.active_route)
                 .map(|s| s.to_vec())

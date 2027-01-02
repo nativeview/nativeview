@@ -4,95 +4,9 @@
 
 use nativeview_mdx::{CompiledPage, CompiledSite, NavNode, normalize_route};
 
-/// Localized UI copy rendered by [`crate::DocsShell`] chrome (navbar, sidebar, search modal,
-/// table of contents, and footer).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocsUiStrings {
-    /// Label inside the navbar search button.
-    pub search_button: String,
-    /// Input placeholder inside the `⌘K` search modal.
-    pub search_placeholder: String,
-    /// Prefix shown before the quoted query when no search results match.
-    pub search_empty_prefix: String,
-    /// Singular result count footer label (`"1 result"`).
-    pub result_singular: String,
-    /// Plural suffix after the result count (`"results"` -> `"5 results"`).
-    pub result_plural: String,
-    /// Right-rail and mobile table-of-contents title (`"On this page"`).
-    pub on_this_page: String,
-    /// Previous-page pagination caption.
-    pub previous_page: String,
-    /// Next-page pagination caption.
-    pub next_page: String,
-    /// Footer link label for editing the active page in source control.
-    pub edit_this_page: String,
-    /// Mobile navigation drawer title.
-    pub navigation: String,
-    /// Close button accessible label.
-    pub close: String,
-    /// Accessible label for the human-locale switcher button.
-    pub locale_switcher_label: String,
-    /// Notice displayed when the requested locale fell back to another locale's page.
-    pub fallback_notice: String,
-}
+mod ui_strings;
 
-impl Default for DocsUiStrings {
-    fn default() -> Self {
-        Self::english()
-    }
-}
-
-impl DocsUiStrings {
-    /// Built-in English (`en`) documentation chrome copy.
-    #[must_use]
-    pub fn english() -> Self {
-        Self {
-            search_button: "Search".to_owned(),
-            search_placeholder: "Search pages, headings, and APIs…".to_owned(),
-            search_empty_prefix: "No results for".to_owned(),
-            result_singular: "1 result".to_owned(),
-            result_plural: "results".to_owned(),
-            on_this_page: "On this page".to_owned(),
-            previous_page: "Previous".to_owned(),
-            next_page: "Next".to_owned(),
-            edit_this_page: "Edit this page on GitHub".to_owned(),
-            navigation: "Navigation".to_owned(),
-            close: "Close".to_owned(),
-            locale_switcher_label: "Documentation language".to_owned(),
-            fallback_notice: "This page is not yet translated into the selected language; showing the default language.".to_owned(),
-        }
-    }
-
-    /// Built-in German (`de`) documentation chrome copy.
-    #[must_use]
-    pub fn german() -> Self {
-        Self {
-            search_button: "Suchen".to_owned(),
-            search_placeholder: "Seiten, Überschriften und APIs durchsuchen…".to_owned(),
-            search_empty_prefix: "Keine Ergebnisse für".to_owned(),
-            result_singular: "1 Ergebnis".to_owned(),
-            result_plural: "Ergebnisse".to_owned(),
-            on_this_page: "Auf dieser Seite".to_owned(),
-            previous_page: "Zurück".to_owned(),
-            next_page: "Weiter".to_owned(),
-            edit_this_page: "Diese Seite auf GitHub bearbeiten".to_owned(),
-            navigation: "Navigation".to_owned(),
-            close: "Schließen".to_owned(),
-            locale_switcher_label: "Dokumentationssprache".to_owned(),
-            fallback_notice: "Diese Seite ist noch nicht übersetzt; es wird die Standardsprache angezeigt.".to_owned(),
-        }
-    }
-
-    /// Formats the result count footer (`"1 result"` / `"4 results"`).
-    #[must_use]
-    pub fn format_result_count(&self, count: usize) -> String {
-        if count == 1 {
-            self.result_singular.clone()
-        } else {
-            format!("{count} {}", self.result_plural)
-        }
-    }
-}
+pub use ui_strings::DocsUiStrings;
 
 /// Configuration for one human language locale (e.g. `en`, `de`) served by `nativeview-docs`.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -12,7 +12,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::JsValue;
 
-use super::{DocsWebSession, REPAINT_SESSION, schedule_session_repaint, schedule_session_retry};
+use super::{DocsWebSession, REPAINT_SESSION, promise_then2, schedule_session_repaint, schedule_session_retry};
 use crate::host::{DocsHost, LAYOUT_INSPECTOR_FLAGS};
 
 const INSPECTOR_CHUNK_ID: &str = "docs_inspector";
@@ -114,11 +114,7 @@ fn load_inspector_chunk_then_apply(session: Weak<RefCell<DocsWebSession>>) {
             "[nativeview-docs-site inspector] chunk load failed: {err:?}"
         )));
     });
-    if let Ok(then_val) = js_sys::Reflect::get(&promise, &JsValue::from_str("then"))
-        && let Ok(then_fn) = then_val.dyn_into::<js_sys::Function>()
-    {
-        let _ = then_fn.call2(&promise, &on_ok, &on_err);
-    }
+    let _ = promise_then2(&promise, &on_ok, &on_err);
 }
 
 fn apply(session: Weak<RefCell<DocsWebSession>>) {

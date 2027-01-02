@@ -22,7 +22,8 @@ use crate::route::DocsRoute;
 use crate::search_helpers::search_match_segments;
 use crate::search_provider::DocsSearchEntity;
 use crate::shell::icons;
-use crate::state::{DocsLanguage, DocsState, SearchIndexSource, navigate_to_target, use_docs_state};
+use crate::shell::load_failure::LoadFailure;
+use crate::state::{DocsAppState, DocsLanguage, DocsState, RemoteLoad, SearchIndexSource, navigate_to_target, use_docs_state};
 use crate::tokens::{
     control_radius, count_badge, eyebrow, icon, kbd, quiet_row, surface, text, COMPACT_MAX_PX,
 };
@@ -60,88 +61,116 @@ fn open_row(state: DocsState, row: &SearchRow) {
     }
 }
 
-fn entity_row(
-    state: DocsState,
-    idx: usize,
-    count: usize,
-    entity: DocsSearchEntity,
-    query: &str,
-) -> AnyView {
-    let is_sel = move || idx == state.search_selected().min(count - 1);
-    let tid = format!("docs-search-hit-{idx}");
-    let a11y_label = match &entity.subtitle {
-        Some(sub) => format!("{} — {sub}", entity.title),
-        None => entity.title.clone(),
-    };
-    let subtitle = entity.subtitle.clone().map(|sub| {
-        HighlightedSearchText::new(
-            sub,
+/// One result row (`docs-search-hit-<idx>`): an icon, a highlighted label with an optional badge, an
+/// excerpt, and an `↵` hint while selected. Selection repaints instantly (no transition).
+struct ResultRow {
+    icon: nativeview_svg::SvgPicture,
+    label: String,
+    badge: Option<AnyView>,
+    excerpt: Option<String>,
+    a11y_label: String,
+    row: SearchRow,
+}
+
+impl ResultRow {
+    fn entity(entity: DocsSearchEntity) -> Self {
+        Self {
+            icon: icons::SEARCH,
+            label: entity.title.clone(),
+            badge: entity.badge.clone().map(|badge| AnyView::new(count_badge(badge))),
+            excerpt: entity.subtitle.clone(),
+            a11y_label: match &entity.subtitle {
+                Some(sub) => format!("{} — {sub}", entity.title),
+                None => entity.title.clone(),
+            },
+            row: SearchRow::Entity(entity),
+        }
+    }
+
+    fn hit(hit: SearchHit) -> Self {
+        let is_heading = is_heading_hit(&hit);
+        Self {
+            icon: if is_heading { icons::HASH } else { icons::PAGE },
+            label: if is_heading { hit.section.clone() } else { hit.title.clone() },
+            badge: None,
+            excerpt: (!hit.excerpt.is_empty()).then(|| hit.excerpt.clone()),
+            a11y_label: if is_heading { format!("{} — {}", hit.section, hit.title) } else { hit.title.clone() },
+            row: SearchRow::Doc(hit),
+        }
+    }
+
+    fn view(self, state: DocsState, idx: usize, count: usize, query: &str) -> AnyView {
+        let Self { icon: glyph, label, badge, excerpt, a11y_label, row } = self;
+        let is_sel = move || idx == state.search_selected().min(count - 1);
+        let tid = format!("docs-search-hit-{idx}");
+        let excerpt = excerpt.map(|text| {
+            HighlightedSearchText::new(
+                text,
+                query.to_owned(),
+                move || use_theme().typography.label.size,
+                400,
+                move || use_theme().text.secondary,
+            )
+        });
+        let label = HighlightedSearchText::new(
+            label,
             query.to_owned(),
-            move || use_theme().typography.label.size,
-            400,
-            move || use_theme().text.secondary,
+            move || use_theme().typography.ui.size,
+            500,
+            move || use_theme().text.primary,
+        );
+        AnyView::new(
+            Node::new()
+                .debug_id(tid.clone())
+                .test_id(tid)
+                .aria(AriaProps::new().role(AriaRole::Option).label(a11y_label).selected(move || {
+                    Some(if is_sel() { AriaTriState::True } else { AriaTriState::False })
+                }))
+                .with(focusable_mod())
+                .style(move || {
+                    let theme = use_theme();
+                    let (bg, border) = if is_sel() {
+                        (theme.status.accent.subtle, theme.status.accent.border)
+                    } else {
+                        (ColorRgba::TRANSPARENT, ColorRgba::TRANSPARENT)
+                    };
+                    let hover = theme.state.hover;
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .flex_row()
+                        .align_items(FlexAlign::FlexStart)
+                        .gap(10.0)
+                        .padding_xy(10.0, 8.0)
+                        .radius(control_radius(&theme))
+                        .bg(bg)
+                        .border(1.0, border)
+                        .cursor(CursorKind::Pointer)
+                        .on_hover_with(|p| if is_sel() { p } else { p.bg(hover) })
+                })
+                .on_press(move |_| open_row(state, &row))
+                .child(
+                    Node::new()
+                        .style(TypedStyle::new().flex_shrink(0.0).padding_top(2.0))
+                        .child(icon(glyph, 15.0, |t| t.text.secondary)),
+                )
+                .child(
+                    Node::new()
+                        .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(2.0))
+                        .child(
+                            Node::new()
+                                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0))
+                                .child(label)
+                                .child(badge),
+                        )
+                        .child(excerpt),
+                )
+                .child(Show::new(is_sel, || {
+                    Node::new()
+                        .style(TypedStyle::new().flex_shrink(0.0).padding_top(2.0))
+                        .child(icon(icons::ENTER, 14.0, |t| t.text.secondary))
+                })),
         )
-    });
-    let badge = entity.badge.clone().map(count_badge);
-    let title = entity.title.clone();
-    let row_for_press = SearchRow::Entity(entity);
-    AnyView::new(
-        Node::new()
-            .debug_id(tid.clone())
-            .test_id(tid)
-            .aria(AriaProps::new().role(AriaRole::Option).label(a11y_label).selected(move || {
-                Some(if is_sel() { AriaTriState::True } else { AriaTriState::False })
-            }))
-            .with(focusable_mod())
-            .style(move || {
-                let theme = use_theme();
-                let (bg, border) = if is_sel() {
-                    (theme.status.accent.subtle, theme.status.accent.border)
-                } else {
-                    (ColorRgba::TRANSPARENT, ColorRgba::TRANSPARENT)
-                };
-                let hover = theme.state.hover;
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .align_items(FlexAlign::FlexStart)
-                    .gap(10.0)
-                    .padding_xy(10.0, 8.0)
-                    .radius(control_radius(&theme))
-                    .bg(bg)
-                    .border(1.0, border)
-                    .cursor(CursorKind::Pointer)
-                    .on_hover_with(|p| if is_sel() { p } else { p.bg(hover) })
-            })
-            .on_press(move |_| open_row(state, &row_for_press))
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().padding_top(2.0))
-                    .child(icon(icons::SEARCH, 15.0, |t| t.text.secondary)),
-            )
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(2.0))
-                    .child(
-                        Node::new()
-                            .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0))
-                            .child(HighlightedSearchText::new(
-                                title,
-                                query.to_owned(),
-                                move || use_theme().typography.ui.size,
-                                500,
-                                move || use_theme().text.primary,
-                            ))
-                            .child(badge),
-                    )
-                    .child(subtitle),
-            )
-            .child(Show::new(is_sel, || {
-                Node::new()
-                    .style(TypedStyle::new().flex_shrink(0.0).padding_top(2.0))
-                    .child(icon(icons::ENTER, 14.0, |t| t.text.secondary))
-            })),
-    )
+    }
 }
 
 #[component]
@@ -241,77 +270,6 @@ fn open_hit(state: DocsState, hit: &SearchHit) {
     navigate_to_target(state, Some(route), anchor);
 }
 
-/// One result row (`docs-search-hit-<idx>`): page or heading icon, highlighted label, excerpt,
-/// and an `↵` hint while selected. Selection repaints instantly (no transition).
-fn hit_row(state: DocsState, idx: usize, count: usize, hit: SearchHit, query: &str) -> AnyView {
-    let is_sel = move || idx == state.search_selected().min(count - 1);
-    let is_heading = is_heading_hit(&hit);
-    let label = if is_heading { hit.section.clone() } else { hit.title.clone() };
-    let excerpt = (!hit.excerpt.is_empty()).then(|| {
-        HighlightedSearchText::new(
-            hit.excerpt.clone(),
-            query.to_owned(),
-            move || use_theme().typography.label.size,
-            400,
-            move || use_theme().text.secondary,
-        )
-    });
-    let tid = format!("docs-search-hit-{idx}");
-    let a11y_label = if is_heading { format!("{label} — {}", hit.title) } else { hit.title.clone() };
-    AnyView::new(
-        Node::new()
-            .debug_id(tid.clone())
-            .test_id(tid)
-            .aria(AriaProps::new().role(AriaRole::Option).label(a11y_label).selected(move || {
-                Some(if is_sel() { AriaTriState::True } else { AriaTriState::False })
-            }))
-            .with(focusable_mod())
-            .style(move || {
-                let theme = use_theme();
-                let (bg, border) = if is_sel() {
-                    (theme.status.accent.subtle, theme.status.accent.border)
-                } else {
-                    (ColorRgba::TRANSPARENT, ColorRgba::TRANSPARENT)
-                };
-                let hover = theme.state.hover;
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .align_items(FlexAlign::FlexStart)
-                    .gap(10.0)
-                    .padding_xy(10.0, 8.0)
-                    .radius(control_radius(&theme))
-                    .bg(bg)
-                    .border(1.0, border)
-                    .cursor(CursorKind::Pointer)
-                    .on_hover_with(|p| if is_sel() { p } else { p.bg(hover) })
-            })
-            .on_press(move |_| open_hit(state, &hit))
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().padding_top(2.0))
-                    .child(icon(if is_heading { icons::HASH } else { icons::PAGE }, 15.0, |t| t.text.secondary)),
-            )
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(2.0))
-                    .child(HighlightedSearchText::new(
-                        label,
-                        query.to_owned(),
-                        move || use_theme().typography.ui.size,
-                        500,
-                        move || use_theme().text.primary,
-                    ))
-                    .child(excerpt),
-            )
-            .child(Show::new(is_sel, || {
-                Node::new()
-                    .style(TypedStyle::new().flex_shrink(0.0).padding_top(2.0))
-                    .child(icon(icons::ENTER, 14.0, |t| t.text.secondary))
-            })),
-    )
-}
-
 fn status_placeholder(test_id: &'static str, role: Option<AriaRole>, msg: String) -> AnyView {
     let mut node = Node::new().test_id(test_id).style(
         TypedStyle::new()
@@ -365,8 +323,12 @@ fn results_list(
         if let Some(err) = error {
             children.push(error_banner(err.to_owned()));
         }
-        children.push(if loading {
+        let index = state.with_untracked(DocsAppState::search_load);
+        children.push(if loading || index == RemoteLoad::Loading {
             status_placeholder("docs-search-loading", Some(AriaRole::Status), "Searching\u{2026}".into())
+        } else if index.error().is_some() {
+            // `docs-search-failed` above the results says it.
+            AnyView::empty()
         } else {
             let prefix = state.ui_strings().search_empty_prefix;
             status_placeholder("docs-search-empty", None, format!("{prefix} \u{201c}{}\u{201d}", query.trim()))
@@ -393,7 +355,7 @@ fn results_list(
                             .padding_bottom(4.0)
                     })));
                 }
-                views.push(entity_row(state, idx, count, entity, query));
+                views.push(ResultRow::entity(entity).view(state, idx, count, query));
             }
             SearchRow::Doc(hit) => {
                 last_group = None;
@@ -413,7 +375,7 @@ fn results_list(
                         ));
                     }
                 }
-                views.push(hit_row(state, idx, count, hit, query));
+                views.push(ResultRow::hit(hit).view(state, idx, count, query));
             }
         }
     }
@@ -546,6 +508,19 @@ pub fn SearchModal() -> impl View {
                             ),
                     )
                     .child(Separator::new())
+                    .child(Show::new(
+                        move || state.search_load().error().is_some(),
+                        move || {
+                            Node::new().style(TypedStyle::new().width_pct(100.0).padding_xy(18.0, 14.0)).child(
+                                LoadFailure::new(
+                                    state,
+                                    "docs-search-failed",
+                                    state.ui_strings().search_failed,
+                                    DocsState::search_load,
+                                ),
+                            )
+                        },
+                    ))
                     .child(
                         Node::new()
                             .debug_id("docs-search-results")

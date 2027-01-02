@@ -368,6 +368,24 @@ impl DocsState {
         self.with_untracked(DocsAppState::is_current_page_loaded)
     }
 
+    /// Reactive state of the page on the active route (tracks `route` and `page_rev`).
+    pub fn page_load(&self) -> crate::state::RemoteLoad {
+        let _ = self.signals.route_signal().with_view(str::len);
+        let _ = self.signals.page_rev().get();
+        self.with_untracked(DocsAppState::page_load)
+    }
+
+    /// Reactive state of the search index (tracks `entity_search_rev`).
+    pub fn search_load(&self) -> crate::state::RemoteLoad {
+        let _ = self.signals.entity_search_rev().get();
+        self.with_untracked(DocsAppState::search_load)
+    }
+
+    /// Asks the host for everything again that failed to load.
+    pub fn retry_failed_loads(&self) -> bool {
+        self.update(DocsAppState::retry_failed_loads)
+    }
+
     /// Installs a decoded remote [`CompiledPage`] and notifies reactive readers when newly loaded.
     pub fn install_remote_page(&self, page: CompiledPage) -> bool {
         self.update(|s| s.install_remote_page(page))

@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Docs Page That Does Not Arrive Says So
+
+- **Pages and search** (`nativeview-docs`): a page that could not be loaded said "Loading documentation page…" for good, and search found nothing without a word. Both now say what happened and offer "Try again", in the language of the site. They load again by themselves when the network returns. A site that was deployed again in the meantime offers to reload the page instead, because the old file is gone.
+- **For hosts of the docs app**: report a failure with `DocsAppState::fail_remote_page` or `fail_search_index` and a `RemoteLoadError`, and load only while `page_load()` or `search_load()` is `is_wanted()`. `DocsUiStrings` has nine new texts.
+
 ## A View That Moves Keeps Its Scroll Position in Browsers
 
 - **A scroll container in a view that gets another parent** (`nativeview-backend-web`) stays where it was scrolled to. Browsers forget it when an element leaves the page for a moment, so a list in a portal or in a moved pane began at the top again. The same holds for a view that is shown nowhere for a while, and for one that moves into a hidden parent.

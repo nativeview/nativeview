@@ -12,6 +12,7 @@ mod chrome;
 mod controller;
 mod direct;
 mod events;
+mod fetch;
 pub(crate) mod inspector;
 mod pump;
 mod remote;
@@ -21,17 +22,14 @@ mod toc_scroll;
 pub use controller::DocsWebController;
 pub(crate) use pump::schedule_in_session_and_repaint;
 
-/// Attaches `on_ok` and `on_err` callbacks to a JS `Promise` via `Reflect::get("then")`.
-pub(super) fn promise_then2(promise: &js_sys::Promise, on_ok: &JsValue, on_err: &JsValue) {
-    if let Ok(then_val) = js_sys::Reflect::get(promise, &JsValue::from_str("then"))
-        && let Ok(then_fn) = then_val.dyn_into::<js_sys::Function>()
-    {
-        let _ = then_fn.call2(promise, on_ok, on_err);
-    }
+/// `promise.then(on_ok, on_err)`.
+pub(super) fn promise_then2(promise: &js_sys::Promise, on_ok: &JsValue, on_err: &JsValue) -> js_sys::Promise {
+    js_sys::Reflect::get(promise, &JsValue::from_str("then"))
+        .and_then(|then| then.unchecked_into::<js_sys::Function>().call2(promise, on_ok, on_err))
+        .map_or_else(|_| promise.clone(), JsCast::unchecked_into)
 }
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::task::Waker;
@@ -40,7 +38,7 @@ use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::events::AppAnswer;
 use nativeview_backend_web::{HydrationReport, WebBackend};
-use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport, SearchIndexSource};
+use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport};
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_mdx::{ApiIndex, CompiledPage, CompiledSite, NavManifest};
 use nativeview_interop::traits::reactive::use_trait_store;
@@ -59,16 +57,14 @@ use pump::{
     DocsSessionWaker, REPAINT_SESSION, now_ms, schedule_frame_tick, schedule_session_repaint,
     schedule_session_retry, wake_live_session,
 };
+use fetch::Fetches;
 use remote::{DataAssetPaths, parse_data_srcs, sync_remote_assets};
 use chrome::{
     device_pixel_ratio, install_panic_hook, measure_browser_viewport, persist_language,
     persist_theme_mode, remove_ssr_appearance_overrides, stored_language, stored_theme_mode,
     sync_document_theme, sync_document_title,
 };
-use search_index::{
-    api_crate_for_route, consume_initial_search_query_param, fetch_and_install_api_index,
-    fetch_and_install_search_index, fetch_and_merge_api_crate_shard, route_needs_api_index,
-};
+use search_index::{consume_initial_search_query_param, sync_indices};
 use toc_scroll::{initial_url_hash, measure_dom_scroll_spy_metrics, sync_url_hash};
 
 const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
@@ -93,22 +89,6 @@ fn mount_app(
     (app, direct)
 }
 
-struct LazyFetchState {
-    data_paths: DataAssetPaths,
-    search_in_flight: Rc<Cell<bool>>,
-    search_unavailable: Rc<Cell<bool>>,
-    api_in_flight: Rc<Cell<bool>>,
-    api_unavailable: Rc<Cell<bool>>,
-    api_shards_in_flight: Rc<RefCell<HashSet<String>>>,
-    api_shards_loaded: Rc<RefCell<HashSet<String>>>,
-    pages_in_flight: Rc<RefCell<HashSet<String>>>,
-    pages_failed: Rc<RefCell<HashSet<String>>>,
-    progress_in_flight: Rc<Cell<bool>>,
-    progress_unavailable: Rc<Cell<bool>>,
-    bench_in_flight: Rc<Cell<bool>>,
-    bench_unavailable: Rc<Cell<bool>>,
-}
-
 struct DocsWebSession {
     base_path: String,
     /// Declared before `direct`: the app unbinds (cancelling its host slots) before the host that
@@ -121,7 +101,8 @@ struct DocsWebSession {
     viewport: DocsViewport,
     last_route: String,
     last_anchor_seq: u64,
-    fetches: LazyFetchState,
+    data_paths: DataAssetPaths,
+    fetches: Fetches,
     persisted_mode: ThemeMode,
     persisted_language: DocsLanguage,
     rendered_dark_mode: bool,
@@ -256,20 +237,11 @@ impl DocsWebSession {
         self.rendered_dark_mode = active_theme.is_dark();
         sync_document_theme(mode, &active_theme);
 
-        let snap_state = self.host.state_handle().read_with(|s| {
-            (
-                s.anchor_nav_seq,
-                s.active_anchor.clone(),
-                s.search_open,
-                s.search_index_source(),
-            )
-        });
-        let (anchor_seq, active_anchor, search_open, search_source) = snap_state.unwrap_or((
-            self.last_anchor_seq,
-            None,
-            false,
-            SearchIndexSource::Embedded,
-        ));
+        let (anchor_seq, active_anchor) = self
+            .host
+            .state_handle()
+            .read_with(|s| (s.anchor_nav_seq, s.active_anchor.clone()))
+            .unwrap_or((self.last_anchor_seq, None));
         let anchor_bumped = anchor_seq != self.last_anchor_seq;
 
         let mut route_changed = false;
@@ -299,49 +271,7 @@ impl DocsWebSession {
         }
 
         sync_remote_assets(self);
-
-        if search_open
-            && search_source != SearchIndexSource::BinaryFetched
-            && !self.fetches.search_in_flight.get()
-            && !self.fetches.search_unavailable.get()
-        {
-            fetch_and_install_search_index(
-                &self.base_path,
-                Rc::downgrade(&self.host),
-                self.self_weak.clone(),
-                Rc::clone(&self.fetches.search_in_flight),
-                Rc::clone(&self.fetches.search_unavailable),
-            );
-        }
-
-        if self.host.api_index().is_none()
-            && !self.fetches.api_in_flight.get()
-            && !self.fetches.api_unavailable.get()
-            && (route_needs_api_index(&self.last_route) || search_open)
-        {
-            fetch_and_install_api_index(
-                &self.base_path,
-                Rc::downgrade(&self.host),
-                self.self_weak.clone(),
-                Rc::clone(&self.fetches.api_in_flight),
-                Rc::clone(&self.fetches.api_unavailable),
-            );
-        }
-
-        if let Some(api) = self.host.api_index()
-            && let Some(crate_name) = api_crate_for_route(&self.last_route)
-            && api.crate_by_name(crate_name).is_some_and(|(idx, _)| api.crate_has_language(idx, language))
-        {
-            fetch_and_merge_api_crate_shard(
-                &self.base_path,
-                crate_name,
-                language,
-                Rc::downgrade(&self.host),
-                self.self_weak.clone(),
-                Rc::clone(&self.fetches.api_shards_in_flight),
-                Rc::clone(&self.fetches.api_shards_loaded),
-            );
-        }
+        sync_indices(self, language);
     }
 
     fn pump_events(&mut self) -> Result<(), String> {
@@ -492,11 +422,11 @@ pub fn hydrate_docs_app(
     let persisted_mode = stored_theme_mode();
     let persisted_language = stored_language();
     let mut host = DocsHost::web(ThemeMode::System, true);
-    let mut initial_loaded_shards = HashSet::new();
+    let mut initial_loaded_shards = Vec::new();
     let decoded_shard = decode_api_index(api_shard);
     if let Some(ref shard) = decoded_shard {
         for (crate_idx, lang) in shard.crate_language_shards() {
-            initial_loaded_shards.insert(nativeview_mdx::api_crate_shard_path(
+            initial_loaded_shards.push(nativeview_mdx::api_crate_shard_path(
                 &shard.crates[crate_idx].name,
                 lang,
             ));
@@ -520,21 +450,8 @@ pub fn hydrate_docs_app(
         actual_vp,
     );
 
-    let fetches = LazyFetchState {
-        data_paths: parse_data_srcs(data_srcs.as_deref()),
-        search_in_flight: Rc::new(Cell::new(false)),
-        search_unavailable: Rc::new(Cell::new(false)),
-        api_in_flight: Rc::new(Cell::new(false)),
-        api_unavailable: Rc::new(Cell::new(false)),
-        api_shards_in_flight: Rc::new(RefCell::new(HashSet::new())),
-        api_shards_loaded: Rc::new(RefCell::new(initial_loaded_shards)),
-        pages_in_flight: Rc::new(RefCell::new(HashSet::new())),
-        pages_failed: Rc::new(RefCell::new(HashSet::new())),
-        progress_in_flight: Rc::new(Cell::new(false)),
-        progress_unavailable: Rc::new(Cell::new(false)),
-        bench_in_flight: Rc::new(Cell::new(false)),
-        bench_unavailable: Rc::new(Cell::new(false)),
-    };
+    let fetches = Fetches::default();
+    fetches.note_loaded(initial_loaded_shards);
     let waker = Waker::from(Arc::new(DocsSessionWaker));
     let session = Rc::new(RefCell::new(DocsWebSession {
         base_path: base_path.to_string(),
@@ -546,6 +463,7 @@ pub fn hydrate_docs_app(
         viewport: actual_vp,
         last_route: initial_route.as_str().to_string(),
         last_anchor_seq: 0,
+        data_paths: parse_data_srcs(data_srcs.as_deref()),
         fetches,
         persisted_mode,
         persisted_language,

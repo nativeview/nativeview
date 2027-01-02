@@ -196,25 +196,26 @@ pub fn build_playgrounds() -> Arc<PlaygroundRegistry> {
     Arc::new(reg)
 }
 
+/// Whether `id` or a node around it has `Display::None`.
+pub fn is_in_hidden_subtree(store: &nativeview_store::NodeStore, mut id: NodeId) -> bool {
+    loop {
+        if store
+            .try_row::<Layout>(id)
+            .is_some_and(|l| l.display() == Display::None)
+        {
+            return true;
+        }
+        let Some(parent) = store.parent(id) else {
+            return false;
+        };
+        id = parent;
+    }
+}
+
 pub fn find_visible_test_id_where(
     store: &nativeview_store::NodeStore,
     pred: impl Fn(&str) -> bool,
 ) -> Option<NodeId> {
-    fn is_in_hidden_subtree(store: &nativeview_store::NodeStore, mut id: NodeId) -> bool {
-        loop {
-            if store
-                .try_row::<Layout>(id)
-                .is_some_and(|l| l.display() == Display::None)
-            {
-                return true;
-            }
-            let Some(parent) = store.parent(id) else {
-                return false;
-            };
-            id = parent;
-        }
-    }
-
     let mut hidden_fallback = None;
     for id in store.live_nodes() {
         if store
@@ -265,6 +266,12 @@ impl DocsHarness {
             build_playgrounds(),
             services.clone(),
         );
+        Self::start(surface, viewport, services, clipboard, sys_env)
+    }
+
+    /// Drives a surface that the test has mounted itself.
+    pub fn mount_surface(surface: ReactiveSurface, viewport: DocsViewport) -> Self {
+        let (services, clipboard, sys_env) = Self::host();
         Self::start(surface, viewport, services, clipboard, sys_env)
     }
 
@@ -372,10 +379,7 @@ impl DocsHarness {
     pub fn find_prefix(&self, prefix: &str) -> NodeId {
         self.find_matching(|tid| tid.starts_with(prefix))
             .unwrap_or_else(|| {
-                #[expect(clippy::panic, reason = "test helper fails when expected testID prefix is missing")]
-                {
-                    panic!("expected node with testID prefix '{prefix}'")
-                }
+                panic!("expected node with testID prefix '{prefix}'")
             })
     }
 

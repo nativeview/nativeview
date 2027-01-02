@@ -164,7 +164,8 @@ pub use state::{
     api_crate_for_public_route, api_page_title, category_key, docs_language_for_sdk_route,
     docs_language_sdk_route, is_api_content_route, navigate_to, navigate_to_target, use_docs_state,
     DocsAppState, DocsLanguage, DocsLanguageCell, DocsState, DocsStateHandle, DocsViewport,
-    SearchIndexSource, SidebarDisclosure, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
+    RemoteLoad, RemoteLoadError, SearchIndexSource, SidebarDisclosure, MOBILE_BREAKPOINT_PT,
+    TOC_BREAKPOINT_PT,
 };
 pub use theme::{
     callout_tone, docs_theme, docs_theme_config, snapshot_appearance, syntax_color,

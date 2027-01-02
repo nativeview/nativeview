@@ -3,6 +3,7 @@
 
 pub mod footer;
 pub mod icons;
+mod load_failure;
 pub mod navbar;
 pub mod search_modal;
 pub mod sidebar;

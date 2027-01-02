@@ -9,7 +9,7 @@ use crate::config::DocsSiteConfig;
 use crate::locale::strip_locale_prefix;
 use crate::route::DocsRoute;
 use crate::search_provider::{DocsSearchContext, DocsSearchEntity};
-use crate::state::DocsAppState;
+use crate::state::{DocsAppState, RemoteLoad};
 
 /// Precomputed per-locale document visibility masks so steady-state `query_search_into` calls
 /// allocate zero heap memory even on multi-locale sites with fallback pages.
@@ -66,8 +66,12 @@ impl LocaleSearchVisibility {
 }
 
 impl DocsAppState {
-    /// Open the `⌘K` search modal and reset query selection.
+    /// Open the `⌘K` search modal and reset query selection. An index that failed to load before is
+    /// loaded again.
     pub fn open_search(&mut self) {
+        if self.search_load.error().is_some() {
+            self.set_search_load(RemoteLoad::Idle);
+        }
         self.search_open = true;
         self.search_selected = 0;
     }
