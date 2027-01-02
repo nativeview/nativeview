@@ -11,6 +11,8 @@
 //! - `SceneDelta` emits root-relative `local` geometry for open overlays with zero false
 //!   `moved_indices` churn on steady-state frames.
 
+mod zero_alloc;
+
 use nativeview_abi::{
     ColorRgba, NvOverlayFlags, NvOverlayItem, NvOverlayLayer, SceneFact, SceneFactShape,
     NV_TOP_LAYER_STATE_HIDDEN, NV_TOP_LAYER_STATE_HOISTED, NV_TOP_LAYER_STATE_NONE,

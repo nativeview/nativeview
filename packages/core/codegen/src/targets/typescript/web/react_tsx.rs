@@ -9,7 +9,7 @@ use crate::schema::hybrid::{HybridFileSpec, HybridViewSpec};
 use crate::targets::export_common::{event_handler_name, event_stem_pascal};
 use crate::writer::CodeWriter;
 
-use super::component_dts::{dom_event_name, dts_prop_signature};
+use super::component::dts::{dom_event_name, dts_prop_signature};
 
 pub(crate) fn emit_web_react_tsx(
     file: &HybridFileSpec,

@@ -2,6 +2,9 @@
 //! `BoxBorders` with CSS mitered corners, and decoupled layout-neutral focus rings (`ring-offset`,
 //! `ring-offset-color`, `ring-inset`) for Skia GPU and CPU canvases.
 
+mod dash;
+mod stripe;
+
 use nativeview_abi::ColorRgba;
 use nativeview_engine::{rrect_perimeter, LayoutRect};
 use nativeview_tables::shape::{BoxShape, CornerKind};
@@ -10,8 +13,8 @@ use nativeview_tables::tables::{
 };
 use skia_safe::{Canvas, ClipOp, Paint, Path, PathBuilder, RRect, Rect};
 
-use super::borders_dash::{path_perimeter, stroke_paint_for_dash};
-use super::borders_stripe::{
+use dash::{path_perimeter, stroke_paint_for_dash};
+use stripe::{
     build_per_side_band_paths, draw_edge_stripe, draw_flat_clipped_sides, path_tight_bounds,
     side_wedge_path,
 };

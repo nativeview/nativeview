@@ -10,7 +10,7 @@ use nativeview_guest_wasm::manifest::{
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
-use super::well_known::{
+use super::{
     DEFAULT_APP_ID, DEFAULT_APP_NAME, DEFAULT_SITE_URL, PLACEHOLDER_ANDROID_SHA256,
     PLACEHOLDER_APPLE_TEAM_ID, RouteStagingInput, WellKnownOptions, emit_well_known,
     parse_route_arg,

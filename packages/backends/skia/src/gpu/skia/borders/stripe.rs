@@ -7,10 +7,10 @@ use nativeview_tables::shape::{BoxShape, CornerKind};
 use nativeview_tables::tables::{CornerCurve, ResolvedBoxBorders};
 use skia_safe::{Canvas, ClipOp, Paint, Path, PathBuilder, PathFillType, Point, RRect, Rect, Vector};
 
-use super::borders::build_rrect_path;
-use super::primitives::{rect_is_valid, safe_radius};
-use super::renderer::to_skia_color;
-use super::shapes::{build_box_shape_path, build_continuous_rrect_path};
+use super::build_rrect_path;
+use super::super::primitives::{rect_is_valid, safe_radius};
+use super::super::renderer::to_skia_color;
+use super::super::shapes::{build_box_shape_path, build_continuous_rrect_path};
 
 /// Builds the outer path, `EvenOdd` band path, whether `outer` must clip the band (when the inner
 /// contour could protrude outside `outer`), and whether `inner` is an exact per-side inset.

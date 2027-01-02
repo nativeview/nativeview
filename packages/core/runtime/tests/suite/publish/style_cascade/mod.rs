@@ -2,6 +2,8 @@
 //! `StateRules`) into `PublishOverrideBuffers` with exact `base -> @media -> @container ->
 //! StateRules -> motion` precedence, synthetic rows, inherited typography, and zero churn.
 
+mod zero_alloc;
+
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::table::{

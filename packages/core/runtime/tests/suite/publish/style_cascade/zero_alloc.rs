@@ -422,14 +422,14 @@ fn warm_compound_media_state_and_peer_publish_overrides_allocate_zero() {
         let _ = rt.tick(0.0).expect("enter tick");
         {
             let guard = rt.acquire_scene().expect("scene");
-            let words = super::style_cascade::read_table_words::<Visual>(guard.view(), target).unwrap();
+            let words = super::read_table_words::<Visual>(guard.view(), target).unwrap();
             assert_eq!(Visual::BACKGROUND.get(words), Rgba::rgb(59, 130, 246));
         }
         let _ = rt.dispatch_events_with_outcome(leave.as_validated()).expect("leave");
         let _ = rt.tick(0.0).expect("leave tick");
         {
             let guard = rt.acquire_scene().expect("scene");
-            let words = super::style_cascade::read_table_words::<Visual>(guard.view(), target).unwrap();
+            let words = super::read_table_words::<Visual>(guard.view(), target).unwrap();
             assert_eq!(Visual::BACKGROUND.get(words), Rgba::rgb(15, 23, 42));
         }
     }

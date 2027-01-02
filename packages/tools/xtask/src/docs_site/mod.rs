@@ -2,9 +2,6 @@
 
 pub(crate) mod well_known;
 
-#[cfg(test)]
-mod well_known_tests;
-
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;

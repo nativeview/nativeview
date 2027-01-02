@@ -1,6 +1,6 @@
 //! `ByteReader::skip` / `read_u32_words_into` and `for_each_padded_le_word` edge cases.
 
-use super::*;
+use crate::*;
 
 #[test]
 fn skip_advances_and_rejects_truncation_without_moving() {

@@ -6,7 +6,7 @@ use nativeview_tables::tables::{BorderStyle, DashPattern, StrokeCap};
 use skia_safe::paint::{Cap, Join};
 use skia_safe::{Paint, PaintStyle, Path, PathEffect, PathMeasure};
 
-use super::renderer::to_skia_color;
+use super::super::renderer::to_skia_color;
 
 /// Maps NativeView [`StrokeCap`] onto Skia [`Cap`].
 #[inline]

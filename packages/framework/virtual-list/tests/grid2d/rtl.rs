@@ -1,8 +1,6 @@
 //! Exhaustive RTL layout, frozen-column/row/corner overlay, `scroll_to_cell`, and `CountingAlloc`
 //! zero-allocation tests for [`Grid2DLayout`] and [`VirtualGrid2D`].
 
-nativeview_test_support::install_counting_allocator!();
-
 use std::cell::Cell;
 use std::rc::Rc;
 

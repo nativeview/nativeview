@@ -85,8 +85,6 @@ pub use traits::{NvDecode, NvEncode};
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod tests_words;
 
 use core::fmt;
 use core::ops::{Deref, DerefMut};

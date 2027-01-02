@@ -7,6 +7,8 @@
 //! - `<out>/.well-known/assetlinks.json` (Android App Links)
 
 mod config;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

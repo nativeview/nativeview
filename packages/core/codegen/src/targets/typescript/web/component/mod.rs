@@ -6,6 +6,7 @@
 //! cascade (`document.adoptedStyleSheets` / `<head>` `<style data-nv-tier>`) applies cleanly.
 
 mod codec;
+pub(super) mod dts;
 
 use crate::error::CodegenError;
 use crate::naming::{
@@ -19,7 +20,7 @@ use crate::targets::export_common::{
 };
 use crate::writer::CodeWriter;
 
-use super::component_dts::{
+use dts::{
     dom_event_name, emit_web_component_dts, is_attr_reflectable_prop, js_default_literal,
     js_parse_attr_expr,
 };
