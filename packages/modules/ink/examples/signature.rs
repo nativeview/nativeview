@@ -90,9 +90,12 @@ fn route_coalesced_events() {
         &coalesced,
     );
     let validated = batch.as_validated();
-    assert_eq!(session.handle_event(&validated.get(0).unwrap()), InkEventOutcome::Began);
+    assert_eq!(
+        session.handle_event(&validated.get(0).expect("down event")),
+        InkEventOutcome::Began
+    );
     assert!(matches!(
-        session.handle_event(&validated.get(1).unwrap()),
+        session.handle_event(&validated.get(1).expect("move event")),
         InkEventOutcome::Extended(_)
     ));
 }

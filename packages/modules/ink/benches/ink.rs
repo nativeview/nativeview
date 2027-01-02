@@ -69,14 +69,17 @@ fn main() {
     });
     group.bench_function("ink/binary_encode_compact_10000_points", |b| {
         b.iter(|| {
-            doc.encode_into(InkBinaryEncoding::Compact, &mut bin_buf).unwrap();
+            doc.encode_into(InkBinaryEncoding::Compact, &mut bin_buf)
+                .expect("encode compact");
             black_box(bin_buf.len());
         })
     });
-    let compact_bytes = doc.encode_with(InkBinaryEncoding::Compact).unwrap();
+    let compact_bytes = doc
+        .encode_with(InkBinaryEncoding::Compact)
+        .expect("encode compact");
     group.bench_function("ink/binary_decode_compact_10000_points", |b| {
         b.iter(|| {
-            let decoded = InkDocument::decode(black_box(&compact_bytes)).unwrap();
+            let decoded = InkDocument::decode(black_box(&compact_bytes)).expect("decode compact");
             black_box(decoded.strokes[0].points.len());
         })
     });
