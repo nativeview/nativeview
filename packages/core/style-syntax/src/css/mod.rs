@@ -430,6 +430,14 @@ pub enum LengthUnit {
     Unitless,
 }
 
+impl LengthUnit {
+    /// Whether a length in this unit depends on nothing but the text around it: pixels and the units of
+    /// the font, not a share of a box or of the window.
+    pub const fn is_px_or_font(self) -> bool {
+        matches!(self, Self::Px | Self::Unitless | Self::Rem | Self::Em | Self::Ch)
+    }
+}
+
 /// Parses a single standalone CSS value string (primarily for testing and reuse).
 pub fn parse_css_value(raw: &str, prop_kind: ThemePropKind) -> Result<CssValue, CssParseError> {
     value::parse_value(raw, raw, ByteSpan::new(0, raw.len()), prop_kind, 0)

@@ -52,7 +52,7 @@ impl HttpMethod {
 
 /// Request body payload for [`HttpRequest`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub enum HttpBody {
+pub enum RequestBody {
     /// No request body.
     #[default]
     Empty,
@@ -78,7 +78,7 @@ pub struct HttpRequest {
     /// Secret headers (e.g. `Authorization`, `x-amz-security-token`) delivered strictly via stdin.
     pub secret_headers: Vec<(String, SecretValue)>,
     /// Request body (`Empty`, `Bytes`, or streaming `File`).
-    pub body: HttpBody,
+    pub body: RequestBody,
     /// Optional total transfer timeout.
     pub timeout: Option<Duration>,
     /// Follow HTTP 3xx redirects when `true` (never uses `--location-trusted`).
@@ -87,14 +87,14 @@ pub struct HttpRequest {
     pub idempotent_override: Option<bool>,
 }
 
-struct RedactedBodyDebug<'a>(&'a HttpBody);
+struct RedactedBodyDebug<'a>(&'a RequestBody);
 
 impl fmt::Debug for RedactedBodyDebug<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            HttpBody::Empty => f.write_str("Empty"),
-            HttpBody::Bytes(bytes) => write!(f, "<redacted {} bytes>", bytes.len()),
-            HttpBody::File(path) => f.debug_tuple("File").field(path).finish(),
+            RequestBody::Empty => f.write_str("Empty"),
+            RequestBody::Bytes(bytes) => write!(f, "<redacted {} bytes>", bytes.len()),
+            RequestBody::File(path) => f.debug_tuple("File").field(path).finish(),
         }
     }
 }
@@ -122,7 +122,7 @@ impl HttpRequest {
             url: url.into(),
             headers: Vec::new(),
             secret_headers: Vec::new(),
-            body: HttpBody::Empty,
+            body: RequestBody::Empty,
             timeout: None,
             follow_redirects: false,
             idempotent_override: None,
@@ -146,7 +146,7 @@ impl HttpRequest {
     /// Sets an in-memory byte payload.
     #[must_use]
     pub fn body_bytes(mut self, bytes: impl Into<Vec<u8>>) -> Self {
-        self.body = HttpBody::Bytes(bytes.into());
+        self.body = RequestBody::Bytes(bytes.into());
         self
     }
 
@@ -157,14 +157,14 @@ impl HttpRequest {
         if !self.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
             self.headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
         }
-        self.body = HttpBody::Bytes(bytes);
+        self.body = RequestBody::Bytes(bytes);
         Ok(self)
     }
 
     /// Sets a file-backed streaming request body.
     #[must_use]
     pub fn body_file(mut self, path: impl Into<PathBuf>) -> Self {
-        self.body = HttpBody::File(path.into());
+        self.body = RequestBody::File(path.into());
         self
     }
 
@@ -359,7 +359,7 @@ pub struct RecordedRequest {
     /// Redacted secret headers sent (values inspectable in tests via `expose_secret()`).
     pub secret_headers: Vec<(String, SecretValue)>,
     /// Request body sent.
-    pub body: HttpBody,
+    pub body: RequestBody,
 }
 
 /// Deterministic in-memory [`HttpTransport`] for unit tests across all deploy providers.

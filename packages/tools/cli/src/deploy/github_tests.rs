@@ -6,7 +6,7 @@ use std::time::Duration;
 use nativeview_cli::manifest::NvManifest;
 use serde_json::{json, Value};
 
-use crate::net::{HttpBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
+use crate::net::{RequestBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
 
 use super::github::{deploy_github, is_semver_prerelease, GithubDeployProvider};
 use super::{DeployArtifact, DeployOptions, DeployProvider};
@@ -15,10 +15,10 @@ fn zero_delay_retry() -> RetryPolicy {
     RetryPolicy { max_attempts: 3, base_delay: Duration::ZERO, max_delay: Duration::ZERO }
 }
 
-fn body_json(body: &HttpBody) -> Value {
+fn body_json(body: &RequestBody) -> Value {
     match body {
-        HttpBody::Bytes(b) => serde_json::from_slice(b).expect("valid JSON body"),
-        other => panic!("expected HttpBody::Bytes, got {other:?}"),
+        RequestBody::Bytes(b) => serde_json::from_slice(b).expect("valid JSON body"),
+        other => panic!("expected RequestBody::Bytes, got {other:?}"),
     }
 }
 
@@ -115,7 +115,7 @@ fn github_happy_path_creates_draft_uploads_files_and_publishes_with_prerelease_d
     assert_eq!(create_json["prerelease"], json!(true));
     assert_eq!(create_json["body"], json!("Release candidate notes"));
 
-    // Verify all 5 uploads stream via HttpBody::File to uploads.github.com with immutable files first.
+    // Verify all 5 uploads stream via RequestBody::File to uploads.github.com with immutable files first.
     let upload_urls: Vec<&str> =
         mock.requests()[3..8].iter().map(|r| r.url.as_str()).collect();
     assert!(upload_urls[0].ends_with("?name=Acme-1.2.3-rc.1.dmg"));
@@ -124,7 +124,7 @@ fn github_happy_path_creates_draft_uploads_files_and_publishes_with_prerelease_d
     assert!(upload_urls[3].ends_with("?name=appcast.xml"));
     assert!(upload_urls[4].ends_with("?name=latest.json"));
     for req in &mock.requests()[3..8] {
-        assert!(matches!(req.body, HttpBody::File(_)), "uploads must stream via HttpBody::File");
+        assert!(matches!(req.body, RequestBody::File(_)), "uploads must stream via RequestBody::File");
     }
 
     // Verify PATCH published draft=false and prerelease=true.

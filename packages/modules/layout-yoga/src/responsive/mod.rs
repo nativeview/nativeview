@@ -18,10 +18,10 @@ use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::media::MediaEnv;
 use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::tables::{
-    BoxBorders, CalcEvalEnv, CalcExprView, CalcTable, Layout, Overflow, Responsive,
+    BoxBorders, CalcEvalEnv, CalcExprView, CalcTable, Layout, Responsive,
 };
 
-use crate::ffi::{NvYogaLayoutExt, NvYogaLayoutProps};
+use crate::ffi::{NvYogaLayoutExt, NvYogaLayoutProps, encode_overflow};
 use crate::real::YogaLayoutEngine;
 
 /// Maximum fixed-point `@container` passes per `compute_layout` call (supports up to 7 nested
@@ -457,12 +457,7 @@ pub(crate) fn yoga_props_from_resolved(
         Some(axes) => axes.to_overflow(),
         None => (resolved.overflow_x, resolved.overflow_y),
     };
-    let map_ov = |o: Overflow| match o {
-        Overflow::Visible => 0u8,
-        Overflow::Hidden | Overflow::Clip => 1u8,
-        Overflow::Scroll | Overflow::Auto => 2u8,
-    };
-    ext.overflow = map_ov(ox).max(map_ov(oy));
+    ext.overflow = encode_overflow(ox, oy);
     apply_env_lengths(store, &l, Some(resolved), media, cq, &mut props, &mut ext);
     let borders = BoxBorders::resolve_layout_widths(
         resolved.border_width,

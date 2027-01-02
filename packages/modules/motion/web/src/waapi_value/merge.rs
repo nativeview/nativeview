@@ -7,7 +7,7 @@
 //! native CSS property directly on the GPU compositor.
 //!
 //! Only incompatible dual-infinite loops (two infinite channels in the same group with
-//! mismatched cycle periods) return [`MergeOutcome::FallbackCustomProps`], letting that group
+//! mismatched cycle periods) return [`GroupMerge::FallbackCustomProps`], letting that group
 //! alone fall back cleanly to `--nv-mv-*`.
 
 use nativeview_abi::num::{write_f32, write_f32_fixed};
@@ -100,7 +100,7 @@ pub struct MergedTrack {
 
 /// Result of merging all bound channels in one transform group.
 #[derive(Debug, Clone, PartialEq)]
-pub enum MergeOutcome {
+pub enum GroupMerge {
     /// Every channel in the group is resting: hold one static native CSS property value.
     StaticHold {
         /// Native CSS property (`translate`, `scale`, `rotate`, `transform`, `perspective`).
@@ -439,10 +439,10 @@ fn build_merged_window(
 }
 
 /// Merges all bound channels in `inputs` for `kind` onto native CSS property tracks.
-pub fn merge_transform_group(kind: TransformGroupKind, inputs: &[ChannelInput]) -> MergeOutcome {
+pub fn merge_transform_group(kind: TransformGroupKind, inputs: &[ChannelInput]) -> GroupMerge {
     let property = kind.property();
     if inputs.is_empty() {
-        return MergeOutcome::StaticHold { property, value: String::new() };
+        return GroupMerge::StaticHold { property, value: String::new() };
     }
     let animated: Vec<usize> = inputs
         .iter()
@@ -453,7 +453,7 @@ pub fn merge_transform_group(kind: TransformGroupKind, inputs: &[ChannelInput]) 
     // Case 1: 0 animated channels -> single static native hold.
     if animated.is_empty() {
         let vals: Vec<(MotionChannel, f32)> = inputs.iter().map(|i| (i.channel, i.current)).collect();
-        return MergeOutcome::StaticHold { property, value: format_snapshot(kind, &vals) };
+        return GroupMerge::StaticHold { property, value: format_snapshot(kind, &vals) };
     }
 
     let rest_vals: Vec<(MotionChannel, f32)> =
@@ -490,7 +490,7 @@ pub fn merge_transform_group(kind: TransformGroupKind, inputs: &[ChannelInput]) 
                 }
             })
             .collect();
-        return MergeOutcome::Composited {
+        return GroupMerge::Composited {
             property,
             tracks,
             hold_value,
@@ -511,17 +511,17 @@ pub fn merge_transform_group(kind: TransformGroupKind, inputs: &[ChannelInput]) 
         } else if let Some((delay_ms, period_ms)) = infinite_track_info(plan) {
             inf_channels.push((i, (delay_ms - *elapsed).max(0.0), period_ms));
         } else {
-            return MergeOutcome::FallbackCustomProps;
+            return GroupMerge::FallbackCustomProps;
         }
     }
 
     // Case 3: 2+ finite animated channels -> ONE unified merged track on `[0, max_finite_rem]`.
     if inf_channels.is_empty() {
         if max_finite_rem <= 0.0 {
-            return MergeOutcome::StaticHold { property, value: hold_value };
+            return GroupMerge::StaticHold { property, value: hold_value };
         }
         let track = build_merged_window(kind, inputs, 0.0, max_finite_rem, 1.0);
-        return MergeOutcome::Composited {
+        return GroupMerge::Composited {
             property,
             tracks: vec![track],
             hold_value,
@@ -534,7 +534,7 @@ pub fn merge_transform_group(kind: TransformGroupKind, inputs: &[ChannelInput]) 
     // effective period (within 0.5 ms); otherwise fall back ONLY this group to `--nv-mv-*`.
     let period = inf_channels[0].2;
     if inf_channels.iter().any(|&(_, _, p)| (p - period).abs() > 0.5) {
-        return MergeOutcome::FallbackCustomProps;
+        return GroupMerge::FallbackCustomProps;
     }
     let intro_end = inf_channels
         .iter()
@@ -560,7 +560,7 @@ pub fn merge_transform_group(kind: TransformGroupKind, inputs: &[ChannelInput]) 
         }
     }
     tracks.push(loop_track);
-    MergeOutcome::Composited {
+    GroupMerge::Composited {
         property,
         tracks,
         hold_value,

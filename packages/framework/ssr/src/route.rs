@@ -1,5 +1,6 @@
 //! Route-specific document delivery shared by buffered and streaming renderers.
 
+pub use nativeview_codec::route_delivery::{HydrationMode, RenderMode};
 use std::sync::OnceLock;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -13,32 +14,8 @@ use nativeview_view::View;
 
 use crate::{ReactiveSsr, SsrError, SsrPageOptions, WebHydrationMode};
 
-/// Where the route's HTML is produced.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RenderMode {
-    /// Generate once with [`SsrPageOptions::prerender`] and reuse those bytes on requests.
-    Ssg,
-    /// Render the requested page, streaming suspense boundaries as they resolve.
-    #[default]
-    Ssr,
-    /// Emit an empty application mount. Only the browser builds the route.
-    Spa,
-}
-
-/// When the browser starts the parent application module.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum HydrationStrategy {
-    /// Start when the boot tag loads.
-    #[default]
-    Load,
-    /// Wait until the browser has had a chance to paint the shell.
-    Paint,
-    /// Start at the first user interaction, including keyboard or assistive activation.
-    Intent,
-}
-
 /// CSP `script-src` SHA-256 hash authorizing the inline deferred-hydration boot script
-/// (`hydrate.js`) emitted for [`HydrationStrategy::Paint`] and [`HydrationStrategy::Intent`].
+/// (`hydrate.js`) emitted for [`HydrationMode::Paint`] and [`HydrationMode::Intent`].
 ///
 /// When using hash-based CSP (without a per-request nonce via [`SsrPageOptions::with_style_nonce`]),
 /// include **both** `HYDRATE_SCRIPT_CSP` and [`replay_page_script_csp()`] (plus
@@ -48,7 +25,7 @@ pub const HYDRATE_SCRIPT_CSP: &str = "'sha256-UIKZcnCDHwj1JwmMjgJ0eZH4hA0FwuI9Ls
 
 /// Returns the CSP `script-src` SHA-256 hash (`'sha256-...'`) authorizing the inline
 /// `<script data-nv-replay data-nv-early-link-taps>` script emitted for
-/// [`HydrationStrategy::Paint`], [`HydrationStrategy::Intent`], or `enable_event_replay`.
+/// [`HydrationMode::Paint`], [`HydrationMode::Intent`], or `enable_event_replay`.
 ///
 /// Pair this with [`HYDRATE_SCRIPT_CSP`] when using hash-based CSP without a per-request nonce.
 pub fn replay_page_script_csp() -> &'static str {
@@ -119,16 +96,13 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
-/// Alias for [`HydrationStrategy`] matching `nativeview_router::HydrationMode`.
-pub type HydrationMode = HydrationStrategy;
-
 /// The rendering and boot choices for one matched route.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RouteDelivery {
     /// Where the page is built.
     pub render: RenderMode,
     /// When to load the app.
-    pub hydration: HydrationStrategy,
+    pub hydration: HydrationMode,
 }
 
 impl SsrPageOptions {
@@ -153,8 +127,8 @@ impl SsrPageOptions {
         self
     }
 
-    /// Sets the per-route [`HydrationStrategy`] (`Load`, `Paint`, or `Intent`) for this page.
-    pub fn with_hydration_strategy(mut self, hydration: HydrationStrategy) -> Self {
+    /// Sets the per-route [`HydrationMode`] (`Load`, `Paint`, or `Intent`) for this page.
+    pub fn with_hydration_strategy(mut self, hydration: HydrationMode) -> Self {
         self.delivery.hydration = hydration;
         self.generated = None;
         self
@@ -210,7 +184,7 @@ impl SsrPageOptions {
     fn deferred_boot(&self) -> bool {
         self.delivery.render != RenderMode::Spa
             && self.hydration_mode == WebHydrationMode::Full
-            && self.delivery.hydration != HydrationStrategy::Load
+            && self.delivery.hydration != HydrationMode::Load
             && self
                 .async_boot_src
                 .as_deref()
@@ -256,9 +230,9 @@ impl SsrPageOptions {
             return;
         }
         let strategy = match self.delivery.hydration {
-            HydrationStrategy::Paint => "paint",
-            HydrationStrategy::Intent => "intent",
-            HydrationStrategy::Load => return,
+            HydrationMode::Paint => "paint",
+            HydrationMode::Intent => "intent",
+            HydrationMode::Load => return,
         };
         out.push_str("<script data-nv-boot-strategy=\"");
         out.push_str(strategy);

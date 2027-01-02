@@ -1,6 +1,7 @@
 //! Loopback-only, bounded-frame TCP JSON-lines server and client for
 //! `nv test --driver socket:<host:port>`.
 
+use nativeview_abi::ColorScheme;
 use std::any::Any;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -11,7 +12,7 @@ use serde::Serialize;
 
 use crate::HostDriver;
 use crate::suite::{
-    DriverConfig, Polarity, SuiteSummary, TestCaseOutcome, TestStatus, format_viewport,
+    DriverConfig, SuiteSummary, TestCaseOutcome, TestStatus, format_viewport,
     matches_filter, parse_viewport,
 };
 
@@ -325,7 +326,7 @@ impl DriverClient {
         &mut self,
         filter: Option<String>,
         viewport: Option<String>,
-        polarity: Option<Polarity>,
+        polarity: Option<ColorScheme>,
     ) -> Result<SuiteSummary, String> {
         match self.call(&DriverRequest::RunSuite {
             filter,

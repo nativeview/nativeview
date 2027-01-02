@@ -4,6 +4,7 @@
 mod fixture;
 mod socket;
 
+use nativeview_abi::ColorScheme;
 use std::time::{Duration, Instant};
 
 use nativeview_abi::NodeId;
@@ -12,7 +13,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_engine::devtools::A11yAuditSnapshot;
 use serde::{Deserialize, Serialize};
 
-use crate::suite::{Polarity, SuiteSummary, TestCaseOutcome, TestStatus};
+use crate::suite::{SuiteSummary, TestCaseOutcome, TestStatus};
 use crate::{Headless, HostDriver, TestDriver};
 
 pub use fixture::{FixtureNode, run_spec_headless};
@@ -250,7 +251,7 @@ pub enum DriverRequest {
         #[serde(default)]
         viewport: Option<String>,
         #[serde(default)]
-        polarity: Option<Polarity>,
+        polarity: Option<ColorScheme>,
     },
     /// Execute one interactive/assertion step on the active session.
     Step { step: DriverStep },
@@ -267,7 +268,7 @@ pub enum DriverResponse {
     /// Reply to [`DriverRequest::Ping`].
     Pong {
         viewport: String,
-        polarity: Polarity,
+        polarity: ColorScheme,
     },
     /// Reply to [`DriverRequest::List`].
     List { tests: Vec<String> },
@@ -286,13 +287,13 @@ pub enum DriverResponse {
 /// Scriptable session wrapper around any [`TestDriver<H>`].
 pub struct DriverSession<H: HostDriver = Headless> {
     driver: TestDriver<H>,
-    polarity: Polarity,
+    polarity: ColorScheme,
 }
 
 impl<H: HostDriver> DriverSession<H> {
-    /// Wraps an existing [`TestDriver`] with its configured [`Polarity`].
+    /// Wraps an existing [`TestDriver`] with its configured [`ColorScheme`].
     #[must_use]
-    pub fn new(driver: TestDriver<H>, polarity: Polarity) -> Self {
+    pub fn new(driver: TestDriver<H>, polarity: ColorScheme) -> Self {
         Self { driver, polarity }
     }
 
@@ -309,7 +310,7 @@ impl<H: HostDriver> DriverSession<H> {
 
     /// Polarity configured for this session.
     #[must_use]
-    pub const fn polarity(&self) -> Polarity {
+    pub const fn polarity(&self) -> ColorScheme {
         self.polarity
     }
 

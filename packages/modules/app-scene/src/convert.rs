@@ -113,15 +113,22 @@ pub fn scene_state_to_interop(s: SceneState) -> InteropSceneState {
     }
 }
 
+const EDGES: [(FlyoutEdge, InteropEdge); 5] = [
+    (FlyoutEdge::Auto, InteropEdge::Auto),
+    (FlyoutEdge::Top, InteropEdge::Top),
+    (FlyoutEdge::Bottom, InteropEdge::Bottom),
+    (FlyoutEdge::Left, InteropEdge::Left),
+    (FlyoutEdge::Right, InteropEdge::Right),
+];
+
 #[inline]
-pub fn edge_to_interop(e: FlyoutEdge) -> InteropEdge {
-    match e {
-        FlyoutEdge::Auto => InteropEdge::Auto,
-        FlyoutEdge::Top => InteropEdge::Top,
-        FlyoutEdge::Bottom => InteropEdge::Bottom,
-        FlyoutEdge::Left => InteropEdge::Left,
-        FlyoutEdge::Right => InteropEdge::Right,
-    }
+pub fn edge_to_interop(edge: FlyoutEdge) -> InteropEdge {
+    EDGES.into_iter().find(|(own, _)| *own == edge).map_or_else(InteropEdge::default, |(_, other)| other)
+}
+
+#[inline]
+pub(crate) fn edge_from_interop(edge: InteropEdge) -> FlyoutEdge {
+    EDGES.into_iter().find(|(_, other)| *other == edge).map_or(FlyoutEdge::Auto, |(own, _)| own)
 }
 
 pub fn reanchor_to_interop(

@@ -14,7 +14,7 @@ categories = ["development-tools", "gui"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-nativeview-abi = { workspace = true }
+nativeview-abi = { workspace = true, features = ["serde"] }
 nativeview-backend-headless = { workspace = true }
 nativeview-engine = { workspace = true, features = ["devtools"] }
 nativeview-interop = { workspace = true, features = ["reactive"] }

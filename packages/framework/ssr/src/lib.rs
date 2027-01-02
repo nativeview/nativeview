@@ -85,7 +85,7 @@ pub use nativeview_server::ResponseControl;
 pub use response::try_use_response_control;
 mod route;
 pub use route::{
-    replay_page_script_csp, HydrationMode, HydrationStrategy, RenderMode, RouteDelivery,
+    replay_page_script_csp, HydrationMode, RenderMode, RouteDelivery,
     HYDRATE_SCRIPT_CSP,
 };
 mod soft_nav;

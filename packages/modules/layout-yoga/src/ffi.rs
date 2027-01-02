@@ -220,6 +220,17 @@ pub const YOGA_ABI_DESC: AbiFileDescriptor = AbiFileDescriptor {
     vtables: &[],
 };
 
+/// Yoga has one overflow for both axes: the one that does more wins.
+#[inline]
+pub(crate) fn encode_overflow(x: Overflow, y: Overflow) -> u8 {
+    let encode = |overflow| match overflow {
+        Overflow::Visible => 0,
+        Overflow::Hidden | Overflow::Clip => 1,
+        Overflow::Scroll | Overflow::Auto => 2,
+    };
+    encode(x).max(encode(y))
+}
+
 #[inline]
 pub(crate) const fn encode_display(d: Display) -> u8 {
     match d {
@@ -346,12 +357,7 @@ impl NvYogaLayoutExt {
                 (vis.overflow_x(), vis.overflow_y())
             }),
         };
-        let map = |o: Overflow| match o {
-            Overflow::Visible => 0u8,
-            Overflow::Hidden | Overflow::Clip => 1u8,
-            Overflow::Scroll | Overflow::Auto => 2u8,
-        };
-        let overflow = map(ox).max(map(oy));
+        let overflow = encode_overflow(ox, oy);
         let bw = v.map_or(0.0, |vis| vis.border_width());
         let border_width = if bw.is_finite() && bw > 0.0 { bw } else { 0.0 };
         let Some(l) = l else {

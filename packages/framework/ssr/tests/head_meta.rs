@@ -134,7 +134,7 @@ fn ssr_page_and_streaming_document_head_builders_maintain_full_parity_and_escape
         .with_html_class("dark")
         .with_route(&(), |_| nativeview_ssr::RouteDelivery {
             render: nativeview_ssr::RenderMode::Ssg,
-            hydration: nativeview_ssr::HydrationStrategy::Load,
+            hydration: nativeview_ssr::HydrationMode::Load,
         })
         .prerender(|| Text("cached"))
         .unwrap();

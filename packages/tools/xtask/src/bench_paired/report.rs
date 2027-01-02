@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::metrics::TrialSample;
 use super::perf::PerfCounterStatus;
-use super::schedule::{BlockOrientation, ScheduledTrial, Variant};
+use super::schedule::{BlockOrientation, ScheduledTrial, BenchSide};
 use super::stats::{ConfidenceInterval, MetricAnalysis, MetricUnit, Verdict};
 
 /// Schema version for [`PairedBenchReport`] JSON output.
@@ -338,10 +338,10 @@ fn format_schedule_order(schedule: &[ScheduledTrial]) -> String {
             out.push(' ');
         }
         let ch = match (t.is_warmup, t.variant) {
-            (true, Variant::A) => 'a',
-            (true, Variant::B) => 'b',
-            (false, Variant::A) => 'A',
-            (false, Variant::B) => 'B',
+            (true, BenchSide::A) => 'a',
+            (true, BenchSide::B) => 'b',
+            (false, BenchSide::A) => 'A',
+            (false, BenchSide::B) => 'B',
         };
         out.push(ch);
     }

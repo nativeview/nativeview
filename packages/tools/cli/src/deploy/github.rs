@@ -4,7 +4,7 @@
 //! 1. `GET /repos/{owner}/{repo}/releases/tags/{tag}` — reuse existing release when present, or
 //!    `POST /repos/{owner}/{repo}/releases` as a `draft: true` release first.
 //! 2. Upload every artifact (binaries, `.sig`, `.nvdelta`, `SHA256SUMS.txt`, and mutable feeds
-//!    like `latest.json`, `appcast.xml`, `.appinstaller`) via constant-memory [`HttpBody::File`]
+//!    like `latest.json`, `appcast.xml`, `.appinstaller`) via constant-memory [`RequestBody::File`]
 //!    to `uploads.github.com`, deleting colliding existing asset IDs first when `clobber = true`.
 //! 3. `PATCH /repos/{owner}/{repo}/releases/{id}` to publish (`draft: false`) unless `--draft` is
 //!    requested, respecting SemVer prerelease auto-detection (`1.2.3-beta.1` -> `prerelease: true`).

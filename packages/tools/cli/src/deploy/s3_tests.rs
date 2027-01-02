@@ -6,7 +6,7 @@ use std::time::Duration;
 use nativeview_cli::manifest::NvManifest;
 use serde_json::json;
 
-use crate::net::{HttpBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
+use crate::net::{RequestBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
 
 use super::s3::{
     build_s3_object_url, deploy_s3, deploy_s3_with_clock, S3DeployProvider,
@@ -102,7 +102,7 @@ fn s3_atomic_cutover_uploads_immutable_payloads_first_and_mutable_feeds_last() {
         assert_eq!(req.method, HttpMethod::Put);
         assert_eq!(req.url, format!("https://r2.example.com/acme-cdn/{expected_key}"));
         assert_eq!(header_value(&req.headers, "Cache-Control"), Some(DEFAULT_IMMUTABLE_CACHE_CONTROL));
-        assert!(matches!(req.body, HttpBody::File(_)));
+        assert!(matches!(req.body, RequestBody::File(_)));
         // Auth & STS token must ONLY be in secret_headers and signed in SigV4.
         assert!(!req.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization")));
         assert!(!req.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("x-amz-security-token")));

@@ -7,7 +7,7 @@
 //! - Every secret is resolved via [`EnvLookup`] into a [`SecretValue`], passed strictly via
 //!   [`HttpRequest::secret_header`] (delivered over `curl --config -` stdin, never on `argv`),
 //!   and scrubbed from error messages and dry-run plans.
-//! - Binary artifacts stream from disk via [`crate::net::HttpBody::File`] with constant memory.
+//! - Binary artifacts stream from disk via [`crate::net::RequestBody::File`] with constant memory.
 
 #![allow(dead_code)]
 

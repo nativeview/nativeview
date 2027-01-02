@@ -13,13 +13,13 @@ use nativeview_view::{AriaProps, View, component, table_effect, view};
 use nativeview_web_element::{WebElement, WebElementAttrs};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Region {
+pub enum ServiceRegion {
     Frankfurt,
     Tokyo,
     Oregon,
 }
 
-impl Region {
+impl ServiceRegion {
     const fn label(self) -> &'static str {
         match self {
             Self::Frankfurt => "Frankfurt",
@@ -77,7 +77,7 @@ impl Health {
         }
     }
 
-    const fn latency_ms(self, region: Region) -> u32 {
+    const fn latency_ms(self, region: ServiceRegion) -> u32 {
         match self {
             Self::Operational => region.base_ms(),
             Self::Degraded => region.base_ms() * 4 + 90,
@@ -170,7 +170,7 @@ extern "C" {
     fn nv_define_uptime_bar();
 }
 
-fn build_attrs(region: Region, health: Health) -> WebElementAttrs {
+fn build_attrs(region: ServiceRegion, health: Health) -> WebElementAttrs {
     let latency = match health.latency_ms(region) {
         0 => "No response".to_owned(),
         ms => format!("{ms} ms"),
@@ -187,7 +187,7 @@ fn build_attrs(region: Region, health: Health) -> WebElementAttrs {
 }
 
 #[component]
-pub fn ServiceHealth(region: LocalSignal<Region>) -> impl View {
+pub fn ServiceHealth(region: LocalSignal<ServiceRegion>) -> impl View {
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
     nv_define_uptime_bar();
 
@@ -293,10 +293,10 @@ pub fn ServiceHealth(region: LocalSignal<Region>) -> impl View {
 }
 // endregion: demo
 
-const REGIONS: [(Region, &str, &str); 3] = [
-    (Region::Frankfurt, "frankfurt", "Frankfurt"),
-    (Region::Tokyo, "tokyo", "Tokyo"),
-    (Region::Oregon, "oregon", "Oregon"),
+const REGIONS: [(ServiceRegion, &str, &str); 3] = [
+    (ServiceRegion::Frankfurt, "frankfurt", "Frankfurt"),
+    (ServiceRegion::Tokyo, "tokyo", "Tokyo"),
+    (ServiceRegion::Oregon, "oregon", "Oregon"),
 ];
 
 /// The file whose region `demo` the page shows.
@@ -304,7 +304,7 @@ pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleWebElementDemo() -> impl View {
-    let region_sig = LocalSignal::new(Region::Frankfurt);
+    let region_sig = LocalSignal::new(ServiceRegion::Frankfurt);
     DemoPanel::new("pg-mod-web-element-root")
         .control(demo_choice(
             "pg-mod-web-element-region",
@@ -323,9 +323,9 @@ mod tests {
 
     #[test]
     fn health_attrs_add_and_remove_incident_attribute() {
-        let ok = build_attrs(Region::Frankfurt, Health::Operational);
+        let ok = build_attrs(ServiceRegion::Frankfurt, Health::Operational);
         assert!(!ok.0.iter().any(|(k, _)| k == "incident"));
-        let warn = build_attrs(Region::Tokyo, Health::Degraded);
+        let warn = build_attrs(ServiceRegion::Tokyo, Health::Degraded);
         assert!(warn.0.iter().any(|(k, v)| k == "incident" && v == "Elevated queue wait"));
     }
 }

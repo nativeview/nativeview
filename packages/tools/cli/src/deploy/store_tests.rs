@@ -17,7 +17,7 @@ use crate::build::apple::asc_api::AscPlatform;
 use crate::build::apple::ios_device::AscAuthKey;
 use crate::build::package::archive::read_zip_entries;
 use crate::build::package::zip::{write_zip_entries, ZipCompression, ZipEntryInput};
-use crate::net::{HttpBody, HttpError, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MapEnv, MockHttpTransport, RetryPolicy};
+use crate::net::{RequestBody, HttpError, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MapEnv, MockHttpTransport, RetryPolicy};
 use crate::release::encode_pem_block;
 
 use super::apple::{
@@ -58,10 +58,10 @@ fn zero_delay_retry() -> RetryPolicy {
     RetryPolicy { max_attempts: 3, base_delay: Duration::ZERO, max_delay: Duration::ZERO }
 }
 
-fn body_json(body: &HttpBody) -> Value {
+fn body_json(body: &RequestBody) -> Value {
     match body {
-        HttpBody::Bytes(b) => serde_json::from_slice(b).expect("valid JSON body"),
-        other => panic!("expected HttpBody::Bytes, got {other:?}"),
+        RequestBody::Bytes(b) => serde_json::from_slice(b).expect("valid JSON body"),
+        other => panic!("expected RequestBody::Bytes, got {other:?}"),
     }
 }
 
@@ -245,10 +245,10 @@ fn google_play_transactional_edit_supports_base64_sa_rollout_and_notes() {
     assert_eq!(mock.remaining(), 0);
     assert_eq!(mock.requests().len(), 5);
 
-    // Check bundle upload streamed via HttpBody::File.
+    // Check bundle upload streamed via RequestBody::File.
     assert_eq!(mock.requests()[2].method, HttpMethod::Post);
     assert!(mock.requests()[2].url.ends_with("/edits/edit-42/bundles?uploadType=media"));
-    assert!(matches!(mock.requests()[2].body, HttpBody::File(_)));
+    assert!(matches!(mock.requests()[2].body, RequestBody::File(_)));
 
     // Check track PUT has status=inProgress, userFraction=0.25, versionCodes=["30100"], releaseNotes.
     let track_req = &mock.requests()[3];
@@ -334,7 +334,7 @@ struct ZipInspectingTransport {
 impl HttpTransport for ZipInspectingTransport {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         if request.method == HttpMethod::Put
-            && let HttpBody::File(ref path) = request.body
+            && let RequestBody::File(ref path) = request.body
         {
             let entries = read_zip_entries(path).expect("submission zip must be valid");
             self.captured_zip_entries =

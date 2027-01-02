@@ -433,21 +433,32 @@ pub enum IframeReferrerPolicy {
     UnsafeUrl = 7,
 }
 
+/// Every policy with its attribute value, in the order of the codes.
+const REFERRER_POLICIES: [(IframeReferrerPolicy, &str); 8] = [
+    (IframeReferrerPolicy::NoReferrer, "no-referrer"),
+    (IframeReferrerPolicy::NoReferrerWhenDowngrade, "no-referrer-when-downgrade"),
+    (IframeReferrerPolicy::Origin, "origin"),
+    (IframeReferrerPolicy::OriginWhenCrossOrigin, "origin-when-cross-origin"),
+    (IframeReferrerPolicy::SameOrigin, "same-origin"),
+    (IframeReferrerPolicy::StrictOrigin, "strict-origin"),
+    (IframeReferrerPolicy::StrictOriginWhenCrossOrigin, "strict-origin-when-cross-origin"),
+    (IframeReferrerPolicy::UnsafeUrl, "unsafe-url"),
+];
+
+const _: () = {
+    let mut code = 0;
+    while code < REFERRER_POLICIES.len() {
+        assert!(REFERRER_POLICIES[code].0 as usize == code);
+        code += 1;
+    }
+};
+
 impl IframeReferrerPolicy {
     /// Returns the exact W3C HTML `referrerpolicy` attribute value.
     #[must_use]
     #[inline]
     pub const fn as_attr(self) -> &'static str {
-        match self {
-            Self::NoReferrer => "no-referrer",
-            Self::NoReferrerWhenDowngrade => "no-referrer-when-downgrade",
-            Self::Origin => "origin",
-            Self::OriginWhenCrossOrigin => "origin-when-cross-origin",
-            Self::SameOrigin => "same-origin",
-            Self::StrictOrigin => "strict-origin",
-            Self::StrictOriginWhenCrossOrigin => "strict-origin-when-cross-origin",
-            Self::UnsafeUrl => "unsafe-url",
-        }
+        REFERRER_POLICIES[self as usize].1
     }
 
     /// Strictly parses a W3C `referrerpolicy` attribute value, rejecting unknown or injected
@@ -455,16 +466,6 @@ impl IframeReferrerPolicy {
     #[must_use]
     #[inline]
     pub fn from_attr(raw: &str) -> Option<Self> {
-        match raw {
-            "no-referrer" => Some(Self::NoReferrer),
-            "no-referrer-when-downgrade" => Some(Self::NoReferrerWhenDowngrade),
-            "origin" => Some(Self::Origin),
-            "origin-when-cross-origin" => Some(Self::OriginWhenCrossOrigin),
-            "same-origin" => Some(Self::SameOrigin),
-            "strict-origin" => Some(Self::StrictOrigin),
-            "strict-origin-when-cross-origin" => Some(Self::StrictOriginWhenCrossOrigin),
-            "unsafe-url" => Some(Self::UnsafeUrl),
-            _ => None,
-        }
+        REFERRER_POLICIES.into_iter().find(|(_, attr)| *attr == raw).map(|(policy, _)| policy)
     }
 }

@@ -1,8 +1,8 @@
-//! Shared test configuration (`Viewport`, `Polarity`, env inheritance) and structured suite
+//! Shared test configuration (`Viewport`, `ColorScheme`, env inheritance) and structured suite
 //! summary types used by `nativeview-test-driver` and `nv test`.
 
+use nativeview_abi::ColorScheme;
 use std::ffi::OsString;
-use std::fmt;
 
 use nativeview_engine::Viewport;
 use serde::{Deserialize, Serialize};
@@ -21,52 +21,10 @@ const MAX_VIEWPORT_DIM: f32 = 16_384.0;
 const MIN_SCALE_FACTOR: f32 = 0.25;
 const MAX_SCALE_FACTOR: f32 = 8.0;
 
-/// Color scheme polarity for headless and live test runs.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Polarity {
-    /// Light appearance.
-    #[default]
-    Light,
-    /// Dark appearance.
-    Dark,
-}
-
-impl Polarity {
-    /// Parses `"light"` or `"dark"` (case-insensitive, trimmed).
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        let trimmed = raw.trim();
-        if trimmed.eq_ignore_ascii_case("light") {
-            Ok(Self::Light)
-        } else if trimmed.eq_ignore_ascii_case("dark") {
-            Ok(Self::Dark)
-        } else {
-            Err(format!(
-                "invalid polarity '{trimmed}': expected 'light' or 'dark'"
-            ))
-        }
-    }
-
-    /// Canonical lowercase name (`"light"` or `"dark"`).
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Light => "light",
-            Self::Dark => "dark",
-        }
-    }
-
-    /// Returns `true` for [`Polarity::Dark`].
-    #[must_use]
-    pub const fn is_dark(self) -> bool {
-        matches!(self, Self::Dark)
-    }
-}
-
-impl fmt::Display for Polarity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
+/// Parses `"light"` or `"dark"` (case-insensitive, trimmed).
+pub fn parse_polarity(raw: &str) -> Result<ColorScheme, String> {
+    ColorScheme::parse(raw)
+        .ok_or_else(|| format!("invalid polarity '{}': expected 'light' or 'dark'", raw.trim()))
 }
 
 /// Parses `<width>x<height>` or `<width>x<height>@<scale>` into a validated [`Viewport`].
@@ -152,7 +110,7 @@ pub struct DriverConfig {
     /// Logical surface viewport.
     pub viewport: Viewport,
     /// Light or dark color scheme polarity.
-    pub polarity: Polarity,
+    pub polarity: ColorScheme,
     /// Dynamic text scale multiplier (`1.0` = 100%).
     pub text_scale: f32,
 }
@@ -165,7 +123,7 @@ impl Default for DriverConfig {
                 height: 600.0,
                 scale_factor: 1.0,
             },
-            polarity: Polarity::Light,
+            polarity: ColorScheme::Light,
             text_scale: 1.0,
         }
     }
@@ -219,7 +177,7 @@ impl DriverConfig {
         if let Some(raw) = lookup(ENV_POLARITY)
             && !raw.trim().is_empty()
         {
-            cfg.polarity = Polarity::parse(&raw)?;
+            cfg.polarity = parse_polarity(&raw)?;
         }
         if let Some(raw) = lookup(ENV_TEXT_SCALE)
             && !raw.trim().is_empty()
@@ -275,7 +233,7 @@ pub struct SuiteSummary {
     /// Polarity applied for the run (`None` when observing an external live host whose appearance
     /// is owned by the host rather than set by `nv test`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub polarity: Option<Polarity>,
+    pub polarity: Option<ColorScheme>,
     /// Total number of recorded test cases.
     pub total: usize,
     /// Number of passing test cases.
@@ -297,7 +255,7 @@ impl SuiteSummary {
     pub fn from_outcomes(
         mode: impl Into<String>,
         viewport: Viewport,
-        polarity: Polarity,
+        polarity: ColorScheme,
         duration_ms: u64,
         tests: Vec<TestCaseOutcome>,
     ) -> Self {
@@ -316,7 +274,7 @@ impl SuiteSummary {
     pub fn from_raw_metadata(
         mode: impl Into<String>,
         viewport: impl Into<String>,
-        polarity: Option<Polarity>,
+        polarity: Option<ColorScheme>,
         duration_ms: u64,
         tests: Vec<TestCaseOutcome>,
     ) -> Self {
@@ -388,9 +346,9 @@ mod tests {
             assert!(parse_viewport(bad).is_err(), "should reject '{bad}'");
         }
 
-        assert_eq!(Polarity::parse("LIGHT").unwrap(), Polarity::Light);
-        assert_eq!(Polarity::parse(" dark ").unwrap(), Polarity::Dark);
-        assert!(Polarity::parse("sepia").is_err());
+        assert_eq!(parse_polarity("LIGHT").unwrap(), ColorScheme::Light);
+        assert_eq!(parse_polarity(" dark ").unwrap(), ColorScheme::Dark);
+        assert!(parse_polarity("sepia").is_err());
     }
 
     #[test]
@@ -405,7 +363,7 @@ mod tests {
         assert_eq!(cfg.viewport.width, 412.0);
         assert_eq!(cfg.viewport.height, 915.0);
         assert_eq!(cfg.viewport.scale_factor, 3.0);
-        assert_eq!(cfg.polarity, Polarity::Dark);
+        assert_eq!(cfg.polarity, ColorScheme::Dark);
         assert_eq!(cfg.text_scale, 1.5);
 
         assert!(

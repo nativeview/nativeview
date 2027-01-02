@@ -5,7 +5,7 @@ pub mod http;
 pub mod secret;
 
 pub use http::{
-    build_curl_invocation, parse_curl_header_dump, send_with_retry, CurlHttpTransport, HttpBody,
+    build_curl_invocation, parse_curl_header_dump, send_with_retry, CurlHttpTransport, RequestBody,
     HttpError, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MockHttpTransport,
     RecordedRequest, RetryPolicy,
 };

@@ -11,7 +11,7 @@ use nativeview_interop::{
     DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
 };
 
-use crate::convert::edge_to_interop;
+use crate::convert::{edge_from_interop, edge_to_interop};
 use crate::spec::{FlyoutEdge, ScreenRect};
 
 use super::anchor::ScreenAnchorRect;
@@ -565,14 +565,7 @@ impl DetentMorphEngine {
                     .clamp(work.x + margin, (work.x + work.width - margin - r.width).max(work.x + margin));
                 r.x = rtl_x;
             }
-            let edge = match placed.resolved_edge {
-                nativeview_interop::FlyoutEdge::Auto => FlyoutEdge::Auto,
-                nativeview_interop::FlyoutEdge::Top => FlyoutEdge::Top,
-                nativeview_interop::FlyoutEdge::Bottom => FlyoutEdge::Bottom,
-                nativeview_interop::FlyoutEdge::Left => FlyoutEdge::Left,
-                nativeview_interop::FlyoutEdge::Right => FlyoutEdge::Right,
-            };
-            (r, edge)
+            (r, edge_from_interop(placed.resolved_edge))
         };
 
         let snapped = snap_rect_to_scale(placed_rect, work, self.anchor.scale_factor);

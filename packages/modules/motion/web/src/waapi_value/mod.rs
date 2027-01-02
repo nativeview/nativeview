@@ -34,7 +34,7 @@ pub(crate) use authored::{
 };
 pub use follower::compile_waapi_value;
 pub use merge::{
-    eval_plan_scalar_at, format_group_value, merge_transform_group, ChannelInput, MergeOutcome,
+    eval_plan_scalar_at, format_group_value, merge_transform_group, ChannelInput, GroupMerge,
     MergedTrack, TransformGroupKind,
 };
 

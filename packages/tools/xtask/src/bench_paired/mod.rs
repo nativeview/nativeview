@@ -37,7 +37,7 @@ use self::report::{
     render_markdown,
 };
 use self::runner::{RunnerConfig, execute_scheduled_trial};
-use self::schedule::{CommandSpec, Variant, build_schedule};
+use self::schedule::{CommandSpec, BenchSide, build_schedule};
 use self::stats::{MAX_BLOCKS, Verdict, overall_verdict};
 
 /// Default deterministic PRNG seed (`"NVPAIRED"` in ASCII).
@@ -280,8 +280,8 @@ pub fn run_paired_bench(args: &BenchPairedArgs) -> Result<PairedBenchOutcome, St
 
     for scheduled in schedule {
         let spec = match scheduled.variant {
-            Variant::A => &spec_a,
-            Variant::B => &spec_b,
+            BenchSide::A => &spec_a,
+            BenchSide::B => &spec_b,
         };
         let (sample, status) = execute_scheduled_trial(scheduled, spec, &runner_cfg)?;
         if !observed_perf_status {

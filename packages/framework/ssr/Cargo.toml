@@ -20,6 +20,7 @@ hyper = ["dep:nativeview-http-hyper", "dep:nativeview-query-view", "dep:tokio"]
 wasip2 = ["dep:nativeview-http-wasip2", "dep:nativeview-query-view"]
 
 [dependencies]
+nativeview-codec = { workspace = true }
 nativeview-server = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-abi = { workspace = true }

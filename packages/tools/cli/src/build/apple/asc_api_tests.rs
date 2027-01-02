@@ -12,15 +12,15 @@ use ring::signature::{
 };
 use serde_json::{json, Value};
 
-use crate::net::{HttpBody, HttpMethod, MockHttpTransport};
+use crate::net::{RequestBody, HttpMethod, MockHttpTransport};
 use crate::release::encode_pem_block;
 
 use super::*;
 
-fn req_body_json(body: &HttpBody) -> Value {
+fn req_body_json(body: &RequestBody) -> Value {
     match body {
-        HttpBody::Bytes(b) => serde_json::from_slice(b).expect("valid JSON request body"),
-        other => panic!("expected HttpBody::Bytes, got {other:?}"),
+        RequestBody::Bytes(b) => serde_json::from_slice(b).expect("valid JSON request body"),
+        other => panic!("expected RequestBody::Bytes, got {other:?}"),
     }
 }
 

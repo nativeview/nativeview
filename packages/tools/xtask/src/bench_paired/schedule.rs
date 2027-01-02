@@ -68,12 +68,12 @@ impl SplitMix64 {
 /// Which benchmark variant is executed in a trial slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
-pub enum Variant {
+pub enum BenchSide {
     A,
     B,
 }
 
-impl Variant {
+impl BenchSide {
     /// Returns `"A"` or `"B"`.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -83,7 +83,7 @@ impl Variant {
     }
 }
 
-impl fmt::Display for Variant {
+impl fmt::Display for BenchSide {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
@@ -102,10 +102,10 @@ pub enum BlockOrientation {
 
 impl BlockOrientation {
     /// Returns the exact 4-slot execution sequence for this block.
-    pub const fn slots(self) -> [Variant; 4] {
+    pub const fn slots(self) -> [BenchSide; 4] {
         match self {
-            Self::Abba => [Variant::A, Variant::B, Variant::B, Variant::A],
-            Self::Baab => [Variant::B, Variant::A, Variant::A, Variant::B],
+            Self::Abba => [BenchSide::A, BenchSide::B, BenchSide::B, BenchSide::A],
+            Self::Baab => [BenchSide::B, BenchSide::A, BenchSide::A, BenchSide::B],
         }
     }
 
@@ -137,8 +137,8 @@ pub struct ScheduledTrial {
     pub is_warmup: bool,
     /// Orientation of the enclosing 4-trial block (`ABBA` or `BAAB`).
     pub orientation: BlockOrientation,
-    /// Variant (`A` = baseline, `B` = candidate) executed in this slot.
-    pub variant: Variant,
+    /// BenchSide (`A` = baseline, `B` = candidate) executed in this slot.
+    pub variant: BenchSide,
 }
 
 /// Builds the complete deterministic warmup + measured A/B/B/A trial schedule.

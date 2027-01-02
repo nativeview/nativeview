@@ -1,7 +1,7 @@
 //! Document serialization and hydration through the public SSR entry points.
 use nativeview_backend_web::{StreamingError, WebBackend};
 use nativeview_ssr::{
-    HydrationStrategy, ReactiveSsr, RenderMode, SsrError, SsrPageOptions, StreamingSuspense,
+    HydrationMode, ReactiveSsr, RenderMode, SsrError, SsrPageOptions, StreamingSuspense,
     extract_state_snapshot, push_state_snapshot_tag,
 };
 use nativeview_view::{Node, Text};
@@ -127,7 +127,7 @@ fn page_resource_urls_follow_the_web_url_policy_even_with_direct_field_edits() {
             page().with_async_boot_src(url),
             page()
                 .with_async_boot_src(url)
-                .with_hydration_strategy(HydrationStrategy::Intent),
+                .with_hydration_strategy(HydrationMode::Intent),
             extra,
         ] {
             assert!(

@@ -1,5 +1,6 @@
 //! Staged (`Stage::Post1B1D`) single-file AST checks unified onto `patterns::MirrorAtom`:
-//! - compact integer-discriminant `match` (`>= 3` arms),
+//! - compact integer-discriminant `match` (`>= 3` arms, one code for each variant: a rank or a size
+//!   that several variants share, or a variant that several numbers lead to, is no code of an enum),
 //! - core enum `<->` string literal tables (`>= 3` arms in `packages/core/{tables,components}`).
 //!
 //! Mirrored bidirectional pairs are now handled cross-file by `fingerprint.rs` (zero double-reporting).
@@ -184,7 +185,7 @@ fn record_fn_profile(
                     }
                 }
             }
-            if !overflowed {
+            if !overflowed && is_one_to_one(&match_pairs) {
                 self.pairs.extend(match_pairs);
             }
             visit::visit_expr_match(self, m);
@@ -203,4 +204,12 @@ fn record_fn_profile(
             pairs: scan.pairs,
         });
     }
+}
+
+/// Whether no two pairs have a side in common.
+fn is_one_to_one(pairs: &[(MirrorAtom, MirrorAtom)]) -> bool {
+    let pairs: BTreeSet<_> = pairs.iter().collect();
+    let left: BTreeSet<_> = pairs.iter().map(|(l, _)| l).collect();
+    let right: BTreeSet<_> = pairs.iter().map(|(_, r)| r).collect();
+    left.len() == pairs.len() && right.len() == pairs.len()
 }

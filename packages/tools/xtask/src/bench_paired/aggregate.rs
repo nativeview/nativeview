@@ -5,7 +5,7 @@ use super::BenchPairedArgs;
 use super::metrics::TrialSample;
 use super::perf::PerfCounterStatus;
 use super::report::BlockSummary;
-use super::schedule::Variant;
+use super::schedule::BenchSide;
 use super::stats::{
     MetricAnalysis, MetricDirection, MetricUnit, PairedMetricInput, StatsConfig,
     analyze_paired_metric, min_bootstrap_resamples,
@@ -37,8 +37,8 @@ pub fn aggregate_measured_blocks(
         {
             orientation = Some(t.orientation);
             match t.variant {
-                Variant::A => a_runs.push(t),
-                Variant::B => b_runs.push(t),
+                BenchSide::A => a_runs.push(t),
+                BenchSide::B => b_runs.push(t),
             }
         }
         if a_runs.len() != 2 || b_runs.len() != 2 {

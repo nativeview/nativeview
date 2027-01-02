@@ -660,3 +660,18 @@ fn core_enum_to_float_tables_are_not_keyword_tables() {
     scan_match_tables("packages/core/tables/src/shape/morph.rs", &strings, &ast, &mut v);
     assert_eq!(v.len(), 1, "string keyword tables in core are still reported");
 }
+
+#[test]
+fn a_discriminant_table_gives_each_variant_a_number_of_its_own() {
+    let scan = |body: &str| {
+        let src = format!("fn f(x: X) -> Y {{ match x {{ {body} }} }}");
+        let ast = syn::parse_file(&src).expect("valid");
+        let mut v = Vec::new();
+        scan_match_tables("packages/modules/x/src/lib.rs", &src, &ast, &mut v);
+        v.len()
+    };
+    assert_eq!(scan("K::A => 0, K::B => 1, K::C => 2"), 1, "the codes of an enum");
+    assert_eq!(scan("0 => K::A, 1 => K::B, 2 => K::C, _ => K::A"), 1, "the way back, with a fallback");
+    assert_eq!(scan("K::A => 0, K::B | K::C => 1, K::D => 2"), 0, "a rank that two variants share");
+    assert_eq!(scan("1 => K::One, 2 | 3 => K::Few, 4 => K::Many"), 0, "the plural rule of a language");
+}

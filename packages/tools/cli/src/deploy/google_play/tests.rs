@@ -11,7 +11,7 @@ use nativeview_cli::manifest::{GooglePlayDeploySection, NvManifest};
 use serde_json::{json, Value};
 
 use crate::build::package::zip::{write_zip_entries, ZipCompression, ZipEntryInput};
-use crate::net::{HttpBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
+use crate::net::{RequestBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
 use crate::release::encode_pem_block;
 
 use super::inspect::{
@@ -308,7 +308,7 @@ fn google_play_halted_status_halts_explicit_version_code_and_rejects_missing_ver
     assert!(out.uploaded.is_empty());
     assert_eq!(mock.requests().len(), 4);
     let track_body: Value = match &mock.requests()[2].body {
-        HttpBody::Bytes(b) => serde_json::from_slice(b).unwrap(),
+        RequestBody::Bytes(b) => serde_json::from_slice(b).unwrap(),
         other => panic!("expected bytes body, got {other:?}"),
     };
     assert_eq!(track_body["releases"][0]["status"], json!("halted"));

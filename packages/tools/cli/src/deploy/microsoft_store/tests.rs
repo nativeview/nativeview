@@ -9,7 +9,7 @@ use nativeview_cli::manifest::NvManifest;
 use serde_json::{json, Value};
 
 use crate::build::package::zip::{write_zip_entries, ZipCompression, ZipEntryInput};
-use crate::net::{HttpBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
+use crate::net::{RequestBody, HttpMethod, MapEnv, MockHttpTransport, RetryPolicy};
 
 use super::payload::{
     classify_msix_arch, inspect_msix_package, parse_partner_center_tdf, update_submission_packages,
@@ -83,10 +83,10 @@ fn zero_retry() -> RetryPolicy {
     RetryPolicy { max_attempts: 3, base_delay: Duration::ZERO, max_delay: Duration::ZERO }
 }
 
-fn body_json(body: &HttpBody) -> Value {
+fn body_json(body: &RequestBody) -> Value {
     match body {
-        HttpBody::Bytes(b) => serde_json::from_slice(b).expect("valid JSON body"),
-        other => panic!("expected HttpBody::Bytes, got {other:?}"),
+        RequestBody::Bytes(b) => serde_json::from_slice(b).expect("valid JSON body"),
+        other => panic!("expected RequestBody::Bytes, got {other:?}"),
     }
 }
 

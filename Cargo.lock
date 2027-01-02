@@ -9159,6 +9159,7 @@ dependencies = [
  "nativeview-app",
  "nativeview-backend-web",
  "nativeview-backend-web-runtime",
+ "nativeview-codec",
  "nativeview-engine",
  "nativeview-http-hyper",
  "nativeview-http-wasip2",

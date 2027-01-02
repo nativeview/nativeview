@@ -2,12 +2,12 @@
 
 use nativeview_backend_web::WebBackend;
 use nativeview_ssr::{
-    replay_page_script_csp, HydrationMode, HydrationStrategy, ReactiveSsr, RenderMode,
+    replay_page_script_csp, HydrationMode, ReactiveSsr, RenderMode,
     RouteDelivery, SsrPageOptions, WebHydrationMode, HYDRATE_SCRIPT_CSP,
 };
 use nativeview_view::Text;
 
-fn page(render: RenderMode, hydration: HydrationStrategy) -> SsrPageOptions {
+fn page(render: RenderMode, hydration: HydrationMode) -> SsrPageOptions {
     SsrPageOptions::new("workspace", WebBackend::new)
         .with_async_boot_src("/boot.js?a=1&b=2")
         .with_route(&render, |render| RouteDelivery {
@@ -21,7 +21,7 @@ fn static_and_client_routes_never_run_a_request_factory() {
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
     for mode in [RenderMode::Ssg, RenderMode::Spa, RenderMode::Ssr] {
         let generated = calls.clone();
-        let options = page(mode, HydrationStrategy::Load)
+        let options = page(mode, HydrationMode::Load)
             .prerender(move || {
                 generated.set(generated.get() + 1);
                 Text("prebuilt")
@@ -42,7 +42,7 @@ fn static_and_client_routes_never_run_a_request_factory() {
     }
     assert_eq!(calls.get(), 3);
     assert!(
-        ReactiveSsr::render_to_string(&page(RenderMode::Ssg, HydrationStrategy::Load), || Text(
+        ReactiveSsr::render_to_string(&page(RenderMode::Ssg, HydrationMode::Load), || Text(
             "private"
         ))
         .is_err()
@@ -51,7 +51,7 @@ fn static_and_client_routes_never_run_a_request_factory() {
 
 #[test]
 fn forbidden_cannot_reuse_protected_html() {
-    let options = page(RenderMode::Ssg, HydrationStrategy::Load)
+    let options = page(RenderMode::Ssg, HydrationMode::Load)
         .prerender(|| Text("protected"))
         .unwrap()
         .forbidden();
@@ -64,8 +64,8 @@ fn forbidden_cannot_reuse_protected_html() {
 #[test]
 fn delayed_boot_arms_one_queue_before_startup_and_respects_static_documents() {
     for (strategy, label) in [
-        (HydrationStrategy::Paint, "paint"),
-        (HydrationStrategy::Intent, "intent"),
+        (HydrationMode::Paint, "paint"),
+        (HydrationMode::Intent, "intent"),
     ] {
         let options = page(RenderMode::Ssr, strategy).with_style_nonce("request-nonce");
         let html = ReactiveSsr::render_to_string(&options, || Text("hi")).unwrap();
@@ -86,11 +86,11 @@ fn delayed_boot_arms_one_queue_before_startup_and_respects_static_documents() {
 
 #[test]
 fn empty_spa_mount_never_waits_for_interaction_and_mutations_invalidate_static_bytes() {
-    let spa = page(RenderMode::Spa, HydrationStrategy::Intent);
+    let spa = page(RenderMode::Spa, HydrationMode::Intent);
     let html = ReactiveSsr::render_to_string(&spa, || Text("private")).unwrap();
     assert!(html.contains("type=\"module\" async"));
     assert!(!html.contains("data-nv-boot-strategy=\"intent\""));
-    let cached = page(RenderMode::Ssg, HydrationStrategy::Intent)
+    let cached = page(RenderMode::Ssg, HydrationMode::Intent)
         .with_async_boot_src("  /boot.js  ")
         .prerender(|| Text("one")).unwrap();
     let html = std::str::from_utf8(cached.generated_html().unwrap()).unwrap();

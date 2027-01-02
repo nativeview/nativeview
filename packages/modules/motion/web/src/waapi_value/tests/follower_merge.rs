@@ -152,7 +152,7 @@ fn merge_transform_group_static_and_single_channel_passthrough() {
     );
     assert_eq!(
         static_out,
-        MergeOutcome::StaticHold { property: "translate", value: "12px -8px".to_owned() },
+        GroupMerge::StaticHold { property: "translate", value: "12px -8px".to_owned() },
     );
 
     // Single infinite alternate channel + static Y preserves native `iterations: Infinity` & `Alternate`.
@@ -167,7 +167,7 @@ fn merge_transform_group_static_and_single_channel_passthrough() {
         ],
     );
     match single {
-        MergeOutcome::Composited { property, tracks, seek_ms, .. } => {
+        GroupMerge::Composited { property, tracks, seek_ms, .. } => {
             assert_eq!(property, "translate");
             assert_eq!(seek_ms, 35.0);
             assert_eq!(tracks.len(), 1);
@@ -197,7 +197,7 @@ fn merge_transform_group_unifies_multi_axis_different_durations_and_authored_tra
         ],
     );
     match merged {
-        MergeOutcome::Composited { property, tracks, hold_value, total_ms, seek_ms } => {
+        GroupMerge::Composited { property, tracks, hold_value, total_ms, seek_ms } => {
             assert_eq!(property, "translate");
             assert_eq!(seek_ms, 0.0);
             assert_eq!(tracks.len(), 1);
@@ -226,7 +226,7 @@ fn merge_transform_group_unifies_multi_axis_different_durations_and_authored_tra
         ],
     );
     match authored_merged {
-        MergeOutcome::Composited { property, tracks, hold_value, .. } => {
+        GroupMerge::Composited { property, tracks, hold_value, .. } => {
             assert_eq!(property, "transform");
             assert_eq!(tracks.len(), 1);
             assert_eq!(tracks[0].keyframes[0].1, "translate(0px,0px) scale(1.00000,1.00000) rotate(15deg) skewX(5deg)");
@@ -257,7 +257,7 @@ fn merge_transform_group_infinite_combinations_and_incompatible_fallback() {
             ChannelInput { channel: MotionChannel::TranslateY, root: r1, current: 0.0, active: Some((fin_200, 0.0)) },
         ],
     ) {
-        MergeOutcome::Composited { property, tracks, total_ms, .. } => {
+        GroupMerge::Composited { property, tracks, total_ms, .. } => {
             assert_eq!(property, "translate");
             assert_eq!(total_ms, f64::INFINITY);
             assert_eq!(tracks.len(), 2);
@@ -287,7 +287,7 @@ fn merge_transform_group_infinite_combinations_and_incompatible_fallback() {
             ChannelInput { channel: MotionChannel::TranslateY, root: r1, current: 0.0, active: Some((inf_300.clone(), 0.0)) },
         ],
     ) {
-        MergeOutcome::Composited { tracks, .. } => {
+        GroupMerge::Composited { tracks, .. } => {
             assert_eq!(tracks.len(), 1);
             assert_eq!(tracks[0].iterations, f64::INFINITY);
             assert_eq!(tracks[0].keyframes.first().unwrap().1, "0px 0px");
@@ -309,7 +309,7 @@ fn merge_transform_group_infinite_combinations_and_incompatible_fallback() {
                 ChannelInput { channel: MotionChannel::TranslateY, root: r1, current: 0.0, active: Some((inf_470, 0.0)) },
             ],
         ),
-        MergeOutcome::FallbackCustomProps,
+        GroupMerge::FallbackCustomProps,
     );
 }
 
@@ -421,7 +421,7 @@ fn merge_transform_group_does_not_freeze_past_iteration_32() {
             ChannelInput { channel: MotionChannel::TranslateY, root: r1, current: 0.0, active: Some((fin_100, 0.0)) },
         ],
     ) {
-        MergeOutcome::Composited { tracks, .. } => {
+        GroupMerge::Composited { tracks, .. } => {
             assert_eq!(tracks.len(), 1);
             assert!(
                 tracks[0].keyframes.len() > 20,

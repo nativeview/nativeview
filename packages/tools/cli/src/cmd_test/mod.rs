@@ -4,6 +4,7 @@
 mod cargo;
 mod live;
 
+use nativeview_abi::ColorScheme;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,7 +12,7 @@ use std::time::Duration;
 use clap::Args as ClapArgs;
 use nativeview_test_driver::protocol::{DriverClient, DriverSpec, run_spec_headless};
 use nativeview_test_driver::suite::{
-    DriverConfig, Polarity, SuiteSummary, TestStatus, format_viewport, matches_filter,
+    DriverConfig, SuiteSummary, TestStatus, format_viewport, matches_filter, parse_polarity,
     parse_viewport,
 };
 use serde::Serialize;
@@ -125,8 +126,8 @@ impl ResolvedTestConfig {
         }
         let viewport = parse_viewport(args.viewport.as_deref().unwrap_or(DEFAULT_VIEWPORT))?;
         let polarity = match args.polarity.as_deref() {
-            Some(raw) => Polarity::parse(raw)?,
-            None => Polarity::Light,
+            Some(raw) => parse_polarity(raw)?,
+            None => ColorScheme::Light,
         };
         if args.timeout == 0 {
             return Err("invalid --timeout 0: timeout must be at least 1 second".to_owned());
@@ -157,7 +158,7 @@ struct ListReport<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     viewport: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    polarity: Option<Polarity>,
+    polarity: Option<ColorScheme>,
     total: usize,
     tests: Vec<String>,
 }
@@ -292,8 +293,8 @@ fn emit_summary(summary: &SuiteSummary, json: bool) -> Result<(), String> {
 
     match summary.polarity {
         Some(polarity) => println!(
-            "nv test [{}] viewport={} polarity={polarity}",
-            summary.mode, summary.viewport
+            "nv test [{}] viewport={} polarity={}",
+            summary.mode, summary.viewport, polarity.as_str()
         ),
         None => println!("nv test [{}] viewport={}", summary.mode, summary.viewport),
     }
@@ -357,7 +358,7 @@ mod tests {
         assert_eq!(cfg.driver_config.viewport.width, 390.0);
         assert_eq!(cfg.driver_config.viewport.height, 844.0);
         assert_eq!(cfg.driver_config.viewport.scale_factor, 2.0);
-        assert_eq!(cfg.driver_config.polarity, Polarity::Dark);
+        assert_eq!(cfg.driver_config.polarity, ColorScheme::Dark);
         assert_eq!(cfg.timeout, Duration::from_secs(15));
         assert!(parsed.args.json);
         assert!(parsed.args.list);

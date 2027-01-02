@@ -1,7 +1,7 @@
 //! Regression tests proving streaming `<QuerySuspense>` SSR keeps `seq=0` strictly consistent
 //! with the emitted Suspense fallback shell even when a pending query settles before
 //! `dehydrate_initial_stream_chunk`, delivering the settled `NV0Q` payload in chunk 1 alongside
-//! the replacement slot HTML, and verifying `HydrationStrategy::Intent`/`Paint` in streaming SSR.
+//! the replacement slot HTML, and verifying `HydrationMode::Intent`/`Paint` in streaming SSR.
 
 use core::time::Duration;
 use std::sync::atomic::{AtomicUsize, Ordering};

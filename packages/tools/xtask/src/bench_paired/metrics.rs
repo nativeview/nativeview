@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::schedule::{BlockOrientation, Variant};
+use super::schedule::{BlockOrientation, BenchSide};
 
 /// Default 60 Hz frame deadline in milliseconds (`1000 / 60 ≈ 16.67 ms`).
 pub const DEFAULT_JANK_60HZ_MS: f64 = 16.67;
@@ -30,7 +30,7 @@ pub struct TrialSample {
     pub slot_in_block: usize,
     pub is_warmup: bool,
     pub orientation: BlockOrientation,
-    pub(crate) variant: Variant,
+    pub(crate) variant: BenchSide,
     pub wall_time_ns: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_time_ns: Option<u64>,

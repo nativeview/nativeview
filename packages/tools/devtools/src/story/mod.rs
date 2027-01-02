@@ -142,6 +142,16 @@ impl FindingKind {
         }
     }
 
+    /// The kind of an issue the accessibility audit reports, if a story reports it as well.
+    pub(crate) fn of_a11y_issue(code: &str) -> Option<Self> {
+        if code == "MISSING_NAME" {
+            return Some(Self::MissingA11yName);
+        }
+        [Self::LowContrast, Self::HeadingSkip, Self::HiddenFocusable, Self::DuplicateTestId]
+            .into_iter()
+            .find(|kind| kind.code() == code)
+    }
+
     /// Returns `true` for geometric layout findings produced directly by the width sweep.
     #[inline]
     pub const fn is_geometry(self) -> bool {

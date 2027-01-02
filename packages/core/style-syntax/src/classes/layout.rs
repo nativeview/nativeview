@@ -13,7 +13,6 @@ use crate::classes::utility::{
     SizeProperty, SizeValue, SpacingEdge, SpacingValue, UtilityDecl, ZIndexValue,
 };
 use crate::classes::variant::is_valid_scope_name;
-use crate::css::LengthUnit;
 use crate::css::value::{parse_css_length, strip_call_ci};
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
@@ -203,12 +202,7 @@ pub(crate) fn try_parse_layout(
                         format!("invalid fading-edge length `{rest}` in `{raw}` (expected pixel, scale, rem, or custom var)"),
                     ));
                 }
-                SpacingValue::Length(len)
-                    if !matches!(
-                        len.unit,
-                        LengthUnit::Px | LengthUnit::Unitless | LengthUnit::Rem | LengthUnit::Em | LengthUnit::Ch
-                    ) =>
-                {
+                SpacingValue::Length(len) if !len.unit.is_px_or_font() => {
                     return Err(StyleSyntaxError::new(
                         span,
                         format!("invalid fading-edge unit in `{raw}` (expected `px`, `rem`, `em`, or `ch`)"),

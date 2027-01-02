@@ -159,15 +159,7 @@ fn run_devtools_a11y<E: StoreLayoutEngine>(
         }
         // `SMALL_TOUCH_TARGET` is superseded by `check_interactive_targets` (44×44 touch / 24×24
         // mouse sharing `small_target_message_for`) so there are zero duplicate findings.
-        let kind = match issue.code.as_str() {
-            "MISSING_NAME" => FindingKind::MissingA11yName,
-            "LOW_CONTRAST" => FindingKind::LowContrast,
-            "HEADING_SKIP" => FindingKind::HeadingSkip,
-            "HIDDEN_FOCUSABLE" => FindingKind::HiddenFocusable,
-            "DUPLICATE_TEST_ID" => FindingKind::DuplicateTestId,
-            "SMALL_TOUCH_TARGET" => continue,
-            _ => continue,
-        };
+        let Some(kind) = FindingKind::of_a11y_issue(&issue.code) else { continue };
         // Filter out nodes that are hidden/closed/opacity-0/inert (except `HIDDEN_FOCUSABLE`
         // which specifically checks focusables inside non-inert `aria-hidden` subtrees).
         let Some(vis) = tree.state_of(issue.node_id) else {

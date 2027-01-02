@@ -18,7 +18,7 @@ use super::report::{
     format_unix_secs_utc, render_console, render_markdown,
 };
 use super::schedule::{
-    BlockOrientation, CommandSpec, SplitMix64, Variant, build_schedule, split_shell_words,
+    BlockOrientation, CommandSpec, SplitMix64, BenchSide, build_schedule, split_shell_words,
 };
 use super::stats::{
     MAX_BLOCKS, MetricDirection, MetricUnit, PairedMetricInput, StatsConfig, Verdict,
@@ -45,21 +45,21 @@ fn schedule_enforces_exact_abba_ordering_and_deterministic_randomization() {
     assert_eq!(fixed.len(), 16);
 
     // Warmup block 0: A, B, B, A
-    let warmup: Vec<Variant> = fixed
+    let warmup: Vec<BenchSide> = fixed
         .iter()
         .filter(|t| t.is_warmup)
         .map(|t| t.variant)
         .collect();
-    assert_eq!(warmup, vec![Variant::A, Variant::B, Variant::B, Variant::A]);
+    assert_eq!(warmup, vec![BenchSide::A, BenchSide::B, BenchSide::B, BenchSide::A]);
 
     // Every measured block is strictly A, B, B, A with balanced slot time averages (0+3 == 1+2).
     for block in 0..3 {
-        let slots: Vec<Variant> = fixed
+        let slots: Vec<BenchSide> = fixed
             .iter()
             .filter(|t| !t.is_warmup && t.block_index == block)
             .map(|t| t.variant)
             .collect();
-        assert_eq!(slots, vec![Variant::A, Variant::B, Variant::B, Variant::A]);
+        assert_eq!(slots, vec![BenchSide::A, BenchSide::B, BenchSide::B, BenchSide::A]);
     }
 
     // Randomized orientation is deterministic for a fixed seed and always counterbalanced per block.
@@ -70,15 +70,15 @@ fn schedule_enforces_exact_abba_ordering_and_deterministic_randomization() {
     let mut saw_abba = false;
     let mut saw_baab = false;
     for chunk in rand1.as_chunks::<4>().0 {
-        let seq: Vec<Variant> = chunk.iter().map(|t| t.variant).collect();
+        let seq: Vec<BenchSide> = chunk.iter().map(|t| t.variant).collect();
         match chunk[0].orientation {
             BlockOrientation::Abba => {
                 saw_abba = true;
-                assert_eq!(seq, vec![Variant::A, Variant::B, Variant::B, Variant::A]);
+                assert_eq!(seq, vec![BenchSide::A, BenchSide::B, BenchSide::B, BenchSide::A]);
             }
             BlockOrientation::Baab => {
                 saw_baab = true;
-                assert_eq!(seq, vec![Variant::B, Variant::A, Variant::A, Variant::B]);
+                assert_eq!(seq, vec![BenchSide::B, BenchSide::A, BenchSide::A, BenchSide::B]);
             }
         }
     }
@@ -598,7 +598,7 @@ fn exact_hl_above_64_bonferroni_tail_guard_perf_completeness_and_reserved_env() 
         slot_in_block: 0,
         is_warmup: false,
         orientation: BlockOrientation::Abba,
-        variant: Variant::A,
+        variant: BenchSide::A,
         wall_time_ns: 1_000,
         cpu_time_ns: Some(900),
         peak_rss_bytes: Some(4096),
@@ -610,7 +610,7 @@ fn exact_hl_above_64_bonferroni_tail_guard_perf_completeness_and_reserved_env() 
     let sample_b = TrialSample {
         run_index: 1,
         slot_in_block: 1,
-        variant: Variant::B,
+        variant: BenchSide::B,
         ..sample_a.clone()
     };
     let err_empty = validate_metric_completeness(

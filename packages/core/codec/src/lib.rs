@@ -76,6 +76,7 @@ pub mod json;
 pub mod media_type;
 pub mod raster;
 mod reader;
+pub mod route_delivery;
 mod traits;
 pub mod transport;
 pub mod web_url;

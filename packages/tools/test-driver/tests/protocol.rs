@@ -1,3 +1,4 @@
+use nativeview_abi::ColorScheme;
 use std::cell::Cell;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -11,7 +12,7 @@ use nativeview_test_driver::protocol::{
     DriverClient, DriverRequest, DriverResponse, DriverServer, DriverSession, DriverSpec,
     DriverStep, FixtureNode, Locator, MAX_FRAME_BYTES, ScriptedCase, run_spec_headless,
 };
-use nativeview_test_driver::suite::{DriverConfig, Polarity, TestStatus, parse_viewport};
+use nativeview_test_driver::suite::{DriverConfig, TestStatus, parse_viewport};
 use nativeview_test_driver::{AriaRole, HostDriver, TestDriver};
 use nativeview_view::{AriaProps, Node, Text};
 
@@ -21,7 +22,7 @@ fn driver_session_executes_interactions_assertions_and_handles_missing_targets_s
     let taps_cb = Rc::clone(&taps);
     let cfg = DriverConfig {
         viewport: parse_viewport("420x800@2").expect("viewport"),
-        polarity: Polarity::Dark,
+        polarity: ColorScheme::Dark,
         text_scale: 1.0,
     };
     let driver = TestDriver::with_config(cfg, move || {
@@ -34,7 +35,7 @@ fn driver_session_executes_interactions_assertions_and_handles_missing_targets_s
             .child(Text("Continue"))
     });
     let mut session = DriverSession::new(driver, cfg.polarity);
-    assert_eq!(session.polarity(), Polarity::Dark);
+    assert_eq!(session.polarity(), ColorScheme::Dark);
     assert_eq!(session.driver().host().viewport().width, 420.0);
 
     // Role locator with `label: None` matches via TextMatch::Any.
@@ -210,7 +211,7 @@ fn tcp_driver_server_and_client_roundtrip_list_suite_and_steps() {
     let mut server =
         DriverServer::bind("127.0.0.1:0", DriverConfig::default()).expect("bind server");
     server.register("ui::viewport_check", |cfg| {
-        if cfg.viewport.width == 390.0 && cfg.polarity == Polarity::Dark {
+        if cfg.viewport.width == 390.0 && cfg.polarity == ColorScheme::Dark {
             Ok(())
         } else {
             Err(format!("unexpected cfg: {:?}", cfg))
@@ -228,7 +229,7 @@ fn tcp_driver_server_and_client_roundtrip_list_suite_and_steps() {
                 .aria(AriaProps::new().role(AriaRole::Button).label("Go"))
                 .child(Text("Go"))
         });
-        let mut session = DriverSession::new(driver, Polarity::Light);
+        let mut session = DriverSession::new(driver, ColorScheme::Light);
         server
             .serve_one(Some(&mut session))
             .expect("serve client");
@@ -246,12 +247,12 @@ fn tcp_driver_server_and_client_roundtrip_list_suite_and_steps() {
         .run_suite(
             Some("viewport".into()),
             Some("390x844".into()),
-            Some(Polarity::Dark),
+            Some(ColorScheme::Dark),
         )
         .expect("run filtered suite");
     assert_eq!(filtered.total, 1);
     assert_eq!(filtered.passed, 1);
-    assert_eq!(filtered.polarity, Some(Polarity::Dark));
+    assert_eq!(filtered.polarity, Some(ColorScheme::Dark));
     assert!(filtered.all_passed());
 
     let step_resp = client
@@ -418,7 +419,7 @@ fn double_tap_collapsing_target_and_invalid_bounds_or_fixture_fail_safely() {
                     .child(Text("Vanish")),
             )
     });
-    let mut session = DriverSession::new(driver, Polarity::Light);
+    let mut session = DriverSession::new(driver, ColorScheme::Light);
     let res = session.execute(&DriverStep::DoubleTap {
         target: Locator::TestId {
             id: "vanish".into(),
@@ -433,7 +434,7 @@ fn double_tap_collapsing_target_and_invalid_bounds_or_fixture_fail_safely() {
             .height(Length::points(40.0))
             .test_id("box")
     });
-    let mut static_session = DriverSession::new(static_driver, Polarity::Light);
+    let mut static_session = DriverSession::new(static_driver, ColorScheme::Light);
     let nan_bound = static_session.execute(&DriverStep::AssertRect {
         target: Locator::TestId { id: "box".into() },
         min_width: Some(f32::NAN),

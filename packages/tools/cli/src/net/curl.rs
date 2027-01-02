@@ -1,5 +1,5 @@
 //! Production [`HttpTransport`] backed by `curl --config -`, passing secret headers strictly on
-//! stdin and streaming `HttpBody::File` via `--upload-file` (PUT) or `--data-binary @path` (POST).
+//! stdin and streaming `RequestBody::File` via `--upload-file` (PUT) or `--data-binary @path` (POST).
 
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use super::http::{HttpBody, HttpError, HttpMethod, HttpRequest, HttpResponse, HttpTransport};
+use super::http::{RequestBody, HttpError, HttpMethod, HttpRequest, HttpResponse, HttpTransport};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -109,14 +109,14 @@ pub fn build_curl_invocation(
     }
 
     let body_path: Option<&Path> = match &request.body {
-        HttpBody::Empty => None,
-        HttpBody::Bytes(_) => {
+        RequestBody::Empty => None,
+        RequestBody::Bytes(_) => {
             let p = bytes_body_path.ok_or_else(|| {
-                HttpError::InvalidRequest("missing temp file path for HttpBody::Bytes".to_owned())
+                HttpError::InvalidRequest("missing temp file path for RequestBody::Bytes".to_owned())
             })?;
             Some(p)
         }
-        HttpBody::File(p) => Some(p.as_path()),
+        RequestBody::File(p) => Some(p.as_path()),
     };
 
     match (request.method, body_path) {
@@ -276,7 +276,7 @@ pub(crate) fn write_stdin_and_wait(
 
 impl HttpTransport for CurlHttpTransport {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
-        if let HttpBody::File(ref path) = request.body
+        if let RequestBody::File(ref path) = request.body
             && !path.is_file()
         {
             return Err(HttpError::InvalidRequest(format!(
@@ -287,8 +287,8 @@ impl HttpTransport for CurlHttpTransport {
 
         let headers_tmp = TempFileGuard::create("curl-hdrs", &[])?;
         let body_tmp = match &request.body {
-            HttpBody::Bytes(bytes) => Some(TempFileGuard::create("curl-body", bytes)?),
-            HttpBody::Empty | HttpBody::File(_) => None,
+            RequestBody::Bytes(bytes) => Some(TempFileGuard::create("curl-body", bytes)?),
+            RequestBody::Empty | RequestBody::File(_) => None,
         };
 
         let (argv, config_stdin) = build_curl_invocation(

@@ -14,7 +14,7 @@ pub use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_tables::TestIdExt;
 use nativeview_view::View;
 use std::time::Duration;
-pub use suite::{DriverConfig, Polarity, SuiteSummary, TestCaseOutcome, TestStatus};
+pub use suite::{DriverConfig, SuiteSummary, TestCaseOutcome, TestStatus};
 
 /// An input sample in logical surface coordinates, or a request to process a frame.
 #[derive(Debug, Clone, Copy)]

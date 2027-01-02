@@ -1,3 +1,4 @@
+use nativeview_abi::ColorScheme;
 use std::fs;
 use std::io::{BufRead, Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -8,7 +9,7 @@ use nativeview_store::Length;
 use nativeview_test_driver::protocol::{
     DriverServer, DriverSession, DriverSpec, DriverStep, FixtureNode, Locator, ScriptedCase,
 };
-use nativeview_test_driver::suite::{DriverConfig, Polarity, SuiteSummary, TestStatus};
+use nativeview_test_driver::suite::{DriverConfig, SuiteSummary, TestStatus};
 use nativeview_test_driver::{AriaRole, TestDriver};
 use nativeview_view::{AriaProps, Node, Text};
 use serde_json::{Value, json};
@@ -258,7 +259,7 @@ fn nv_test_headless_spec_supports_list_filter_viewport_polarity_pass_fail_and_js
     let summary: SuiteSummary = serde_json::from_slice(&pass_out.stdout).expect("SuiteSummary JSON");
     assert_eq!(summary.mode, "headless");
     assert_eq!(summary.viewport, "390x844@2");
-    assert_eq!(summary.polarity, Some(Polarity::Dark));
+    assert_eq!(summary.polarity, Some(ColorScheme::Dark));
     assert_eq!(summary.total, 2);
     assert_eq!(summary.passed, 1);
     assert_eq!(summary.failed, 0);
@@ -288,7 +289,7 @@ fn nv_test_socket_mode_drives_live_test_driver_server_end_to_end() {
     let mut server =
         DriverServer::bind("127.0.0.1:0", DriverConfig::default()).expect("bind driver server");
     server.register("nav::dark_mobile", |cfg| {
-        if cfg.viewport.width == 390.0 && cfg.polarity == Polarity::Dark {
+        if cfg.viewport.width == 390.0 && cfg.polarity == ColorScheme::Dark {
             Ok(())
         } else {
             Err("viewport/polarity mismatch".to_owned())
@@ -308,7 +309,7 @@ fn nv_test_socket_mode_drives_live_test_driver_server_end_to_end() {
                     .aria(AriaProps::new().role(AriaRole::Button).label("OK"))
                     .child(Text("OK"))
             });
-            let mut session = DriverSession::new(driver, Polarity::Light);
+            let mut session = DriverSession::new(driver, ColorScheme::Light);
             server
                 .serve_one(Some(&mut session))
                 .expect("serve socket client");

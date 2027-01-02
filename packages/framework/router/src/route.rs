@@ -121,30 +121,7 @@ impl RouteMeta {
     }
 }
 
-/// Web rendering mode declared by a [`Routable`] variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum RenderMode {
-    /// Static Site Generation: pre-rendered ahead of time and served as cached HTML.
-    Ssg,
-    /// Server-Side Rendering: rendered per request (streaming suspense boundaries as they settle).
-    #[default]
-    Ssr,
-    /// Single-Page Application: emits an empty mount shell built entirely in the browser.
-    Spa,
-}
-
-/// Web hydration timing declared by a [`Routable`] variant.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum HydrationMode {
-    /// Hydrate immediately when the boot module finishes loading.
-    #[default]
-    Load,
-    /// Defer hydration until after the browser has painted the SSR shell.
-    Paint,
-    /// Defer hydration until the first user intent (pointer, touch, keyboard, focus, or click),
-    /// queuing early link taps for replay once the router mounts.
-    Intent,
-}
+pub use nativeview_codec::route_delivery::{HydrationMode, RenderMode};
 
 /// Controls when a [`crate::Link`] prefetches split chunks and route data.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

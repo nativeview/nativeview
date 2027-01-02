@@ -13,7 +13,7 @@ use crate::waapi_dom::{element_animate, element_hold, set};
 use super::Driver;
 use super::super::follower::compile_waapi_value;
 use super::super::merge::{
-    merge_transform_group, ChannelInput, MergeOutcome, MergedTrack, TransformGroupKind,
+    merge_transform_group, ChannelInput, GroupMerge, MergedTrack, TransformGroupKind,
 };
 use super::super::{
     transform_group, ValueChain, WaapiDirection, WaapiFill, WaapiValue, TRANSFORM_STYLE,
@@ -218,7 +218,7 @@ impl Driver {
         }
 
         match merge_transform_group(kind, &inputs) {
-            MergeOutcome::FallbackCustomProps => {
+            GroupMerge::FallbackCustomProps => {
                 // Incompatible dual-infinite periods: launch `--nv-mv-*` fallback BEFORE
                 // cancelling any prior merged group so no frame paints unstyled.
                 let prev_group = self.running_groups.remove(&(node, group_key));
@@ -235,7 +235,7 @@ impl Driver {
                 }
                 self.sync_roots_with_dropped(arena, &all_roots, prev_group, Vec::new());
             }
-            MergeOutcome::StaticHold { property, value } => {
+            GroupMerge::StaticHold { property, value } => {
                 let frame = js_sys::Object::new();
                 set(&frame, property, &JsValue::from_str(&value));
                 let hold = element_hold(&el, &frame);
@@ -248,7 +248,7 @@ impl Driver {
                 );
                 self.sync_roots_with_dropped(arena, &all_roots, prev_group, fb);
             }
-            MergeOutcome::Composited { property, tracks, hold_value, total_ms, seek_ms } => {
+            GroupMerge::Composited { property, tracks, hold_value, total_ms, seek_ms } => {
                 let frame = js_sys::Object::new();
                 set(&frame, property, &JsValue::from_str(&hold_value));
                 let hold = element_hold(&el, &frame);

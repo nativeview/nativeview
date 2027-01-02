@@ -7,7 +7,6 @@ use crate::classes::utility::{
     StripeSide, StrokeWidth, UtilityDecl,
 };
 use crate::css::value::parse_css_length;
-use crate::css::LengthUnit;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
@@ -204,17 +203,7 @@ pub(crate) fn try_parse_rounded(rest: &str, span: ByteSpan) -> Result<Option<Uti
     if let Some(tail) = rest.strip_prefix("concentric-") {
         if let Some(inner) = tail.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let len = parse_css_length(inner)
-                .filter(|l| {
-                    l.value >= 0.0
-                        && matches!(
-                            l.unit,
-                            LengthUnit::Px
-                                | LengthUnit::Unitless
-                                | LengthUnit::Rem
-                                | LengthUnit::Em
-                                | LengthUnit::Ch
-                        )
-                })
+                .filter(|l| l.value >= 0.0 && l.unit.is_px_or_font())
                 .ok_or_else(|| {
                     StyleSyntaxError::new(
                         span,
