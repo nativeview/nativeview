@@ -24,20 +24,40 @@ pub(crate) fn connect_any(
     deadline: Instant,
     cancel: &AtomicBool,
 ) -> io::Result<(TcpStream, SocketAddr)> {
-    let started = Instant::now();
+    connect_any_with(addrs, connect_timeout, deadline, cancel, Instant::now, settled)
+}
+
+fn check_limits(
+    cancel: &AtomicBool,
+    deadline: Instant,
+    now_fn: &mut impl FnMut() -> Instant,
+) -> io::Result<Instant> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(wrap_http_io_err(HttpError::Cancelled));
+    }
+    let now = now_fn();
+    if now >= deadline {
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "TCP connect timed out"));
+    }
+    Ok(now)
+}
+
+fn connect_any_with(
+    addrs: &[SocketAddr],
+    connect_timeout: Duration,
+    deadline: Instant,
+    cancel: &AtomicBool,
+    mut now_fn: impl FnMut() -> Instant,
+    mut poll_ready: impl FnMut(&[(Socket, SocketAddr)], Duration) -> io::Result<Vec<usize>>,
+) -> io::Result<(TcpStream, SocketAddr)> {
+    let started = now_fn();
     let deadline = started.checked_add(connect_timeout).map_or(deadline, |d| d.min(deadline));
     let mut untried = families_in_turn(addrs).into_iter().peekable();
     let mut attempts: Vec<(Socket, SocketAddr)> = Vec::new();
     let mut next_attempt = started;
     let mut last_error = io::Error::new(io::ErrorKind::AddrNotAvailable, "no resolved addresses");
     loop {
-        if cancel.load(Ordering::Acquire) {
-            return Err(wrap_http_io_err(HttpError::Cancelled));
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "TCP connect timed out"));
-        }
+        let now = check_limits(cancel, deadline, &mut now_fn)?;
         if (attempts.is_empty() || now >= next_attempt)
             && let Some(addr) = untried.next()
         {
@@ -57,10 +77,13 @@ pub(crate) fn connect_any(
         if untried.peek().is_some() {
             wait = wait.min(next_attempt.saturating_duration_since(now));
         }
-        for at in settled(&attempts, wait)?.into_iter().rev() {
+        let ready = poll_ready(&attempts, wait)?;
+        let now = check_limits(cancel, deadline, &mut now_fn)?;
+        for at in ready.into_iter().rev() {
             let (socket, addr) = attempts.remove(at);
             match socket.take_error()? {
                 None => {
+                    let _ = check_limits(cancel, deadline, &mut now_fn)?;
                     socket.set_nonblocking(false)?;
                     return Ok((socket.into(), addr));
                 }

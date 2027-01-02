@@ -139,6 +139,58 @@ fn a_cancelled_request_stops_waiting() {
 }
 
 #[test]
+fn cancellation_during_poll_does_not_return_a_connection() {
+    let (_listener, addr) = open();
+    let cancel = AtomicBool::new(false);
+    let err = connect_any_with(
+        &[addr],
+        FOREVER,
+        Instant::now() + FOREVER,
+        &cancel,
+        Instant::now,
+        |attempts, wait| {
+            let ready = settled(attempts, wait)?;
+            if !ready.is_empty() {
+                cancel.store(true, Ordering::Release);
+            }
+            Ok(ready)
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(crate::framing::downcast_http_io_err(&err), Some(HttpError::Cancelled)),
+        "expected Cancelled, got {err:?}",
+    );
+}
+
+#[test]
+fn deadline_expiry_during_poll_does_not_return_a_connection() {
+    let (_listener, addr) = open();
+    let cancel = AtomicBool::new(false);
+    let t0 = Instant::now();
+    let limit = Duration::from_millis(50);
+    for (connect_timeout, deadline) in [(limit, t0 + FOREVER), (FOREVER, t0 + limit)] {
+        let clock = std::cell::Cell::new(t0);
+        let err = connect_any_with(
+            &[addr],
+            connect_timeout,
+            deadline,
+            &cancel,
+            || clock.get(),
+            |attempts, wait| {
+                let ready = settled(attempts, wait)?;
+                if !ready.is_empty() {
+                    clock.set(t0 + limit);
+                }
+                Ok(ready)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+}
+
+#[test]
 fn the_families_take_turns_and_keep_their_order() {
     let addrs = |list: &[&str]| -> Vec<SocketAddr> { list.iter().map(|a| a.parse().unwrap()).collect() };
     for (given, turns) in [
