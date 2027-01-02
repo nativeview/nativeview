@@ -4,7 +4,9 @@
 pub use nativeview_location::GeoBounds;
 use nativeview_location::validate_lat_lon;
 mod cluster;
+mod motion;
 pub use cluster::*;
+pub use motion::CameraMotion;
 
 /// Visual base style for an embedded native map view.
 #[repr(u8)]
