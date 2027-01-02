@@ -77,6 +77,11 @@ pub(crate) fn file_region(file: &str, name: &str) -> &'static str {
     playground_regions_blob().get(start..end).unwrap_or("")
 }
 
+/// The region `demo` of `file`: the code a playground shows next to what it runs.
+pub(crate) fn demo_source(file: &str) -> &'static str {
+    file_region(file, "demo")
+}
+
 #[cfg(test)]
 mod tests {
     use super::file_region;

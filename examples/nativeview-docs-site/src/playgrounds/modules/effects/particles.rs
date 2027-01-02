@@ -2,7 +2,6 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -75,9 +74,8 @@ pub fn SavingsGoal(celebration: LocalSignal<ParticleSpec>) -> impl View {
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleParticlesDemo() -> impl View {

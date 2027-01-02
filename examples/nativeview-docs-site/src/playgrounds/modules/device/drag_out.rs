@@ -3,7 +3,6 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -35,7 +34,7 @@ fn build_drag_request(kind: ExportPayload) -> DragOutRequest {
         ExportPayload::InvoicePdf => DragOutRequest::new(
             vec![
                 DragOutItem::file("/tmp/harbor-invoice-1042.pdf"),
-                DragOutItem::text("Harbor Invoice #1042 — €30.00"),
+                DragOutItem::text("Harbor Invoice 1042 — €30.00"),
             ],
             24.0,
             24.0,
@@ -195,9 +194,8 @@ const PAYLOADS: [(ExportPayload, &str, &str); 3] = [
     (ExportPayload::UnsafeTraversal, "unsafe", "../etc/passwd"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleDragOutDemo() -> impl View {

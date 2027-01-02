@@ -14,6 +14,7 @@ mod share;
 mod splash;
 mod web_auth;
 
+use crate::playgrounds::source::demo_source;
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use nativeview_view::{AnyView, define_split_view};
 
@@ -109,37 +110,37 @@ define_split_view!(
 
 pub(super) fn register(reg: &mut PlaygroundRegistry) {
     reg.register_split(
-        PlaygroundMeta::new("module-filesystem", "Filesystem", filesystem::source())
+        PlaygroundMeta::new("module-filesystem", "Filesystem", demo_source(filesystem::FILE))
             .with_description("Write a note and save it as a file, or open a text file from your device. The file stays on it.")
             .with_default_height(260),
         || pg_system_split(FILESYSTEM),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-linking", "Linking", linking::source())
+        PlaygroundMeta::new("module-linking", "Linking", demo_source(linking::FILE))
             .with_description("Each row opens the app that handles it: the browser, the phone, or the mail app.")
             .with_default_height(300),
         || pg_system_split(LINKING),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-media-picker", "Media Picker", media_picker::source())
+        PlaygroundMeta::new("module-media-picker", "Media Picker", demo_source(media_picker::FILE))
             .with_description("Add up to four photos of your device. They stay on it: the page only shows them.")
             .with_default_height(320),
         || pg_system_split(MEDIA_PICKER),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-share", "Share", share::source())
+        PlaygroundMeta::new("module-share", "Share", demo_source(share::FILE))
             .with_description("Share the event with the share sheet of your system. Where there is none, the button copies the link.")
             .with_default_height(240),
         || pg_system_split(SHARE),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-haptics", "Haptics", haptics::source())
+        PlaygroundMeta::new("module-haptics", "Haptics", demo_source(haptics::FILE))
             .with_description("Feel a tick on each step, a hard stop at the ends, and a confirmation pattern when booking. On iOS Safari each tap plays a single switch tick; most desktop browsers stay silent.")
             .with_default_height(220),
         || pg_system_split(HAPTICS),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-notifications", "Notifications", notifications::source())
+        PlaygroundMeta::new("module-notifications", "Notifications", demo_source(notifications::FILE))
             .with_description("Allow notifications, then switch to another window: the reminder arrives after 5 seconds.")
             .with_default_height(240),
         || pg_system_split(NOTIFICATIONS),
@@ -160,25 +161,25 @@ pub(super) fn register(reg: &mut PlaygroundRegistry) {
         || pg_system_split(PERMISSIONS),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-splash", "Splash Screen", splash::source())
+        PlaygroundMeta::new("module-splash", "Splash Screen", demo_source(splash::FILE))
             .with_description("Hold a launch screen across cold start, inspect icon metrics, and replay Fade, Scale + fade, or Instant handoffs.")
             .with_default_height(290),
         || pg_system_split(SPLASH),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-web-auth", "Web Auth", web_auth::source())
+        PlaygroundMeta::new("module-web-auth", "Web Auth", demo_source(web_auth::FILE))
             .with_description("Sign in through a real same-origin browser popup, validate authorization URLs before launch, and inspect the callback code and state.")
             .with_default_height(240),
         || pg_system_split(WEB_AUTH),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-app-scene", "App Scene", app_scene::source())
+        PlaygroundMeta::new("module-app-scene", "App Scene", demo_source(app_scene::FILE))
             .with_description("Open singleton secondary windows and status flyouts to watch Adaptive Dock presence and app-wide progress indicators update.")
             .with_default_height(240),
         || pg_system_split(APP_SCENE),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-desktop-menu", "Desktop Menu", desktop_menu::source())
+        PlaygroundMeta::new("module-desktop-menu", "Desktop Menu", demo_source(desktop_menu::FILE))
             .with_description("Build a validated command menu tree, switch between macOS and Windows/Linux accelerator formatting, and patch live enabled state.")
             .with_default_height(240),
         || pg_system_split(DESKTOP_MENU),

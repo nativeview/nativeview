@@ -3,7 +3,6 @@
 use nativeview_docs::{DemoPanel, demo_range};
 
 use super::media_url;
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{ColorRgba, FlexAlign};
@@ -71,9 +70,8 @@ pub fn ProfilePicture(photo: String, crop: LocalSignal<Crop>) -> impl View {
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleMediaFitDemo() -> impl View {

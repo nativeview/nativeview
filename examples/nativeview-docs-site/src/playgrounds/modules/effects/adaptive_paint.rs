@@ -2,7 +2,6 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_adaptive_paint::{AdaptiveColor, SystemColor, TypedStyleAdaptiveExt};
@@ -63,9 +62,8 @@ pub fn ParcelNotice(appearance: LocalSignal<ColorSchemeHint>) -> impl View {
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleAdaptivePaintDemo() -> impl View {

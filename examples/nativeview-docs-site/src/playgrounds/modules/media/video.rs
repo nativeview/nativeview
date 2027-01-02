@@ -3,7 +3,6 @@
 use nativeview_docs::{DemoPanel, demo_choice};
 
 use super::media_url;
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_reactive::LocalSignal;
@@ -39,9 +38,8 @@ pub fn Clip(video: String, poster: String, fit: LocalSignal<VideoResizeMode>) ->
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleVideoDemo() -> impl View {

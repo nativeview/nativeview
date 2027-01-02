@@ -5,10 +5,9 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_engine::Viewport;
 use nativeview_layout::{LayoutRect, StoreLayoutEngine};
 use nativeview_layout_yoga::YogaLayoutEngine;
@@ -18,7 +17,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
     AlignItems, AriaLive, AriaTriState, FlexDirection, FlexWrap, JustifyContent, Layout,
 };
-use nativeview_ui::{Button, ButtonSize, ButtonVariant, use_theme};
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, IconTileTone, use_theme};
 use nativeview_view::{AnyView, AriaProps, View, component, view};
 
 const BOX_W: f32 = 280.0;
@@ -99,20 +98,16 @@ pub fn FlexboxLayoutInspector(justify: LocalSignal<JustifyContent>) -> impl View
     let show_native_yoga = !cfg!(feature = "web") && YogaLayoutEngine::is_available();
     let rects = Memo::new(move || compute_boxes(justify.get(), grow_middle.get()));
 
-    let colors = [
-        ColorRgba::rgb(37, 99, 235),
-        ColorRgba::rgb(15, 118, 110),
-        ColorRgba::rgb(124, 58, 237),
-    ];
-    let boxes: Vec<AnyView> = colors
+    let boxes: Vec<AnyView> = [IconTileTone::Blue, IconTileTone::Green, IconTileTone::Purple]
         .into_iter()
         .enumerate()
-        .map(|(i, bg)| {
+        .map(|(i, tone)| {
             AnyView::new(view! {
                 Node(
                     test_id: format!("yoga-box-{i}"),
                     style: move || {
                         let r = rects.get()[i];
+                        let palette = tone.palette(&use_theme());
                         TypedStyle::col()
                             .position_absolute()
                             .inset_left_px(r.x)
@@ -122,7 +117,8 @@ pub fn FlexboxLayoutInspector(justify: LocalSignal<JustifyContent>) -> impl View
                             .radius(8.0)
                             .align_items(FlexAlign::Center)
                             .justify_content(FlexJustify::Center)
-                            .background(bg)
+                            .background(palette.bg_bottom)
+                            .border(1.0, palette.border)
                     },
                 ) {
                     Text(
@@ -130,11 +126,11 @@ pub fn FlexboxLayoutInspector(justify: LocalSignal<JustifyContent>) -> impl View
                             let r = rects.get()[i];
                             format!("{:.0}×{:.0}", r.width, r.height)
                         },
-                        style: TypedStyle::new()
+                        style: move || TypedStyle::new()
                             .font_size(11.5)
                             .font_weight(600)
                             .tabular_nums()
-                            .color(ColorRgba::rgb(255, 255, 255)),
+                            .color(use_theme().text.primary),
                     )
                 }
             })
@@ -203,9 +199,8 @@ const JUSTIFY_MODES: [(JustifyContent, &str, &str); 3] = [
     (JustifyContent::SpaceBetween, "between", "Space between"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleLayoutYogaDemo() -> impl View {

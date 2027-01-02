@@ -2,10 +2,9 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_gestures::PanConfig;
 use nativeview_gestures::view::{Gesture, NodeGestureExt};
 use nativeview_interop::traits::ReducedMotion;
@@ -20,16 +19,16 @@ use nativeview_scroll_physics::{
 use nativeview_style::TypedStyle;
 use nativeview_tables::CursorKind;
 use nativeview_tables::tables::{AriaLive, FlexWrap};
-use nativeview_ui::{Button, ButtonSize, ButtonVariant, use_theme};
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, IconTileTone, use_theme};
 use nativeview_view::{AnyView, AriaProps, Node, View, component, view};
 
 const DEFAULT_CARD_WIDTH: f32 = 300.0;
 const MIN_CARD_WIDTH: f32 = 180.0;
 
-const CHAPTERS: [(&str, &str, ColorRgba); 3] = [
-    ("01 · Morning", "Drag left or right, or pull past the edge to feel rubber-band resistance.", ColorRgba::rgb(30, 58, 138)),
-    ("02 · Midday", "Release mid-card: decay velocity picks the next detent stop.", ColorRgba::rgb(17, 94, 89)),
-    ("03 · Evening", "Switch between Apple, Android, Windows, and Linux boundary rules.", ColorRgba::rgb(88, 28, 135)),
+const CHAPTERS: [(&str, &str, IconTileTone); 3] = [
+    ("01 · Morning", "Drag left or right, or pull past the edge to feel rubber-band resistance.", IconTileTone::Blue),
+    ("02 · Midday", "Release mid-card: decay velocity picks the next detent stop.", IconTileTone::Green),
+    ("03 · Evening", "Switch between Apple, Android, Windows, and Linux boundary rules.", IconTileTone::Purple),
 ];
 
 fn apply_boundary(profile: ScrollPhysicsProfile, raw: f32, viewport: f32, max_offset: f32) -> f32 {
@@ -191,7 +190,7 @@ pub fn ChapterStrip(profile: LocalSignal<ScrollPhysicsProfile>) -> impl View {
     let cards: Vec<AnyView> = CHAPTERS
         .iter()
         .enumerate()
-        .map(|(idx, &(title, body, bg))| {
+        .map(|(idx, &(title, body, tone))| {
             AnyView::new(view! {
                 Node(
                     test_id: format!("scroll-card-{idx}"),
@@ -201,20 +200,20 @@ pub fn ChapterStrip(profile: LocalSignal<ScrollPhysicsProfile>) -> impl View {
                         .flex_shrink(0.0)
                         .padding(18.0)
                         .justify_content(FlexJustify::SpaceBetween)
-                        .background(bg),
+                        .background(tone.palette(&use_theme()).bg_bottom),
                 ) {
                     Text(
                         title,
-                        style: TypedStyle::new()
+                        style: move || TypedStyle::new()
                             .font_size(16.0)
                             .font_weight(600)
-                            .color(ColorRgba::rgb(248, 250, 252)),
+                            .color(use_theme().text.primary),
                     )
                     Text(
                         body,
-                        style: TypedStyle::new()
+                        style: move || TypedStyle::new()
                             .font_size(13.0)
-                            .color(ColorRgba::rgba(226, 232, 240, 230)),
+                            .color(use_theme().text.secondary),
                     )
                 }
             })
@@ -355,9 +354,8 @@ const PROFILES: [(ScrollPhysicsProfile, &str, &str); 4] = [
     (ScrollPhysicsProfile::Linux, "linux", "Linux"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleScrollPhysicsDemo() -> impl View {

@@ -3,7 +3,6 @@
 
 use nativeview_docs::{DemoPanel, try_use_docs_state};
 
-use crate::playgrounds::source::file_region;
 
 const MONO_FONT_ASSET: &str = "assets/fonts/jetbrains-mono-latin.woff2";
 
@@ -231,9 +230,8 @@ pub fn RuntimeFontLoader(font_url: String) -> impl View {
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleFontsDemo() -> impl View {

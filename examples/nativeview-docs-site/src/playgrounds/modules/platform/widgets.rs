@@ -4,10 +4,9 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_codec::NvCodec;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
@@ -106,7 +105,7 @@ pub fn HydrationWidgetPreview(family: LocalSignal<WidgetFamily>) -> impl View {
                     let width = dims_w.min(316.0);
                     let compact = fam == WidgetFamily::AccessoryRectangular;
                     let bg = if tinted.get() {
-                        if t.is_dark() { ColorRgba::rgb(28, 36, 54) } else { ColorRgba::rgb(235, 241, 255) }
+                        t.status.accent.subtle
                     } else {
                         t.surface.subtle
                     };
@@ -163,11 +162,7 @@ pub fn HydrationWidgetPreview(family: LocalSignal<WidgetFamily>) -> impl View {
                                         .height_px(6.0)
                                         .radius(3.0)
                                         .overflow_clip()
-                                        .background(if t.is_dark() {
-                                            ColorRgba::rgba(255, 255, 255, 24)
-                                        } else {
-                                            ColorRgba::rgba(0, 0, 0, 18)
-                                        })
+                                        .background(t.state.active)
                                 },
                             ) {
                                 Node(
@@ -290,9 +285,8 @@ const FAMILIES: [(WidgetFamily, &str, &str); 3] = [
     (WidgetFamily::AccessoryRectangular, "lock-screen", "Lock Screen"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleWidgetsDemo() -> impl View {

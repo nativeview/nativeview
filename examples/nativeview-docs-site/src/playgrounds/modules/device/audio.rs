@@ -4,7 +4,6 @@
 use nativeview_audio::PLAYBACK_RATE_PRESETS;
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify, NvModStatus};
@@ -204,9 +203,8 @@ const RATES: [(f32, &str, &str); 3] = [
     (PLAYBACK_RATE_PRESETS[2], "2x", "2.0×"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleAudioDemo() -> impl View {

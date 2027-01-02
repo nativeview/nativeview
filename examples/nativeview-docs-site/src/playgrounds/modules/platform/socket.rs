@@ -1,6 +1,5 @@
 //! An interactive preview of the waiting window between reconnects.
 
-use crate::playgrounds::source::file_region;
 use nativeview_docs::DemoPanel;
 
 // region: demo
@@ -60,9 +59,8 @@ pub fn ReconnectWindow() -> impl View {
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleSocketDemo() -> impl View {

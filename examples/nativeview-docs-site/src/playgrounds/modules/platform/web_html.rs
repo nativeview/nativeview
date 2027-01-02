@@ -2,7 +2,6 @@
 
 use nativeview_docs::DemoPanel;
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -80,9 +79,8 @@ fn Question(title: &'static str, test_id: &'static str, children: AnyView) -> im
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleWebHtmlDemo() -> impl View {

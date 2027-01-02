@@ -9,6 +9,7 @@ mod lottie;
 mod media_fit;
 mod video;
 
+use crate::playgrounds::source::demo_source;
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry, try_use_docs_state};
 use nativeview_view::{AnyView, define_split_view};
 
@@ -56,37 +57,37 @@ define_split_view!(
 
 pub(super) fn register(reg: &mut PlaygroundRegistry) {
     reg.register_split(
-        PlaygroundMeta::new("module-animated-icons", "Animated Icons", animated_icons::source())
+        PlaygroundMeta::new("module-animated-icons", "Animated Icons", demo_source(animated_icons::FILE))
             .with_description("Turn the actions of a post on and off, and change how their icons are colored.")
             .with_default_height(240),
         || pg_media_split(ANIMATED_ICONS),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-icons", "Icons", icons::source())
+        PlaygroundMeta::new("module-icons", "Icons", demo_source(icons::FILE))
             .with_description("Find an icon by name, also with a typo, and see the arrows turn around from right to left.")
             .with_default_height(400),
         || pg_media_split(ICONS),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-media-fit", "Media Fit", media_fit::source())
+        PlaygroundMeta::new("module-media-fit", "Media Fit", demo_source(media_fit::FILE))
             .with_description("Choose the part of a photo that becomes the profile picture.")
             .with_default_height(320),
         || pg_media_split(MEDIA_FIT),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-image", "Image", image::source())
+        PlaygroundMeta::new("module-image", "Image", demo_source(image::FILE))
             .with_description("Change how the cover photo fills its frame and which part stays visible.")
             .with_default_height(380),
         || pg_media_split(IMAGE),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-lottie", "Lottie", lottie::source())
+        PlaygroundMeta::new("module-lottie", "Lottie", demo_source(lottie::FILE))
             .with_description("Play the check mark again, or drag through it.")
             .with_default_height(320),
         || pg_media_split(LOTTIE),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-video", "Video", video::source())
+        PlaygroundMeta::new("module-video", "Video", demo_source(video::FILE))
             .with_description("Play a short clip and change how it fills its frame.")
             .with_default_height(400),
         || pg_media_split(VIDEO),

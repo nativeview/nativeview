@@ -2,14 +2,14 @@
 //! `ScrollArea` (`ThinOverlay`) fading directly into solid, gradient, and patterned backdrops
 //! across LTR and RTL layouts with zero telemetry chrome.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::tables::{AriaTriState, FlexWrap, ScrollAxes};
 use nativeview_ui::{
-    Button, ButtonSize, ButtonVariant, Row, ScrollArea, ScrollAreaScrollbar, TabList,
+    Button, ButtonSize, ButtonVariant, IconTileTone, Row, ScrollArea, ScrollAreaScrollbar, TabList,
     TabListVariant, TabTrigger, TabsRoot, use_theme,
 };
 use nativeview_view::{AnyView, Node, Text, View, component, view};
@@ -111,15 +111,8 @@ pub fn FadingScrollEdgesDemo() -> impl View {
             for col in 0..14 {
                 let tinted = (row + col) % 2 == 0;
                 stripe = stripe.child(Node::new().style(move || {
-                    let theme = use_theme();
-                    let cell_bg = if !tinted {
-                        ColorRgba::TRANSPARENT
-                    } else if theme.is_dark() {
-                        ColorRgba::rgba(148, 163, 184, 24)
-                    } else {
-                        ColorRgba::rgba(15, 23, 42, 14)
-                    };
-                    TypedStyle::new().flex_1().bg(cell_bg)
+                    let cell = TypedStyle::new().flex_1();
+                    if tinted { cell.bg(use_theme().state.hover) } else { cell }
                 }));
             }
             AnyView::new(stripe)
@@ -229,19 +222,12 @@ pub fn FadingScrollEdgesDemo() -> impl View {
                     match backdrop.get() {
                         BackdropKind::Solid => base.bg(theme.surface.subtle),
                         BackdropKind::Gradient => {
-                            let stops = if theme.is_dark() {
-                                vec![
-                                    GradientStop::new(0.0, ColorRgba::rgb(24, 34, 56)),
-                                    GradientStop::new(0.5, ColorRgba::rgb(34, 28, 54)),
-                                    GradientStop::new(1.0, ColorRgba::rgb(20, 40, 44)),
-                                ]
-                            } else {
-                                vec![
-                                    GradientStop::new(0.0, ColorRgba::rgb(224, 236, 255)),
-                                    GradientStop::new(0.5, ColorRgba::rgb(239, 230, 252)),
-                                    GradientStop::new(1.0, ColorRgba::rgb(220, 245, 240)),
-                                ]
-                            };
+                            let stops = [
+                                (0.0, IconTileTone::Blue),
+                                (0.5, IconTileTone::Purple),
+                                (1.0, IconTileTone::Green),
+                            ]
+                            .map(|(at, tone)| GradientStop::new(at, tone.palette(&theme).bg_top));
                             base.linear_gradient(135.0, stops)
                         }
                         BackdropKind::Pattern => base.bg(theme.surface.subtle),

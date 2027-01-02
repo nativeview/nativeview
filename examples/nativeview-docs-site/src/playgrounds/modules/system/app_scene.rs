@@ -3,7 +3,6 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use std::sync::Arc;
@@ -238,9 +237,8 @@ const PROGRESS_CHOICES: [(ProgressPreset, &str, &str); 4] = [
     (ProgressPreset::Error, "error", "Error"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleAppSceneDemo() -> impl View {

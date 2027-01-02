@@ -4,7 +4,6 @@ use nativeview_docs::{DemoPanel, demo_choice};
 use nativeview_ui::GlassVariant;
 
 use crate::playgrounds::modules::media::media_url;
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
@@ -117,9 +116,8 @@ pub fn PhotoViewer(
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleGlassDemo() -> impl View {

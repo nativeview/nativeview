@@ -5,7 +5,6 @@ use nativeview_reactive::{SharedSignal, create_effect, on_cleanup, untrack, use_
 use nativeview_system_env::SystemEnvBridge;
 
 use crate::playgrounds::modules::media::media_url;
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_reactive::LocalSignal;
@@ -96,9 +95,8 @@ pub fn Invitation(
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 fn locale(tag: &str, timezone: &str, uses_24h_clock: bool, text_direction: TextDirection) -> LocaleSnapshot {
     let (language, region) = tag.split_once('-').unwrap_or((tag, ""));

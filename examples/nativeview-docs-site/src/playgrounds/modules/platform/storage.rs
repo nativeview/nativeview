@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use nativeview_docs::DemoPanel;
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_reactive::LocalSignal;
@@ -97,9 +96,8 @@ pub fn PackingList(storage: Arc<dyn StorageBackend>) -> impl View {
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleStorageDemo() -> impl View {

@@ -3,7 +3,6 @@
 
 use nativeview_docs::{DemoPanel, demo_choice, try_use_docs_state};
 
-use crate::playgrounds::source::file_region;
 
 #[cfg(feature = "web")]
 use nativeview_http_browser::BrowserHttpClient;
@@ -406,9 +405,8 @@ const PRESETS: [(RequestPreset, &str, &str); 4] = [
     (RequestPreset::NotFound, "404", "404"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleHttpDemo() -> impl View {

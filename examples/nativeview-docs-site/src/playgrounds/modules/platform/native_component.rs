@@ -4,7 +4,6 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 #[cfg(feature = "web")]
 pub(crate) const RATING_CARD_NAME: &str = RATING_CARD;
@@ -285,9 +284,8 @@ const KINDS: [(ComponentKind, &str, &str); 2] = [
     (ComponentKind::Unregistered, "unregistered", "Unregistered"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleNativeComponentDemo() -> impl View {

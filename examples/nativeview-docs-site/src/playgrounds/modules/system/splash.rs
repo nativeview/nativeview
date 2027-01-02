@@ -4,13 +4,12 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_interop::traits::ReducedMotion;
 use nativeview_interop::traits::reactive::use_trait;
 use nativeview_motion::value::{use_motion_value, with_timing};
@@ -24,7 +23,7 @@ use nativeview_splash::{
 };
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, FlexWrap};
-use nativeview_ui::{Button, ButtonSize, ButtonVariant, use_theme};
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, use_theme, with_alpha};
 use nativeview_view::{AriaProps, Node, View, component, view};
 
 const PREVIEW_METRICS: SplashMetrics = SplashMetrics {
@@ -190,15 +189,15 @@ pub fn LaunchHandoffPreview(choice: LocalSignal<ExitChoice>) -> impl View {
                 ) {
                     Node(style: TypedStyle::row().align_items(FlexAlign::Center).gap(10.0)) {
                         Node(
-                            style: TypedStyle::row()
+                            style: move || TypedStyle::row()
                                 .width_px(28.0)
                                 .height_px(28.0)
                                 .radius(8.0)
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::Center)
-                                .background(ColorRgba::rgb(29, 66, 255)),
+                                .background(use_theme().status.accent.solid),
                         ) {
-                            Text("NV", style: TypedStyle::new().font_size(11.0).font_weight(700).color(ColorRgba::rgb(255, 255, 255)))
+                            Text("NV", style: move || TypedStyle::new().font_size(11.0).font_weight(700).color(use_theme().status.accent.on_solid))
                         }
                         Text(
                             "Workspace ready",
@@ -226,7 +225,7 @@ pub fn LaunchHandoffPreview(choice: LocalSignal<ExitChoice>) -> impl View {
                     move || {
                         Node::new()
                             .test_id("splash-overlay")
-                            .style(
+                            .style(move || {
                                 TypedStyle::col()
                                     .position_absolute()
                                     .inset_top_px(0.0)
@@ -236,21 +235,21 @@ pub fn LaunchHandoffPreview(choice: LocalSignal<ExitChoice>) -> impl View {
                                     .align_items(FlexAlign::Center)
                                     .justify_content(FlexJustify::Center)
                                     .gap(8.0)
-                                    .background(ColorRgba::rgb(29, 66, 255)),
-                            )
+                                    .background(use_theme().status.accent.solid)
+                            })
                             .motion_opacity(overlay_opacity)
                             .motion_scale(overlay_scale)
                             .child(view! {
                                 Node(
-                                    style: TypedStyle::row()
+                                    style: move || TypedStyle::row()
                                         .width_px(icon_size)
                                         .height_px(icon_size)
                                         .radius(12.0)
                                         .align_items(FlexAlign::Center)
                                         .justify_content(FlexJustify::Center)
-                                        .background(ColorRgba::rgba(255, 255, 255, 52)),
+                                        .background(with_alpha(use_theme().status.accent.on_solid, 52)),
                                 ) {
-                                    Text("NV", style: TypedStyle::new().font_size(16.0).font_weight(700).color(ColorRgba::rgb(255, 255, 255)))
+                                    Text("NV", style: move || TypedStyle::new().font_size(16.0).font_weight(700).color(use_theme().status.accent.on_solid))
                                 }
                             })
                             .child(view! {
@@ -266,10 +265,10 @@ pub fn LaunchHandoffPreview(choice: LocalSignal<ExitChoice>) -> impl View {
                                         )
                                     },
                                     test_id: "splash-metrics-label",
-                                    style: TypedStyle::new()
+                                    style: move || TypedStyle::new()
                                         .font_size(12.0)
                                         .tabular_nums()
-                                        .color(ColorRgba::rgba(255, 255, 255, 224)),
+                                        .color(use_theme().status.accent.on_solid),
                                 )
                             })
                     },
@@ -316,9 +315,8 @@ const EXITS: [(ExitChoice, &str, &str); 3] = [
     (ExitChoice::Instant, "instant", "Instant"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleSplashDemo() -> impl View {

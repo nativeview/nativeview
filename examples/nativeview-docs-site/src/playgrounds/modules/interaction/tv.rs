@@ -2,13 +2,12 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
 use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
@@ -18,7 +17,7 @@ use nativeview_tv::{
     FocusDirection, RemoteAction, SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode,
     SpatialRect, TvOverscanInsets, WebKeyInput, WebTvPlatform, map_web_tv_key,
 };
-use nativeview_ui::{Button, ButtonSize, ButtonVariant, use_theme};
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, IconTileTone, use_theme};
 use nativeview_view::{AnyView, AriaProps, Node, View, component, table_fn, view};
 
 #[derive(Clone, Copy)]
@@ -28,16 +27,16 @@ struct Show {
     col: u32,
     title: &'static str,
     meta: &'static str,
-    tint: ColorRgba,
+    tone: IconTileTone,
 }
 
 const SHOWS: [Show; 6] = [
-    Show { id: 1, row: 0, col: 0, title: "Alpine Rail", meta: "Ep 3 · 14m left", tint: ColorRgba::rgb(30, 58, 138) },
-    Show { id: 2, row: 0, col: 1, title: "Night Harbor", meta: "Ep 1 · 38m left", tint: ColorRgba::rgb(17, 94, 89) },
-    Show { id: 3, row: 0, col: 2, title: "Glass City", meta: "Ep 6 · 9m left", tint: ColorRgba::rgb(88, 28, 135) },
-    Show { id: 4, row: 1, col: 0, title: "Deep Current", meta: "4K HDR · 52m", tint: ColorRgba::rgb(12, 74, 110) },
-    Show { id: 5, row: 1, col: 1, title: "Solaris Lab", meta: "4K · 44m", tint: ColorRgba::rgb(120, 53, 15) },
-    Show { id: 6, row: 1, col: 2, title: "Quiet Peaks", meta: "4K HDR · 61m", tint: ColorRgba::rgb(20, 83, 45) },
+    Show { id: 1, row: 0, col: 0, title: "Alpine Rail", meta: "Ep 3 · 14m left", tone: IconTileTone::Blue },
+    Show { id: 2, row: 0, col: 1, title: "Night Harbor", meta: "Ep 1 · 38m left", tone: IconTileTone::Green },
+    Show { id: 3, row: 0, col: 2, title: "Glass City", meta: "Ep 6 · 9m left", tone: IconTileTone::Purple },
+    Show { id: 4, row: 1, col: 0, title: "Deep Current", meta: "4K HDR · 52m", tone: IconTileTone::Accent },
+    Show { id: 5, row: 1, col: 1, title: "Solaris Lab", meta: "4K · 44m", tone: IconTileTone::Orange },
+    Show { id: 6, row: 1, col: 2, title: "Quiet Peaks", meta: "4K HDR · 61m", tone: IconTileTone::Neutral },
 ];
 
 fn node_id(id: u32) -> NodeId {
@@ -114,6 +113,8 @@ pub fn CinemaShelf(show_safe_frame: LocalSignal<bool>) -> impl View {
                             playing.set(Some(show.id));
                         })
                         .style(move || {
+                            let theme = use_theme();
+                            let palette = show.tone.palette(&theme);
                             let active = focused_id.get() == show.id;
                             TypedStyle::col()
                                 .flex_grow(1.0)
@@ -122,37 +123,30 @@ pub fn CinemaShelf(show_safe_frame: LocalSignal<bool>) -> impl View {
                                 .gap(3.0)
                                 .radius(10.0)
                                 .cursor(CursorKind::Pointer)
-                                .background(show.tint)
-                                .border(
-                                    2.0,
-                                    if active {
-                                        ColorRgba::rgb(255, 255, 255)
-                                    } else {
-                                        ColorRgba::rgba(255, 255, 255, 35)
-                                    },
-                                )
+                                .background(palette.bg_bottom)
+                                .border(2.0, if active { theme.border.focus } else { palette.border })
                         })
                         .child(view! {
                             Text(
                                 show.title,
-                                style: TypedStyle::new()
+                                style: move || TypedStyle::new()
                                     .font_size(11.5)
                                     .font_weight(600)
                                     .white_space(WhiteSpace::NoWrap)
                                     .overflow(Overflow::Hidden)
                                     .text_overflow(TextOverflow::Ellipsis)
-                                    .color(ColorRgba::rgb(248, 250, 252)),
+                                    .color(use_theme().text.primary),
                             )
                         })
                         .child(view! {
                             Text(
                                 show.meta,
-                                style: TypedStyle::new()
+                                style: move || TypedStyle::new()
                                     .font_size(10.0)
                                     .white_space(WhiteSpace::NoWrap)
                                     .overflow(Overflow::Hidden)
                                     .text_overflow(TextOverflow::Ellipsis)
-                                    .color(ColorRgba::rgba(226, 232, 240, 210)),
+                                    .color(use_theme().text.secondary),
                             )
                         }),
                 )
@@ -166,10 +160,10 @@ pub fn CinemaShelf(show_safe_frame: LocalSignal<bool>) -> impl View {
             ) {
                 Text(
                     heading,
-                    style: TypedStyle::new()
+                    style: move || TypedStyle::new()
                         .font_size(11.0)
                         .font_weight(600)
-                        .color(ColorRgba::rgba(203, 213, 225, 220)),
+                        .color(use_theme().text.secondary),
                 )
                 Node(style: TypedStyle::row().gap(6.0)) {
                     {cards}
@@ -242,7 +236,7 @@ pub fn CinemaShelf(show_safe_frame: LocalSignal<bool>) -> impl View {
                 .padding_xy(inset_x + 6.0, inset_y + 6.0)
                 .gap(10.0)
                 .radius(14.0)
-                .background(ColorRgba::rgb(15, 23, 42))
+                .background(theme.surface.sunken)
                 .border(1.0, theme.border.default)
                 .on_focus_visible_with(|p| p.ring(2.0, theme.border.focus).ring_offset(2.0))
         })
@@ -262,7 +256,7 @@ pub fn CinemaShelf(show_safe_frame: LocalSignal<bool>) -> impl View {
                         .radius(8.0)
                         .pointer_events_none();
                     if show_safe_frame.get() {
-                        base.border(1.0, ColorRgba::rgba(56, 189, 248, 220))
+                        base.border(1.0, use_theme().status.info.text)
                     } else {
                         base
                     }
@@ -324,9 +318,8 @@ const SAFE_CHOICES: [(bool, &str, &str); 2] = [
     (true, "on", "Title-safe 5%"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleTvDemo() -> impl View {

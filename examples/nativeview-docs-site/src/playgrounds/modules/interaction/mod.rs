@@ -13,6 +13,7 @@ mod scroll_physics;
 mod shortcuts;
 mod tv;
 
+use crate::playgrounds::source::demo_source;
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use nativeview_view::{AnyView, define_split_view};
 
@@ -55,61 +56,61 @@ define_split_view!(
 
 pub(super) fn register(reg: &mut PlaygroundRegistry) {
     reg.register_split(
-        PlaygroundMeta::new("module-clipboard", "Clipboard", clipboard::source())
+        PlaygroundMeta::new("module-clipboard", "Clipboard", demo_source(clipboard::FILE))
             .with_description("Copy the voucher code, then paste it into the checkout.")
             .with_default_height(260),
         || pg_interaction_split(CLIPBOARD),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-date-text", "Date Text", date_text::source())
+        PlaygroundMeta::new("module-date-text", "Date Text", demo_source(date_text::FILE))
             .with_description("Watch the auction run out, and bid to start the time since the last bid again.")
             .with_default_height(240),
         || pg_interaction_split(DATE_TEXT),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-gestures", "Gestures", gestures::source())
+        PlaygroundMeta::new("module-gestures", "Gestures", demo_source(gestures::FILE))
             .with_description("Swipe through the photos, double-tap one to like it, and pinch it to look closer.")
             .with_default_height(290),
         || pg_interaction_split(GESTURES),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-shortcuts", "Shortcuts", shortcuts::source())
+        PlaygroundMeta::new("module-shortcuts", "Shortcuts", demo_source(shortcuts::FILE))
             .with_description("Click a mail, then go through the inbox with the arrow keys, archive with E, and undo.")
             .with_default_height(310),
         || pg_interaction_split(SHORTCUTS),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-accessibility", "Accessibility", accessibility::source())
+        PlaygroundMeta::new("module-accessibility", "Accessibility", demo_source(accessibility::FILE))
             .with_description("Sort or filter the departures board: table coordinates, sort direction, and set counts update for screen readers.")
             .with_default_height(320),
         || pg_interaction_split(ACCESSIBILITY),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-inspector", "Inspector", inspector::source())
+        PlaygroundMeta::new("module-inspector", "Inspector", demo_source(inspector::FILE))
             .with_description("Turn on the live layout inspector to measure box padding, spot paint flashes, and inspect stacking layers on this ticket.")
             .with_default_height(300),
         || pg_interaction_split(INSPECTOR),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-island", "Island", island::source())
+        PlaygroundMeta::new("module-island", "Island", demo_source(island::FILE))
             .with_description("The comment card stays asleep until its trigger fires, and can pause or queue a clean reset.")
             .with_default_height(320),
         || pg_interaction_split(ISLAND),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-tv", "TV & D-Pad Navigation", tv::source())
+        PlaygroundMeta::new("module-tv", "TV & D-Pad Navigation", demo_source(tv::FILE))
             .with_description("Move across the shelf with arrow keys or the D-Pad: each row remembers its last focused card inside the 5% title-safe frame.")
             .with_default_height(340),
         || pg_interaction_split(TV),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-scroll-physics", "Scroll Physics", scroll_physics::source())
+        PlaygroundMeta::new("module-scroll-physics", "Scroll Physics", demo_source(scroll_physics::FILE))
             .with_description("Drag between chapters or pull past the edge to compare Apple and Android rubber-banding against Windows and Linux hard clamping.")
             .with_default_height(280),
         || pg_interaction_split(SCROLL_PHYSICS),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-layout-yoga", "Yoga Layout Engine", layout_yoga::source())
+        PlaygroundMeta::new("module-layout-yoga", "Yoga Layout Engine", demo_source(layout_yoga::FILE))
             .with_description("Configure a flexbox row, toggle flex_grow and justify_content, and inspect computed layout coordinates.")
             .with_default_height(260),
         || pg_interaction_split(LAYOUT_YOGA),

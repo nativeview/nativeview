@@ -2,7 +2,6 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::FlexAlign;
@@ -75,9 +74,8 @@ const LIKE: &str = signature_icon!("heart");
 const SAVE: &str = signature_icon!("bookmark");
 const FOLLOW: &str = signature_icon!("bell");
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 fn post_actions(color: LocalSignal<IconRenderingMode>) -> Option<PostActions> {
     let icon = |json| LottieAsset::from_json(json).ok();

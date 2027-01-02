@@ -3,6 +3,7 @@
 mod gpu_canvas;
 mod graph_layout;
 
+use crate::playgrounds::source::demo_source;
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use nativeview_view::{AnyView, define_split_view};
 
@@ -28,13 +29,13 @@ define_split_view!(
 
 pub(super) fn register(reg: &mut PlaygroundRegistry) {
     reg.register_split(
-        PlaygroundMeta::new("module-graph-layout", "Graph Layout", graph_layout::source())
+        PlaygroundMeta::new("module-graph-layout", "Graph Layout", demo_source(graph_layout::FILE))
             .with_description("Choose a service: its callers appear on the left, the services it calls on the right.")
             .with_default_height(280),
         || pg_diagrams_split(GRAPH_LAYOUT),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-gpu-canvas", "GPU Canvas", gpu_canvas::source())
+        PlaygroundMeta::new("module-gpu-canvas", "GPU Canvas", demo_source(gpu_canvas::FILE))
             .with_description("Drag and zoom the seat map of a hall, and tap the seats you want.")
             .with_default_height(300),
         || pg_diagrams_split(GPU_CANVAS),

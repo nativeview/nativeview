@@ -10,6 +10,7 @@ mod location;
 mod print;
 mod sensors;
 
+use crate::playgrounds::source::demo_source;
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use nativeview_view::{AnyView, define_split_view};
 
@@ -82,43 +83,43 @@ define_split_view!(
 
 pub(super) fn register(reg: &mut PlaygroundRegistry) {
     reg.register_split(
-        PlaygroundMeta::new("module-app-lifecycle", "App Lifecycle", app_lifecycle::source())
+        PlaygroundMeta::new("module-app-lifecycle", "App Lifecycle", demo_source(app_lifecycle::FILE))
             .with_description("Inspect foreground and visibility state and arm or release an unsaved-work unload guard.")
             .with_default_height(240),
         || pg_device_split(APP_LIFECYCLE),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-audio", "Audio", audio::source())
+        PlaygroundMeta::new("module-audio", "Audio", demo_source(audio::FILE))
             .with_description("Synthesize a 3-note chime WAV in Rust, render its RMS waveform peaks, and play it at 1.0×, 1.5×, or 2.0× speed.")
             .with_default_height(240),
         || pg_device_split(AUDIO),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-drag-out", "Drag Out", drag_out::source())
+        PlaygroundMeta::new("module-drag-out", "Drag Out", demo_source(drag_out::FILE))
             .with_description("Build and validate cross-app drag payloads, inspect inferred MIME types, and probe host drag capabilities.")
             .with_default_height(250),
         || pg_device_split(DRAG_OUT),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-fonts", "Fonts", fonts::source())
+        PlaygroundMeta::new("module-fonts", "Fonts", demo_source(fonts::FILE))
             .with_description("Register and unregister a bundled WOFF2 font face at runtime and inspect the minimal Unicode subset range for a specimen.")
             .with_default_height(240),
         || pg_device_split(FONTS),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-location", "Location", location::source())
+        PlaygroundMeta::new("module-location", "Location", demo_source(location::FILE))
             .with_description("Compute WGS84 distance, bearing, and 250 m geofence containment across waypoints or a live browser position fix.")
             .with_default_height(250),
         || pg_device_split(LOCATION),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-print", "Print", print::source())
+        PlaygroundMeta::new("module-print", "Print", demo_source(print::FILE))
             .with_description("Configure paper size, orientation, and background printing, preview the generated @page and print-color-adjust CSS rules, and open the print dialog.")
             .with_default_height(290),
         || pg_device_split(PRINT),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-sensors", "Sensors", sensors::source())
+        PlaygroundMeta::new("module-sensors", "Sensors", demo_source(sensors::FILE))
             .with_description("Convert Euler tilt angles into unit quaternions, rotate gravity vectors into a live bubble level, and probe device sensors.")
             .with_default_height(270),
         || pg_device_split(SENSORS),

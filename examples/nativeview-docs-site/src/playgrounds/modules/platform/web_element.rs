@@ -2,7 +2,6 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -300,9 +299,8 @@ const REGIONS: [(Region, &str, &str); 3] = [
     (Region::Oregon, "oregon", "Oregon"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleWebElementDemo() -> impl View {

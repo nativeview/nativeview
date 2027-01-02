@@ -16,6 +16,7 @@ mod web_html;
 mod webview;
 mod widgets;
 
+use crate::playgrounds::source::demo_source;
 #[cfg(feature = "web")]
 pub(crate) use native_component::{RATING_CARD_NAME, RATING_CARD_TAG};
 
@@ -87,79 +88,79 @@ define_split_view!(
 
 pub(super) fn register(reg: &mut PlaygroundRegistry) {
     reg.register_split(
-        PlaygroundMeta::new("module-document-extract", "Document Extract", document_extract::source())
+        PlaygroundMeta::new("module-document-extract", "Document Extract", demo_source(document_extract::FILE))
             .with_description("Search a PDF, a Word file, and a web page at once, for example for rent, budget, or flour.")
             .with_default_height(300),
         || pg_platform_split(DOCUMENT_EXTRACT),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-storage", "Storage", storage::source())
+        PlaygroundMeta::new("module-storage", "Storage", demo_source(storage::FILE))
             .with_description("Tick what is in the suitcase, then reload the page: the list is still there.")
             .with_default_height(300),
         || pg_platform_split(STORAGE),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-system-env", "System Environment", system_env::source())
+        PlaygroundMeta::new("module-system-env", "System Environment", demo_source(system_env::FILE))
             .with_description("One invitation, shown for the settings of your device and of two others.")
             .with_default_height(380),
         || pg_platform_split(SYSTEM_ENV),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-web-html", "Web HTML", web_html::source())
+        PlaygroundMeta::new("module-web-html", "Web HTML", demo_source(web_html::FILE))
             .with_description("Open the answers. The browser folds them itself, and its page search finds them while closed.")
             .with_default_height(280),
         || pg_platform_split(WEB_HTML),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-websocket", "WebSocket", socket::source())
+        PlaygroundMeta::new("module-websocket", "WebSocket", demo_source(socket::FILE))
             .with_description("Step through the delay before each attempt to reconnect.")
             .with_default_height(260),
         || pg_platform_split(WEBSOCKET),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-webview", "WebView", webview::source())
+        PlaygroundMeta::new("module-webview", "WebView", demo_source(webview::FILE))
             .with_description("Choose a pickup point on the embedded web page: it tells the app, which takes the order.")
             .with_default_height(340),
         || pg_platform_split(WEBVIEW),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-web-element", "Web Element", web_element::source())
+        PlaygroundMeta::new("module-web-element", "Web Element", demo_source(web_element::FILE))
             .with_description("Drive a Shadow DOM custom element with reactive attributes and classes while keeping its own upgraded class.")
             .with_default_height(260),
         || pg_platform_split(WEB_ELEMENT),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-assets", "Assets", assets::source())
+        PlaygroundMeta::new("module-assets", "Assets", demo_source(assets::FILE))
             .with_description("Resolve bundled asset:// URIs, inspect space encoding, and see path traversal blocked before any network request.")
             .with_default_height(320),
         || pg_platform_split(ASSETS),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-http", "HTTP", http::source())
+        PlaygroundMeta::new("module-http", "HTTP", demo_source(http::FILE))
             .with_description("Send real browser GET, HEAD, byte-capped, and 404 requests against the docs origin.")
             .with_default_height(300),
         || pg_platform_split(HTTP),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-native-component", "Native Component", native_component::source())
+        PlaygroundMeta::new("module-native-component", "Native Component", demo_source(native_component::FILE))
             .with_description("Mount a host-registered Custom Element with binary NvBinValue props and bubbling events, or switch to an unregistered name to inspect the fallback.")
             .with_default_height(240),
         || pg_platform_split(NATIVE_COMPONENT),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-widgets", "Widgets", widgets::source())
+        PlaygroundMeta::new("module-widgets", "Widgets", demo_source(widgets::FILE))
             .with_description("Interact with a WidgetDomain hydration card across Home Screen and Lock Screen sizes with privacy redaction and tinted accents.")
             .with_default_height(310),
         || pg_platform_split(WIDGETS),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-updater", "Updater", updater::source())
+        PlaygroundMeta::new("module-updater", "Updater", demo_source(updater::FILE))
             .with_description("Simulate deterministic phased rollout percentages, SemVer upgrade checks, SHA-256 digests, and HTTPS feed enforcement.")
             .with_default_height(310),
         || pg_platform_split(UPDATER),
     );
     reg.register_split(
-        PlaygroundMeta::new("module-secure-store", "Secure Store", secure_store::source())
+        PlaygroundMeta::new("module-secure-store", "Secure Store", demo_source(secure_store::FILE))
             .with_description("Store, rotate, reveal, and delete (service, account) secrets with key validation in an in-memory browser vault preview.")
             .with_default_height(250),
         || pg_platform_split(SECURE_STORE),

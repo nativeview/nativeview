@@ -2,7 +2,6 @@
 
 use nativeview_docs::DemoPanel;
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify, NvModStatus};
@@ -105,9 +104,8 @@ pub fn ListingPhotos() -> impl View {
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleMediaPickerDemo() -> impl View {

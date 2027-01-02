@@ -3,7 +3,6 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use std::sync::Arc;
@@ -179,9 +178,8 @@ const PLATFORMS: [(AcceleratorPlatform, &str, &str); 2] = [
     (AcceleratorPlatform::Linux, "desktop", "Windows / Linux"),
 ];
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleDesktopMenuDemo() -> impl View {

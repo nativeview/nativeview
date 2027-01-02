@@ -3,7 +3,6 @@
 use nativeview_docs::{DemoPanel, try_use_docs_state};
 use nativeview_reactive::{create_effect, on_cleanup, on_deactivate};
 
-use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -157,9 +156,8 @@ pub fn TicketCard(open: LocalSignal<bool>, on_flags_change: Callback<InspectorFl
 }
 // endregion: demo
 
-pub(super) fn source() -> &'static str {
-    file_region(file!(), "demo")
-}
+/// The file whose region `demo` the page shows.
+pub(super) const FILE: &str = file!();
 
 #[component]
 pub fn ModuleInspectorDemo() -> impl View {
