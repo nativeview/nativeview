@@ -31,13 +31,18 @@ pub(super) fn emit_decor_stroke(body: &mut String, origin: LayoutRect, s: TextDe
     if s.color.a == 0 || !origin.x.is_finite() || !origin.y.is_finite() {
         return;
     }
-    let Some(h) = s.stroke_thickness(1.0) else { return; };
-    let (x, y) = (origin.x + s.rect.x, origin.y + s.rect.y);
+    let (bars, count) = s.resolved_rects(1.0);
+    if count == 0 { return; }
+    let first = bars[0];
+    let h = first.height;
+    let (x, y) = (origin.x + first.x, origin.y + first.y);
     if !x.is_finite() || !y.is_finite() { return; }
-    let w = s.rect.width;
+    let w = first.width;
     match s.style {
         TextDecorationStyle::Solid | TextDecorationStyle::Double => {
-            emit_offset_rect(body, origin, LayoutRect { height: h, ..s.rect }, s.color);
+            for bar in &bars[..count] {
+                emit_offset_rect(body, origin, *bar, s.color);
+            }
         }
         TextDecorationStyle::Dotted | TextDecorationStyle::Dashed => {
             let cy = y + h * 0.5;

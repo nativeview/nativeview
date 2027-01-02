@@ -88,37 +88,34 @@ pub(super) fn push_decor_strokes(
     let thickness = run.decoration_thickness().unwrap_or(own);
     let has_thickness = run.decoration_thickness().is_some();
     let style = TextDecorationStyle::from_word(u32::from(run.text_decoration_style));
-    // `towards` is the side a second line lies on: below an underline, above an overline, on both
-    // sides of the middle of a strike-through.
-    let mut push = |top: f32, towards: f32, measured: bool| {
-        let mut stroke = |y: f32, height: f32, style| {
-            let rect = LayoutRect { x, y, width, height };
-            out.push(TextDecorStroke { rect, baseline, color, style, over_text: towards == 0.0 });
-        };
-        if style != TextDecorationStyle::Double {
-            stroke(top, thickness, style);
-        } else if measured {
-            let apart = thickness + 1.0;
-            let first = top - (1.0 - towards.abs()) * apart * 0.5;
-            let second = first + if towards < 0.0 { -apart } else { apart };
-            stroke(first, thickness, TextDecorationStyle::Solid);
-            stroke(second, thickness, TextDecorationStyle::Solid);
+    // `towards` is the side a second line lies on: below an underline (+1), above an overline (-1),
+    // or on both sides of the middle of a strike-through (0).
+    let mut push = |top: f32, towards: i8, measured: bool| {
+        let (height, double_dir, double_pitch) = if style == TextDecorationStyle::Double && !measured {
+            ((own * 0.75).max(1.0), 0i8, (own * 2.2).max(2.2))
         } else {
-            let gap = (own * 2.2).max(2.2);
-            let bar = (own * 0.75).max(1.0);
-            stroke(top - gap * 0.5, bar, TextDecorationStyle::Solid);
-            stroke(top + gap * 0.5, bar, TextDecorationStyle::Solid);
-        }
+            (thickness, towards, 0.0)
+        };
+        let rect = LayoutRect { x, y: top, width, height };
+        out.push(TextDecorStroke {
+            rect,
+            baseline,
+            color,
+            style,
+            over_text: towards == 0,
+            double_dir,
+            double_pitch,
+        });
     };
     if deco.contains(TextDecoration::UNDERLINE) {
         let offset = run.underline_offset();
-        push(baseline + offset.unwrap_or((fs * 0.14).max(1.5)), 1.0, has_thickness || offset.is_some());
+        push(baseline + offset.unwrap_or((fs * 0.14).max(1.5)), 1, has_thickness || offset.is_some());
     }
     if deco.contains(TextDecoration::OVERLINE) {
-        push(baseline - fs * 0.85 + own - thickness, -1.0, has_thickness);
+        push(baseline - fs * 0.85 + own - thickness, -1, has_thickness);
     }
     if deco.contains(TextDecoration::LINE_THROUGH) {
-        push(baseline - fs * 0.30 + (own - thickness) * 0.5, 0.0, has_thickness);
+        push(baseline - fs * 0.30 + (own - thickness) * 0.5, 0, has_thickness);
     }
 }
 

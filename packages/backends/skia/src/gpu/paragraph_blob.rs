@@ -400,10 +400,18 @@ fn draw_decor_strokes(
     over_text: bool,
     paint: &mut Paint,
 ) {
+    // A line is never thinner than one pixel of the screen.
+    let scale = canvas.local_to_device_as_3x3().map_radius(1.0).unwrap_or(1.0);
+    let pixel = TextDecorStroke::hairline(scale);
     let visible = || strokes.iter().filter(|d| d.stroke.over_text == over_text && d.stroke.is_visible_in(origin.height));
-    let (top, bottom, thickest) = visible().fold((0.0f32, origin.height, 0.0f32), |(top, bottom, h), d| {
-        let r = d.stroke.rect;
-        (top.min(r.y), bottom.max(r.y + r.height), h.max(r.height.max(1.0)))
+    let (top, bottom, thickest) = visible().fold((0.0f32, origin.height, 0.0f32), |(mut top, mut bottom, mut h), d| {
+        let (bars, count) = d.stroke.resolved_rects(scale);
+        for bar in &bars[..count] {
+            top = top.min(bar.y);
+            bottom = bottom.max(bar.y + bar.height);
+            h = h.max(bar.height.max(1.0));
+        }
+        (top, bottom, h)
     });
     if thickest <= 0.0 {
         return;
@@ -415,15 +423,15 @@ fn draw_decor_strokes(
         ClipOp::Intersect,
         true,
     );
-    // A line is never thinner than one pixel of the screen.
-    let scale = canvas.local_to_device_as_3x3().map_radius(1.0).unwrap_or(1.0);
-    let pixel = TextDecorStroke::hairline(scale);
     for entry in visible() {
         let s = entry.stroke;
-        let Some(h) = s.stroke_thickness(scale) else { continue; };
-        let x = origin.x + s.rect.x;
-        let y = origin.y + s.rect.y;
-        let w = s.rect.width;
+        let (bars, count) = s.resolved_rects(scale);
+        if count == 0 { continue; }
+        let first = bars[0];
+        let h = first.height;
+        let x = origin.x + first.x;
+        let y = origin.y + first.y;
+        let w = first.width;
         if !x.is_finite() || !y.is_finite() {
             continue;
         }
@@ -432,7 +440,13 @@ fn draw_decor_strokes(
             CachedDecorGeom::Solid => {
                 paint.set_style(PaintStyle::Fill);
                 paint.set_path_effect(None);
-                canvas.draw_rect(Rect::from_xywh(x, y, w, h), paint);
+                for bar in &bars[..count] {
+                    let bx = origin.x + bar.x;
+                    let by = origin.y + bar.y;
+                    if bx.is_finite() && by.is_finite() {
+                        canvas.draw_rect(Rect::from_xywh(bx, by, bar.width, bar.height), paint);
+                    }
+                }
             }
             CachedDecorGeom::Dotted(effect) => {
                 let cy = y + h * 0.5;

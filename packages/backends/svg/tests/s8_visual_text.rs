@@ -182,3 +182,51 @@ fn svg_zero_thickness_underline_emits_hairline() {
         "zero-thickness red underline must emit a 1-unit hairline rect: {svg}"
     );
 }
+
+#[test]
+fn svg_double_zero_thickness_emits_two_separated_hairline_rects() {
+    if !nativeview_text::CosmicTextEngine::shared().has_system_fonts() {
+        return;
+    }
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).width(Length::points(160.0)).height(Length::points(40.0));
+        let t = tx.create();
+        tx.edit::<Layout>(t).width(Length::points(160.0)).height(Length::points(40.0));
+        tx.edit::<Typography>(t)
+            .color(Rgba::BLACK)
+            .font_size(20.0)
+            .text_decoration(TextDecoration::UNDERLINE)
+            .text_decoration_style(TextDecorationStyle::Double)
+            .text_decoration_color(Some(Rgba::rgb(255, 0, 0)))
+            .text_decoration_thickness(Length::points(0.0))
+            .text_underline_offset(Length::points(4.0));
+        tx.edit::<TextContent>(t).text("nnnn");
+        tx.set_children(NodeId::ROOT, &[t]);
+        tx.commit_into(&mut changes);
+    }
+    let mut backend = SvgBackend::new();
+    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 160.0, height: 40.0, scale_factor: 1.0 });
+    backend.commit(&store, &changes).expect("commit");
+    let svg = backend.export_svg(&store);
+    let mut bars: Vec<(f32, f32)> = Vec::new();
+    for seg in svg.split("<rect ").skip(1) {
+        let Some(tag) = seg.split("/>").next() else { continue; };
+        if !tag.contains("fill=\"#ff0000\"") { continue; }
+        let attr = |name: &str| -> Option<f32> {
+            let pat = format!("{name}=\"");
+            let rest = tag.split(&pat).nth(1)?;
+            rest.split('"').next()?.parse().ok()
+        };
+        if let (Some(y), Some(h)) = (attr("y"), attr("height")) {
+            bars.push((y, h));
+        }
+    }
+    bars.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(bars.len(), 2, "expected 2 red hairline rects in SVG: {bars:?}\n{svg}");
+    assert!((bars[0].1 - 1.0).abs() < 0.01 && (bars[1].1 - 1.0).abs() < 0.01, "expected 1px hairlines: {bars:?}");
+    let gap = bars[1].0 - (bars[0].0 + bars[0].1);
+    assert!(gap >= 0.99, "double zero-thickness hairline rects must leave a visible gap, got gap={gap} ({bars:?})");
+}

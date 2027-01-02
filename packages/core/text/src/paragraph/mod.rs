@@ -165,10 +165,16 @@ pub struct TextDecorStroke {
     pub baseline: f32,
     /// RGBA stroke color.
     pub color: ColorRgba,
-    /// Stroke pattern. A `Double` line comes as two `Solid` strokes.
+    /// Stroke pattern. `Double` resolves to two parallel bars via [`Self::resolved_rects`]
+    /// once the target surface's device pixel scale is known.
     pub style: TextDecorationStyle,
     /// A strike-through lies over the glyphs, underlines and overlines lie behind them.
     pub over_text: bool,
+    /// Growth direction for `Double` and hairline clamping (`+1` underline down, `-1` overline up,
+    /// `0` line-through / centered double).
+    pub double_dir: i8,
+    /// Minimum center-to-center pitch for auto-thickness `Double` strokes (`0.0` = `h + 1.0`).
+    pub double_pitch: f32,
 }
 
 impl TextDecorStroke {
@@ -200,6 +206,48 @@ impl TextDecorStroke {
             return None;
         }
         Some(r.height.max(Self::hairline(scale)))
+    }
+
+    /// Resolves the stroke into 1 (or 2 for [`TextDecorationStyle::Double`]) painted rectangles in
+    /// paragraph-local coordinates at device pixel `scale`.
+    ///
+    /// Clamps thickness up to [`Self::hairline`] *before* computing double-line separation so a
+    /// zero-thickness double line stays two separated bars at every scale.
+    #[inline]
+    pub fn resolved_rects(&self, scale: f32) -> ([LayoutRect; 2], usize) {
+        let Some(h) = self.stroke_thickness(scale) else {
+            return ([LayoutRect::default(); 2], 0);
+        };
+        let delta = h - self.rect.height;
+        let base_y = if self.double_dir > 0 {
+            self.rect.y
+        } else if self.double_dir < 0 {
+            self.rect.y - delta
+        } else {
+            self.rect.y - delta * 0.5
+        };
+        if self.style != TextDecorationStyle::Double {
+            return ([LayoutRect { y: base_y, height: h, ..self.rect }, LayoutRect::default()], 1);
+        }
+        let pitch = if self.double_pitch > 0.0 {
+            self.double_pitch.max(h + 1.0)
+        } else {
+            h + 1.0
+        };
+        let (y0, y1) = if self.double_dir > 0 {
+            (base_y, base_y + pitch)
+        } else if self.double_dir < 0 {
+            (base_y, base_y - pitch)
+        } else {
+            (base_y - pitch * 0.5, base_y + pitch * 0.5)
+        };
+        (
+            [
+                LayoutRect { y: y0, height: h, ..self.rect },
+                LayoutRect { y: y1, height: h, ..self.rect },
+            ],
+            2,
+        )
     }
 
     /// Whether its line of text begins inside a box of `height`. An underline may lie below that

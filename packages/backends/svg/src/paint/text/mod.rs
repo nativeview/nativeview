@@ -424,7 +424,10 @@ mod tests {
                 decor::emit_decor_stroke(
                     &mut out,
                     origin,
-                    TextDecorStroke { rect, baseline: 14., color: ColorRgba::BLACK, style, over_text: false },
+                    TextDecorStroke {
+                        rect, baseline: 14., color: ColorRgba::BLACK, style, over_text: false,
+                        double_dir: 1, double_pitch: 0.0,
+                    },
                 );
                 assert!(!out.is_empty(), "thickness {thickness} {style:?} dropped decoration");
                 match style {
@@ -446,6 +449,7 @@ mod tests {
         let origin = LayoutRect{x:2_000_000., ..rect};
         decor::emit_decor_stroke(&mut out,origin,TextDecorStroke{
             rect, baseline: 0., color:ColorRgba::BLACK,style:TextDecorationStyle::Wavy, over_text: false,
+            double_dir: 1, double_pitch: 0.0,
         });
         assert!(out.is_empty(),"fully unrepresentable wave {out}");
     }
@@ -469,7 +473,10 @@ mod tests {
                     decor::emit_decor_stroke(
                         &mut out,
                         origin,
-                        TextDecorStroke { rect, baseline: 0., color: ColorRgba::BLACK, style, over_text: false },
+                        TextDecorStroke {
+                            rect, baseline: 0., color: ColorRgba::BLACK, style, over_text: false,
+                            double_dir: 1, double_pitch: 0.0,
+                        },
                     );
                     assert!(out.is_empty(), "non-finite origin {origin:?} {style:?} emitted: {out}");
                 }

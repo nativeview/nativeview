@@ -135,6 +135,31 @@ fn a_hairline_is_one_pixel_of_the_screen() {
 }
 
 #[test]
+fn a_double_hairline_keeps_a_gap_at_1x_and_2x() {
+    for scale in [1.0f32, 2.0] {
+        let Some(mut s) = scene(scale, |tx, id| {
+            tx.edit::<Typography>(id)
+                .text_decoration_style(TextDecorationStyle::Double)
+                .text_decoration_thickness(Length::points(0.0))
+                .text_underline_offset(Length::points(8.0));
+        }) else {
+            return;
+        };
+        let rows = s.red_rows(20);
+        let mut bands: Vec<(usize, usize)> = Vec::new();
+        let mut y = 0usize;
+        while y < rows.len() {
+            if rows[y] <= 0.1 { y += 1; continue; }
+            let start = y;
+            while y < rows.len() && rows[y] > 0.1 { y += 1; }
+            bands.push((start, y));
+        }
+        assert_eq!(bands.len(), 2, "scale={scale}: expected 2 separated hairline bands, got {bands:?}");
+        assert!(bands[1].0 > bands[0].1, "scale={scale}: bands touched/overlapped: {bands:?}");
+    }
+}
+
+#[test]
 fn an_offset_below_the_box_still_paints() {
     let Some(mut near) = scene(1.0, |tx, id| {
         tx.edit::<Typography>(id).text_underline_offset(Length::points(4.0));
