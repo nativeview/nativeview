@@ -150,7 +150,11 @@ impl ScrollEventsHook for ScrollEventsState {
         let want_scroll = st.tracker.has_active_of::<Scroll>(ScrollEvent::Scroll);
         let want_scroll_prepare = st.want_scroll_prepare_listener();
         let want_scroll_snap = st.want_scroll_snap_listener();
-        // First, so its rect is queued when the scroll listener dispatches.
+        // Before the scroll listener, so that the app hears in one batch where a scroll is and where it goes next. The scroll
+        // listener may have been there for another container already, so it gets behind this one again.
+        if want_scroll_prepare && self.scroll_prepare.is_none() {
+            self.scroll = None;
+        }
         sync_slot!(self.scroll_prepare, want_scroll_prepare, attach_scroll_prepare_listener(root, sinks));
         sync_slot!(self.scroll, want_scroll, attach_scroll_listener(root, sinks, scroll_guard));
         sync_slot!(self.scrollsnapchange, want_scroll_snap, attach_scroll_snap_listener(root, sinks, snap_guard));

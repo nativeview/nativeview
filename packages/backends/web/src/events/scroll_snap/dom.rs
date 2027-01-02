@@ -187,10 +187,12 @@ struct PrepareQueue {
 impl PrepareQueue {
     fn new(sinks: &EventSinks) -> Rc<Self> {
         let frame = Rc::new(Cell::new(None));
-        let (fired, on_event) = (Rc::clone(&frame), Rc::clone(&sinks.on_event));
+        let (fired, events, on_event) = (Rc::clone(&frame), Rc::clone(&sinks.events), Rc::clone(&sinks.on_event));
         let flush = Closure::new(move |_| {
             fired.set(None);
-            crate::events::notify_event(&on_event);
+            if !events.borrow().is_empty() {
+                crate::events::notify_event(&on_event);
+            }
         });
         Rc::new(Self { sinks: sinks.clone(), frame, flush })
     }

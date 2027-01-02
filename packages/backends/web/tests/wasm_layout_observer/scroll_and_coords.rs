@@ -565,3 +565,43 @@ async fn the_last_place_an_app_hears_of_is_where_the_container_is() {
     ask(&mut page, 10.0);
     assert_eq!((page.at().1, page.told()), (10, vec![]));
 }
+
+/// Two batches would render twice. And on a busy page the second one comes long after the scroll is over.
+#[wasm_bindgen_test]
+async fn where_a_scroll_goes_next_comes_together_with_where_it_is() {
+    use std::cell::RefCell;
+
+    let container = make_mount_container("nv-wasm-lo-prepare-order");
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let backend = Rc::new(RefCell::new(WebBackend::mount_into(container.clone())));
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let (host, batches) = (Rc::downgrade(&backend), Rc::clone(&heard));
+    backend.borrow_mut().set_on_event(move || {
+        let mut batch = EventBatchBuf::new();
+        host.upgrade().expect("backend").borrow_mut().drain_events(&mut batch);
+        batches.borrow_mut().push(batch.as_validated().iter().filter_map(|ev| ev.scroll_event()).collect::<Vec<_>>());
+    });
+    let mut scroller = |listeners: EventSet<ScrollEvent>| {
+        let mut tx = store.tx();
+        let (scroller, content) = (tx.create(), tx.create());
+        tx.append_child(NodeId::ROOT, scroller);
+        tx.set_children(scroller, &[content]);
+        tx.edit::<Layout>(scroller).width(Length::points(200.0)).height(Length::points(100.0));
+        tx.edit::<Scroll>(scroller).axes(ScrollAxes::Vertical).listeners(listeners);
+        tx.edit::<Layout>(content).width(Length::points(180.0)).height(Length::points(900.0)).flex_shrink(0.0);
+        tx.commit_into(&mut changes);
+        backend.borrow_mut().commit(&store, &changes).expect("mounted");
+        scroller
+    };
+    // Somebody else listens already when the first list comes.
+    scroller(EventSet::one(ScrollEvent::Scroll));
+    let list = scroller(ScrollEvent::Scroll | ScrollEvent::Prepare);
+    wait_frames(3).await;
+    backend.borrow_mut().drain_events(&mut EventBatchBuf::new());
+    heard.borrow_mut().clear();
+    let el = container.query_selector(&format!("[data-nv-id=\"{}\"]", list.raw())).expect("query").expect("list");
+    el.set_scroll_top(300);
+    wait_frames(3).await;
+    assert_eq!(heard.borrow().as_slice(), [[ScrollEvent::Prepare, ScrollEvent::Scroll]]);
+    container.remove();
+}
