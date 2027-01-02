@@ -15,6 +15,7 @@
 #undef NV_DETAIL_USE_CLANG_CNVABI_MODULE
 
 #include <math.h>
+#include <stdlib.h>
 
 #if !__has_feature(objc_arc)
 #error "text_decoration.m requires ARC (-fobjc-arc)"
@@ -168,6 +169,43 @@ void nv_apple_text_draw_decoration(CGContextRef ctx, CTFontRef font, NvAppleText
     nv_stroke_line(ctx, d.style, g, x0, x1, baseline + down * g.center);
   }
   CGContextRestoreGState(ctx);
+}
+
+bool nv_apple_ctrun_visual_x(CTRunRef run, CGFloat *out_min_x, CGFloat *out_max_x) {
+  const CFIndex count = run != NULL ? CTRunGetGlyphCount(run) : 0;
+  if (count <= 0) return false;
+  const CGPoint *pos = CTRunGetPositionsPtr(run);
+  const CGSize *adv = CTRunGetAdvancesPtr(run);
+  CGPoint posStack[64];
+  CGSize advStack[64];
+  CGPoint *posHeap = NULL;
+  CGSize *advHeap = NULL;
+  if (pos == NULL) {
+    posHeap = count > 64 ? (CGPoint *)malloc((size_t)count * sizeof(CGPoint)) : NULL;
+    CGPoint *dst = posHeap != NULL ? posHeap : posStack;
+    CTRunGetPositions(run, CFRangeMake(0, count), dst);
+    pos = dst;
+  }
+  if (adv == NULL) {
+    advHeap = count > 64 ? (CGSize *)malloc((size_t)count * sizeof(CGSize)) : NULL;
+    CGSize *dst = advHeap != NULL ? advHeap : advStack;
+    CTRunGetAdvances(run, CFRangeMake(0, count), dst);
+    adv = dst;
+  }
+  CGFloat lo = pos[0].x;
+  CGFloat hi = pos[0].x + adv[0].width;
+  for (CFIndex i = 1; i < count; ++i) {
+    const CGFloat g0 = pos[i].x;
+    const CGFloat g1 = g0 + adv[i].width;
+    if (g0 < lo) lo = g0;
+    if (g1 > hi) hi = g1;
+  }
+  free(posHeap);
+  free(advHeap);
+  if (!(hi > lo)) return false;
+  *out_min_x = lo;
+  *out_max_x = hi;
+  return true;
 }
 
 #if TARGET_OS_OSX || ((TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION) && !TARGET_OS_WATCH)

@@ -2,6 +2,7 @@
 #import <nv/apple/text_layout.h>
 
 #include <algorithm>
+#include <vector>
 
 namespace nv::apple {
 
@@ -77,13 +78,48 @@ using nv::apple::fixed_line_height;
       NSNumber *shiftNum = attrs[NSBaselineOffsetAttributeName];
       const CGFloat shift = shiftNum != nil ? static_cast<CGFloat>(shiftNum.doubleValue) : 0.0;
       const NSRange glyphs = [self glyphRangeForCharacterRange:run actualCharacterRange:nullptr];
-      [self enumerateLineFragmentsForGlyphRange:glyphs usingBlock:^(CGRect fragment, CGRect, NSTextContainer *container, NSRange inLine, BOOL *) {
-        const NSRange part = NSIntersectionRange(glyphs, inLine);
-        if (part.length == 0u) return;
-        const CGRect box = [self boundingRectForGlyphRange:part inTextContainer:container];
-        const CGFloat left = origin.x + CGRectGetMinX(box);
-        const CGFloat baseline = origin.y + fragment.origin.y + [self locationForGlyphAtIndex:part.location].y - shift;
-        nv_apple_text_draw_decoration(ctx, font, deco, lines, color, left, left + box.size.width, baseline, 1.0);
+      [self enumerateLineFragmentsForGlyphRange:glyphs usingBlock:^(CGRect fragment, CGRect usedRect, NSTextContainer *, NSRange inLine, BOOL *) {
+        if (inLine.length == 0u) return;
+        struct VisualGlyph { CGFloat x; NSUInteger charIdx; NSUInteger glyphIdx; };
+        std::vector<VisualGlyph> visual;
+        visual.reserve(inLine.length);
+        for (NSUInteger gi = inLine.location, end = NSMaxRange(inLine); gi < end; ++gi) {
+          const NSGlyphProperty prop = [self propertyForGlyphAtIndex:gi];
+          if ((prop & (NSGlyphPropertyNull | NSGlyphPropertyControlCharacter)) != 0) continue;
+          const NSUInteger ci = [self characterIndexForGlyphAtIndex:gi];
+          const CGFloat gx = fragment.origin.x + [self locationForGlyphAtIndex:gi].x;
+          visual.push_back({gx, ci, gi});
+        }
+        if (visual.empty()) return;
+        std::stable_sort(visual.begin(), visual.end(), [](const VisualGlyph &a, const VisualGlyph &b) { return a.x < b.x; });
+        const CGFloat lineRight = CGRectGetMaxX(usedRect);
+        bool open = false;
+        CGFloat segLo = 0.0, segHi = 0.0, baseline = 0.0;
+        const auto flush = [&]() {
+          if (open && segHi > segLo) {
+            nv_apple_text_draw_decoration(ctx, font, deco, lines, color, origin.x + segLo, origin.x + segHi, baseline, 1.0);
+          }
+          open = false;
+        };
+        for (size_t i = 0; i < visual.size(); ++i) {
+          const VisualGlyph &g = visual[i];
+          if (!NSLocationInRange(g.charIdx, run)) { flush(); continue; }
+          size_t next = i + 1;
+          while (next < visual.size() && visual[next].x <= g.x + 0.01) ++next;
+          const CGFloat gLo = g.x;
+          const CGFloat gHi = next < visual.size() ? visual[next].x : lineRight;
+          if (!(gHi > gLo)) continue;
+          if (open && gLo <= segHi + 0.5) {
+            segHi = std::max(segHi, gHi);
+          } else {
+            flush();
+            open = true;
+            segLo = gLo;
+            segHi = gHi;
+            baseline = origin.y + fragment.origin.y + [self locationForGlyphAtIndex:g.glyphIdx].y - shift;
+          }
+        }
+        flush();
       }];
     }];
   }];

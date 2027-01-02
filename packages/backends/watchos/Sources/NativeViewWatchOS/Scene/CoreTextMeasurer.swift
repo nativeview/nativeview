@@ -219,13 +219,12 @@ public extension NvTypographyEngine {
             for gr in glyphRuns {
                 let attrs = CTRunGetAttributes(gr) as NSDictionary
                 if let bg = attrs[bgKey] {
-                    let r = CTRunGetStringRange(gr)
-                    let x0 = ox + CTLineGetOffsetForStringIndex(line, r.location, nil)
-                    let x1 = ox + CTLineGetOffsetForStringIndex(line, r.location + r.length, nil)
+                    var runLo: CGFloat = 0, runHi: CGFloat = 0
+                    if !nv_apple_ctrun_visual_x(gr, &runLo, &runHi) { continue }
                     var asc: CGFloat = 0, desc: CGFloat = 0
                     CTRunGetTypographicBounds(gr, CFRange(location: 0, length: 0), &asc, &desc, nil)
                     cg.setFillColor(bg as! CGColor)
-                    cg.fill(CGRect(x: min(x0, x1), y: oy - desc, width: abs(x1 - x0), height: asc + desc))
+                    cg.fill(CGRect(x: ox + runLo, y: oy - desc, width: runHi - runLo, height: asc + desc))
                 }
             }
             let hasSpecial = glyphRuns.contains {
@@ -236,15 +235,14 @@ public extension NvTypographyEngine {
                 for gr in glyphRuns {
                     let attrs = CTRunGetAttributes(gr) as NSDictionary
                     guard let decoration = attrs[decoKey] as? NvAppleTextDecoration else { continue }
-                    let r = CTRunGetStringRange(gr)
-                    let x0 = ox + CTLineGetOffsetForStringIndex(line, r.location, nil)
-                    let x1 = ox + CTLineGetOffsetForStringIndex(line, r.location + r.length, nil)
+                    var runLo: CGFloat = 0, runHi: CGFloat = 0
+                    if !nv_apple_ctrun_visual_x(gr, &runLo, &runHi) { continue }
                     let rf = (attrs[kCTFontAttributeName as String] as! CTFont)
                     let fg = (attrs[kCTForegroundColorAttributeName as String] as! CGColor)
                     let sh = (attrs[shiftKey] as? CGFloat) ?? 0
                     nv_apple_text_draw_decoration(
                         cg, rf, decoration, nv_apple_text_decoration_custom_lines(decoration, false) & which, fg,
-                        min(x0, x1), max(x0, x1), oy + sh, -1)
+                        ox + runLo, ox + runHi, oy + sh, -1)
                 }
             }
             drawLines(Self.linesBehindText)

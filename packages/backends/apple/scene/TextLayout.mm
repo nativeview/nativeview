@@ -504,15 +504,14 @@ bool text_is_left_anchored(NSAttributedString *_Nullable text) {
       NvLayoutColor *bg = attrs != nullptr
           ? (__bridge NvLayoutColor *)CFDictionaryGetValue(attrs, (__bridge const void *)NSBackgroundColorAttributeName) : nil;
       if (bg == nil) continue;
-      const CFRange rRange = CTRunGetStringRange(run);
-      const CGFloat x0 = CTLineGetOffsetForStringIndex(entry.line, rRange.location, nullptr);
-      const CGFloat x1 = CTLineGetOffsetForStringIndex(entry.line, rRange.location + rRange.length, nullptr);
+      CGFloat runLo = 0.0, runHi = 0.0;
+      if (!nv_apple_ctrun_visual_x(run, &runLo, &runHi)) continue;
       // Paint inline background over the glyph ascent+descent box, not the full line-height box.
       CGFloat runAsc = 0.0, runDesc = 0.0;
       CTRunGetTypographicBounds(run, CFRangeMake(0, 0), &runAsc, &runDesc, nullptr);
       CGContextSetFillColorWithColor(ctx, bg.CGColor);
-      CGContextFillRect(ctx, CGRectMake(origin.x + entry.x + std::min(x0, x1), origin.y + entry.baselineY - runAsc,
-                                        std::fabs(x1 - x0), runAsc + runDesc));
+      CGContextFillRect(ctx, CGRectMake(origin.x + entry.x + runLo, origin.y + entry.baselineY - runAsc,
+                                        runHi - runLo, runAsc + runDesc));
     }
 
     const auto draw_lines = [&](uint8_t which) {
@@ -523,11 +522,10 @@ bool text_is_left_anchored(NSAttributedString *_Nullable text) {
         NvAppleTextDecoration deco{};
         const uint8_t lines = run_custom_lines(attrs, deco) & which;
         if (lines == 0u) continue;
-        const CFRange rRange = CTRunGetStringRange(run);
+        CGFloat runLo = 0.0, runHi = 0.0;
+        if (!nv_apple_ctrun_visual_x(run, &runLo, &runHi)) continue;
         const CGFloat left = origin.x + entry.x;
-        const CGFloat x0 = left + CTLineGetOffsetForStringIndex(entry.line, rRange.location, nullptr);
-        const CGFloat x1 = left + CTLineGetOffsetForStringIndex(entry.line, rRange.location + rRange.length, nullptr);
-        CGFloat lo = std::min(x0, x1), hi = std::max(x0, x1);
+        CGFloat lo = left + runLo, hi = left + runHi;
         if (entry.clipWidth > 0.0) { lo = std::max(lo, origin.x); hi = std::min(hi, origin.x + entry.clipWidth); }
         const CGFloat shift = run_baseline_offset(run);
         nv_apple_text_draw_decoration(ctx, (CTFontRef)CFDictionaryGetValue(attrs, kCTFontAttributeName), deco, lines,

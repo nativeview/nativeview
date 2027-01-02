@@ -9,6 +9,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -326,6 +329,224 @@ void test_nested_link_hidden_superscript_and_dynamic_update() {
   CHECK(red_spans(capture(v)).empty());
 }
 
+struct SharedCase {
+  std::string id, before, decorated, after, lines, style, thickness, offset, fg, bg, decoColor, expect;
+  int expectedIntervals = 1;
+};
+
+std::vector<SharedCase> load_shared_cases() {
+  std::string path = __FILE__;
+  const size_t cut = path.find("/hosts/macos-shell/");
+  CHECK(cut != std::string::npos);
+  path = path.substr(0u, cut) + "/packages/core/text/fixtures/text_lines_cases.tsv";
+  std::ifstream in(path);
+  CHECK(in.is_open());
+  std::vector<SharedCase> out;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    std::vector<std::string> cols;
+    std::stringstream ss(line);
+    std::string cell;
+    while (std::getline(ss, cell, '\t')) cols.push_back(cell);
+    if (cols.size() < 13u) continue;
+    SharedCase c{cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6],
+                 cols[7], cols[8], cols[9], cols[10], cols[12], std::stoi(cols[11])};
+    out.push_back(std::move(c));
+  }
+  CHECK(out.size() >= 9u);
+  return out;
+}
+
+uint32_t parse_rgba_hex(const std::string &hex) {
+  const uint32_t rrggbbaa = static_cast<uint32_t>(std::stoul(hex, nullptr, 16));
+  const uint32_t r = (rrggbbaa >> 24u) & 0xFFu;
+  const uint32_t g = (rrggbbaa >> 16u) & 0xFFu;
+  const uint32_t b = (rrggbbaa >> 8u) & 0xFFu;
+  const uint32_t a = rrggbbaa & 0xFFu;
+  return (a << 24u) | (b << 16u) | (g << 8u) | r;
+}
+
+struct XSpan { NSInteger left, right; };
+
+/// Contiguous horizontal intervals of red pixels across rows `[top, bottom)`.
+std::vector<XSpan> red_x_spans(NSBitmapImageRep *rep, NSInteger top, NSInteger bottom) {
+  std::vector<bool> col(static_cast<size_t>(rep.pixelsWide), false);
+  for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
+    for (NSInteger y = top; y < bottom; ++y) {
+      NSColor *c = [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      if (c.alphaComponent > 0.7 && c.redComponent > 0.7 && c.greenComponent < 0.25 && c.blueComponent < 0.25) {
+        col[static_cast<size_t>(x)] = true;
+        break;
+      }
+    }
+  }
+  std::vector<XSpan> spans;
+  for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
+    if (!col[static_cast<size_t>(x)]) continue;
+    NSInteger end = x + 1;
+    while (end < rep.pixelsWide && col[static_cast<size_t>(end)]) ++end;
+    if (end - x >= 2) spans.push_back({x, end});
+    x = end - 1;
+  }
+  return spans;
+}
+
+NSAttributedString *paragraph_from_case(const SharedCase &c, uint8_t linesOverride = 0u) {
+  const std::string full = c.before + c.decorated + c.after;
+  const uint32_t fg = parse_rgba_hex(c.fg);
+  const uint32_t bg = parse_rgba_hex(c.bg);
+  uint8_t lines = linesOverride;
+  if (lines == 0u) {
+    if (c.lines.find("underline") != std::string::npos) lines |= NV_TEXT_DECORATION_UNDERLINE;
+    if (c.lines.find("overline") != std::string::npos) lines |= NV_TEXT_DECORATION_OVERLINE;
+    if (c.lines.find("line-through") != std::string::npos) lines |= NV_TEXT_DECORATION_LINE_THROUGH;
+  }
+  uint8_t style = NV_TEXT_DECORATION_STYLE_SOLID;
+  if (c.style == "double") style = NV_TEXT_DECORATION_STYLE_DOUBLE;
+  else if (c.style == "dotted") style = NV_TEXT_DECORATION_STYLE_DOTTED;
+  else if (c.style == "dashed") style = NV_TEXT_DECORATION_STYLE_DASHED;
+  else if (c.style == "wavy") style = NV_TEXT_DECORATION_STYLE_WAVY;
+
+  auto plain_run = [&](size_t off, size_t len) {
+    NvTextRun r = make_run(0u);
+    r.color = fg;
+    r.text_decoration_set = 0u;
+    r.text_off = static_cast<uint32_t>(off);
+    r.text_len = static_cast<uint32_t>(len);
+    return r;
+  };
+  NvTextRun deco = plain_run(c.before.size(), c.decorated.size());
+  deco.background = bg;
+  deco.text_decoration = lines;
+  deco.text_decoration_style = style;
+  if (c.decoColor != "current") {
+    deco.text_decoration_color = parse_rgba_hex(c.decoColor);
+    deco.text_decoration_set |= NV_TEXT_DECORATION_SET_COLOR;
+  }
+  if (c.thickness != "auto") {
+    deco = with_thickness(deco, std::stof(c.thickness));
+  }
+  if (c.offset != "auto") {
+    deco = with_offset(deco, std::stof(c.offset));
+  }
+  std::vector<NvTextRun> runs;
+  if (!c.before.empty()) runs.push_back(plain_run(0u, c.before.size()));
+  runs.push_back(deco);
+  if (!c.after.empty()) runs.push_back(plain_run(c.before.size() + c.decorated.size(), c.after.size()));
+  NvTextParagraphView para{};
+  para.text = NvStrSlice{reinterpret_cast<const uint8_t *>(full.data()), full.size()};
+  para.runs = runs.data();
+  para.run_count = static_cast<uint32_t>(runs.size());
+  return nv_apple_text_ns_paragraph(&para, false, true, nullptr, nullptr);
+}
+
+void test_shared_cases_bidi_bg_and_double_hairline() {
+  const std::vector<SharedCase> cases = load_shared_cases();
+  auto run_both = [](NSAttributedString *text, CGSize size, auto &&check_rep) {
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 360) styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered defer:NO];
+    win.releasedWhenClosed = NO;
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 480, 360)];
+    win.contentView = root;
+    NvAppleStaticTextView *v = label(text, size);
+    [root addSubview:v];
+    check_rep(capture(v), "rest");
+    NSTextView *ed = [v nvBeginTextSelection];
+    CHECK(ed != nil);
+    ed.selectedRange = NSMakeRange(0, 0);
+    check_rep(capture(v), "editing");
+    [v nvEndTextSelection];
+    [win close];
+  };
+
+  for (const SharedCase &c : cases) {
+    if (c.id == "bidi_single_rtl") {
+      NSAttributedString *text = paragraph_from_case(c);
+      CTLineRef ctLine = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+      CFArrayRef runs = CTLineGetGlyphRuns(ctLine);
+      CGFloat alephLo = 0.0, alephHi = 0.0, neighborsHi = 0.0;
+      for (CFIndex i = 0; i < CFArrayGetCount(runs); ++i) {
+        CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, i);
+        const CFRange r = CTRunGetStringRange(run);
+        CGPoint pos{}; CGSize adv{};
+        CTRunGetPositions(run, CFRangeMake(0, 1), &pos);
+        CTRunGetAdvances(run, CFRangeMake(0, 1), &adv);
+        if (r.location == 4 && r.length == 1) { alephLo = pos.x; alephHi = pos.x + adv.width; }
+        else if (r.location == 5) {
+          CGPoint lastPos{}; CGSize lastAdv{};
+          const CFIndex n = CTRunGetGlyphCount(run);
+          CTRunGetPositions(run, CFRangeMake(n - 1, 1), &lastPos);
+          CTRunGetAdvances(run, CFRangeMake(n - 1, 1), &lastAdv);
+          neighborsHi = lastPos.x + lastAdv.width;
+        }
+      }
+      CFRelease(ctLine);
+      CHECK(alephLo > 0.0 && alephHi > alephLo && alephLo >= neighborsHi - 1.0);
+      run_both(text, CGSizeMake(240.0, 44.0), [&](NSBitmapImageRep *rep, const char *mode) {
+        const std::vector<Span> ys = red_spans(rep);
+        CHECK(ys.size() == 1u);
+        if (ys.size() != 1u) return;
+        const std::vector<XSpan> xs = red_x_spans(rep, ys[0].top, ys[0].bottom);
+        CHECK(static_cast<int>(xs.size()) == c.expectedIntervals);
+        if (xs.size() == 1u) {
+          const double gotLo = static_cast<double>(xs[0].left) / kScale;
+          const double gotHi = static_cast<double>(xs[0].right) / kScale;
+          CHECK(std::fabs(gotLo - alephLo) <= 2.0 && std::fabs(gotHi - alephHi) <= 2.0);
+          if (std::fabs(gotLo - alephLo) > 2.0 || std::fabs(gotHi - alephHi) > 2.0) {
+            std::fprintf(stderr, "  bidi_single_rtl (%s): got [%.2f, %.2f], expected [%.2f, %.2f]\n",
+                         mode, gotLo, gotHi, alephLo, alephHi);
+          }
+        }
+      });
+    } else if (c.id == "bidi_split_prefix") {
+      NSAttributedString *text = paragraph_from_case(c);
+      run_both(text, CGSizeMake(240.0, 44.0), [&](NSBitmapImageRep *rep, const char *mode) {
+        const std::vector<Span> ys = red_spans(rep);
+        CHECK(ys.size() == 1u);
+        if (ys.size() != 1u) return;
+        const std::vector<XSpan> xs = red_x_spans(rep, ys[0].top, ys[0].bottom);
+        CHECK(static_cast<int>(xs.size()) == c.expectedIntervals);
+        if (xs.size() == 2u) {
+          CHECK(xs[1].left - xs[0].right >= 8 * kScale);
+        } else {
+          std::fprintf(stderr, "  bidi_split_prefix (%s): expected 2 intervals, got %zu\n", mode, xs.size());
+        }
+      });
+    } else if (c.id == "bg_z_order") {
+      NSAttributedString *text = paragraph_from_case(c, NV_TEXT_DECORATION_UNDERLINE);
+      run_both(text, CGSizeMake(160.0, 44.0), [&](NSBitmapImageRep *rep, const char *mode) {
+        const std::vector<Span> ys = red_spans(rep);
+        CHECK(ys.size() == 1u);
+        if (ys.size() != 1u) return;
+        const NSInteger mid = (ys[0].top + ys[0].bottom) / 2;
+        NSInteger whitePx = 0, redPx = 0, bluePx = 0;
+        for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
+          NSColor *px = [[rep colorAtX:x y:mid] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+          if (px.alphaComponent > 0.7 && px.redComponent > 0.8 && px.greenComponent > 0.8 && px.blueComponent > 0.8) ++whitePx;
+          if (px.alphaComponent > 0.7 && px.redComponent > 0.7 && px.greenComponent < 0.25 && px.blueComponent < 0.25) ++redPx;
+        }
+        for (NSInteger y = 0; y < rep.pixelsHigh; ++y) {
+          for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
+            NSColor *px = [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+            if (px.alphaComponent > 0.7 && px.blueComponent > 0.7 && px.redComponent < 0.25 && px.greenComponent < 0.25) ++bluePx;
+          }
+        }
+        CHECK(bluePx > 20 && redPx > 10 && whitePx > 8);
+        if (!(bluePx > 20 && redPx > 10 && whitePx > 8)) {
+          std::fprintf(stderr, "  bg_z_order (%s): blue=%ld red=%ld white=%ld\n", mode, (long)bluePx, (long)redPx, (long)whitePx);
+        }
+      });
+    } else if (c.id == "double_zero_hairline") {
+      NSAttributedString *text = paragraph_from_case(c);
+      run_both(text, CGSizeMake(140.0, 44.0), [&](NSBitmapImageRep *rep, const char *) {
+        const std::vector<Span> ys = red_spans(rep);
+        CHECK(ys.size() == 2u && ys[1].top > ys[0].bottom);
+      });
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -337,6 +558,7 @@ int main() {
     test_a_line_below_the_box_is_not_cut();
     test_line_behind_glyphs_and_line_through_above();
     test_nested_link_hidden_superscript_and_dynamic_update();
+    test_shared_cases_bidi_bg_and_double_hairline();
     if (g_failures != 0) {
       std::fprintf(stderr, "macos_text_decoration_test: FAILED (%d failure(s))\n", g_failures);
       return 1;

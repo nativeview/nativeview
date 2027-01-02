@@ -110,6 +110,9 @@ void nv_apple_text_decoration_reach(CTFontRef _Nullable font, NvAppleTextDecorat
 void nv_apple_text_draw_decoration(CGContextRef _Nonnull ctx, CTFontRef _Nullable font, NvAppleTextDecoration decoration,
                                    uint8_t lines, CGColorRef _Nullable text_color, CGFloat x0, CGFloat x1,
                                    CGFloat baseline, CGFloat down);
+/// Exact visual horizontal bounds `[out_min_x, out_max_x]` of a CoreText glyph run (in line coordinates),
+/// computed from glyph positions and advances so BiDi runs never land on neighboring glyphs.
+bool nv_apple_ctrun_visual_x(CTRunRef _Nonnull run, CGFloat * _Nonnull out_min_x, CGFloat * _Nonnull out_max_x);
 
 CTFontRef _Nullable nv_apple_text_copy_font(CGFloat size, uint16_t weight, bool italic, const char * _Nullable family, size_t family_len) CF_RETURNS_RETAINED;
 /// The font for `family` at `size` / `weight` with `settings` applied (axes through
