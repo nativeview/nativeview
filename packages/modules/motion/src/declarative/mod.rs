@@ -55,6 +55,8 @@ pub struct DeclarativeMotionTickHook {
     anchored_slots: Vec<usize>,
     exit_hold_slots: Vec<usize>,
     scroll_driven_slots: Vec<usize>,
+    /// Every named scroll container. The last one with a name counts.
+    scroll_names: Vec<(u64, NodeId)>,
     keyframe_slots: Vec<usize>,
     animation_words: Vec<u32>,
     cached_rects: Vec<NvLayoutRect>,
@@ -129,6 +131,7 @@ impl DeclarativeMotionTickHook {
             anchored_slots: Vec::new(),
             exit_hold_slots: Vec::new(),
             scroll_driven_slots: Vec::new(),
+            scroll_names: Vec::new(),
             keyframe_slots: Vec::new(),
             animation_words: Vec::new(),
             cached_rects: Vec::new(),
@@ -220,6 +223,7 @@ impl DeclarativeMotionTickHook {
         if let Some(pos) = self.tracked_slots.iter().position(|&s| s == idx) {
             self.tracked_slots.swap_remove(pos);
         }
+        self.sync_scroll_name(state.id, 0);
         if let Some(kind) = self.cached_box_kinds.get_mut(idx) {
             *kind = nativeview_abi::NV_BOX_KIND_NONE;
         }
@@ -263,6 +267,7 @@ impl DeclarativeMotionTickHook {
             has_scroll_anim,
         ));
         self.tracked_slots.push(idx);
+        self.sync_scroll_name(id, src.scroll_name(id));
         if is_anchored {
             self.mark_anchored_slot(idx);
         }

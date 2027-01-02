@@ -101,6 +101,8 @@ use nativeview_tables::transform::Transform2D;
 
 pub mod backdrop;
 mod keyframes;
+#[cfg(any(target_arch = "wasm32", test))]
+mod named_scroll;
 pub mod presence;
 pub mod projection;
 mod scroll_anim;
@@ -272,6 +274,7 @@ impl Default for MotionWebSystem {
 impl Drop for MotionWebSystem {
     fn drop(&mut self) {
         backdrop::dom::reset(self.projection.id());
+        named_scroll::dom::reset(self.projection.id());
     }
 }
 
@@ -491,9 +494,12 @@ impl WebTableSystem for MotionWebSystem {
             self.presence.is_controlling_opacity(node, live) || waapi_value::is_controlling_opacity(inst, node)
         });
         projection::after_live_commit(&self.projection, store, live);
+        named_scroll::dom::after_live_commit(inst, store, live);
     }
 
     fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, _dirty_words: u32) {
+        #[cfg(target_arch = "wasm32")]
+        named_scroll::dom::commit_node(self.projection.id(), store, node);
         self.presence.commit_node(ctx, store, node);
     }
 
@@ -507,6 +513,7 @@ impl WebTableSystem for MotionWebSystem {
         {
             backdrop::dom::remove_node(self.projection.id(), node);
             waapi_value::remove_node(self.projection.id(), node, ctx.live_element);
+            named_scroll::dom::remove_node(self.projection.id(), node);
         }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = ctx;
@@ -518,6 +525,7 @@ impl WebTableSystem for MotionWebSystem {
         {
             backdrop::dom::reset(self.projection.id());
             waapi_value::reset_surface(self.projection.id());
+            named_scroll::dom::reset(self.projection.id());
         }
         self.projection.reset();
     }

@@ -121,12 +121,19 @@ pub fn timeline_eq(a: ScrollTimelineSource, b: ScrollTimelineSource) -> bool {
                 && canonical_f32_bits(sa) == canonical_f32_bits(sb)
                 && canonical_f32_bits(ea) == canonical_f32_bits(eb)
         }
+        (ScrollTimelineSource::Named { .. }, ScrollTimelineSource::Named { .. }) => a == b,
         _ => false,
     }
 }
 
+/// Tracks that name a container are played by `named_scroll`.
+fn css_tracks(specs: ScrollAnimationsView<'_>) -> impl Iterator<Item = ScrollAnimationSpecView<'_>> {
+    specs.iter().filter(|spec| !matches!(spec.timeline(), ScrollTimelineSource::Named { .. }))
+}
+
 fn write_timeline_css(tl: ScrollTimelineSource, out: &mut String) {
     match tl {
+        ScrollTimelineSource::Named { .. } => {}
         ScrollTimelineSource::NearestScroll { horizontal, .. } => {
             out.push_str(if horizontal {
                 "scroll(nearest inline)"
@@ -166,11 +173,13 @@ fn timeline_needs_range(tl: ScrollTimelineSource) -> bool {
             ..
         } => canon_length(start_inset) != 0.0 || canon_length(end_inset) != 0.0,
         ScrollTimelineSource::View { .. } => true,
+        ScrollTimelineSource::Named { .. } => false,
     }
 }
 
 fn write_range_css(tl: ScrollTimelineSource, out: &mut String) {
     match tl {
+        ScrollTimelineSource::Named { .. } => {}
         ScrollTimelineSource::NearestScroll {
             start_inset,
             end_inset,
@@ -365,7 +374,7 @@ impl AnimatedTransformFlags {
 /// Returns `true` when any track in `specs` animates a 2D transform channel.
 #[inline]
 pub(crate) fn has_transform_track(specs: ScrollAnimationsView<'_>) -> bool {
-    specs.iter().any(|s| {
+    css_tracks(specs).any(|s| {
         matches!(
             s.property(),
             ScrollDrivenProperty::TranslateX
@@ -392,9 +401,7 @@ pub(super) fn compile_with_timed_slots(
     specs: ScrollAnimationsView<'_>, authored_transform: Option<Transform2D>,
     naming: CssClassNaming, timed: usize,
 ) -> Option<CompiledScrollAnimationRule> {
-    if specs.is_empty() {
-        return None;
-    }
+    css_tracks(specs).next()?;
 
     let mut tf_flags = AnimatedTransformFlags::default();
     let mut uses_scroll = false;
@@ -404,12 +411,13 @@ pub(super) fn compile_with_timed_slots(
     let mut timelines = Vec::with_capacity(specs.len());
     let mut rm_flags = Vec::with_capacity(specs.len());
 
-    for spec in specs.iter() {
+    for spec in css_tracks(specs) {
         tf_flags.record(spec.property());
         let tl = spec.timeline();
         match tl {
             ScrollTimelineSource::NearestScroll { .. } => uses_scroll = true,
             ScrollTimelineSource::View { .. } => uses_view = true,
+            ScrollTimelineSource::Named { .. } => {}
         }
         let body = build_channel_keyframes_body(spec);
         let name = format_plugin_class(naming, "nv-kf-", &[body.as_bytes()]);

@@ -8,6 +8,7 @@ mod keyframes;
 mod param_overrides;
 mod projection;
 mod scroll_driven;
+mod scroll_named;
 mod tw_transitions;
 mod value;
 mod zero_alloc;

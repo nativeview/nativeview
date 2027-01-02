@@ -305,6 +305,23 @@ pub(super) fn hold_groups(hold: Option<MotionOverride>) -> SettledGroups {
     })
 }
 
+/// The containers whose offsets drive the scroll animations of a node.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Scrollers {
+    /// The nearest one around the node that scrolls vertically.
+    pub(super) vertical: Option<NodeId>,
+    /// The nearest one around it that scrolls horizontally.
+    pub(super) horizontal: Option<NodeId>,
+    /// The one that its tracks name.
+    pub(super) named: Option<NodeId>,
+}
+
+impl Scrollers {
+    pub(super) fn iter(self) -> impl Iterator<Item = NodeId> {
+        [self.vertical, self.horizontal, self.named].into_iter().flatten()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct NodeMotionState {
     pub(super) id: NodeId,
@@ -323,8 +340,7 @@ pub(super) struct NodeMotionState {
     pub(super) has_scroll_anim: bool,
     pub(super) in_scroll_driven_list: bool,
     pub(super) scroll_scrollers_valid: bool,
-    pub(super) scroll_v_scroller: Option<NodeId>,
-    pub(super) scroll_h_scroller: Option<NodeId>,
+    pub(super) scrollers: Scrollers,
     pub(super) scroll_spec_words: Vec<u32>,
     pub(super) scroll_active: ScrollDrivenValues,
     #[cfg(feature = "compositor")]
@@ -380,8 +396,7 @@ impl NodeMotionState {
             has_scroll_anim,
             in_scroll_driven_list: false,
             scroll_scrollers_valid: false,
-            scroll_v_scroller: None,
-            scroll_h_scroller: None,
+            scrollers: Scrollers::default(),
             scroll_spec_words: Vec::new(),
             scroll_active: ScrollDrivenValues::default(),
             #[cfg(feature = "compositor")]

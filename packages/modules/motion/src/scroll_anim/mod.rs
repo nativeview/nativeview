@@ -7,6 +7,7 @@ mod resource;
 
 use std::sync::Arc;
 
+use nativeview_abi::Key64;
 use nativeview_physics::{KeyframeStop, ScrollTimeline, ViewTimeline, ViewTimelineRange};
 use nativeview_store::{NodeId, TxCore, WordEnum};
 
@@ -78,6 +79,18 @@ pub enum ScrollTimelineSource {
         /// End scrollport inset in logical px.
         end_inset: f32,
     },
+    /// The offset of the container that [`write_scroll_name`] gave `name`, wherever both stand on the surface. All tracks of
+    /// a node that name a container name the same one.
+    Named {
+        /// The name of the container.
+        name: Key64,
+        /// `false` for the vertical axis, `true` for the horizontal axis.
+        horizontal: bool,
+        /// Offset in logical px at which progress begins (`0.0`). It may lie outside of what the container can scroll.
+        start: f32,
+        /// Offset in logical px at which progress completes (`1.0`).
+        end: f32,
+    },
 }
 
 impl Default for ScrollTimelineSource {
@@ -112,6 +125,12 @@ impl ScrollTimelineSource {
         }
     }
 
+    /// The vertical offset of the container `name`, from `range.start` to `range.end` logical px.
+    #[inline]
+    pub const fn named(name: Key64, range: core::ops::Range<f32>) -> Self {
+        Self::Named { name, horizontal: false, start: range.start, end: range.end }
+    }
+
     /// `View` visibility timeline over `range` with zero scrollport insets.
     #[inline]
     pub const fn view(horizontal: bool, range: ViewTimelineRange) -> Self {
@@ -143,7 +162,7 @@ impl ScrollTimelineSource {
     #[inline]
     pub const fn is_horizontal(self) -> bool {
         match self {
-            Self::NearestScroll { horizontal, .. } | Self::View { horizontal, .. } => horizontal,
+            Self::NearestScroll { horizontal, .. } | Self::View { horizontal, .. } | Self::Named { horizontal, .. } => horizontal,
         }
     }
 
@@ -154,6 +173,16 @@ impl ScrollTimelineSource {
         subject: ScrollSubjectGeometry,
     ) -> f32 {
         match self {
+            Self::Named { horizontal, start, end, .. } => {
+                // From right to left, offsets count down from 0.
+                let offset = if horizontal { container.scroll_x.abs() } else { container.scroll_y };
+                let range = end - start;
+                if range.is_finite() && range != 0.0 {
+                    ((offset - start) / range).clamp(0.0, 1.0)
+                } else {
+                    f32::from(u8::from(offset >= end))
+                }
+            }
             Self::NearestScroll {
                 horizontal,
                 start_inset,
@@ -292,5 +321,13 @@ pub fn write_scroll_animations(tx: &mut TxCore<'_>, node: NodeId, specs: &[Scrol
     let res = (!specs.is_empty()).then(|| ScrollAnimations::new(specs));
     write_motion_field(tx, node, MotionField::ScrollAnimations, res.is_some(), |m| {
         m.scroll_animations(res.as_ref());
+    });
+}
+
+/// Gives the scroll container `node` a name for [`ScrollTimelineSource::Named`], or takes it away. Of two containers with one
+/// name, the one that got it last counts.
+pub fn write_scroll_name(tx: &mut TxCore<'_>, node: NodeId, name: Option<Key64>) {
+    write_motion_field(tx, node, MotionField::ScrollName, name.is_some(), |m| {
+        m.scroll_name(name.map_or(0, |name| name.0));
     });
 }

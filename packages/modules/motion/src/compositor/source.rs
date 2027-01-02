@@ -137,6 +137,11 @@ impl MotionSource for CompositorSource<'_> {
     }
 
     #[inline]
+    fn scroll_name(&self, id: NodeId) -> u64 {
+        MotionSource::scroll_name(self.store, id)
+    }
+
+    #[inline]
     fn is_anchored(&self, id: NodeId) -> bool {
         !self.store.has::<Overlay>(id)
             && self

@@ -177,12 +177,13 @@ fn opt_f32_differs(a: Option<f32>, b: Option<f32>) -> bool {
 }
 
 /// Evaluates all scroll-driven animation tracks in `specs` against optional per-axis scroll
-/// containers (`vertical` for `horizontal == false`, `horizontal` for `horizontal == true`) with
-/// zero heap allocations. Shared across `DeclarativeMotionTickHook` and the `compositor` `MotionDriver`.
+/// containers (`vertical` for `horizontal == false`, `horizontal` for `horizontal == true`, `named`
+/// for [`super::ScrollTimelineSource::Named`]) with zero heap allocations. Shared across `DeclarativeMotionTickHook` and the `compositor` `MotionDriver`.
 pub fn evaluate_scroll_animation_channels_for_axes(
     specs: ScrollAnimationsView<'_>,
     vertical: Option<&ScrollContainerGeometry>,
     horizontal: Option<&ScrollContainerGeometry>,
+    named: Option<&ScrollContainerGeometry>,
     subject: ScrollSubjectGeometry,
     pref: MotionPreference,
 ) -> ScrollDrivenValues {
@@ -192,10 +193,10 @@ pub fn evaluate_scroll_animation_channels_for_axes(
             continue;
         }
         let timeline = spec.timeline();
-        let Some(container) = (if timeline.is_horizontal() {
-            horizontal
-        } else {
-            vertical
+        let Some(container) = (match timeline {
+            super::ScrollTimelineSource::Named { .. } => named,
+            timeline if timeline.is_horizontal() => horizontal,
+            _ => vertical,
         }) else {
             continue;
         };
@@ -228,6 +229,7 @@ pub fn evaluate_scroll_animation_channels(
 ) -> ScrollDrivenValues {
     evaluate_scroll_animation_channels_for_axes(
         specs,
+        Some(container),
         Some(container),
         Some(container),
         subject,

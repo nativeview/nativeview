@@ -73,6 +73,7 @@ impl DeclarativeMotionTickHook {
             anchored_slots: self.anchored_slots.clone(),
             exit_hold_slots: self.exit_hold_slots.clone(),
             scroll_driven_slots: self.scroll_driven_slots.clone(),
+            scroll_names: self.scroll_names.clone(),
             keyframe_slots: self.keyframe_slots.clone(),
             animation_words: self.animation_words.clone(),
             cached_rects: self.cached_rects.clone(),

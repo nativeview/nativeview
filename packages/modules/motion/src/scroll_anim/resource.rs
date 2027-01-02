@@ -16,12 +16,13 @@ use super::{ScrollAnimationSpec, ScrollDrivenProperty, ScrollTimelineSource};
 
 const MAX_SCROLL_ANIMATIONS: usize = 256;
 const MAX_KEYFRAME_STOPS: usize = 256;
-const SPEC_HEADER_WORDS: usize = 4;
+const SPEC_HEADER_WORDS: usize = 6;
 const STOP_STRIDE: usize = 7;
 const MAX_WORDS: usize =
     1 + MAX_SCROLL_ANIMATIONS * (SPEC_HEADER_WORDS + MAX_KEYFRAME_STOPS * STOP_STRIDE);
 const TIMELINE_NEAREST_SCROLL: u32 = 0;
 const TIMELINE_VIEW: u32 = 1;
+const TIMELINE_NAMED: u32 = 2;
 const FLAG_HORIZONTAL: u32 = 1 << 0;
 const FLAG_REDUCED_MOTION_INSTANT: u32 = 1 << 1;
 
@@ -92,6 +93,7 @@ pub struct ScrollAnimationSpecView<'a> {
     range: ViewTimelineRange,
     start_inset_bits: u32,
     end_inset_bits: u32,
+    name: Key64,
     stop_words: &'a [u32],
     pool: &'a [u32],
 }
@@ -108,7 +110,9 @@ impl<'a> ScrollAnimationSpecView<'a> {
     pub fn timeline(self) -> ScrollTimelineSource {
         let start_inset = f32::from_bits(self.start_inset_bits);
         let end_inset = f32::from_bits(self.end_inset_bits);
-        if self.timeline_tag == TIMELINE_VIEW as u8 {
+        if self.timeline_tag == TIMELINE_NAMED as u8 {
+            ScrollTimelineSource::Named { name: self.name, horizontal: self.horizontal, start: start_inset, end: end_inset }
+        } else if self.timeline_tag == TIMELINE_VIEW as u8 {
             ScrollTimelineSource::View {
                 horizontal: self.horizontal,
                 range: self.range,
@@ -225,6 +229,7 @@ impl<'a> Iterator for ScrollAnimationsIter<'a> {
         let start_inset_bits = self.words[self.cursor + 1];
         let end_inset_bits = self.words[self.cursor + 2];
         let stop_count = self.words[self.cursor + 3] as usize;
+        let name = Key64::from_halves(self.words[self.cursor + 4], self.words[self.cursor + 5]);
         let stop_start = self.cursor + SPEC_HEADER_WORDS;
         let stop_end = stop_start.checked_add(stop_count.checked_mul(STOP_STRIDE)?)?;
         let stop_words = self.words.get(stop_start..stop_end)?;
@@ -246,6 +251,7 @@ impl<'a> Iterator for ScrollAnimationsIter<'a> {
             range,
             start_inset_bits,
             end_inset_bits,
+            name,
             stop_words,
             pool: self.pool,
         })
@@ -335,8 +341,12 @@ impl FlatResource for ScrollAnimations {
                 out.truncate(start);
                 return false;
             }
-            let (timeline_tag, horizontal, range_byte, start_inset, end_inset) = match spec.timeline
-            {
+            let mut name = Key64::default();
+            let (timeline_tag, horizontal, range_byte, start_inset, end_inset) = match spec.timeline {
+                ScrollTimelineSource::Named { name: key, horizontal, start, end } => {
+                    name = key;
+                    (TIMELINE_NAMED, horizontal, 0u32, start, end)
+                }
                 ScrollTimelineSource::NearestScroll {
                     horizontal,
                     start_inset,
@@ -364,6 +374,8 @@ impl FlatResource for ScrollAnimations {
                 start_inset.to_bits(),
                 end_inset.to_bits(),
                 spec.stops.len() as u32,
+                name.lo(),
+                name.hi(),
             ]);
             for stop in spec.stops.iter() {
                 let (tag, payload) = encode_easing_words_pooled(stop.easing, &mut pool);
@@ -402,13 +414,17 @@ impl FlatResource for ScrollAnimations {
                 return false;
             }
             let timeline_tag = (hdr >> 8) & 0xFF;
+            let has_name = (words[cursor + 4] | words[cursor + 5]) != 0;
+            if has_name != (timeline_tag == TIMELINE_NAMED) {
+                return false;
+            }
             let flags = (hdr >> 16) & 0xFF;
             let range_byte = ((hdr >> 24) & 0xFF) as u8;
             if flags > (FLAG_HORIZONTAL | FLAG_REDUCED_MOTION_INSTANT) {
                 return false;
             }
             match timeline_tag {
-                TIMELINE_NEAREST_SCROLL => {
+                TIMELINE_NEAREST_SCROLL | TIMELINE_NAMED => {
                     if range_byte != 0 {
                         return false;
                     }

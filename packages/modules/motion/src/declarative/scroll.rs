@@ -6,12 +6,13 @@ use nativeview_engine::TickDemand;
 
 use crate::scroll_anim::{
     evaluate_scroll_animation_channels_for_axes, ScrollAnimationsView, ScrollContainerGeometry,
-    ScrollDrivenValues, ScrollSubjectGeometry,
+    ScrollDrivenValues, ScrollSubjectGeometry, ScrollTimelineSource,
 };
 use crate::engine::SettledGroups;
 use crate::spring::MotionPreference;
 
 use super::source::MotionSource;
+use super::state::Scrollers;
 use super::DeclarativeMotionTickHook;
 
 #[inline]
@@ -86,6 +87,36 @@ impl DeclarativeMotionTickHook {
         }
     }
 
+    /// Notes the `name` of `id` as a scroll container, 0 for none. Whoever follows a name looks for its container anew.
+    pub(super) fn sync_scroll_name(&mut self, id: NodeId, name: u64) {
+        let known = self.scroll_names.iter().position(|&(_, node)| node == id);
+        if known.map_or(0, |at| self.scroll_names[at].0) == name {
+            return;
+        }
+        if let Some(at) = known {
+            self.scroll_names.remove(at);
+        }
+        if name != 0 {
+            self.scroll_names.push((name, id));
+        }
+        for &idx in &self.scroll_driven_slots {
+            if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) {
+                state.scroll_scrollers_valid = false;
+            }
+        }
+        self.scroll_specs_dirty = true;
+    }
+
+    /// The container that the tracks of slot `idx` name.
+    fn named_scroller(&self, idx: usize) -> Option<NodeId> {
+        let words = &self.slots.get(idx)?.as_ref()?.scroll_spec_words;
+        let name = ScrollAnimationsView::from_words(words)?.iter().find_map(|spec| match spec.timeline() {
+            ScrollTimelineSource::Named { name, .. } => Some(name.0),
+            _ => None,
+        })?;
+        self.scroll_names.iter().rev().find(|&&(key, _)| key == name).map(|&(_, node)| node)
+    }
+
     /// Synchronizes whether tracked slot `idx` carries `Motion::scroll_animations` and refreshes
     /// its cached flat words on commit. Returns `(had_comp, had_paint)` when an active scroll
     /// animation was removed from the node.
@@ -98,6 +129,7 @@ impl DeclarativeMotionTickHook {
         else {
             return (false, false);
         };
+        self.sync_scroll_name(id, src.scroll_name(id));
         let has_scroll_anim = src.has_scroll_animations(id);
         if has_scroll_anim {
             let mut words_changed = !was_scroll_anim;
@@ -107,6 +139,8 @@ impl DeclarativeMotionTickHook {
                     state.scroll_scrollers_valid = false;
                 }
                 words_changed |= src.read_scroll_animations_into(id, &mut state.scroll_spec_words);
+                // Other tracks can name another container.
+                state.scroll_scrollers_valid &= !words_changed;
             }
             if !was_scroll_anim {
                 self.mark_scroll_driven_slot(idx);
@@ -130,8 +164,7 @@ impl DeclarativeMotionTickHook {
             prev_paint = state.scroll_active.border_radius.is_some();
             vis_settled = state.scroll_active.has_visual() && !state.channels.has_visual();
             tf_settled = state.scroll_active.has_transform() && state.channels.transform.is_none();
-            state.scroll_v_scroller = None;
-            state.scroll_h_scroller = None;
+            state.scrollers = Scrollers::default();
             state.scroll_spec_words.clear();
             state.scroll_active = ScrollDrivenValues::default();
         }
@@ -153,6 +186,7 @@ impl DeclarativeMotionTickHook {
             if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
                 && src.read_scroll_animations_into(state.id, &mut state.scroll_spec_words)
             {
+                state.scroll_scrollers_valid = false;
                 self.scroll_specs_dirty = true;
             }
         }
@@ -186,6 +220,7 @@ impl DeclarativeMotionTickHook {
     /// Resets cached scroll-driven layout and offset snapshots on scene epoch reset.
     pub(super) fn reset_scroll_state(&mut self) {
         self.scroll_driven_slots.clear();
+        self.scroll_names.clear();
         self.cached_rects.clear();
         self.cached_box_kinds.clear();
         self.cached_parents.clear();
@@ -282,31 +317,29 @@ impl DeclarativeMotionTickHook {
         let count = self.scroll_driven_slots.len();
         for i in 0..count {
             let idx = self.scroll_driven_slots[i];
-            let Some((id, scrollers_valid, mut v_sc, mut h_sc)) = self
+            let Some((id, scrollers_valid, mut scrollers)) = self
                 .slots
                 .get(idx)
                 .and_then(Option::as_ref)
-                .map(|s| (s.id, s.scroll_scrollers_valid, s.scroll_v_scroller, s.scroll_h_scroller))
+                .map(|s| (s.id, s.scroll_scrollers_valid, s.scrollers))
             else {
                 continue;
             };
             if containers_changed || !scrollers_valid {
-                v_sc = find_nearest_in_containers(id, false, scroll_containers, &parent_of);
-                h_sc = find_nearest_in_containers(id, true, scroll_containers, &parent_of);
+                scrollers = Scrollers {
+                    vertical: find_nearest_in_containers(id, false, scroll_containers, &parent_of),
+                    horizontal: find_nearest_in_containers(id, true, scroll_containers, &parent_of),
+                    named: self.named_scroller(idx),
+                };
                 if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) {
-                    state.scroll_v_scroller = v_sc;
-                    state.scroll_h_scroller = h_sc;
+                    state.scrollers = scrollers;
                     state.scroll_scrollers_valid = true;
                 }
             }
-            if !force_all {
-                let v_moved = v_sc.is_some_and(|sc| offset_changed(&prev_offsets, scroll_offsets, sc));
-                let h_moved = h_sc.is_some_and(|sc| offset_changed(&prev_offsets, scroll_offsets, sc));
-                if !v_moved && !h_moved {
-                    continue;
-                }
+            if !force_all && !scrollers.iter().any(|scroller| offset_changed(&prev_offsets, scroll_offsets, scroller)) {
+                continue;
             }
-            self.eval_scroll_slot(idx, v_sc, h_sc, scroll_offsets, scroll_containers, pref);
+            self.eval_scroll_slot(idx, scrollers, scroll_offsets, scroll_containers, pref);
         }
 
         self.cached_scroll_offsets = prev_offsets;
@@ -318,8 +351,7 @@ impl DeclarativeMotionTickHook {
     pub(super) fn eval_scroll_slot(
         &mut self,
         idx: usize,
-        v_sc: Option<NodeId>,
-        h_sc: Option<NodeId>,
+        scrollers: Scrollers,
         scroll_offsets: &[NvScrollOffset],
         scroll_containers: &[NvScrollContainer],
         pref: MotionPreference,
@@ -331,16 +363,16 @@ impl DeclarativeMotionTickHook {
             && let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
             && let Some(specs) = ScrollAnimationsView::from_words(&state.scroll_spec_words)
         {
-            let v_geom = v_sc.and_then(|sc| self.container_geometry(sc, scroll_offsets, scroll_containers));
-            let h_geom = if h_sc == v_sc {
-                v_geom
-            } else {
-                h_sc.and_then(|sc| self.container_geometry(sc, scroll_offsets, scroll_containers))
+            let geometry = |scroller: Option<NodeId>| {
+                scroller.and_then(|scroller| self.container_geometry(scroller, scroll_offsets, scroll_containers))
             };
+            let v_geom = geometry(scrollers.vertical);
+            let h_geom = if scrollers.horizontal == scrollers.vertical { v_geom } else { geometry(scrollers.horizontal) };
             evaluate_scroll_animation_channels_for_axes(
                 specs,
                 v_geom.as_ref(),
                 h_geom.as_ref(),
+                geometry(scrollers.named).as_ref(),
                 subject,
                 pref,
             )
@@ -374,12 +406,12 @@ impl DeclarativeMotionTickHook {
         (comp_changed, paint_changed)
     }
 
-    /// Evaluates every scroll-driven slot matching `pred(v_scroller, h_scroller)` against the
+    /// Evaluates every scroll-driven slot whose scrollers match `pred` against the
     /// cached scroller geometry under `pref`, calling `on_change(id, comp_changed, paint_changed)`.
     fn eval_cached_scroll_slots(
         &mut self,
         pref: MotionPreference,
-        pred: impl Fn(Option<NodeId>, Option<NodeId>) -> bool,
+        pred: impl Fn(Scrollers) -> bool,
         mut on_change: impl FnMut(NodeId, bool, bool),
     ) -> bool {
         if self.scroll_driven_slots.is_empty() {
@@ -390,18 +422,13 @@ impl DeclarativeMotionTickHook {
         let mut any_changed = false;
         for i in 0..self.scroll_driven_slots.len() {
             let idx = self.scroll_driven_slots[i];
-            let Some((id, v_sc, h_sc)) = self
-                .slots
-                .get(idx)
-                .and_then(Option::as_ref)
-                .map(|s| (s.id, s.scroll_v_scroller, s.scroll_h_scroller))
-            else {
+            let Some((id, scrollers)) = self.slots.get(idx).and_then(Option::as_ref).map(|s| (s.id, s.scrollers)) else {
                 continue;
             };
-            if !pred(v_sc, h_sc) {
+            if !pred(scrollers) {
                 continue;
             }
-            let (comp, paint) = self.eval_scroll_slot(idx, v_sc, h_sc, &offsets, &containers, pref);
+            let (comp, paint) = self.eval_scroll_slot(idx, scrollers, &offsets, &containers, pref);
             if comp || paint {
                 any_changed = true;
                 on_change(id, comp, paint);
@@ -425,7 +452,7 @@ impl DeclarativeMotionTickHook {
         reduced: bool,
         on_change: impl FnMut(NodeId, bool, bool),
     ) -> bool {
-        self.eval_cached_scroll_slots(MotionPreference::from_reduced_motion(reduced), |_, _| true, on_change)
+        self.eval_cached_scroll_slots(MotionPreference::from_reduced_motion(reduced), |_| true, on_change)
     }
 
     /// Refreshes a scroll-driven slot's cached `Transform` origin from `store` on commit (so
@@ -464,18 +491,20 @@ impl DeclarativeMotionTickHook {
                 continue;
             };
             self.set_cached_rect(idx, layout_of(id));
-            let v_sc = find_nearest_cascaded(store, id, false, scroll_of);
-            let h_sc = find_nearest_cascaded(store, id, true, scroll_of);
+            let scrollers = Scrollers {
+                vertical: find_nearest_cascaded(store, id, false, scroll_of),
+                horizontal: find_nearest_cascaded(store, id, true, scroll_of),
+                named: self.named_scroller(idx),
+            };
             let origin = store
                 .try_row::<nativeview_tables::tables::Transform>(id)
                 .map_or((0.5, 0.5), |t| (t.origin_x(), t.origin_y()));
             if let Some(slot) = self.slots.get_mut(idx).and_then(Option::as_mut) {
-                slot.scroll_v_scroller = v_sc;
-                slot.scroll_h_scroller = h_sc;
+                slot.scrollers = scrollers;
                 slot.scroll_origin = origin;
                 slot.scroll_scrollers_valid = true;
             }
-            for sc in [v_sc, h_sc].into_iter().flatten() {
+            for sc in scrollers.iter() {
                 let raw = sc.raw();
                 if let Err(pos) = self
                     .cached_scroll_containers
@@ -491,7 +520,7 @@ impl DeclarativeMotionTickHook {
         }
         let pref = self.shared.preference();
         let (c0, p0) = (composite_dirty.len(), paint_dirty.len());
-        self.eval_cached_scroll_slots(pref, |_, _| true, |id, comp, paint| {
+        self.eval_cached_scroll_slots(pref, |_| true, |id, comp, paint| {
             if comp && !composite_dirty[..c0].contains(&id) { composite_dirty.push(id); }
             if paint && !paint_dirty[..p0].contains(&id) { paint_dirty.push(id); }
         });
@@ -527,7 +556,7 @@ impl DeclarativeMotionTickHook {
         let (c0, p0) = (composite_dirty.len(), paint_dirty.len());
         self.eval_cached_scroll_slots(
             pref,
-            |v, h| v == Some(scroll_id) || h == Some(scroll_id),
+            |scrollers| scrollers.iter().any(|scroller| scroller == scroll_id),
             |id, comp, paint| {
                 if comp && !composite_dirty[..c0].contains(&id) { composite_dirty.push(id); }
                 if paint && !paint_dirty[..p0].contains(&id) { paint_dirty.push(id); }

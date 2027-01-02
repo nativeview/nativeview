@@ -232,6 +232,7 @@ pub(crate) enum MotionField {
     StartingPose,
     Presence,
     Projection,
+    ScrollName,
 }
 
 /// Sets one [`Motion`] field through `set`. When the new value is empty (`!present`) and no other
@@ -250,15 +251,16 @@ pub(crate) fn write_motion_field(
         return;
     };
     let others_set = [
-        (MotionField::Transitions, row.transitions()),
-        (MotionField::ScrollAnimations, row.scroll_animations()),
-        (MotionField::Animations, row.animations()),
-        (MotionField::StartingPose, row.starting_pose()),
-        (MotionField::Presence, row.presence()),
-        (MotionField::Projection, row.projection()),
+        (MotionField::Transitions, !row.transitions().is_none()),
+        (MotionField::ScrollAnimations, !row.scroll_animations().is_none()),
+        (MotionField::Animations, !row.animations().is_none()),
+        (MotionField::StartingPose, !row.starting_pose().is_none()),
+        (MotionField::Presence, !row.presence().is_none()),
+        (MotionField::Projection, !row.projection().is_none()),
+        (MotionField::ScrollName, row.scroll_name() != 0),
     ]
     .into_iter()
-    .any(|(f, r)| f != field && !r.is_none());
+    .any(|(f, is_set)| f != field && is_set);
     if present || others_set {
         set(tx.edit::<Motion>(node));
     } else {
@@ -290,6 +292,9 @@ pub struct Motion {
     /// Flat resource handle containing the FLIP layout / shared-element projection spec.
     #[effect(composite, paint)]
     pub projection: Res<LayoutProjection>,
+    /// The name by which [`crate::ScrollTimelineSource::Named`] finds this scroll container (0 = none).
+    #[effect(composite)]
+    pub scroll_name: u64,
 }
 
 pub(crate) const TRANSITION_STRIDE: usize = 7;

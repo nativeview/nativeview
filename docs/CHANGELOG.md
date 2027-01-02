@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Scroll Animation Can Follow Any Scroll Container
+
+- **`.scroll_name(key)` and `ScrollTimelineSource::named(key, 0.0..900.0)`** (`nativeview-motion`): a node moves with a scroll container that stands anywhere on the surface, such as the text beside it. Before, only a container around the node could drive it. Container and name can change while the app runs.
+- **In browsers** the browser itself moves the node, in the same frame as the scroll. Before Chrome 115, Safari 26 and Firefox 159 a scroll listener does it, about one frame later.
+
 ## Words in a Paragraph Tell Their Size and Their Place on the Web
 
 - **`on_layout`, `on_resize` and `use_node_rect`** (`nativeview-backend-web`) of a text that runs in the lines of another one: they gave a width and a height of 0, and nothing when the words moved to another line. Now they give the box around all lines of the words. They tell of a new place when the paragraph gets narrower or wider, and when the text before the words changes, also if the paragraph keeps its size. As for every box, scrolling and transforms do not count.

@@ -28,6 +28,8 @@ pub(crate) trait MotionSource {
     fn has_motion(&self, id: NodeId) -> bool;
     fn has_scroll_animations(&self, id: NodeId) -> bool;
     fn read_scroll_animations_into(&self, id: NodeId, out: &mut Vec<u32>) -> bool;
+    /// The name of `id` as a scroll container, 0 without one.
+    fn scroll_name(&self, id: NodeId) -> u64;
     fn is_anchored(&self, id: NodeId) -> bool;
     fn read_targets(&self, id: NodeId) -> ChannelValues;
     fn resolve_spec(&self, id: NodeId, prop: TransitionProperty) -> Option<TransitionSpec>;
@@ -74,6 +76,11 @@ impl MotionSource for NodeStore {
         out.clear();
         out.extend_from_slice(words);
         true
+    }
+
+    #[inline]
+    fn scroll_name(&self, id: NodeId) -> u64 {
+        self.try_row::<Motion>(id).map_or(0, |m| m.scroll_name())
     }
 
     #[inline]
@@ -404,6 +411,13 @@ impl MotionSource for CommitViewSource<'_> {
         }
         ScrollAnimationsView::copy_validated_bytes_into(bytes, out);
         true
+    }
+
+    #[inline]
+    fn scroll_name(&self, id: NodeId) -> u64 {
+        let at = Motion::SCROLL_NAME.word() as usize;
+        let row = self.motion.and_then(|view| self.table_row_words(view, id, Motion::DESC.words()));
+        row.map_or(0, |w| Key64::from_halves(w[at], w[at + 1]).0)
     }
 
     #[inline]

@@ -168,7 +168,7 @@ pub use nativeview_physics::{
 pub use scroll_anim::{
     compute_scroll_container_content_extent, evaluate_scroll_animation_channels,
     evaluate_scroll_animation_channels_for_axes, find_nearest_scroll_container,
-    is_scroll_container_for_axis, write_scroll_animations, ScrollAnimationSpec,
+    is_scroll_container_for_axis, write_scroll_animations, write_scroll_name, ScrollAnimationSpec,
     ScrollAnimationSpecView, ScrollAnimations, ScrollAnimationsIter, ScrollAnimationsView,
     ScrollContainerGeometry, ScrollDrivenProperty, ScrollDrivenValues, ScrollSubjectGeometry,
     ScrollTimelineSource,
@@ -214,7 +214,7 @@ pub use waker::DriverWaker;
 pub use view_ext::{
     animate_modifier, motion_bind_modifier, motion_param_color_modifier, motion_param_i32_modifier,
     motion_param_modifier, motion_param_vec2_modifier, motion_param_vec3_modifier,
-    motion_param_vec4_modifier, motion_path_length_modifier, scroll_animation_modifier,
+    motion_param_vec4_modifier, motion_path_length_modifier, scroll_animation_modifier, scroll_name_modifier,
     starting_pose_modifier, transition_modifier, MotionBindModifier, MotionFieldModifier,
     MotionParamModifier, MotionPathLengthModifier, NodeMotionExt,
 };

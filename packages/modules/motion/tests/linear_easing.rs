@@ -305,7 +305,7 @@ fn flat_resource_validation_rejects_malformed_linear_stop_pools() {
 
     // ScrollAnimationsView::copy_validated_bytes_into must reject oversized byte buffers BEFORE
     // reserving memory (`out.capacity()` stays 0).
-    let oversized = vec![0u8; (525_313 + 1) * 4];
+    let oversized = vec![0u8; (525_825 + 1) * 4];
     let mut out = Vec::new();
     assert!(!nativeview_motion::ScrollAnimationsView::copy_validated_bytes_into(
         &oversized, &mut out
@@ -351,7 +351,7 @@ fn overflow_linear_stop_pool_validates_in_log_time_and_rejects_mismatched_overfl
     assert_eq!(spec.stop(199).unwrap().easing, curves[99]);
 
     // Stop 199 (last stop) reuses curve 99 at offset = 99 * 6 = 594, count = 3 inside overflow_entries.
-    let stop199_base = 1 + 4 + 199 * 7;
+    let stop199_base = 1 + 6 + 199 * 7;
     assert_eq!(valid[stop199_base + 3], (99 * 6) as u32);
     assert_eq!(valid[stop199_base + 4], 3);
 

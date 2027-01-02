@@ -30,7 +30,7 @@ pub use params::{
     motion_path_length_modifier, MotionParamModifier, MotionPathLengthModifier,
 };
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, Key64};
 
 use crate::value::{MotionChannel, MotionValue, MotionValueType};
 use crate::presence::{entering_modifier, exiting_modifier, exiting_with_modifier};
@@ -44,7 +44,7 @@ use crate::{
     projection::ProjectionCommand,
 };
 use crate::{
-    EnterExitPreset, LayoutAnimMode, SharedElementConfig, write_animations, write_scroll_animations, write_starting_pose, write_transitions,
+    EnterExitPreset, LayoutAnimMode, SharedElementConfig, write_animations, write_scroll_animations, write_scroll_name, write_starting_pose, write_transitions,
     AnimationSpec, Animations, MotionPose, ScrollAnimationSpec, ScrollAnimations, SpringSpec,
     TransitionProperty, TransitionSpec, Transitions,
 };
@@ -137,6 +137,16 @@ pub fn starting_pose_modifier<M>(pose: impl IntoProp<MotionPose, M>) -> MotionFi
     MotionFieldModifier { value: pose.into_prop(), write: write_pose_field }
 }
 
+fn write_name_field(tx: &mut Transaction<'_>, node: NodeId, v: Option<&Key64>) {
+    write_scroll_name(tx, node, v.copied());
+}
+
+/// `.scroll_name(...)` modifier (usable in a `ModifierList`).
+#[inline]
+pub fn scroll_name_modifier<M>(name: impl IntoProp<Key64, M>) -> MotionFieldModifier<Key64> {
+    MotionFieldModifier { value: name.into_prop(), write: write_name_field }
+}
+
 /// `.scroll_animation(...)` modifier (usable in a `ModifierList`).
 #[inline]
 pub fn scroll_animation_modifier<M>(
@@ -208,6 +218,10 @@ pub trait NodeMotionExt: Sized {
     /// Sets the node's scroll-driven animations: one [`ScrollAnimationSpec`], an array, a
     /// [`ScrollAnimations`] list, or a reactive source.
     fn scroll_animation<M>(self, animations: impl IntoProp<ScrollAnimations, M>) -> Self;
+
+    /// Gives this scroll container a name, so that nodes anywhere on the surface can follow it with
+    /// [`crate::ScrollTimelineSource::Named`].
+    fn scroll_name<M>(self, name: impl IntoProp<Key64, M>) -> Self;
 
     /// Binds `value` to the node's `channel` (see [`MotionChannel`]).
     fn motion_bind<T: MotionValueType>(self, value: MotionValue<T>, channel: MotionChannel) -> Self;
@@ -511,6 +525,7 @@ macro_rules! impl_node_motion_ext {
             #[inline] fn animate<M>(self, animations: impl IntoProp<Animations, M>) -> Self { self.with(animate_modifier(animations)) }
             #[inline] fn starting_pose<M>(self, pose: impl IntoProp<MotionPose, M>) -> Self { self.with(starting_pose_modifier(pose)) }
             #[inline] fn scroll_animation<M>(self, animations: impl IntoProp<ScrollAnimations, M>) -> Self { self.with(scroll_animation_modifier(animations)) }
+            #[inline] fn scroll_name<M>(self, name: impl IntoProp<Key64, M>) -> Self { self.with(scroll_name_modifier(name)) }
             #[inline] fn motion_bind<T: MotionValueType>(self, value: MotionValue<T>, channel: MotionChannel) -> Self { self.with(motion_bind_modifier(value, channel)) }
             #[inline] fn motion_param(self, name: &str, value: MotionValue<f32>) -> Self { self.with(motion_param_modifier(name, value)) }
             #[inline] fn motion_param_color(self, name: &str, value: MotionValue<ColorRgba>) -> Self { self.with(motion_param_color_modifier(name, value)) }
