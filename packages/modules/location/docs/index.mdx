@@ -1,14 +1,14 @@
 ---
 title: "Location"
 type: how-to
-description: "Read device coordinates, watch position updates, monitor geofences, and project map coordinates."
+description: "Read device coordinates, watch position updates and monitor geofences."
 stage: module-location
 order: 0
 ---
 
 # Location
 
-Read device coordinates, watch position updates with accuracy and distance filters, monitor circular geofences, reverse-geocode fixes, and project coordinates onto map views.
+Read device coordinates, watch position updates with accuracy and distance filters, monitor circular geofences, and reverse-geocode fixes.
 
 ## Check authorization and start a watch
 
@@ -35,12 +35,6 @@ Check `authorization_status()` before requesting fixes. Call `stop_watch()` or d
 ```
 
 </LangTabs>
-
-## Map view projection and native adapters
-
-Use `MapViewSpec` and `MapCamera` to declare map state in Rust. Use `project_lat_lon` and `lat_lon_to_screen` for Web Mercator coordinate math and marker hit-testing. Call `MapViewSpec::encode_props()` to pass props into the `NvMapView` component seam.
-
-`NvMapView` is a host-registered adapter seam. Hosts do not mount a map until the app registers an adapter. On Apple, register `AppleMapViewAdapter` to render MapKit views. On Android, assign a MapLibre or Google Maps adapter to `MapAdapterRegistry`. On the web, call `registerMapAdapter` before mounting a map view.
 
 ## Check platform support
 

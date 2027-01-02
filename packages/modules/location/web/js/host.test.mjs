@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLocationHost, registerMapAdapter, resolveMapAdapter } from './host.js';
+import { createLocationHost } from './host.js';
 
 const rt = {
   Unsupported: -1,
@@ -73,7 +73,7 @@ test('one-shot position, watch distance filter, geofences, and cleanup', async (
   host.dispose();
 });
 
-test('honest Unsupported when navigator.geolocation is absent and map adapter seam', async () => {
+test('honest Unsupported when navigator.geolocation is absent', async () => {
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
   const host = createLocationHost({ position() {}, authorizationChanged() {}, geofenceEvent() {} }, rt);
   assert.equal(host.authorizationStatus(), 6);
@@ -82,8 +82,4 @@ test('honest Unsupported when navigator.geolocation is absent and map adapter se
   assert.throws(() => host.startWatch({ distanceFilterM: 0, minIntervalMs: 0, timeoutMs: 0, accuracy: 1 }), /-1:/);
   assert.throws(() => host.addGeofence({ id: 'hq', latitude: 0, longitude: 0, radiusM: 50, notifyOnEntry: true, notifyOnExit: false }), /-1:/);
 
-  const factory = () => ({ update() {}, dispose() {} });
-  registerMapAdapter('maplibre', factory);
-  assert.equal(resolveMapAdapter('maplibre'), factory);
-  assert.equal(resolveMapAdapter('auto'), factory);
 });

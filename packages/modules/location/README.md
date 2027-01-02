@@ -11,7 +11,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs/modules/location) · [API Reference](https://docs.rs/nativeview-location) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/location)
 
 OS-backed geolocation, continuous watches, circular geofencing, reverse geocoding,
-permission mapping, and pure-Rust map projection & native map view contracts.
+and permission mapping.
 
 ## License
 

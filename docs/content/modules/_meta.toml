@@ -14,6 +14,7 @@ time-picker = { title = "Time Picker" }
 progress = { title = "Progress" }
 gauge = { title = "Gauge" }
 date-text = { title = "DateText" }
+map = { title = "Map" }
 
 sep_media = { type = "separator", title = "Media & Graphics" }
 audio = { title = "Audio" }

@@ -37,16 +37,6 @@ pub mod ffi {
         Dwell = 2,
     }
 
-    /// Visual base style for an embedded native map view.
-    #[repr(u8)]
-    #[nv_hybrid_enum]
-    pub enum MapStyle {
-        Standard = 0,
-        Satellite = 1,
-        Hybrid = 2,
-        Muted = 3,
-    }
-
     /// One WGS84 position fix reported by the OS.
     ///
     /// Unavailable optional scalar fields use `f64::NAN` for `altitude_m` and negative values

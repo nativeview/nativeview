@@ -1,12 +1,24 @@
-//! Pure-Rust Web Mercator (EPSG:3857) projection, camera/marker specification, and native
-//! map view component seam (`NvMapView`).
+//! Web Mercator projection, camera fitting, marker hit testing and grid clustering.
+//! Coordinates use latitude and longitude in degrees. Screen positions use logical pixels.
 
-use crate::geo::{GeoBounds, validate_lat_lon};
-use crate::spec::MapStyle;
+pub use nativeview_location::GeoBounds;
+use nativeview_location::validate_lat_lon;
+mod cluster;
+pub use cluster::*;
+
+/// Visual base style for an embedded native map view.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapStyle {
+    Standard = 0,
+    Satellite = 1,
+    Hybrid = 2,
+    Muted = 3,
+}
+
 use nativeview_abi::{BinWriter, DecodeError, NvModStatus};
-use std::collections::HashMap;
+
 use std::f64::consts::PI;
-use std::sync::{Arc, Mutex};
 
 /// Canonical `nv.native_component` registration name for native map view adapters
 /// (`MKMapView` on Apple, MapLibre/Google Maps on Android and Web, or pure-Rust fallback).
@@ -15,14 +27,14 @@ pub const MAP_VIEW_COMPONENT: &str = "NvMapView";
 /// Maximum latitude representable by standard square Web Mercator tiles (`atan(sinh(pi))`).
 pub const MAX_MERCATOR_LAT: f64 = 85.051_128_779_806_6;
 
-/// Minimum zoom level (world fits in one 256 px tile).
+/// Minimum zoom level (world fits in one 512 px tile).
 pub const MIN_ZOOM: f64 = 0.0;
 
 /// Maximum zoom level.
 pub const MAX_ZOOM: f64 = 22.0;
 
 /// Standard Web Mercator base tile edge length in logical pixels.
-const TILE_SIZE_PX: f64 = 256.0;
+const TILE_SIZE_PX: f64 = 512.0;
 
 /// Preferred native map renderer adapter when multiple SDKs are available on the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -228,7 +240,9 @@ impl MapViewSpec {
         let radius_sq = hit_radius_px * hit_radius_px;
         let mut best: Option<(&MapMarker, f64)> = None;
         for marker in &self.markers {
-            let Ok(pt) = lat_lon_to_screen(self.camera, viewport, marker.latitude, marker.longitude) else {
+            let Ok(pt) =
+                lat_lon_to_screen(self.camera, viewport, marker.latitude, marker.longitude)
+            else {
                 continue;
             };
             let dx = pt.x - tap.x;
@@ -273,7 +287,11 @@ pub fn wrap_longitude(lon: f64) -> f64 {
 /// Project WGS84 `(latitude, longitude)` into Web Mercator world pixels at `zoom`.
 ///
 /// Rejects non-finite inputs and out-of-range latitudes (`|latitude| > 90`).
-pub fn project_lat_lon(latitude: f64, longitude: f64, zoom: f64) -> Result<WorldPoint, NvModStatus> {
+pub fn project_lat_lon(
+    latitude: f64,
+    longitude: f64,
+    zoom: f64,
+) -> Result<WorldPoint, NvModStatus> {
     if !latitude.is_finite()
         || !longitude.is_finite()
         || !zoom.is_finite()
@@ -282,7 +300,9 @@ pub fn project_lat_lon(latitude: f64, longitude: f64, zoom: f64) -> Result<World
         return Err(NvModStatus::InvalidArg);
     }
     let scale = TILE_SIZE_PX * 2.0_f64.powf(zoom.clamp(MIN_ZOOM, MAX_ZOOM));
-    let lat = latitude.clamp(-MAX_MERCATOR_LAT, MAX_MERCATOR_LAT).to_radians();
+    let lat = latitude
+        .clamp(-MAX_MERCATOR_LAT, MAX_MERCATOR_LAT)
+        .to_radians();
     let x = (wrap_longitude(longitude) + 180.0) / 360.0 * scale;
     let sin_lat = lat.sin();
     let y = (0.5 - ((1.0 + sin_lat) / (1.0 - sin_lat)).ln() / (4.0 * PI)) * scale;
@@ -297,7 +317,11 @@ pub fn unproject_world(point: WorldPoint, zoom: f64) -> Result<(f64, f64), NvMod
     let scale = TILE_SIZE_PX * 2.0_f64.powf(zoom.clamp(MIN_ZOOM, MAX_ZOOM));
     let lon = wrap_longitude((point.x / scale) * 360.0 - 180.0);
     let n = PI - (2.0 * PI * point.y) / scale;
-    let lat = n.sinh().atan().to_degrees().clamp(-MAX_MERCATOR_LAT, MAX_MERCATOR_LAT);
+    let lat = n
+        .sinh()
+        .atan()
+        .to_degrees()
+        .clamp(-MAX_MERCATOR_LAT, MAX_MERCATOR_LAT);
     Ok((lat, lon))
 }
 
@@ -308,6 +332,7 @@ pub fn lat_lon_to_screen(
     latitude: f64,
     longitude: f64,
 ) -> Result<ScreenPoint, NvModStatus> {
+    MapViewport::new(viewport.width_px, viewport.height_px)?;
     camera.validate()?;
     let cam = camera.normalized();
     let world_scale = TILE_SIZE_PX * 2.0_f64.powf(cam.zoom);
@@ -322,9 +347,16 @@ pub fn lat_lon_to_screen(
     let dy = target.y - center.y;
     let rad = -cam.bearing_deg.to_radians();
     let (sin_r, cos_r) = rad.sin_cos();
+    let y = dx * sin_r + dy * cos_r;
+    let (sin_p, cos_p) = cam.pitch_deg.to_radians().sin_cos();
+    // MapLibre's default vertical field of view is 2 atan(1/3).
+    let depth = 1.0 - y * sin_p / (1.5 * viewport.height_px);
+    if depth <= 0.0 {
+        return Err(NvModStatus::InvalidArg);
+    }
     Ok(ScreenPoint {
-        x: viewport.width_px * 0.5 + dx * cos_r - dy * sin_r,
-        y: viewport.height_px * 0.5 + dx * sin_r + dy * cos_r,
+        x: viewport.width_px * 0.5 + (dx * cos_r - dy * sin_r) / depth,
+        y: viewport.height_px * 0.5 + y * cos_p / depth,
     })
 }
 
@@ -337,11 +369,19 @@ pub fn screen_to_lat_lon(
     if !point.x.is_finite() || !point.y.is_finite() {
         return Err(NvModStatus::InvalidArg);
     }
+    MapViewport::new(viewport.width_px, viewport.height_px)?;
     camera.validate()?;
     let cam = camera.normalized();
     let center = project_lat_lon(cam.center_lat, cam.center_lon, cam.zoom)?;
     let sx = point.x - viewport.width_px * 0.5;
     let sy = point.y - viewport.height_px * 0.5;
+    let (sin_p, cos_p) = cam.pitch_deg.to_radians().sin_cos();
+    let divisor = cos_p + sy * sin_p / (1.5 * viewport.height_px);
+    if divisor <= 0.0 {
+        return Err(NvModStatus::InvalidArg);
+    }
+    let sx = sx * cos_p / divisor;
+    let sy = sy / divisor;
     let rad = cam.bearing_deg.to_radians();
     let (sin_r, cos_r) = rad.sin_cos();
     let dx = sx * cos_r - sy * sin_r;
@@ -361,11 +401,49 @@ pub fn fit_bounds_camera(
     viewport: MapViewport,
     padding_px: f64,
 ) -> Result<MapCamera, NvModStatus> {
-    if !padding_px.is_finite() || padding_px < 0.0 {
+    fit_bounds(
+        bounds,
+        viewport,
+        MapPadding {
+            left: padding_px,
+            right: padding_px,
+            top: padding_px,
+            bottom: padding_px,
+        },
+    )
+}
+
+/// Logical pixels obscured by sheets, controls or safe areas.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MapPadding {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+}
+
+/// Fit a north-up camera, accounting for the visible rectangle's offset.
+pub fn fit_bounds(
+    bounds: GeoBounds,
+    viewport: MapViewport,
+    padding: MapPadding,
+) -> Result<MapCamera, NvModStatus> {
+    GeoBounds::new(bounds.south, bounds.west, bounds.north, bounds.east)?;
+    let MapPadding {
+        left,
+        right,
+        top,
+        bottom,
+    } = padding;
+    if [left, right, top, bottom]
+        .iter()
+        .any(|x| !x.is_finite() || *x < 0.)
+    {
         return Err(NvModStatus::InvalidArg);
     }
-    let avail_w = (viewport.width_px - 2.0 * padding_px).max(1.0);
-    let avail_h = (viewport.height_px - 2.0 * padding_px).max(1.0);
+    let avail_w = viewport.width_px - left - right;
+    let avail_h = viewport.height_px - top - bottom;
+    MapViewport::new(avail_w, avail_h)?;
     let sw = project_lat_lon(bounds.south, bounds.west, 0.0)?;
     let ne = project_lat_lon(bounds.north, bounds.east, 0.0)?;
     let span_x = (bounds.lon_span_deg() / 360.0) * TILE_SIZE_PX;
@@ -381,7 +459,14 @@ pub fn fit_bounds_camera(
         MAX_ZOOM
     };
     let zoom = zoom_x.min(zoom_y).clamp(MIN_ZOOM, MAX_ZOOM);
-    let (center_lat, center_lon) = bounds.center();
+    let scale = 2.0_f64.powf(zoom);
+    let (center_lat, center_lon) = unproject_world(
+        WorldPoint {
+            x: sw.x + span_x * 0.5 + (right - left) * 0.5 / scale,
+            y: (sw.y + ne.y) * 0.5 + (bottom - top) * 0.5 / scale,
+        },
+        0.,
+    )?;
     Ok(MapCamera {
         center_lat,
         center_lon,
@@ -389,53 +474,4 @@ pub fn fit_bounds_camera(
         bearing_deg: 0.0,
         pitch_deg: 0.0,
     })
-}
-
-/// Host-side map adapter contract for headless/Skia/native-component integrations.
-pub trait MapAdapter: Send + Sync {
-    fn provider_name(&self) -> &'static str;
-    fn apply(&self, spec: &MapViewSpec) -> Result<(), NvModStatus>;
-}
-
-/// Registry allowing host shells to plug in MapKit, MapLibre, Google Maps, or custom fallback adapters.
-#[derive(Default)]
-pub struct MapAdapterRegistry {
-    adapters: Mutex<HashMap<String, Arc<dyn MapAdapter>>>,
-}
-
-impl MapAdapterRegistry {
-    pub fn register(&self, name: impl Into<String>, adapter: Arc<dyn MapAdapter>) {
-        let mut map = self
-            .adapters
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.insert(name.into(), adapter);
-    }
-
-    pub fn unregister(&self, name: &str) -> bool {
-        let mut map = self
-            .adapters
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.remove(name).is_some()
-    }
-
-    #[must_use]
-    pub fn resolve(&self, hint: MapProviderHint) -> Option<Arc<dyn MapAdapter>> {
-        let map = self
-            .adapters
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if hint != MapProviderHint::Auto
-            && let Some(found) = map.get(hint.as_str())
-        {
-            return Some(Arc::clone(found));
-        }
-        for key in ["apple_mapkit", "maplibre", "google_maps", "fallback"] {
-            if let Some(found) = map.get(key) {
-                return Some(Arc::clone(found));
-            }
-        }
-        map.values().next().map(Arc::clone)
-    }
 }

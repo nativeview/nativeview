@@ -1,0 +1,58 @@
+---
+title: "Map"
+type: how-to
+description: "Fit places in a viewport and project geographic coordinates into logical pixels."
+order: 0
+---
+
+# Map
+
+Use `nativeview-map` for coordinate calculations. These calculations work offline and require no location permission. Use `nativeview-location` to read the device position.
+
+## Leave room for a sheet
+
+Pass the size of the whole view and the space covered on each side in logical pixels. The camera accounts for the offset of the visible area. Applying the padding again would shift the places twice.
+
+<LangOnly lang="rust">
+
+```rust file=../examples/fit.rs region=fit
+```
+
+</LangOnly>
+
+## Place an annotation
+
+`lat_lon_to_screen` returns the position relative to the upper left corner. Pass a tap position to `screen_to_lat_lon` to get its latitude and longitude. With a tilted camera a point above the horizon has no ground coordinate.
+
+## Group nearby places
+
+`cluster_points` groups positions into grid cells at a given zoom. It returns the number of places and the projected center of each occupied cell. The grid wraps across the date line.
+
+The crate currently provides camera calculations and map data. It does not display a basemap.
+
+
+## Follow the device position
+
+To update a marker as the device moves, start a Location watch after the user grants access. The distance filter here asks for updates after 25 meters. Use the latitude and longitude of each fix for the marker. Stop the watch when the map closes.
+
+<LangTabs>
+
+```rust file=../../location/examples/position.rs region=watch
+```
+
+```swift file=../../location/examples/swift/main.swift region=watch
+```
+
+```kotlin file=../../location/examples/kotlin/Main.kt region=watch
+```
+
+```dart file=../../location/examples/dart/main.dart region=watch
+```
+
+```cpp file=../../location/examples/cpp/main.cpp region=watch
+```
+
+```typescript file=../../location/examples/typescript/main.ts region=watch
+```
+
+</LangTabs>

@@ -1,0 +1,29 @@
+[package]
+name = "nativeview-map"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Interactive maps, geographic annotations and Web Mercator projection"
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-location.workspace = true
+nativeview-abi = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "projection"
+harness = false

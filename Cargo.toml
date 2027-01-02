@@ -217,6 +217,7 @@ members = [
     "packages/modules/lottie/skia",
     "packages/modules/lottie/tui",
     "packages/modules/lottie/web",
+    "packages/modules/map",
     "packages/modules/media-fit",
     "packages/modules/media-picker",
     "packages/modules/media-picker/skia",

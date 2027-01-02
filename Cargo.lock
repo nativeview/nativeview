@@ -7782,6 +7782,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-map"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-location",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-markdown"
 version = "0.2.0"
 dependencies = [

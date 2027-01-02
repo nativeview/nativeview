@@ -6,8 +6,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Geolocation, continuous watches, geofencing, reverse geocoding, and map view contracts"
-keywords = ["nativeview", "location", "geolocation", "map", "cross-platform"]
+description = "Geolocation, continuous watches, geofencing and reverse geocoding"
+keywords = ["nativeview", "location", "geolocation", "cross-platform"]
 categories = ["os", "gui"]
 
 [package.metadata.docs.rs]

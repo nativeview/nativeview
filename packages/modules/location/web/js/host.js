@@ -4,26 +4,6 @@
 /** @typedef {import('../ts/location_hybrid.generated.js').WatchConfig} WatchConfig */
 /** @typedef {import('../ts/location_hybrid.generated.js').GeofenceRegion} GeofenceRegion */
 
-/** @type {Map<string, (container: HTMLElement, props: Uint8Array) => { update?: (props: Uint8Array) => void, dispose?: () => void }>} */
-const mapAdapters = new Map();
-
-/** Register a MapLibre GL JS, Google Maps, or custom map adapter for `NvMapView`.
- * @param {string} name
- * @param {(container: HTMLElement, props: Uint8Array) => { update?: (props: Uint8Array) => void, dispose?: () => void }} factory */
-export function registerMapAdapter(name, factory) {
-  mapAdapters.set(name, factory);
-}
-
-/** Resolve a registered map adapter by preferred provider name, falling back to any registered adapter.
- * @param {string} [preferred] */
-export function resolveMapAdapter(preferred) {
-  if (preferred && mapAdapters.has(preferred)) return mapAdapters.get(preferred);
-  for (const key of ['maplibre', 'google_maps', 'fallback']) {
-    if (mapAdapters.has(key)) return mapAdapters.get(key);
-  }
-  return mapAdapters.values().next().value;
-}
-
 /** @param {number} lat1 @param {number} lon1 @param {number} lat2 @param {number} lon2 */
 function haversineM(lat1, lon1, lat2, lon2) {
   const rad = Math.PI / 180;

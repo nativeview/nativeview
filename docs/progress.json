@@ -1529,7 +1529,7 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Position, continuous watches, circular geofences and reverse geocoding, with map projection in Rust.",
+        "summary": "Position, continuous watches, circular geofences and reverse geocoding.",
         "gaps": [
           "Live checks on real targets are not recorded yet."
         ]
@@ -1557,6 +1557,18 @@
         "summary": "Declarative Lottie vector animation table (`nv.lottie`), zero-serde_json Lottie JSON parser, flat FlatResource asset, zero-alloc frame evaluator, and platform leaves.",
         "gaps": [
           "Live real-target visual and runtime verification across platform leaves has not been recorded yet."
+        ]
+      },
+      {
+        "id": "map",
+        "category": "ui-primitive",
+        "level": "L0",
+        "direct_spec": false,
+        "leaves": {},
+        "disposition": "implement",
+        "summary": "Camera fitting, Web Mercator projection and point clustering.",
+        "gaps": [
+          "Mount the interactive map on each host and verify on real devices."
         ]
       },
       {

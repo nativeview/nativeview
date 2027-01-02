@@ -4,19 +4,9 @@ import android.app.*
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.view.View
 import androidx.startup.Initializer
 import io.github.nativeview.host.*
 import io.github.nativeview.hybrid.*
-
-/** Adapter seam for plugging MapLibre or Google Maps native views into `NvMapView`. */
-interface AndroidMapAdapter {
-    fun create(context: Context, propsBytes: ByteArray): View
-    fun update(view: View, propsBytes: ByteArray)
-    fun release(view: View) {}
-}
-
-object MapAdapterRegistry { @Volatile var adapter: AndroidMapAdapter? = null }
 
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
 class LocationPermissionFragment : Fragment() {
