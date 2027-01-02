@@ -1,10 +1,17 @@
 //! Low-latency audio playback, Now Playing controls, microphone capture with RMS metering,
-//! offline PCM waveform peak extraction, and Speech-to-Text.
+//! real-time level and logarithmic frequency-band spectrum analysis, offline PCM waveform peak
+//! extraction, and Speech-to-Text.
 
+pub mod analyzer;
 pub mod memory;
 pub mod spec;
 pub mod waveform;
 
+pub use analyzer::{
+    sanitize_fft_size, AnalyzerConfig, AudioAnalyzer, AudioLevelFeed, AudioLevelMeter,
+    AudioLevelReader, LevelBuffer, LevelSampleSource, LogBandBank, PcmSampleRing, RealFft,
+    MAX_BAND_COUNT, MAX_FFT_SIZE, MIN_FFT_SIZE,
+};
 pub use memory::MemoryAudio;
 pub use spec::*;
 pub use waveform::{
