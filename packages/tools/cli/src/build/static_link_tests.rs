@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use nativeview_test_support::slashes;
 use nativeview_cli::manifest::{AppSection, LinkMode, NvManifest};
 use tempfile::tempdir;
 
@@ -246,8 +247,7 @@ fn static_leaf_generation_hashing_and_materialization() {
     assert_eq!(art.target_triple.as_deref(), Some("aarch64-apple-ios-sim"));
 
     let expected_archive = static_leaf_expected_archive_path(&spec_nowire, &materialized);
-    assert!(expected_archive
-        .to_string_lossy()
+    assert!(slashes(expected_archive.to_string_lossy())
         .contains("aarch64-apple-ios-sim/nv-size/libnv_static_"));
     assert!(toml_a.contains("[profile.nv-size]"));
 }

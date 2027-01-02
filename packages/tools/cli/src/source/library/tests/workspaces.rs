@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use nativeview_test_support::toml_string;
 use nativeview_cargo::canonicalize_preserving_missing;
 use nativeview_engine::devtools::{
     DevToolsResponse, SourceChange, SourceEdit, SourcePlace, SourceRequest,
@@ -140,8 +141,8 @@ fn r2_2_production_app_root_thin_shell_copies_into_owning_common_crate() {
     fs::write(
         web_dir.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"r2-web\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nr2-common = {{ path = \"../common\" }}\nnativeview-view = {{ path = \"{}\" }}\n",
-            ws.join("packages/core/view").display(),
+            "[package]\nname = \"r2-web\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nr2-common = {{ path = \"../common\" }}\nnativeview-view = {{ path = {} }}\n",
+            toml_string(ws.join("packages/core/view")),
         ),
     )
     .unwrap();
@@ -249,11 +250,11 @@ fn h3_thin_shell_with_prelude_glob_routes_copy_to_common_crate_and_compiles() {
     let ws = workspace_root();
     let ui_root = ws.join("packages/framework/ui");
     let (dir, common_dir, web_dir) = two_crate_workspace(&ws);
-    let nv = ws.join("packages/nativeview").display().to_string();
+    let nv = toml_string(ws.join("packages/nativeview"));
     fs::write(
         common_dir.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"h3-common\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nnativeview = {{ path = \"{nv}\", default-features = false, features = [\"core\", \"ui\"] }}\n"
+            "[package]\nname = \"h3-common\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nnativeview = {{ path = {nv}, default-features = false, features = [\"core\", \"ui\"] }}\n"
         ),
     )
     .unwrap();
@@ -266,7 +267,7 @@ fn h3_thin_shell_with_prelude_glob_routes_copy_to_common_crate_and_compiles() {
     fs::write(
         web_dir.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"h3-web\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nh3-common = {{ path = \"../common\" }}\nnativeview = {{ path = \"{nv}\", default-features = false, features = [\"core\", \"ui\"] }}\n"
+            "[package]\nname = \"h3-web\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nh3-common = {{ path = \"../common\" }}\nnativeview = {{ path = {nv}, default-features = false, features = [\"core\", \"ui\"] }}\n"
         ),
     )
     .unwrap();

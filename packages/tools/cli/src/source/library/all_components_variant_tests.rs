@@ -6,6 +6,7 @@
 use std::fs;
 use std::process::Command;
 
+use nativeview_test_support::toml_string;
 use nativeview_cargo::canonicalize_preserving_missing;
 use nativeview_engine::devtools::{
     DevToolsRequest, DevToolsResponse, SourceChange, SourceEdit, SourcePlace, SourceRequest,
@@ -96,7 +97,7 @@ fn h4_all_22_copyable_components_add_variant_and_compile_cleanly() {
     )
     .unwrap();
 
-    let dep = |rel: &str| ws.join(rel).display().to_string();
+    let dep = |rel: &str| toml_string(ws.join(rel));
     let cargo_toml = format!(
         r#"[workspace]
 
@@ -106,14 +107,14 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-nativeview-abi = {{ path = "{abi}" }}
-nativeview-interop = {{ path = "{interop}" }}
-nativeview-motion = {{ path = "{motion}" }}
-nativeview-reactive = {{ path = "{reactive}" }}
-nativeview-style = {{ path = "{style}" }}
-nativeview-tables = {{ path = "{tables}" }}
-nativeview-ui = {{ path = "{ui}", features = ["checkbox", "toggle", "overlays", "select", "motion", "progress", "gauge"] }}
-nativeview-view = {{ path = "{view}" }}
+nativeview-abi = {{ path = {abi} }}
+nativeview-interop = {{ path = {interop} }}
+nativeview-motion = {{ path = {motion} }}
+nativeview-reactive = {{ path = {reactive} }}
+nativeview-style = {{ path = {style} }}
+nativeview-tables = {{ path = {tables} }}
+nativeview-ui = {{ path = {ui}, features = ["checkbox", "toggle", "overlays", "select", "motion", "progress", "gauge"] }}
+nativeview-view = {{ path = {view} }}
 "#,
         abi = dep("packages/core/abi"),
         interop = dep("packages/core/interop"),

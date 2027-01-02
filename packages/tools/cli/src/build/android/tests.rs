@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use nativeview_test_support::slashes;
 use nativeview_cli::manifest::{AndroidShell, ManifestAppInfo, NvManifest};
 
 use super::bundle::{
@@ -12,8 +13,9 @@ use super::bundle::{
     copy_if_changed, find_gradle_apk, ANDROID_JNI_CMAKE_DIR,
 };
 use super::compose::{
-    escape_properties_path, render_compose_build_gradle, render_compose_main_activity,
-    parse_pack_include_builds, render_compose_settings_gradle, standard_android_pack_builds, synthesize_compose_project,
+    escape_kotlin_str, escape_properties_path, parse_pack_include_builds,
+    render_compose_build_gradle, render_compose_main_activity, render_compose_settings_gradle,
+    standard_android_pack_builds, synthesize_compose_project,
 };
 use super::run::{
     android_launch_component, parse_adb_devices_output, validate_am_start_output,
@@ -218,7 +220,7 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
         Path::new("/target/libnativeview_image.so"),
         &NinjaLocation::Bundled(found_ninja.clone()),
     );
-    assert!(cfg.contains(&"/target/nv-hosts/android-shell-arm64-v8a-api26-release".to_owned()));
+    assert!(cfg.iter().any(|arg| slashes(arg) == "/target/nv-hosts/android-shell-arm64-v8a-api26-release"));
     assert!(cfg.contains(&format!("-DCMAKE_MAKE_PROGRAM={}", found_ninja.display())));
     assert!(cfg.contains(&"-DNV_IMAGE_CACHE_PREBUILT_LIB=/target/libnativeview_image.so".to_owned()));
 
@@ -373,7 +375,8 @@ android = "compose"
 
     let base_settings = render_compose_settings_gradle(sdk, &base_info.lib_name, false)
         .unwrap()
-        .replace(&sdk.display().to_string(), "/opt/nv-sdk");
+        .replace(&escape_kotlin_str(&sdk.display().to_string()), "/opt/nv-sdk");
+    let base_settings = slashes(base_settings.replace(r"\\", r"\"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/backends/compose\")"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/image/android\") { name = \"nativeview-image-android\" }"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/image/compose\") { name = \"nativeview-image-compose\" }"));

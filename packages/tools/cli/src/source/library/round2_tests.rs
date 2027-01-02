@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use nativeview_test_support::toml_string;
 use nativeview_cargo::canonicalize_preserving_missing;
 use nativeview_engine::devtools::{
     DevToolsResponse, SourceChange, SourceEdit, SourcePlace, SourceRequest,
@@ -17,9 +18,9 @@ use super::tests::{
 use crate::source::SharedSources;
 
 fn write_nv_new_app_umbrella_cargo_toml(dir: &Path, ws: &Path, pkg_name: &str) {
-    let nv = ws.join("packages/nativeview").display().to_string();
+    let nv = toml_string(ws.join("packages/nativeview"));
     let toml = format!(
-        "[workspace]\n\n[package]\nname = \"{pkg_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nnativeview = {{ path = \"{nv}\", default-features = false, features = [\"core\", \"ui\"] }}\n"
+        "[workspace]\n\n[package]\nname = \"{pkg_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nnativeview = {{ path = {nv}, default-features = false, features = [\"core\", \"ui\"] }}\n"
     );
     fs::write(dir.join("Cargo.toml"), toml).unwrap();
     let lock = ws.join("Cargo.lock");

@@ -18,6 +18,8 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
+use nativeview_test_support::toml_string;
+
 const LIB_RS: &str = include_str!("fixtures/web_host_glue/lib.rs");
 const SYSTEM_ENV_HOST_JS: &str = include_str!("fixtures/web_host_glue/system_env.js");
 const DRIVER_MJS: &str = include_str!("fixtures/web_host_glue/driver.mjs");
@@ -48,18 +50,18 @@ fn generated_web_host_glue_runs_clipboard_and_system_env_on_node() {
     let dir = std::env::temp_dir().join(format!("nv_web_host_glue_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).expect("create crate dir");
-    let path = |rel: &str| root.join(rel).display().to_string();
+    let path = |rel: &str| toml_string(root.join(rel));
     std::fs::write(
         dir.join("Cargo.toml"),
         format!(
             "[package]\nname = \"nv-glue-e2e\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n\
              [lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\n\
-             nativeview-abi = {{ path = \"{}\" }}\n\
-             nativeview-app-scene = {{ path = \"{}\" }}\n\
-             nativeview-app-scene-web = {{ path = \"{}\" }}\n\
-             nativeview-clipboard = {{ path = \"{}\", default-features = false }}\n\
-             nativeview-system-env = {{ path = \"{}\", default-features = false }}\n\
-             nativeview-hybrid-web = {{ path = \"{}\" }}\n\
+             nativeview-abi = {{ path = {} }}\n\
+             nativeview-app-scene = {{ path = {} }}\n\
+             nativeview-app-scene-web = {{ path = {} }}\n\
+             nativeview-clipboard = {{ path = {}, default-features = false }}\n\
+             nativeview-system-env = {{ path = {}, default-features = false }}\n\
+             nativeview-hybrid-web = {{ path = {} }}\n\
              glue-fixture = {{ path = \"fixture\" }}\n\
              wasm-bindgen = \"=0.2.130\"\n\n[workspace]\nmembers = [\"fixture\"]\n",
             path("packages/core/abi"),
@@ -80,7 +82,7 @@ fn generated_web_host_glue_runs_clipboard_and_system_env_on_node() {
         dir.join("fixture/Cargo.toml"),
         format!(
             "[package]\nname = \"glue-fixture\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n\
-             nativeview-abi = {{ path = \"{}\" }}\nnativeview-hybrid-macros = {{ path = \"{}\" }}\n",
+             nativeview-abi = {{ path = {} }}\nnativeview-hybrid-macros = {{ path = {} }}\n",
             path("packages/core/abi"),
             path("packages/core/hybrid-macros"),
         ),

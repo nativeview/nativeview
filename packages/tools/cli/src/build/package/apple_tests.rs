@@ -221,7 +221,9 @@ fn macos_dry_run_plan_error_guards_and_deterministic_tar_zst() {
     package_macos_tar_zst(&app, &a2).unwrap();
     assert_eq!(fs::read(&a1).unwrap(), fs::read(&a2).unwrap(), "macOS .tar.zst must be deterministic");
     let entries = read_tar_zst_entries(&a1).unwrap();
-    assert!(entries.iter().any(|e| e.path == "AcmeDemo.app/Contents/MacOS/AcmeDemo" && e.mode == 0o755));
+    let binary = entries.iter().find(|e| e.path == "AcmeDemo.app/Contents/MacOS/AcmeDemo").expect("the binary");
+    // Only Unix knows which files can be run.
+    assert!(!cfg!(unix) || binary.mode == 0o755, "{:o}", binary.mode);
 }
 
 #[test]

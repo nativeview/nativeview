@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use nativeview_test_support::{slashes, toml_string};
 use nativeview_cli::manifest::{AppleAppClipSection, SizeProfileMode, WireMode};
 use tempfile::tempdir;
 
@@ -83,9 +84,9 @@ fn create_clip_fixture(root: &Path, explicit_modules: Option<&[&str]>) -> (PathB
              [workspace]\n\n\
              [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n\
              [features]\ndefault = [\"full\"]\nfull = [\"dep:fake-cam\", \"dep:fake-link\"]\nclip = [\"dep:fake-link\"]\n\n\
-             [dependencies]\nfake-cam = {{ path = \"{}\", optional = true }}\nfake-link = {{ path = \"{}\", optional = true }}\n",
-            mod_cam.display(),
-            mod_link.display(),
+             [dependencies]\nfake-cam = {{ path = {}, optional = true }}\nfake-link = {{ path = {}, optional = true }}\n",
+            toml_string(&mod_cam),
+            toml_string(&mod_link),
         ),
     )
     .unwrap();
@@ -181,9 +182,7 @@ fn app_clip_static_leaf_forwards_merged_features_and_custom_profile() {
     assert!(args.windows(2).any(|w| w == ["--profile", "clip-opt"]), "{args:?}");
     assert!(!args.iter().any(|a| a == "nv-size"), "{args:?}");
     assert!(
-        static_leaf_expected_archive_path(&leaf, &layout)
-            .to_string_lossy()
-            .contains("/clip-opt/"),
+        slashes(static_leaf_expected_archive_path(&leaf, &layout).to_string_lossy()).contains("/clip-opt/"),
     );
 
     // Without custom profile, release App Clip uses nv-size.
@@ -338,6 +337,7 @@ fn app_clip_separate_package_resolves_manifest_dir_and_validates_rlib() {
         },
         &ws,
     )
+    .map(slashes)
     .expect("separate rlib clip dry-run");
     assert!(plan_rlib.contains("link:     static"), "{plan_rlib}");
     assert!(plan_rlib.contains("nv-static-app/clip-rlib-"), "{plan_rlib}");

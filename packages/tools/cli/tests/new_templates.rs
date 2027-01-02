@@ -2,14 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nativeview_test_support::toml_string;
 use nativeview_cli::manifest::NvManifest;
 use tempfile::TempDir;
 
 fn workspace_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .expect("resolve workspace root")
+    nativeview_cargo::find_workspace_root(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("workspace root")
 }
 
 fn resolve_test_target_dir(ws_root: &Path) -> PathBuf {
@@ -76,7 +74,7 @@ fn replace_version_with_path(line: &str, dep_path: &Path) -> String {
     let end = start + "version = \"".len() + end_quote + 1;
     let mut out = String::with_capacity(line.len() + 64);
     out.push_str(&line[..start]);
-    out.push_str(&format!("path = \"{}\"", dep_path.display()));
+    out.push_str(&format!("path = {}", toml_string(dep_path)));
     out.push_str(&line[end..]);
     out
 }

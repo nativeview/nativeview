@@ -343,7 +343,9 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
         ],
         &[],
     );
-    let delta_file = find_file_with_ext(&delta_dir, ".nvdelta");
+    // Linux packages have a second patch, for the `.deb`.
+    let delta_name = format!("{}.from-1.0.0.nvdelta", v2_delta_dst.file_name().unwrap().to_str().unwrap());
+    let delta_file = find_file_with_ext(&delta_dir, &delta_name);
     let delta_bytes = fs::read(&delta_file).expect("read nvdelta");
     assert_eq!(&delta_bytes[..8], NVDELTA_MAGIC);
     assert!(delta_bytes.len() > NVDELTA_HEADER_LEN);

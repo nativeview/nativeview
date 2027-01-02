@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use nativeview_test_support::slashes;
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
 use super::host_cache::{
@@ -240,6 +241,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("camera macos dry-run");
     assert!(cam_macos.contains("camera"));
     assert!(cam_macos.contains("glass"));
@@ -268,6 +270,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("camera linux dry-run");
     assert!(cam_linux.contains("shell=skia"));
     assert!(cam_linux.contains("--width 920 --height 860 --no-ws"));
@@ -293,6 +296,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("camera macos screenshot direct dry-run");
     assert!(cam_macos_direct.contains("Contents/MacOS/NvCameraDemo --screenshot out.png"));
     assert!(!cam_macos_direct.contains("open -W -n"));
@@ -318,6 +322,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("camera ios-sim dry-run");
     assert!(cam_ios.contains("camera"));
     assert!(cam_ios.contains("glass"));
@@ -353,6 +358,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("ios-sim --pair-uri dry-run");
     assert!(cam_pair_uri.contains("skip --pair-only"));
     assert!(!cam_pair_uri.contains("libnv_app.dylib"));
@@ -379,6 +385,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("ios-sim --pair-dev dry-run");
     assert!(cam_pair_dev.contains("skip --pair-only"));
 
@@ -395,6 +402,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("ios device build --xcode-only dry-run");
     assert!(ios_device_build.contains("--target aarch64-apple-ios"));
     assert!(ios_device_build.contains("-DCMAKE_OSX_SYSROOT=iphoneos"));
@@ -416,6 +424,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("ios device run --pair-uri dry-run");
     assert!(ios_device_run.contains("skip --pair-only"));
     assert!(ios_device_run.contains("xcodebuild -project"));
@@ -465,6 +474,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("app-scene macos dry-run");
     assert!(scene_macos.contains("-DNV_MODULES="));
     assert!(scene_macos.contains("button"));
@@ -488,6 +498,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("kitchen-sink ios-sim dry-run");
     for expected_mod in [
         "button", "camera", "canvas", "checkbox", "color-picker", "date-picker", "image",
@@ -518,6 +529,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         },
         &root,
     )
+    .map(slashes)
     .expect("app-scene web dry-run");
     assert!(scene_web.contains("--target wasm32-unknown-unknown"));
     assert!(scene_web.contains("ext  "));

@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use nativeview_test_support::toml_string;
 use nativeview_cargo::canonicalize_preserving_missing;
 use nativeview_engine::devtools::{
     DevToolsResponse, SourceChange, SourceEdit, SourcePlace, SourceRequest,
@@ -177,11 +178,11 @@ pub fn App() -> impl View {
     // Case 2: Umbrella crate root `lib.rs` with plain `use nativeview::ui;`.
     let dir2 = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir2.path().join("src")).unwrap();
-    let nv = ws.join("packages/nativeview").display().to_string();
+    let nv = toml_string(ws.join("packages/nativeview"));
     fs::write(
         dir2.path().join("Cargo.toml"),
         format!(
-            "[workspace]\n[package]\nname = \"nv-h5-m1-umbrella-ui\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nnativeview = {{ path = \"{nv}\", default-features = false, features = [\"core\", \"ui\"] }}\n"
+            "[workspace]\n[package]\nname = \"nv-h5-m1-umbrella-ui\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nnativeview = {{ path = {nv}, default-features = false, features = [\"core\", \"ui\"] }}\n"
         ),
     )
     .unwrap();
@@ -247,11 +248,11 @@ pub fn App() -> impl View {
 
 fn write_umbrella_crate(dir: &std::path::Path, ws: &std::path::Path, pkg: &str) {
     fs::create_dir_all(dir.join("src")).unwrap();
-    let nv = ws.join("packages/nativeview").display().to_string();
+    let nv = toml_string(ws.join("packages/nativeview"));
     fs::write(
         dir.join("Cargo.toml"),
         format!(
-            "[workspace]\n[package]\nname = \"{pkg}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nnativeview = {{ path = \"{nv}\", default-features = false, features = [\"core\", \"ui\"] }}\n"
+            "[workspace]\n[package]\nname = \"{pkg}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nnativeview = {{ path = {nv}, default-features = false, features = [\"core\", \"ui\"] }}\n"
         ),
     )
     .unwrap();

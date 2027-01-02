@@ -158,7 +158,7 @@ hold = "manual"
     let info = ManifestAppInfo::new("splash-compose", "0.1.0", "splash_compose");
     let proj_dir = dir.path().join("compose-proj");
     // The app lives in a temporary folder; the Android pack comes from this repository.
-    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
+    let sdk = nativeview_cargo::find_workspace_root(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let proj = synthesize_compose_project(
         &proj_dir,
         dir.path(),

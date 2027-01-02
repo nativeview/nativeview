@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use nativeview_test_support::toml_string;
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 struct TempCrate {
@@ -75,14 +77,10 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn toml_path(p: &Path) -> String {
-    p.to_string_lossy().replace('\\', "/")
-}
-
 #[test]
 fn external_consumer_counter_headless_depends_only_on_nativeview() {
     let root = repo_root();
-    let nv_path = toml_path(&root.join("packages/nativeview"));
+    let nv_path = toml_string(&root.join("packages/nativeview"));
     let example_src = fs::read_to_string(root.join("packages/nativeview/examples/01_counter_headless.rs"))
         .expect("read 01_counter_headless.rs");
 
@@ -99,7 +97,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-nativeview = {{ path = "{nv_path}", features = ["headless"] }}
+nativeview = {{ path = {nv_path}, features = ["headless"] }}
 "#
         ),
     );
@@ -116,7 +114,7 @@ nativeview = {{ path = "{nv_path}", features = ["headless"] }}
 #[test]
 fn external_consumer_with_renamed_nativeview_runs_macros_events_and_rerender() {
     let root = repo_root();
-    let nv_path = toml_path(&root.join("packages/nativeview"));
+    let nv_path = toml_string(&root.join("packages/nativeview"));
 
     let project = TempCrate::new("renamed_umbrella");
     project.seed_lockfile(&root);
@@ -131,7 +129,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-nv_custom = {{ package = "nativeview", path = "{nv_path}", features = ["headless"] }}
+nv_custom = {{ package = "nativeview", path = {nv_path}, features = ["headless"] }}
 "#
         ),
     );
@@ -242,7 +240,7 @@ fn main() {
 #[test]
 fn external_consumer_cli_new_starter_template_checks_cleanly() {
     let root = repo_root();
-    let nv_path = toml_path(&root.join("packages/nativeview"));
+    let nv_path = toml_string(&root.join("packages/nativeview"));
     let new_rs = fs::read_to_string(root.join("packages/tools/cli/src/new/basic.rs"))
         .expect("read packages/tools/cli/src/new/basic.rs");
 
@@ -278,7 +276,7 @@ name = "ext_cli_starter"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-nativeview = {{ path = "{nv_path}", default-features = false, features = ["core", "ui"] }}
+nativeview = {{ path = {nv_path}, default-features = false, features = ["core", "ui"] }}
 "#
         ),
     );
@@ -290,7 +288,7 @@ nativeview = {{ path = "{nv_path}", default-features = false, features = ["core"
 #[test]
 fn external_consumer_renamed_direct_nativeview_view_checks_cleanly() {
     let root = repo_root();
-    let view_path = toml_path(&root.join("packages/core/view"));
+    let view_path = toml_string(&root.join("packages/core/view"));
 
     let project = TempCrate::new("renamed_direct_view");
     project.seed_lockfile(&root);
@@ -305,7 +303,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-my_view = {{ package = "nativeview-view", path = "{view_path}" }}
+my_view = {{ package = "nativeview-view", path = {view_path} }}
 "#
         ),
     );

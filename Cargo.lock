@@ -4363,6 +4363,7 @@ dependencies = [
  "nativeview-sync-web",
  "nativeview-system-env",
  "nativeview-tables",
+ "nativeview-test-support",
  "nativeview-text-input",
  "nativeview-text-input-skia",
  "nativeview-text-input-tui",
@@ -9768,6 +9769,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-workspace-hack",
+ "toml",
 ]
 
 [[package]]

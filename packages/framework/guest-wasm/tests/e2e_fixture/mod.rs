@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+use nativeview_test_support::toml_string;
 use nv_runtime::SurfaceRuntime;
 
 #[allow(unused_imports)]
@@ -50,17 +51,17 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-nativeview-abi = {{ path = "{}", features = ["wire"] }}
-nativeview-codec = {{ path = "{}" }}
-nativeview-engine = {{ path = "{}", default-features = false }}
-nativeview-store = {{ path = "{}" }}
-nativeview-tables = {{ path = "{}" }}
+nativeview-abi = {{ path = {}, features = ["wire"] }}
+nativeview-codec = {{ path = {} }}
+nativeview-engine = {{ path = {}, default-features = false }}
+nativeview-store = {{ path = {} }}
+nativeview-tables = {{ path = {} }}
 "#,
-            abi_path.display(),
-            codec_path.display(),
-            engine_path.display(),
-            store_path.display(),
-            tables_path.display(),
+            toml_string(&abi_path),
+            toml_string(&codec_path),
+            toml_string(&engine_path),
+            toml_string(&store_path),
+            toml_string(&tables_path),
         );
 
         let lib_rs = r#"use std::sync::{Arc, Mutex};

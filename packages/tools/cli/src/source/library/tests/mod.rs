@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nativeview_test_support::toml_string;
 use crossbeam_channel::unbounded;
 use nativeview_engine::devtools::{
     DevToolsResponse, SourceChange, SourceEdit, SourcePlace, SourceQuestion, SourceRequest,
@@ -66,14 +67,14 @@ pub(super) fn mock_watch_loop() -> crossbeam_channel::Sender<WatchTrigger> {
 
 /// A direct UI app can copy components without declaring a second primitives dependency.
 fn direct_ui_dependencies(ws_root: &Path) -> String {
-    let dep = |rel: &str| ws_root.join(rel).display().to_string();
+    let dep = |rel: &str| toml_string(ws_root.join(rel));
     format!(
-        r#"nativeview-abi = {{ path = "{abi}" }}
-nativeview-reactive = {{ path = "{reactive}" }}
-nativeview-style = {{ path = "{style}" }}
-nativeview-tables = {{ path = "{tables}" }}
-nativeview-ui = {{ path = "{ui}" }}
-nativeview-view = {{ path = "{view}" }}
+        r#"nativeview-abi = {{ path = {abi} }}
+nativeview-reactive = {{ path = {reactive} }}
+nativeview-style = {{ path = {style} }}
+nativeview-tables = {{ path = {tables} }}
+nativeview-ui = {{ path = {ui} }}
+nativeview-view = {{ path = {view} }}
 "#,
         abi = dep("packages/core/abi"),
         reactive = dep("packages/core/reactive"),

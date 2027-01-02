@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use nativeview_test_support::slashes;
 use nativeview_cli::manifest::NvManifest;
 
 use super::android::{
@@ -347,7 +348,7 @@ v3_signing = true
     );
     assert_eq!(apk_cmds.len(), 3);
     assert_eq!(apk_cmds[0].format_redacted(), "zipalign -P 16 -f 4 /tmp/unsigned.apk /tmp/aligned.apk");
-    let sign_line = apk_cmds[1].format_redacted();
+    let sign_line = slashes(apk_cmds[1].format_redacted());
     assert!(sign_line.contains("--ks /workspace/my-app/keys/release.jks"));
     assert!(sign_line.contains("--ks-key-alias upload"));
     assert!(sign_line.contains("--ks-pass env:NV_APKSIGNER_KS_PASS"));

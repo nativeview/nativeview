@@ -12,6 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nativeview_test_support::toml_string;
 use nativeview_cli::add::update::{update_copied_item_with_upstream, UpstreamFile};
 use nativeview_cli::add::{run_add_in, AddArgs, AddReport};
 use nativeview_cli::manifest::NvManifest;
@@ -103,7 +104,7 @@ fn all_copyable_components_four_skins_nodestore_parity() {
         .sum();
     assert_eq!(report.component_files.len(), expected_files);
 
-    let dep = |rel: &str| ws_root.join(rel).display().to_string();
+    let dep = |rel: &str| toml_string(ws_root.join(rel));
     let cargo_toml = format!(
         r#"[workspace]
 
@@ -113,17 +114,17 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-nativeview-abi = {{ path = "{abi}" }}
-nativeview-backend-headless = {{ path = "{headless}" }}
-nativeview-interop = {{ path = "{interop}" }}
-nativeview-motion = {{ path = "{motion}" }}
-nativeview-physics = {{ path = "{physics}" }}
-nativeview-reactive = {{ path = "{reactive}" }}
-nativeview-store = {{ path = "{store}", features = ["devtools"] }}
-nativeview-style = {{ path = "{style}" }}
-nativeview-tables = {{ path = "{tables}" }}
-nativeview-ui = {{ path = "{ui}", features = ["checkbox", "toggle", "overlays", "select", "motion", "progress", "gauge"] }}
-nativeview-view = {{ path = "{view}" }}
+nativeview-abi = {{ path = {abi} }}
+nativeview-backend-headless = {{ path = {headless} }}
+nativeview-interop = {{ path = {interop} }}
+nativeview-motion = {{ path = {motion} }}
+nativeview-physics = {{ path = {physics} }}
+nativeview-reactive = {{ path = {reactive} }}
+nativeview-store = {{ path = {store}, features = ["devtools"] }}
+nativeview-style = {{ path = {style} }}
+nativeview-tables = {{ path = {tables} }}
+nativeview-ui = {{ path = {ui}, features = ["checkbox", "toggle", "overlays", "select", "motion", "progress", "gauge"] }}
+nativeview-view = {{ path = {view} }}
 "#,
         abi = dep("packages/core/abi"),
         headless = dep("packages/backends/headless"),

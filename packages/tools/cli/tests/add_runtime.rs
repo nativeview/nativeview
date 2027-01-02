@@ -15,6 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nativeview_test_support::toml_string;
 use nativeview_cli::add::recipes::BUILTIN_RECIPES;
 use nativeview_cli::add::{run_add, AddArgs};
 use tempfile::TempDir;
@@ -77,19 +78,16 @@ fn dep_line_for_crate(ws_root: &Path, crate_name: &str, ui_features: &[String]) 
         found.is_some(),
         "unexpected crate dependency reported by nv add: {crate_name}"
     );
-    let path = found
-        .expect("verified crate dependency path")
-        .display()
-        .to_string();
+    let path = toml_string(found.expect("verified crate dependency path"));
     if crate_name == "nativeview-ui" && !ui_features.is_empty() {
         let feats = ui_features
             .iter()
             .map(|f| format!("\"{f}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        format!("{crate_name} = {{ path = \"{path}\", features = [{feats}] }}")
+        format!("{crate_name} = {{ path = {path}, features = [{feats}] }}")
     } else {
-        format!("{crate_name} = {{ path = \"{path}\" }}")
+        format!("{crate_name} = {{ path = {path} }}")
     }
 }
 
@@ -279,8 +277,8 @@ fn copied_button_recipe_edits_win_under_all_providers_and_copied_tabs_interopera
         .collect::<Vec<_>>()
         .join("\n");
     let headless_dep = format!(
-        "nativeview-backend-headless = {{ path = \"{}\" }}",
-        ws_root.join("packages/backends/headless").display()
+        "nativeview-backend-headless = {{ path = {} }}",
+        toml_string(ws_root.join("packages/backends/headless"))
     );
     fs::write(
         tmp.path().join("Cargo.toml"),
