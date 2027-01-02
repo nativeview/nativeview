@@ -116,10 +116,9 @@ impl SceneGeo {
             let a = prev[i];
             let b = next[j];
             if a.node_id == b.node_id {
-                if (a.x - b.x).abs() > 1e-6 || (a.y - b.y).abs() > 1e-6 {
-                    if !a.node_id.is_null() {
-                        dirty_out.push(a.node_id);
-                    }
+                let moved = (a.x - b.x).abs() > 1e-6 || (a.y - b.y).abs() > 1e-6;
+                if moved && !a.node_id.is_null() {
+                    dirty_out.push(a.node_id);
                 }
                 i += 1;
                 j += 1;
