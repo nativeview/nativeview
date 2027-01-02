@@ -11,39 +11,20 @@ use std::cell::RefCell;
 use nativeview_abi::{NvIntrinsicSize, NvSizeConstraints};
 
 pub use contract::NvApp;
+pub use nativeview_abi::{
+    catch_unwind_contained, catch_unwind_with, drop_contained, drop_panic_payload,
+    format_panic_payload, format_panic_payload_or,
+};
 
 thread_local! {
     static LAST_FFI_PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Extracts a human-readable string from a `catch_unwind` panic payload, falling back to
-/// `fallback` when the payload is neither `&str` nor `String`.
-#[cold]
-#[inline(never)]
-#[must_use]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "extracts &str/String from std::panic::catch_unwind Any payload"
-)]
-pub fn format_panic_payload_or(payload: &(dyn Any + Send), fallback: &str) -> String {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_owned()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        fallback.to_owned()
-    }
-}
-
-/// Formats a caught panic payload into a human-readable message.
-#[cold]
-#[inline(never)]
-pub fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
-    format_panic_payload_or(payload, "non-string panic payload")
-}
-
 /// Runs `f` across an `extern "C"` FFI boundary, clearing `slot` first and recording
 /// `"<op>: <panic>"` into `slot` while returning `fallback` if `f` unwinds.
+///
+/// The caught panic payload is disposed inside [`drop_panic_payload`] so a panicking payload
+/// destructor cannot unwind across `extern "C"`.
 #[inline]
 pub fn catch_unwind_into_slot<T>(
     slot: &'static std::thread::LocalKey<RefCell<String>>,
@@ -56,10 +37,9 @@ pub fn catch_unwind_into_slot<T>(
             s.clear();
         }
     });
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+    match catch_unwind_with(f, format_panic_payload) {
         Ok(val) => val,
-        Err(payload) => {
-            let detail = format_panic_payload(&*payload);
+        Err(detail) => {
             let msg = format!("{op}: {detail}");
             let _ = slot.try_with(|cell| {
                 if let Ok(mut s) = cell.try_borrow_mut() {
@@ -71,16 +51,24 @@ pub fn catch_unwind_into_slot<T>(
     }
 }
 
-/// Records a panic captured at an `extern "C"` FFI boundary for the current thread.
+#[cold]
+#[inline(never)]
+fn record_ffi_panic_message(fn_name: &'static str, detail: String) {
+    let msg = format!("{fn_name}: {detail}");
+    LAST_FFI_PANIC.with(|slot| {
+        *slot.borrow_mut() = Some(msg);
+    });
+}
+
+/// Records a panic captured at an `extern "C"` FFI boundary for the current thread and disposes
+/// `payload` through [`drop_panic_payload`].
 #[cold]
 #[inline(never)]
 #[doc(hidden)]
 pub fn record_ffi_panic(fn_name: &'static str, payload: Box<dyn Any + Send>) {
     let detail = format_panic_payload(&*payload);
-    let msg = format!("{fn_name}: {detail}");
-    LAST_FFI_PANIC.with(|slot| {
-        *slot.borrow_mut() = Some(msg);
-    });
+    drop_panic_payload(payload);
+    record_ffi_panic_message(fn_name, detail);
 }
 
 /// Returns a copy of the last panic message captured at an `extern "C"` FFI boundary on the
@@ -102,21 +90,22 @@ pub fn clear_last_ffi_panic() {
     });
 }
 
-/// Executes `f` inside a zero-cost `catch_unwind` boundary.
+/// Executes `f` inside a zero-cost contained `catch_unwind` boundary.
 ///
 /// On normal non-panicking execution, this returns `f()` directly without touching thread-local
 /// storage. On panic, it prevents unwinding across `extern "C"`, records the formatted message in
-/// the current thread's FFI panic slot, and returns `fallback`.
+/// the current thread's FFI panic slot, disposes the panic payload through [`drop_panic_payload`],
+/// and returns `fallback`.
 #[inline(always)]
 #[doc(hidden)]
 pub fn ffi_catch_unwind<T, F>(fn_name: &'static str, fallback: T, f: F) -> T
 where
     F: FnOnce() -> T,
 {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+    match catch_unwind_with(f, format_panic_payload) {
         Ok(val) => val,
-        Err(payload) => {
-            record_ffi_panic(fn_name, payload);
+        Err(detail) => {
+            record_ffi_panic_message(fn_name, detail);
             fallback
         }
     }

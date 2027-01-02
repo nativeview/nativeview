@@ -1,6 +1,5 @@
 //! Bounded off-thread guest preparation. Surface attachment stays on the owner thread.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -80,27 +79,30 @@ impl NetworkLoads {
                 if job.cancelled.load(Ordering::Relaxed) {
                     return false;
                 }
-                let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    let bundle = match job.source {
-                        LoadSource::Network { url, revalidate } => {
-                            loader.load_for_url_cancellable(&url, &job.cancelled, revalidate)?
+                let outcome = nativeview_engine::app::catch_unwind_with(
+                    || {
+                        let bundle = match job.source {
+                            LoadSource::Network { url, revalidate } => {
+                                loader.load_for_url_cancellable(&url, &job.cancelled, revalidate)?
+                            }
+                            LoadSource::Preloaded(bundle) => *bundle,
+                        };
+                        if job.cancelled.load(Ordering::Relaxed) {
+                            return Err(CompanionError::Manifest(nativeview_http::HttpError::Cancelled.to_string()));
                         }
-                        LoadSource::Preloaded(bundle) => *bundle,
-                    };
-                    if job.cancelled.load(Ordering::Relaxed) {
-                        return Err(CompanionError::Manifest(nativeview_http::HttpError::Cancelled.to_string()));
-                    }
-                    let guest = prepare_guest(
-                        &bundle,
-                        &job.primary,
-                        job.limits,
-                        job.allow_local_dev,
-                        job.permissions,
-                        job.cache_dir.as_deref(),
-                    )?;
-                    Ok((bundle, guest))
-                }))
-                .unwrap_or_else(|_| Err(CompanionError::GuestLoad("guest preparation failed unexpectedly".to_owned())));
+                        let guest = prepare_guest(
+                            &bundle,
+                            &job.primary,
+                            job.limits,
+                            job.allow_local_dev,
+                            job.permissions,
+                            job.cache_dir.as_deref(),
+                        )?;
+                        Ok((bundle, guest))
+                    },
+                    |_| (),
+                )
+                .unwrap_or_else(|()| Err(CompanionError::GuestLoad("guest preparation failed unexpectedly".to_owned())));
                 {
                     let mut state = results.lock().unwrap_or_else(|e| e.into_inner());
                     let Some(pending) = state.pending.as_mut().filter(|pending| {

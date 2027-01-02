@@ -577,11 +577,14 @@ impl SurfaceOrchestrator {
     ) {
         let mut first_panic: Option<Box<dyn std::any::Any + Send>> = None;
         for (rec_idx, hook) in pending_hooks {
-            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
                 hook(&records[rec_idx]);
-            })) && first_panic.is_none()
-            {
-                first_panic = Some(payload);
+            })) {
+                if first_panic.is_none() {
+                    first_panic = Some(payload);
+                } else {
+                    nativeview_abi::drop_panic_payload(payload);
+                }
             }
         }
         if let Some(payload) = first_panic {

@@ -26,7 +26,6 @@ mod tests;
 
 use core::ffi::c_void;
 use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -253,7 +252,7 @@ unsafe extern "C" fn on_call_done(
     len: usize,
 ) {
     // Never unwind across an `extern "C"` boundary into host/bridge code.
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = nativeview_abi::catch_unwind_contained(|| {
         let Some(entry) = take_in_flight(internal_id) else {
             return;
         };
@@ -267,7 +266,7 @@ unsafe extern "C" fn on_call_done(
             None => sink.on_reply(entry.tag, NvModStatus::Codec.as_i32(), &[]),
         }
         // `entry` (and its ops lease) drops after the reply was handed to the sink.
-    }));
+    });
 }
 
 unsafe extern "C" fn ignore_done(_: *mut c_void, _: u64, _: i32, _: *const u8, _: usize) {}

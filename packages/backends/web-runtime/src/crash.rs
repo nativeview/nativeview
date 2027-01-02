@@ -62,11 +62,13 @@ pub struct CrashReport {
     pub fatal: bool,
 }
 
+type RecorderFn = Arc<dyn Fn(&CrashReport) + Send + Sync + 'static>;
+
 /// A registered crash recorder. Dropping its last clone runs any captured destructors inside a
 /// catch boundary (when unwinding is enabled) so teardown never unwinds through dispatch or guard
 /// removal. Must never be dropped while [`RECORDERS`] is locked.
 #[derive(Clone)]
-struct Recorder(Option<Arc<dyn Fn(&CrashReport) + Send + Sync + 'static>>);
+struct Recorder(Option<RecorderFn>);
 
 impl Recorder {
     fn new(recorder: impl Fn(&CrashReport) + Send + Sync + 'static) -> Self {
@@ -77,22 +79,15 @@ impl Recorder {
         let Some(cb) = self.0.as_deref() else {
             return;
         };
-        #[cfg(panic = "unwind")]
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(report)));
-        #[cfg(not(panic = "unwind"))]
-        cb(report);
+        let _ = nativeview_abi::catch_unwind_contained(|| cb(report));
     }
 }
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        let Some(arc) = self.0.take() else {
-            return;
-        };
-        #[cfg(panic = "unwind")]
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(arc)));
-        #[cfg(not(panic = "unwind"))]
-        drop(arc);
+        if let Some(arc) = self.0.take() {
+            let _ = nativeview_abi::drop_contained(arc);
+        }
     }
 }
 
@@ -344,7 +339,7 @@ mod tests {
 
         let first = report("fan-out: ReferenceError");
         assert!(record_crash(&first));
-        assert_eq!(seen_a.try_iter().collect::<Vec<_>>(), [first.clone()]);
+        assert_eq!(seen_a.try_iter().collect::<Vec<_>>(), std::slice::from_ref(&first));
         assert_eq!(seen_b.try_iter().collect::<Vec<_>>(), [first]);
 
         drop(guard_a);
@@ -549,6 +544,85 @@ mod tests {
         assert!(dispatched.is_ok(), "concurrently removed drop panic escaped record_crash");
         assert!(dispatched.unwrap());
         assert!(dropped.load(Ordering::Acquire), "captured Bomb must have been dropped");
+        assert_eq!(seen.try_iter().count(), 1, "sibling recorder must still run");
+    }
+
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn a_recorder_panicking_with_a_bomb_payload_does_not_stop_dispatch() {
+        use std::sync::atomic::AtomicBool;
+        struct Bomb(Arc<AtomicBool>);
+        impl Drop for Bomb {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+                panic!("bomb-call: payload drop");
+            }
+        }
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&dropped);
+        let guard = install_panic_reporter(move |r| {
+            if r.message == "bomb-call: trap" {
+                std::panic::panic_any(Bomb(Arc::clone(&flag)));
+            }
+        });
+        let (_sibling, seen) = reporter("bomb-call");
+
+        let dispatched = std::panic::catch_unwind(|| report_wasm_trap("bomb-call: trap", None));
+        drop(guard);
+        assert!(dispatched.is_ok(), "panicking payload Drop escaped record_crash");
+        assert!(dispatched.unwrap());
+        assert!(dropped.load(Ordering::Acquire), "Bomb payload must have been dropped");
+        assert_eq!(seen.try_iter().count(), 1, "sibling recorder must still run");
+        assert!(record_crash(&report("bomb-call: after")), "re-entrancy guard must not stick");
+        assert_eq!(seen.try_iter().count(), 1);
+    }
+
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn a_recorder_dropping_with_bomb_and_recursive_bomb_does_not_stop_dispatch() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        struct DropBomb(Arc<AtomicBool>);
+        impl Drop for DropBomb {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+                panic!("bomb-drop: inner payload drop");
+            }
+        }
+        struct CaptureBomb(Arc<AtomicBool>);
+        impl Drop for CaptureBomb {
+            fn drop(&mut self) { std::panic::panic_any(DropBomb(Arc::clone(&self.0))); }
+        }
+        struct RecursiveBomb(Arc<AtomicUsize>);
+        impl Drop for RecursiveBomb {
+            fn drop(&mut self) {
+                if self.0.fetch_add(1, Ordering::AcqRel) < 32 {
+                    std::panic::panic_any(RecursiveBomb(Arc::clone(&self.0)));
+                }
+            }
+        }
+        let inner_dropped = Arc::new(AtomicBool::new(false));
+        let slot: Arc<Mutex<Option<CrashReporterGuard>>> = Arc::new(Mutex::new(None));
+        let s = Arc::clone(&slot);
+        let capture = CaptureBomb(Arc::clone(&inner_dropped));
+        *lock_unpoisoned(&slot) = Some(install_panic_reporter(move |r| {
+            let _ = &capture;
+            if r.message == "bomb-drop: trap" { drop(lock_unpoisoned(&s).take()); }
+        }));
+        let rec_drops = Arc::new(AtomicUsize::new(0));
+        let rec_flag = Arc::clone(&rec_drops);
+        let rec_guard = install_panic_reporter(move |r| {
+            if r.message == "bomb-drop: trap" {
+                std::panic::panic_any(RecursiveBomb(Arc::clone(&rec_flag)));
+            }
+        });
+        let (_sibling, seen) = reporter("bomb-drop");
+        let dispatched = std::panic::catch_unwind(|| report_wasm_trap("bomb-drop: trap", None));
+        drop(rec_guard);
+        assert!(dispatched.is_ok(), "drop bomb / recursive bomb escaped record_crash");
+        assert!(dispatched.unwrap());
+        assert!(inner_dropped.load(Ordering::Acquire), "DropBomb payload must have been dropped");
+        let attempts = rec_drops.load(Ordering::Acquire);
+        assert!((1..=8).contains(&attempts), "recursive bomb must stop after bounded drops, got {attempts}");
         assert_eq!(seen.try_iter().count(), 1, "sibling recorder must still run");
     }
 

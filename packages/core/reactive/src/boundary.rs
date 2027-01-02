@@ -79,22 +79,19 @@ impl CapturedError {
         }
     }
 
-    /// Wraps a caught panic payload (`Box<dyn Any + Send>`) into a [`CapturedError`].
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "catch_unwind delivers Box<dyn Any + Send>; downcasting to &str/String is the standard panic payload extraction boundary"
-    )]
-    pub fn from_panic_payload(payload: Box<dyn Any + Send>) -> Self {
-        let msg = if let Some(s) = payload.downcast_ref::<&str>() {
-            format!("Encountered panic: {s}")
-        } else if let Some(s) = payload.downcast_ref::<String>() {
-            format!("Encountered panic: {s}")
-        } else {
-            "Encountered panic: <non-string payload>".to_string()
-        };
+    fn from_panic_ref(payload: &(dyn Any + Send)) -> Self {
+        let detail = nativeview_abi::format_panic_payload_or(payload, "<non-string payload>");
         Self {
-            inner: Rc::new(CapturedErrorInner::Panic(msg)),
+            inner: Rc::new(CapturedErrorInner::Panic(format!("Encountered panic: {detail}"))),
         }
+    }
+
+    /// Wraps a caught panic payload (`Box<dyn Any + Send>`) into a [`CapturedError`] and disposes
+    /// `payload` through [`nativeview_abi::drop_panic_payload`].
+    pub fn from_panic_payload(payload: Box<dyn Any + Send>) -> Self {
+        let err = Self::from_panic_ref(&*payload);
+        nativeview_abi::drop_panic_payload(payload);
+        err
     }
 
     /// Attempts to downcast the underlying error to concrete type `E`.
@@ -423,18 +420,11 @@ pub(crate) fn report_error_in_scope(rt: &Rc<RuntimeInner>, scope: ScopeId, error
 }
 
 /// Executes `f`, capturing Rust unwind panics on unwind-capable targets (`#[cfg(panic = "unwind")]`)
-/// and running directly on abort targets (`wasm32`).
+/// and running directly on abort targets (`wasm32`). Caught panic payloads are disposed inside
+/// [`nativeview_abi::drop_panic_payload`].
 #[inline]
 pub fn catch_boundary_panic<R>(f: impl FnOnce() -> R) -> Result<R, CapturedError> {
-    #[cfg(panic = "unwind")]
-    {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-            .map_err(CapturedError::from_panic_payload)
-    }
-    #[cfg(not(panic = "unwind"))]
-    {
-        Ok(f())
-    }
+    nativeview_abi::catch_unwind_with(f, CapturedError::from_panic_ref)
 }
 
 // ===========================================================================

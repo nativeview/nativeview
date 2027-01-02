@@ -164,11 +164,14 @@ pub unsafe fn run_boxed_sync_op<B: ?Sized>(host_ctx: *mut c_void, f: impl FnOnce
     if host_ctx.is_null() {
         return NvModStatus::NullHandle.as_i32();
     }
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: Non-null `host_ctx` was created by `into_boxed_sync_ctx::<B>`.
-        let backend = Arc::clone(unsafe { &*host_ctx.cast::<Arc<B>>() });
-        f(backend.as_ref())
-    }))
+    super::catch_unwind_with(
+        || {
+            // SAFETY: Non-null `host_ctx` was created by `into_boxed_sync_ctx::<B>`.
+            let backend = Arc::clone(unsafe { &*host_ctx.cast::<Arc<B>>() });
+            f(backend.as_ref())
+        },
+        |_| (),
+    )
     .unwrap_or(NvModStatus::InternalError.as_i32())
 }
 
@@ -186,11 +189,11 @@ pub unsafe fn run_boxed_sync_teardown<B: ?Sized>(
     if host_ctx.is_null() {
         return;
     }
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = super::catch_unwind_contained(|| {
         // SAFETY: Non-null `host_ctx` was created by `into_boxed_sync_ctx::<B>`.
         let backend = Arc::clone(unsafe { &*host_ctx.cast::<Arc<B>>() });
         f(backend.as_ref(), surface.canonicalize());
-    }));
+    });
 }
 
 /// Runs an `on_surface_teardown` callback on an async-capable boxed host
@@ -208,11 +211,11 @@ pub unsafe fn run_boxed_async_teardown<B: ?Sized>(
     if host_ctx.is_null() {
         return;
     }
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = super::catch_unwind_contained(|| {
         // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
         let holder = Arc::clone(unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() });
         f(holder.backend.as_ref(), surface.canonicalize());
-    }));
+    });
 }
 
 /// Runs a synchronous op on an async-capable boxed host (`host_ctx = Box<Arc<BoxedAsyncHost<B>>>`)
@@ -228,11 +231,14 @@ pub unsafe fn run_boxed_async_sync_op<B: ?Sized>(
     if host_ctx.is_null() {
         return NvModStatus::NullHandle.as_i32();
     }
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
-        let holder = Arc::clone(unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() });
-        f(holder.backend.as_ref())
-    }))
+    super::catch_unwind_with(
+        || {
+            // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
+            let holder = Arc::clone(unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() });
+            f(holder.backend.as_ref())
+        },
+        |_| (),
+    )
     .unwrap_or(NvModStatus::InternalError.as_i32())
 }
 
@@ -262,83 +268,86 @@ where
     if host_ctx.is_null() {
         return NvModStatus::NullHandle.as_i32();
     }
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
-        let holder = Arc::clone(unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() });
-        let args = match decode_args() {
-            Ok(a) => a,
-            Err(st) => return st.as_i32(),
-        };
-        let Some(done_fn) = on_done else {
-            return NvModStatus::InvalidArg.as_i32();
-        };
-        let (mut sender, scope) = DirectAsyncSender::new(done_fn, done_ctx, request_id);
-        let finished = Arc::new(AtomicBool::new(false));
-        let id_guard = ActiveIdGuard {
-            holder: Arc::clone(&holder),
-            finished: Arc::clone(&finished),
-            req_id: request_id,
-        };
-        let cb: Box<dyn FnOnce(R) + Send> = Box::new(move |res: R| {
-            drop(id_guard);
-            send_result(&mut sender, res);
-        });
-        {
-            let mut map = holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());
-            if map.contains_key(&request_id) {
+    super::catch_unwind_with(
+        || {
+            // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
+            let holder = Arc::clone(unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() });
+            let args = match decode_args() {
+                Ok(a) => a,
+                Err(st) => return st.as_i32(),
+            };
+            let Some(done_fn) = on_done else {
                 return NvModStatus::InvalidArg.as_i32();
-            }
-            map.insert(request_id, AsyncSlotState::Pending);
-        }
-        let call = catch_unwind(AssertUnwindSafe(|| {
-            let bid_opt = start(holder.backend.as_ref(), args, cb);
-            let cancel_now: Option<u64> = {
+            };
+            let (mut sender, scope) = DirectAsyncSender::new(done_fn, done_ctx, request_id);
+            let finished = Arc::new(AtomicBool::new(false));
+            let id_guard = ActiveIdGuard {
+                holder: Arc::clone(&holder),
+                finished: Arc::clone(&finished),
+                req_id: request_id,
+            };
+            let cb: Box<dyn FnOnce(R) + Send> = Box::new(move |res: R| {
+                drop(id_guard);
+                send_result(&mut sender, res);
+            });
+            {
                 let mut map = holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());
-                match bid_opt {
-                    Some(bid) if !finished.load(Ordering::Acquire) => match map.get_mut(&request_id)
-                    {
-                        Some(slot @ AsyncSlotState::Pending) => {
-                            *slot = AsyncSlotState::Active(bid);
-                            None
-                        }
-                        Some(AsyncSlotState::Cancelled) => {
-                            map.remove(&request_id);
-                            Some(bid)
-                        }
+                if map.contains_key(&request_id) {
+                    return NvModStatus::InvalidArg.as_i32();
+                }
+                map.insert(request_id, AsyncSlotState::Pending);
+            }
+            let call = catch_unwind(AssertUnwindSafe(|| {
+                let bid_opt = start(holder.backend.as_ref(), args, cb);
+                let cancel_now: Option<u64> = {
+                    let mut map = holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());
+                    match bid_opt {
+                        Some(bid) if !finished.load(Ordering::Acquire) => match map.get_mut(&request_id)
+                        {
+                            Some(slot @ AsyncSlotState::Pending) => {
+                                *slot = AsyncSlotState::Active(bid);
+                                None
+                            }
+                            Some(AsyncSlotState::Cancelled) => {
+                                map.remove(&request_id);
+                                Some(bid)
+                            }
+                            _ => {
+                                map.remove(&request_id);
+                                None
+                            }
+                        },
                         _ => {
                             map.remove(&request_id);
                             None
                         }
-                    },
-                    _ => {
-                        map.remove(&request_id);
-                        None
                     }
+                };
+                cancel_now
+            }));
+            match call {
+                Ok(cancel_now) => {
+                    if let Some(bid) = cancel_now {
+                        // Isolate cancel panics after `start` has succeeded so `scope.finish(Ok(0))`
+                        // still upholds `rc < 0 => on_done never fires`.
+                        let _ = super::catch_unwind_contained(|| {
+                            cancel_backend(holder.backend.as_ref(), bid);
+                        });
+                    }
+                    scope.finish(Ok(NvModStatus::Ok.as_i32()))
                 }
-            };
-            cancel_now
-        }));
-        match call {
-            Ok(cancel_now) => {
-                if let Some(bid) = cancel_now {
-                    // Isolate cancel panics after `start` has succeeded so `scope.finish(Ok(0))`
-                    // still upholds `rc < 0 => on_done never fires`.
-                    let _ = catch_unwind(AssertUnwindSafe(|| {
-                        cancel_backend(holder.backend.as_ref(), bid);
-                    }));
+                Err(payload) => {
+                    holder
+                        .active_ids
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&request_id);
+                    scope.finish(Err(payload))
                 }
-                scope.finish(Ok(NvModStatus::Ok.as_i32()))
             }
-            Err(payload) => {
-                holder
-                    .active_ids
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&request_id);
-                scope.finish(Err(payload))
-            }
-        }
-    }))
+        },
+        |_| (),
+    )
     .unwrap_or(NvModStatus::InternalError.as_i32())
 }
 
@@ -356,7 +365,7 @@ pub unsafe fn run_boxed_cancel<B: ?Sized>(
     if host_ctx.is_null() {
         return;
     }
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = super::catch_unwind_contained(|| {
         // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
         let holder = Arc::clone(unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() });
         let bid_opt: Option<u64> = {
@@ -377,7 +386,7 @@ pub unsafe fn run_boxed_cancel<B: ?Sized>(
         if let Some(bid) = bid_opt {
             cancel_backend(holder.backend.as_ref(), bid);
         }
-    }));
+    });
 }
 
 // ============================================================================

@@ -146,11 +146,11 @@ struct PendingCancel {
 impl PendingCancel {
     #[inline]
     fn invoke(self) {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = nativeview_abi::catch_unwind_contained(|| {
             // SAFETY: Non-reloaded host registered `cancel_fn` + `cancel_ctx`, and `_keep_alive`
             // keeps registered Rust-owned / leased host ops alive across this invocation.
             unsafe { (self.cancel_fn)(self.cancel_ctx.0, self.token, self.request_id) };
-        }));
+        });
         drop(self._keep_alive);
     }
 }
@@ -286,9 +286,9 @@ impl DirectAsyncSlab {
                 });
             }
             DirectTarget::Inline(callback) => {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = nativeview_abi::catch_unwind_contained(move || {
                     callback(request_id, status, payload);
-                }));
+                });
             }
         }
         drop(keep_alive);

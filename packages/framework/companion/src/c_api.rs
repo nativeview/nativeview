@@ -321,14 +321,17 @@ unsafe fn write_cstr_truncated(msg: &str, out_buf: *mut u8, cap: usize) -> usize
 /// If `out_buf` is non-null and `cap > 0`, `out_buf` must be writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_companion_last_error(out_buf: *mut u8, cap: usize) -> usize {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        LAST_COMPANION_ERROR
-            .try_with(|cell| {
-                cell.try_borrow()
-                    // SAFETY: Caller upholds `out_buf`/`cap` writability contract.
-                    .map_or(0, |s| unsafe { write_cstr_truncated(&s, out_buf, cap) })
-            })
-            .unwrap_or(0)
-    }))
+    nativeview_engine::app::catch_unwind_with(
+        || {
+            LAST_COMPANION_ERROR
+                .try_with(|cell| {
+                    cell.try_borrow()
+                        // SAFETY: Caller upholds `out_buf`/`cap` writability contract.
+                        .map_or(0, |s| unsafe { write_cstr_truncated(&s, out_buf, cap) })
+                })
+                .unwrap_or(0)
+        },
+        |_| (),
+    )
     .unwrap_or(0)
 }

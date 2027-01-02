@@ -402,7 +402,8 @@ pub use sink::{
     wasm_async_done_trampoline, wasm_bytes_sink_trampoline, wasm_direct_alloc, wasm_direct_free,
 };
 pub use sink::{
-    batch_err_to_ffi_status, decode_async_opt_payload, decode_async_opt_string_err_payload,
+    batch_err_to_ffi_status, catch_unwind_contained, catch_unwind_with,
+    decode_async_opt_payload, decode_async_opt_string_err_payload,
     decode_async_payload, decode_async_string_err_payload, decode_event,
     decode_opt_raw_bytes_event, decode_opt_raw_bytes_ref, decode_opt_raw_str_ref,
     decode_raw_str_event, DirectHandle, HandleGuard,
@@ -417,6 +418,7 @@ pub use sink::{
     direct_call_string_err_status, direct_check_opt_status, direct_check_status,
     direct_opt_bytes_arg, direct_opt_str_arg, direct_static_async_done, direct_str_arg,
     destroy_boxed_handle, direct_wire_arg, drop_boxed_arc, drop_boxed_async_ctx,
+    drop_contained, drop_panic_payload, format_panic_payload, format_panic_payload_or,
     emit_encoded_event, emit_event, emit_opt_raw_event, finish_direct_batch_replies,
     get_direct_host_ops, global_direct_env, into_async_bytes_done, into_boxed_async_ctx,
     into_boxed_sync_ctx, invoke_async_bytes_done, invoke_bytes_sink, is_batch_op_status,

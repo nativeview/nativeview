@@ -500,28 +500,31 @@ unsafe extern "C" fn rt_pair_is_connected(handle: NvRuntimeHandle) -> u32 {
 }
 
 unsafe extern "C" fn rt_last_error(out_buf: *mut u8, cap: usize) -> usize {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        LAST_RUNTIME_ERROR
-            .try_with(|cell| {
-                let Ok(s) = cell.try_borrow() else {
-                    return 0;
-                };
-                let bytes = s.as_bytes();
-                if !out_buf.is_null() && cap > 0 {
-                    let mut n = bytes.len().min(cap.saturating_sub(1));
-                    while n > 0 && !s.is_char_boundary(n) {
-                        n -= 1;
+    nativeview_abi::catch_unwind_with(
+        || {
+            LAST_RUNTIME_ERROR
+                .try_with(|cell| {
+                    let Ok(s) = cell.try_borrow() else {
+                        return 0;
+                    };
+                    let bytes = s.as_bytes();
+                    if !out_buf.is_null() && cap > 0 {
+                        let mut n = bytes.len().min(cap.saturating_sub(1));
+                        while n > 0 && !s.is_char_boundary(n) {
+                            n -= 1;
+                        }
+                        // SAFETY: `out_buf` is valid for `cap` bytes; `n < cap` and on a UTF-8 boundary.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, n);
+                            *out_buf.add(n) = 0;
+                        }
                     }
-                    // SAFETY: `out_buf` is valid for `cap` bytes; `n < cap` and on a UTF-8 boundary.
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, n);
-                        *out_buf.add(n) = 0;
-                    }
-                }
-                bytes.len()
-            })
-            .unwrap_or(0)
-    }))
+                    bytes.len()
+                })
+                .unwrap_or(0)
+        },
+        |_| (),
+    )
     .unwrap_or(0)
 }
 

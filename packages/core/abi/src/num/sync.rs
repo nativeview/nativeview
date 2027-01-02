@@ -285,13 +285,14 @@ pub const fn mod_status_result(rc: i32) -> Result<(), crate::NvModStatus> {
     }
 }
 
-/// Upgrades a boxed `Weak<T>` passed across a C callback boundary and runs `f`, catching panics.
+/// Upgrades a boxed `Weak<T>` passed across a C callback boundary and runs `f` inside a contained
+/// panic boundary.
 ///
 /// # Safety
 /// When non-null, `ctx` must point to a live `Weak<T>` valid for the duration of this call.
 #[inline]
 pub unsafe fn with_weak_ffi_ctx<T>(ctx: *mut core::ffi::c_void, f: impl FnOnce(&T)) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let _ = crate::catch_unwind_contained(move || {
         if ctx.is_null() {
             return;
         }
@@ -300,7 +301,7 @@ pub unsafe fn with_weak_ffi_ctx<T>(ctx: *mut core::ffi::c_void, f: impl FnOnce(&
         if let Some(inner) = weak.upgrade() {
             f(&inner);
         }
-    }));
+    });
 }
 
 /// Canonicalizes `-0.0` to `0.0`.

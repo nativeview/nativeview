@@ -5,7 +5,6 @@
 use core::ffi::c_void;
 use core::mem::size_of;
 use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, OnceLock, RwLock};
 
 use nativeview_codec::{ByteReader, CodecError, NvDecode, TransportError};
@@ -331,52 +330,55 @@ pub unsafe fn run_wire_to_direct<Ops: DirectHostOps>(
     if ops.is_null() {
         return NvModStatus::NullHandle.as_i32();
     }
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: Forwarded caller contract for `(req_ptr, req_len)`.
-        let Some(req) = (unsafe { sink_bytes(req_ptr, req_len) }) else {
-            return NvModStatus::InvalidArg.as_i32();
-        };
-        let ops_ptr = ops.cast::<Ops>();
-        // SAFETY: `ops` is non-null; `validate_prefix` checks alignment and header fields.
-        let header_ok = unsafe {
-            DirectOpsHeader::validate_prefix(
-                ops,
-                InterfaceId(Ops::SERVICE_ID.0),
-                Ops::SCHEMA_HASH,
-                size_of::<Ops>(),
-            ) && (*ops.cast::<DirectOpsHeader>()).reserved == Ops::EXPECTED_RESERVED
-        };
-        if !ops_ptr.is_aligned() || !header_ok {
-            return NvModStatus::SchemaMismatch.as_i32();
-        }
-        // SAFETY: Header validation confirmed `ops_ptr` is aligned and at least `size_of::<Ops>()`.
-        let ops_ref = unsafe { &*ops_ptr };
-        let canon_surface = surface.canonicalize();
-        if method_id == 0 {
-            if req.len() != 8 {
+    super::super::catch_unwind_with(
+        || {
+            // SAFETY: Forwarded caller contract for `(req_ptr, req_len)`.
+            let Some(req) = (unsafe { sink_bytes(req_ptr, req_len) }) else {
                 return NvModStatus::InvalidArg.as_i32();
+            };
+            let ops_ptr = ops.cast::<Ops>();
+            // SAFETY: `ops` is non-null; `validate_prefix` checks alignment and header fields.
+            let header_ok = unsafe {
+                DirectOpsHeader::validate_prefix(
+                    ops,
+                    InterfaceId(Ops::SERVICE_ID.0),
+                    Ops::SCHEMA_HASH,
+                    size_of::<Ops>(),
+                ) && (*ops.cast::<DirectOpsHeader>()).reserved == Ops::EXPECTED_RESERVED
+            };
+            if !ops_ptr.is_aligned() || !header_ok {
+                return NvModStatus::SchemaMismatch.as_i32();
             }
-            let cancel_id = u64::from_le_bytes([
-                req[0], req[1], req[2], req[3], req[4], req[5], req[6], req[7],
-            ]);
-            let _ = DirectWireBridgeRegistry::global().cancel_async_adapter(cancel_id);
-            if let Some(cancel) = ops_ref.cancel_fn() {
-                // SAFETY: Validated `ops_ref` and canonical `canon_surface`.
-                unsafe { cancel(ops_ref.host_ctx(), canon_surface, cancel_id) };
+            // SAFETY: Header validation confirmed `ops_ptr` is aligned and at least `size_of::<Ops>()`.
+            let ops_ref = unsafe { &*ops_ptr };
+            let canon_surface = surface.canonicalize();
+            if method_id == 0 {
+                if req.len() != 8 {
+                    return NvModStatus::InvalidArg.as_i32();
+                }
+                let cancel_id = u64::from_le_bytes([
+                    req[0], req[1], req[2], req[3], req[4], req[5], req[6], req[7],
+                ]);
+                let _ = DirectWireBridgeRegistry::global().cancel_async_adapter(cancel_id);
+                if let Some(cancel) = ops_ref.cancel_fn() {
+                    // SAFETY: Validated `ops_ref` and canonical `canon_surface`.
+                    unsafe { cancel(ops_ref.host_ctx(), canon_surface, cancel_id) };
+                }
+                return NvModStatus::Ok.as_i32();
             }
-            return NvModStatus::Ok.as_i32();
-        }
-        dispatch(
-            ops_ptr,
-            ops_ref,
-            canon_surface,
-            request_id,
-            method_id,
-            req,
-            on_done,
-            done_ctx,
-        )
-    }))
+            dispatch(
+                ops_ptr,
+                ops_ref,
+                canon_surface,
+                request_id,
+                method_id,
+                req,
+                on_done,
+                done_ctx,
+            )
+        },
+        |_| (),
+    )
     .unwrap_or(NvModStatus::InternalError.as_i32())
 }
 

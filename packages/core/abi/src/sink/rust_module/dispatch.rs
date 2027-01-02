@@ -3,7 +3,6 @@
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, Ordering};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use nativeview_codec::TransportError;
@@ -77,63 +76,65 @@ where
         return NvModStatus::InvalidArg.as_i32();
     };
 
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        if method_id == 0 {
-            // SAFETY: Synchronous cancel acknowledgement for sync-only service.
-            unsafe {
-                on_done(
-                    done_ctx,
-                    request_id,
-                    NvModStatus::Ok.as_i32(),
-                    core::ptr::null(),
-                    0,
-                );
-            }
-            return NvModStatus::Ok.as_i32();
-        }
-        let mut delivered = false;
-        let dispatch_res = dispatch(state, method_id, req, &mut |reply: &[u8]| {
-            if delivered {
-                return;
-            }
-            delivered = true;
-            let ptr = crate::slab_ptr(reply);
-            // SAFETY: `on_done` + `done_ctx` follow the `NvAsyncBytesDone` contract; `reply` is
-            // valid for this synchronous call.
-            unsafe {
-                on_done(
-                    done_ctx,
-                    request_id,
-                    NvModStatus::Ok.as_i32(),
-                    ptr,
-                    reply.len(),
-                );
-            }
-        });
-        if let Err(err) = dispatch_res {
-            if !delivered {
-                let status = NvModStatus::from(err);
-                // SAFETY: Deliver error status once.
+    crate::sink::catch_unwind_with(
+        || {
+            if method_id == 0 {
+                // SAFETY: Synchronous cancel acknowledgement for sync-only service.
                 unsafe {
-                    on_done(done_ctx, request_id, status.as_i32(), core::ptr::null(), 0);
+                    on_done(
+                        done_ctx,
+                        request_id,
+                        NvModStatus::Ok.as_i32(),
+                        core::ptr::null(),
+                        0,
+                    );
+                }
+                return NvModStatus::Ok.as_i32();
+            }
+            let mut delivered = false;
+            let dispatch_res = dispatch(state, method_id, req, &mut |reply: &[u8]| {
+                if delivered {
+                    return;
+                }
+                delivered = true;
+                let ptr = crate::slab_ptr(reply);
+                // SAFETY: `on_done` + `done_ctx` follow the `NvAsyncBytesDone` contract; `reply` is
+                // valid for this synchronous call.
+                unsafe {
+                    on_done(
+                        done_ctx,
+                        request_id,
+                        NvModStatus::Ok.as_i32(),
+                        ptr,
+                        reply.len(),
+                    );
+                }
+            });
+            if let Err(err) = dispatch_res {
+                if !delivered {
+                    let status = NvModStatus::from(err);
+                    // SAFETY: Deliver error status once.
+                    unsafe {
+                        on_done(done_ctx, request_id, status.as_i32(), core::ptr::null(), 0);
+                    }
+                }
+            } else if !delivered {
+                // SAFETY: Void methods produce an empty reply frame.
+                unsafe {
+                    on_done(
+                        done_ctx,
+                        request_id,
+                        NvModStatus::Ok.as_i32(),
+                        core::ptr::null(),
+                        0,
+                    );
                 }
             }
-        } else if !delivered {
-            // SAFETY: Void methods produce an empty reply frame.
-            unsafe {
-                on_done(
-                    done_ctx,
-                    request_id,
-                    NvModStatus::Ok.as_i32(),
-                    core::ptr::null(),
-                    0,
-                );
-            }
-        }
-        NvModStatus::Ok.as_i32()
-    }));
-
-    res.unwrap_or_else(|_| NvModStatus::InternalError.as_i32())
+            NvModStatus::Ok.as_i32()
+        },
+        |_| (),
+    )
+    .unwrap_or(NvModStatus::InternalError.as_i32())
 }
 
 /// Zero-cost wire request identifier carried by [`RustWireResponder`].
@@ -241,9 +242,10 @@ where
         request_id: WireRequestId(request_id),
         done: Arc::clone(&done),
     };
-    let dispatch_res = catch_unwind(AssertUnwindSafe(move || {
-        dispatch(state, request_id, method_id, req, responder)
-    }));
+    let dispatch_res = crate::sink::catch_unwind_with(
+        move || dispatch(state, request_id, method_id, req, responder),
+        |_| (),
+    );
     match dispatch_res {
         Ok(status) => status.as_i32(),
         Err(_) => {

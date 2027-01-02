@@ -61,7 +61,7 @@ unsafe extern "C" fn on_sync_call_done(
     len: usize,
 ) {
     // Never unwind across an `extern "C"` boundary into host/bridge code.
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = nativeview_abi::catch_unwind_contained(|| {
         let Some(slot) = ACTIVE_SYNC_CALL.with(Cell::take) else {
             return;
         };
@@ -77,7 +77,7 @@ unsafe extern "C" fn on_sync_call_done(
             Some(_) => (slot.invoke)(slot.ctx, NvModStatus::InvalidArg.as_i32(), &[]),
             None => (slot.invoke)(slot.ctx, NvModStatus::Codec.as_i32(), &[]),
         }
-    }));
+    });
 }
 
 impl DirectWireDispatcher {

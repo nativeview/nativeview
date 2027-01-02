@@ -1,7 +1,6 @@
 //! Inline-first in-flight table (`HostCallerSlots`) for host-side `invoke_host_service` calls.
 
 use std::ffi::c_void;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -474,11 +473,11 @@ pub(super) fn deliver_completion(entry: CallerEntry, status: i32, payload: NvOwn
         sink.finish_sync(entry.request_id);
     }
     if let Some(target) = entry.target {
-        let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = nativeview_abi::catch_unwind_contained(|| {
             // SAFETY: Host guarantees `target.cb(target.ctx, ...)` is valid until completion or
             // cancellation; ownership of `payload` transfers to `target.cb` when `release != NULL`.
             unsafe { (target.cb)(target.ctx, HostRequestId(entry.request_id), status, payload) };
-        }));
+        });
     } else {
         // SAFETY: No completion target installed; release owned payload if any.
         unsafe { payload.release_now() };

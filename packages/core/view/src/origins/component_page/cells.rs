@@ -269,13 +269,16 @@ fn remount_cell_body(
 
     let mut buf = smallvec::SmallVec::<[NodeId; 8]>::new();
     let mut promoted = None;
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        in_scope(body_scope, || {
-            let _guard = ComponentPageMountGuard::enter();
-            let mut child_target = ChildTarget::direct(wrapper, &mut buf, &mut promoted);
-            (factory)().mount(cx, &mut child_target);
-        });
-    }));
+    let outcome = nativeview_abi::catch_unwind_with(
+        || {
+            in_scope(body_scope, || {
+                let _guard = ComponentPageMountGuard::enter();
+                let mut child_target = ChildTarget::direct(wrapper, &mut buf, &mut promoted);
+                (factory)().mount(cx, &mut child_target);
+            });
+        },
+        extract_panic_message,
+    );
 
     match outcome {
         Ok(()) if !error_ctx.is_tripped_untracked() => {
@@ -305,8 +308,7 @@ fn remount_cell_body(
             destroy_children(cx, wrapper, &buf);
             mount_cell_panic_card(cx, wrapper, wrapper_scope, msg);
         }
-        Err(payload) => {
-            let msg = extract_panic_message(&*payload);
+        Err(msg) => {
             if is_scope_alive(body_scope) {
                 cx.dispose_scope(body_scope);
             }

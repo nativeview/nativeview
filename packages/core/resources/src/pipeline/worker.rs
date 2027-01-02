@@ -9,7 +9,6 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{BuildHasher, Hash};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 use std::thread::{self, JoinHandle};
 
@@ -330,7 +329,8 @@ where
         let generation = job.generation;
         // A panicking handler counts as "no wake": the key is released below so the next frame can
         // re-request it, and this worker keeps serving the queue.
-        let should_wake = catch_unwind(AssertUnwindSafe(|| (inner.handler)(job))).unwrap_or(false);
+        let should_wake =
+            nativeview_abi::catch_unwind_with(|| (inner.handler)(job), |_| ()).unwrap_or(false);
 
         // Release in-flight ownership strictly BEFORE firing wake so a repaint triggered by the
         // wake can immediately re-enqueue instead of coalescing against a completed job.

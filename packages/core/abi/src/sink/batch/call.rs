@@ -2,7 +2,6 @@
 
 use core::cell::Cell;
 use core::ffi::c_void;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use nativeview_codec::{ByteReader, ByteSink, StackWriter, TransportError, DEFAULT_MAX_BYTES};
 
@@ -72,19 +71,20 @@ pub unsafe fn run_direct_batch_ffi(
         .unwrap_or(NV_DIRECT_BATCH_NO_OP_INDEX);
     let _reset = ActiveBatchOpReset(prev_op);
 
-    let status = match catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: Forwarded caller contract for `(cmds_ptr, cmds_len)`.
-        let Some(cmds) = (unsafe { sink_bytes(cmds_ptr, cmds_len) }) else {
-            return NvModStatus::InvalidArg.as_i32();
-        };
-        if cmds.len() > NV_DIRECT_BATCH_MAX_BYTES {
-            return NvModStatus::Codec.as_i32();
-        }
-        f(cmds)
-    })) {
-        Ok(rc) => rc,
-        Err(_) => NvModStatus::InternalError.as_i32(),
-    };
+    let status = super::super::catch_unwind_with(
+        || {
+            // SAFETY: Forwarded caller contract for `(cmds_ptr, cmds_len)`.
+            let Some(cmds) = (unsafe { sink_bytes(cmds_ptr, cmds_len) }) else {
+                return NvModStatus::InvalidArg.as_i32();
+            };
+            if cmds.len() > NV_DIRECT_BATCH_MAX_BYTES {
+                return NvModStatus::Codec.as_i32();
+            }
+            f(cmds)
+        },
+        |_| (),
+    )
+    .unwrap_or(NvModStatus::InternalError.as_i32());
     let failed_op = if status == NvModStatus::Ok.as_i32() {
         NV_DIRECT_BATCH_NO_OP_INDEX
     } else {

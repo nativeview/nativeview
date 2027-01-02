@@ -14,6 +14,7 @@ mod bridges;
 mod direct;
 mod lease;
 mod owned_ops;
+mod panic;
 mod protocol;
 mod registry;
 mod rust_module;
@@ -91,6 +92,10 @@ pub use direct::event::{
     emit_opt_raw_event, DirectEvent,
 };
 pub use owned_ops::OwnedHostOps;
+pub use panic::{
+    catch_unwind_contained, catch_unwind_with, drop_contained, drop_panic_payload,
+    format_panic_payload, format_panic_payload_or,
+};
 pub use protocol::{
     decode_async_opt_payload, decode_async_payload, direct_bool_arg, direct_bytes_arg,
     direct_call_bytes_sink, direct_call_opt_bytes_sink, direct_call_opt_string_err_bytes_sink,
@@ -507,15 +512,13 @@ pub unsafe fn invoke_bytes_sink(
     true
 }
 
-/// Drops a `Box`-allocated opaque C handle inside `catch_unwind`, ignoring null pointers.
+/// Drops a `Box`-allocated opaque C handle inside a contained panic boundary, ignoring null pointers.
 ///
 /// # Safety
 /// `ptr` must be null or a pointer created by `Box::into_raw` not yet destroyed.
 pub unsafe fn destroy_boxed_handle<T>(ptr: *mut T) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if !ptr.is_null() {
-            // SAFETY: caller transfers ownership of a live `Box::into_raw` allocation.
-            drop(unsafe { Box::from_raw(ptr) });
-        }
-    }));
+    if !ptr.is_null() {
+        // SAFETY: caller transfers ownership of a live `Box::into_raw` allocation.
+        let _ = drop_contained(unsafe { Box::from_raw(ptr) });
+    }
 }

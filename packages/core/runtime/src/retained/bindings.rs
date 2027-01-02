@@ -49,11 +49,11 @@ pub fn with_mount_prop_entries<R>(
 
 unsafe extern "C" fn services_wake_trampoline(ctx: *mut c_void) {
     if !ctx.is_null() {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = nativeview_abi::catch_unwind_contained(|| {
             // SAFETY: `ctx` is an `Arc::as_ptr` pointing to a live `CoreHostServices` kept alive by
             // `HostBindingState` until `set_wake_callback(None, null_mut())` returns.
             unsafe { &*(ctx as *const CoreHostServices) }.request_frame_wake();
-        }));
+        });
     }
 }
 

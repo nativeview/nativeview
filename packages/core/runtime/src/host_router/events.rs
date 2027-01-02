@@ -2,7 +2,6 @@
 //! zero-allocation fast-path dispatch) for [`super::RuntimeHostRouter`].
 
 use std::ffi::c_void;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 
@@ -225,11 +224,11 @@ impl HostEventObserverState {
             return;
         };
         let obs = guard.value();
-        let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = nativeview_abi::catch_unwind_contained(|| {
             // SAFETY: `guard` drains cross-thread clear/replace until this call returns;
             // ownership transfers to `obs.cb` when `payload.release.is_some()`.
             unsafe { (obs.cb)(obs.ctx, service_id, event_id, flags, payload) };
-        }));
+        });
     }
 }
 
@@ -332,7 +331,7 @@ pub(super) unsafe extern "C" fn direct_bridge_on_done(
     ptr: *const u8,
     len: usize,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = nativeview_abi::catch_unwind_contained(|| {
         let Some(shared) = lookup_router_token(router_ctx) else {
             return;
         };
@@ -342,5 +341,5 @@ pub(super) unsafe extern "C" fn direct_bridge_on_done(
             None => (NvHostStatus::InvalidArg, &[][..]),
         };
         let _ = shared.host_caller_slots.complete(request_id, status, bytes);
-    }));
+    });
 }

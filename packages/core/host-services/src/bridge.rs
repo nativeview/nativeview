@@ -2,7 +2,6 @@
 //! for lean `NV_IFACE_HOST = 5` (`SERVICE_CHANNEL` / `SERVICE_WINDOW`).
 
 use std::ffi::c_void;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use nativeview_abi::{NvBufferSlice, NvHostCallbacks, NvHostStatus, NV_CHANNEL_FLAG_RETAIN};
 
@@ -28,39 +27,42 @@ pub unsafe fn dispatch_ffi_invoke<P: HostServiceProvider>(
     if host_ctx.is_null() {
         return NvHostStatus::InvalidArg.as_i32();
     }
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: Caller guarantees `host_ctx` points to a live pinned `P` and `request` is valid.
-        let (provider, req_bytes) = unsafe { (&*(host_ctx as *const P), request.as_slice()) };
-        match provider.invoke_raw_with_id(service_id, method_id, request_id, req_bytes) {
-            Ok(InvokeResult::Ready(bytes)) => {
-                if !out_len.is_null() {
-                    // SAFETY: Caller provided a valid writable `out_len` pointer.
-                    unsafe { *out_len = bytes.len() };
-                }
-                if bytes.len() > out_cap {
-                    return NvHostStatus::BufferTooSmall.as_i32();
-                }
-                if !bytes.is_empty() {
-                    if out_buf.is_null() {
-                        return NvHostStatus::InvalidArg.as_i32();
+    let result = nativeview_abi::catch_unwind_with(
+        || {
+            // SAFETY: Caller guarantees `host_ctx` points to a live pinned `P` and `request` is valid.
+            let (provider, req_bytes) = unsafe { (&*(host_ctx as *const P), request.as_slice()) };
+            match provider.invoke_raw_with_id(service_id, method_id, request_id, req_bytes) {
+                Ok(InvokeResult::Ready(bytes)) => {
+                    if !out_len.is_null() {
+                        // SAFETY: Caller provided a valid writable `out_len` pointer.
+                        unsafe { *out_len = bytes.len() };
                     }
-                    // SAFETY: `out_buf` is non-null with capacity `out_cap >= bytes.len()` and non-overlapping.
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
+                    if bytes.len() > out_cap {
+                        return NvHostStatus::BufferTooSmall.as_i32();
                     }
+                    if !bytes.is_empty() {
+                        if out_buf.is_null() {
+                            return NvHostStatus::InvalidArg.as_i32();
+                        }
+                        // SAFETY: `out_buf` is non-null with capacity `out_cap >= bytes.len()` and non-overlapping.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
+                        }
+                    }
+                    NvHostStatus::Ok.as_i32()
                 }
-                NvHostStatus::Ok.as_i32()
-            }
-            Ok(InvokeResult::Pending { .. }) => {
-                if !out_len.is_null() {
-                    // SAFETY: Caller provided a valid writable `out_len` pointer.
-                    unsafe { *out_len = 0 };
+                Ok(InvokeResult::Pending { .. }) => {
+                    if !out_len.is_null() {
+                        // SAFETY: Caller provided a valid writable `out_len` pointer.
+                        unsafe { *out_len = 0 };
+                    }
+                    NvHostStatus::Pending.as_i32()
                 }
-                NvHostStatus::Pending.as_i32()
+                Err(err) => err.to_status().as_i32(),
             }
-            Err(err) => err.to_status().as_i32(),
-        }
-    }));
+        },
+        |_| (),
+    );
     match result {
         Ok(code) => code,
         Err(_) => {
@@ -88,16 +90,19 @@ pub unsafe fn dispatch_ffi_channel_publish<P: HostServiceProvider>(
     if host_ctx.is_null() {
         return NvHostStatus::InvalidArg.as_i32();
     }
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: Caller guarantees `host_ctx` points to a live pinned `P` and `payload` is valid.
-        let (provider, bytes) = unsafe { (&*(host_ctx as *const P), payload.as_slice()) };
-        let retain = (flags & NV_CHANNEL_FLAG_RETAIN) != 0;
-        match provider.channel_publish(channel_id, retain, bytes) {
-            Ok(()) => NvHostStatus::Ok.as_i32(),
-            Err(err) => err.to_status().as_i32(),
-        }
-    }));
-    result.unwrap_or_else(|_| NvHostStatus::InternalError.as_i32())
+    nativeview_abi::catch_unwind_with(
+        || {
+            // SAFETY: Caller guarantees `host_ctx` points to a live pinned `P` and `payload` is valid.
+            let (provider, bytes) = unsafe { (&*(host_ctx as *const P), payload.as_slice()) };
+            let retain = (flags & NV_CHANNEL_FLAG_RETAIN) != 0;
+            match provider.channel_publish(channel_id, retain, bytes) {
+                Ok(()) => NvHostStatus::Ok.as_i32(),
+                Err(err) => err.to_status().as_i32(),
+            }
+        },
+        |_| (),
+    )
+    .unwrap_or(NvHostStatus::InternalError.as_i32())
 }
 
 /// Heap-pinned C-ABI bridge exposing any [`HostServiceProvider`] as [`NvHostCallbacks`]

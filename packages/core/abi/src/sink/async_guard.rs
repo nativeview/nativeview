@@ -110,13 +110,11 @@ unsafe extern "C" fn async_bytes_done_trampoline<F>(
 
     if must_free {
         // Guard already dropped during `PHASE_RUNNING` and handed off deallocation to us.
-        // Wrap in `catch_unwind` so even a custom panic payload with a panicking `Drop` cannot
-        // unwind across `extern "C"`.
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: `raw_ptr` came from `Box::into_raw`; `FLAG_GUARD_DROPPED` observed with
-            // `Acquire` guarantees no `AsyncBytesDoneGuard` or `&AsyncBytesDoneState` remains.
-            drop(unsafe { Box::from_raw(raw_ptr) });
-        }));
+        // Drop inside a contained boundary so even a custom panic payload with a panicking `Drop`
+        // (or a recursive drop bomb) cannot unwind across `extern "C"`.
+        // SAFETY: `raw_ptr` came from `Box::into_raw`; `FLAG_GUARD_DROPPED` observed with
+        // `Acquire` guarantees no `AsyncBytesDoneGuard` or `&AsyncBytesDoneState` remains.
+        let _ = super::drop_contained(unsafe { Box::from_raw(raw_ptr) });
     }
 }
 

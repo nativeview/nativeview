@@ -6,7 +6,6 @@
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU8, Ordering};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::host::HostRequestId;
@@ -45,7 +44,8 @@ impl DirectAsyncStartScope {
         let prev = self.state.fetch_and(!STATE_START_ACTIVE, Ordering::AcqRel);
         match caught {
             Ok(rc) => rc,
-            Err(_) => {
+            Err(payload) => {
+                super::super::drop_panic_payload(payload);
                 if (prev & STATE_SENT) != 0 {
                     NvModStatus::Ok.as_i32()
                 } else {
@@ -281,9 +281,9 @@ impl DirectStaticAsyncHub {
         let Some(callback) = cb else {
             return false;
         };
-        let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = super::super::catch_unwind_contained(move || {
             callback(request_id, status, payload);
-        }));
+        });
         true
     }
 
@@ -333,11 +333,11 @@ pub unsafe extern "C" fn direct_static_async_done(
     ptr: *const u8,
     len: usize,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = super::super::catch_unwind_contained(|| {
         // SAFETY: Foreign host guarantees `(ptr, len)` is readable when valid.
         let payload = unsafe { sink_bytes(ptr, len) }.ok_or(BytesSinkError::CorruptSlice { len });
         let _ = DirectStaticAsyncHub::global().complete(request_id, status, payload);
-    }));
+    });
 }
 
 #[cfg(test)]

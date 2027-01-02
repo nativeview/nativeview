@@ -516,3 +516,61 @@ mod deny_unsafe_export_smoke {
 
     crate::export_nv_app!(SafeOnlyApp, symbol = test_safe_only_app_get_interface);
 }
+
+#[cfg(panic = "unwind")]
+#[test]
+fn ffi_catch_unwind_and_slot_survive_bomb_and_recursive_bomb_payloads() {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct Bomb(Arc<AtomicBool>);
+    impl Drop for Bomb {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+            panic!("bomb payload destructor");
+        }
+    }
+    struct RecursiveBomb(Arc<AtomicUsize>);
+    impl Drop for RecursiveBomb {
+        fn drop(&mut self) {
+            if self.0.fetch_add(1, Ordering::AcqRel) < 32 {
+                std::panic::panic_any(RecursiveBomb(Arc::clone(&self.0)));
+            }
+        }
+    }
+    thread_local! {
+        static TEST_SLOT: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+
+    clear_last_ffi_panic();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let d1 = Arc::clone(&dropped);
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ffi_catch_unwind("test::bomb", -1i32, || {
+            std::panic::panic_any(Bomb(d1));
+        })
+    }));
+    assert_eq!(out.ok(), Some(-1), "ffi_catch_unwind must contain bomb payload Drop");
+    assert!(dropped.load(Ordering::Acquire));
+    assert!(
+        take_last_ffi_panic()
+            .as_deref()
+            .is_some_and(|m| m.contains("test::bomb") && m.contains("non-string panic payload"))
+    );
+
+    let rec_drops = Arc::new(AtomicUsize::new(0));
+    let r1 = Arc::clone(&rec_drops);
+    let slot_out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        catch_unwind_into_slot(&TEST_SLOT, "test::slot_rec", -2i32, || {
+            std::panic::panic_any(RecursiveBomb(r1));
+        })
+    }));
+    assert_eq!(slot_out.ok(), Some(-2), "catch_unwind_into_slot must contain recursive bomb");
+    let attempts = rec_drops.load(Ordering::Acquire);
+    assert!((1..=8).contains(&attempts), "recursive bomb must stop in bounded attempts, got {attempts}");
+    TEST_SLOT.with(|s| {
+        let msg = s.borrow();
+        assert!(msg.contains("test::slot_rec") && msg.contains("non-string panic payload"), "{msg}");
+    });
+}
