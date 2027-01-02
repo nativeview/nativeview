@@ -22,10 +22,10 @@ struct ActiveStroke {
 }
 
 #[derive(Debug, Clone)]
-enum HistoryEntry {
-    AddStroke(InkStroke),
-    Clear(Vec<InkStroke>),
-}
+enum UndoEntry { AddedStroke, Cleared(Vec<InkStroke>) }
+
+#[derive(Debug, Clone)]
+enum RedoEntry { AddStroke(InkStroke), Clear }
 
 /// Interactive ink controller managing an active in-progress stroke, committed strokes,
 /// undo/redo history, palm rejection, and safe mid-stroke viewport resizing.
@@ -39,8 +39,8 @@ pub struct InkSession {
     // Recycled backing buffers kept across strokes so starting/ending strokes minimizes allocs.
     recycled_points: Vec<InkPoint>,
     recycled_outline: StrokeOutline,
-    undo_stack: Vec<HistoryEntry>,
-    redo_stack: Vec<HistoryEntry>,
+    undo_stack: Vec<UndoEntry>,
+    redo_stack: Vec<RedoEntry>,
     palm: PalmRejectionFilter,
     palm_rejection: bool,
 }
@@ -128,58 +128,42 @@ impl InkSession {
     /// Logical viewport size `(width, height)`.
     #[inline]
     #[must_use]
-    pub const fn viewport(&self) -> (f32, f32) {
-        (self.width, self.height)
-    }
+    pub const fn viewport(&self) -> (f32, f32) { (self.width, self.height) }
 
     /// Returns `true` while a stroke is actively in progress.
     #[inline]
     #[must_use]
-    pub const fn is_drawing(&self) -> bool {
-        self.active.is_some()
-    }
+    pub const fn is_drawing(&self) -> bool { self.active.is_some() }
 
     /// Returns `true` when there are no committed strokes and no active stroke.
     #[inline]
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.strokes.is_empty() && self.active.is_none()
-    }
+    pub fn is_empty(&self) -> bool { self.strokes.is_empty() && self.active.is_none() }
 
     /// Committed strokes in draw order.
     #[inline]
     #[must_use]
-    pub fn strokes(&self) -> &[InkStroke] {
-        &self.strokes
-    }
+    pub fn strokes(&self) -> &[InkStroke] { &self.strokes }
 
     /// Active pointer id currently drawing, if any.
     #[inline]
     #[must_use]
-    pub fn active_pointer_id(&self) -> Option<u32> {
-        self.active.as_ref().map(|a| a.pointer_id)
-    }
+    pub fn active_pointer_id(&self) -> Option<u32> { self.active.as_ref().map(|a| a.pointer_id) }
 
     /// Active pointer kind currently drawing, if any.
     #[inline]
     #[must_use]
-    pub fn active_pointer_kind(&self) -> Option<PointerKind> {
-        self.active.as_ref().map(|a| a.pointer_kind)
-    }
+    pub fn active_pointer_kind(&self) -> Option<PointerKind> { self.active.as_ref().map(|a| a.pointer_kind) }
 
     /// Live incremental [`StrokeOutline`] of the in-progress stroke, if drawing.
     #[inline]
     #[must_use]
-    pub fn active_outline(&self) -> Option<&StrokeOutline> {
-        self.active.as_ref().map(|a| &a.outline)
-    }
+    pub fn active_outline(&self) -> Option<&StrokeOutline> { self.active.as_ref().map(|a| &a.outline) }
 
     /// Raw points of the in-progress stroke, if drawing.
     #[inline]
     #[must_use]
-    pub fn active_points(&self) -> Option<&[InkPoint]> {
-        self.active.as_ref().map(|a| a.points.as_slice())
-    }
+    pub fn active_points(&self) -> Option<&[InkPoint]> { self.active.as_ref().map(|a| a.points.as_slice()) }
 
     /// Begins a new stroke for `pointer_id` / `pointer_kind` at `point`.
     ///
@@ -282,8 +266,8 @@ impl InkSession {
         self.recycled_points = active.points;
         self.recycled_outline = active.outline;
         if !committed.is_empty() {
-            self.strokes.push(committed.clone());
-            self.undo_stack.push(HistoryEntry::AddStroke(committed));
+            self.strokes.push(committed);
+            self.undo_stack.push(UndoEntry::AddedStroke);
             self.redo_stack.clear();
         }
         true
@@ -479,13 +463,14 @@ impl InkSession {
             return false;
         };
         match entry {
-            HistoryEntry::AddStroke(stroke) => {
-                let _ = self.strokes.pop();
-                self.redo_stack.push(HistoryEntry::AddStroke(stroke));
+            UndoEntry::AddedStroke => {
+                if let Some(stroke) = self.strokes.pop() {
+                    self.redo_stack.push(RedoEntry::AddStroke(stroke));
+                }
             }
-            HistoryEntry::Clear(prev) => {
-                self.strokes = prev.clone();
-                self.redo_stack.push(HistoryEntry::Clear(prev));
+            UndoEntry::Cleared(prev) => {
+                self.strokes = prev;
+                self.redo_stack.push(RedoEntry::Clear);
             }
         }
         true
@@ -498,13 +483,13 @@ impl InkSession {
             return false;
         };
         match entry {
-            HistoryEntry::AddStroke(stroke) => {
-                self.strokes.push(stroke.clone());
-                self.undo_stack.push(HistoryEntry::AddStroke(stroke));
+            RedoEntry::AddStroke(stroke) => {
+                self.strokes.push(stroke);
+                self.undo_stack.push(UndoEntry::AddedStroke);
             }
-            HistoryEntry::Clear(prev) => {
-                self.strokes.clear();
-                self.undo_stack.push(HistoryEntry::Clear(prev));
+            RedoEntry::Clear => {
+                let prev = core::mem::take(&mut self.strokes);
+                self.undo_stack.push(UndoEntry::Cleared(prev));
             }
         }
         true
@@ -518,7 +503,7 @@ impl InkSession {
             return had_active;
         }
         let prev = core::mem::take(&mut self.strokes);
-        self.undo_stack.push(HistoryEntry::Clear(prev));
+        self.undo_stack.push(UndoEntry::Cleared(prev));
         self.redo_stack.clear();
         true
     }
@@ -547,8 +532,14 @@ impl InkSession {
             }
             ResizePolicy::ScaleStretch => (width / old_w, height / old_h, 0.0, 0.0),
         };
-        for stroke in &mut self.strokes {
-            stroke.transform_in_place(0.0, 0.0, sx, sy, dx, dy);
+        for stroke in &mut self.strokes { stroke.transform_in_place(0.0, 0.0, sx, sy, dx, dy); }
+        for entry in &mut self.undo_stack {
+            if let UndoEntry::Cleared(prev) = entry {
+                for stroke in prev { stroke.transform_in_place(0.0, 0.0, sx, sy, dx, dy); }
+            }
+        }
+        for entry in &mut self.redo_stack {
+            if let RedoEntry::AddStroke(stroke) = entry { stroke.transform_in_place(0.0, 0.0, sx, sy, dx, dy); }
         }
         if let Some(active) = &mut self.active {
             let mut tmp = InkStroke::new(
