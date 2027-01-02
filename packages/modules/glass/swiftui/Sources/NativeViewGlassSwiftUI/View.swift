@@ -77,7 +77,7 @@ public struct NvGlass<Content: View>: View {
     }
 
     public var body: some View {
-        #if !os(visionOS)
+        #if !os(visionOS) && compiler(>=6.2)
         if #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, *) {
             NvNativeSwiftUIGlassBody(
                 props: props,
@@ -257,7 +257,7 @@ private func nvGlassSwiftUIColor(_ tint: Rgba) -> Color? {
     )
 }
 
-#if !os(visionOS)
+#if !os(visionOS) && compiler(>=6.2)
 @available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, *)
 private struct NvNativeSwiftUIGlassBody<Content: View>: View {
     let props: NvGlassProps

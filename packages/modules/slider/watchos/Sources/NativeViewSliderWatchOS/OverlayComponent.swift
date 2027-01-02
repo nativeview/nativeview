@@ -155,8 +155,9 @@ internal struct NvSwiftUISliderView: View {
     #if !os(tvOS)
     @ViewBuilder
     private var swiftUINativeSlider: some View {
-        let model = descriptor.model
         let range = descriptor.normalizedRange
+        #if compiler(>=6.2)
+        let model = descriptor.model
         if #available(iOS 26.0, macOS 26.0, watchOS 26.0, visionOS 26.0, *) {
             let lo = range.lowerBound
             let hi = range.upperBound
@@ -197,6 +198,10 @@ internal struct NvSwiftUISliderView: View {
             Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)
                 .labelsHidden()
         }
+        #else
+        Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)
+            .labelsHidden()
+        #endif
     }
     #endif
 

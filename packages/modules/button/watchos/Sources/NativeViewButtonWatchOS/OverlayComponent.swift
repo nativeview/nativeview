@@ -161,7 +161,7 @@ private extension View {
             case .outline:
                 self.buttonStyle(.plain)
             case .glass:
-                #if !os(visionOS)
+                #if !os(visionOS) && compiler(>=6.2)
                 if #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, *) {
                     self.buttonStyle(.glass)
                 } else {

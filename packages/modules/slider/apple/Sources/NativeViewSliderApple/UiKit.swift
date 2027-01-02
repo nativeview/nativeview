@@ -84,6 +84,7 @@ public struct NvUiKitSliderRepresentable: UIViewRepresentable {
         slider.minimumTrackTintColor = tint
         c.stretchGesture?.isEnabled = model.isFluid && interactive
 
+        #if compiler(>=6.2)
         if #available(iOS 26.0, visionOS 26.0, *) {
             let desiredStyle: UISlider.Style = model.isFluid ? .thumbless : .default
             if slider.sliderStyle != desiredStyle {
@@ -119,6 +120,9 @@ public struct NvUiKitSliderRepresentable: UIViewRepresentable {
         } else {
             slider.setThumbImage(model.isFluid ? Self.clearThumbImage : nil, for: .normal)
         }
+        #else
+        slider.setThumbImage(model.isFluid ? Self.clearThumbImage : nil, for: .normal)
+        #endif
     }
 
     private static let clearThumbImage: UIImage = {

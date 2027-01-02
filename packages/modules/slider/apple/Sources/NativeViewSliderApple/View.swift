@@ -62,7 +62,7 @@ public struct NvSliderDisplayView: View {
 
     @ViewBuilder
     private func swiftUISlider(range: ClosedRange<Double>, lo: Double, hi: Double) -> some View {
-        #if !os(tvOS)
+        #if !os(tvOS) && compiler(>=6.2)
         if #available(iOS 26.0, macOS 26.0, watchOS 26.0, visionOS 26.0, *) {
             let neutral: Double? = model.neutralValue.flatMap { $0.isFinite ? Double(min(max($0, Float(lo)), Float(hi))) : nil }
             if model.tickCount >= 2 {
@@ -101,7 +101,12 @@ public struct NvSliderDisplayView: View {
             Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)
                 .labelsHidden()
         }
+        #elseif !os(tvOS)
+        let _ = (lo, hi)
+        Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)
+            .labelsHidden()
         #else
+        let _ = (lo, hi)
         ProgressView(value: Double(model.fraction), total: 1.0)
         #endif
     }
