@@ -120,11 +120,43 @@ fi
 TARGET="wasm32-unknown-unknown"
 WASM_OPT_BIN="${WASM_OPT:-wasm-opt}"
 
-new_stage_dir() {
+# Every bundle is the same crate with other features, so Cargo puts all of them at the same path. Each
+# one gets a target directory of its own for the finished file, which Cargo fills while it holds its
+# lock; what is compiled on the way stays shared in `TARGET_DIR`. So no other build of this crate can
+# replace the file before it is packed.
+bundle_target_dir() { echo "${TARGET_DIR}/nv-web-shell/$1"; }
+
+build_bundle_wasm() {
+  local bundle="$1" profile="$2" tok
+  shift 2
+  local -a features=()
+  while IFS= read -r tok; do [[ -n "${tok}" ]] && features+=("${tok}"); done < <(bundle_features "${bundle}")
+  (cd "${REPO_ROOT}" && CARGO_BUILD_BUILD_DIR="${TARGET_DIR}" CARGO_TARGET_DIR="${TARGET_DIR}" \
+    cargo rustc --locked --target-dir "$(bundle_target_dir "${bundle}")" -p nativeview-web-shell ${features[@]+"${features[@]}"} --lib --crate-type cdylib \
+    --target "${TARGET}" --profile "${profile}" "$@")
+}
+
+# This run's own work directories, so that two runs for one bundle do not take each other's files.
+WORK_DIR=""
+new_work_dir() {
   mkdir -p "${PKG_ROOT}"
-  rm -rf "${PKG_ROOT}/.$1.staging"
-  mkdir "${PKG_ROOT}/.$1.staging"
-  echo "${PKG_ROOT}/.$1.staging"
+  WORK_DIR="$(mktemp -d "${PKG_ROOT}/.build.XXXXXX")"
+  trap 'rm -rf "${WORK_DIR}"' EXIT
+}
+
+# Puts `$1` in the place of the directory `$2`. A rename onto a directory with files fails, so when
+# another run was faster, this one takes its turn after it.
+publish_dir() {
+  node -e '
+    const fs = require("node:fs");
+    const [from, to] = process.argv.slice(1);
+    for (let left = 100; ; left--) {
+      fs.rmSync(to, { recursive: true, force: true });
+      try { fs.renameSync(from, to); break; } catch (e) {
+        if (!["ENOTEMPTY", "EEXIST", "EPERM"].includes(e.code) || left === 0) throw e;
+      }
+    }
+  ' "$1" "$2"
 }
 
 copy_regular_tree() {
@@ -155,9 +187,8 @@ stage_bundle_assets() {
 
 pack_and_publish_bundle() {
   local bundle="$1" stage_dir="$2" out_dir="$3" mode="$4" budget="${5:-}"
-  local tmp_out="${PKG_ROOT}/.${bundle}.packed"
-  rm -rf "${tmp_out}"
-  mkdir -p "${tmp_out}"
+  local tmp_out="${WORK_DIR}/${bundle}.packed"
+  mkdir "${tmp_out}"
 
   local -a pack_args=(
     pack
@@ -184,8 +215,7 @@ pack_and_publish_bundle() {
 
   repo_web_tool "${pack_args[@]}"
   rm -rf "${stage_dir}"
-  rm -rf "${out_dir}"
-  mv "${tmp_out}" "${out_dir}"
+  publish_dir "${tmp_out}" "${out_dir}"
   stage_bundle_assets "${bundle}" "${out_dir}"
 }
 
@@ -198,17 +228,16 @@ if [[ "${NV_SKIP_CODEGEN:-0}" != "1" ]]; then
   fi
 fi
 
+new_work_dir
+
 if [[ "${PROFILE}" == "debug" ]]; then
   rustup target list --installed | grep -qx "${TARGET}" || rustup target add "${TARGET}"
   for bundle in "${BUNDLES[@]}"; do
     out_dir="${PKG_ROOT}/${bundle}"
     echo "==> Building nativeview-web-shell [${bundle}] (debug, stable, ${TARGET})"
-    FEATURES=()
-    while IFS= read -r tok; do [[ -n "${tok}" ]] && FEATURES+=("${tok}"); done < <(bundle_features "${bundle}")
-    (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${TARGET_DIR}" cargo rustc --locked \
-      -p nativeview-web-shell ${FEATURES[@]+"${FEATURES[@]}"} --lib --crate-type cdylib --target "${TARGET}")
-    stage_dir="$(new_stage_dir "${bundle}")"
-    repo_web_tool bindgen "${TARGET_DIR}/${TARGET}/debug/nativeview_web_shell.wasm" --out-dir "${stage_dir}"
+    build_bundle_wasm "${bundle}" dev
+    stage_dir="${WORK_DIR}/${bundle}.bindgen"
+    repo_web_tool bindgen "$(bundle_target_dir "${bundle}")/${TARGET}/debug/nativeview_web_shell.wasm" --out-dir "${stage_dir}"
     pack_and_publish_bundle "${bundle}" "${stage_dir}" "${out_dir}" dev
     echo "==> Built ${out_dir} (debug, manifest.json)"
   done
@@ -219,22 +248,13 @@ require "${WASM_OPT_BIN}" "Install binaryen (brew install binaryen)."
 
 build_release_bundle() {
   local bundle="$1" out_dir="${PKG_ROOT}/$1"
-  local WASM_INPUT BUDGET stage_dir tok
-  local -a FEATURES=()
-  while IFS= read -r tok; do [[ -n "${tok}" ]] && FEATURES+=("${tok}"); done < <(bundle_features "${bundle}")
+  local BUDGET stage_dir
   echo "==> Building nativeview-web-shell [${bundle}] (wasm-release, -Zbuild-std, ${TARGET})"
-  (
-    cd "${REPO_ROOT}"
-    CARGO_TARGET_DIR="${TARGET_DIR}" \
-    cargo rustc --locked \
-      -p nativeview-web-shell ${FEATURES[@]+"${FEATURES[@]}"} --lib --crate-type cdylib --target "${TARGET}" \
-      --profile wasm-release -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size \
-      -- -C link-arg=--emit-relocs
-  )
-  WASM_INPUT="${TARGET_DIR}/${TARGET}/wasm-release/nativeview_web_shell.wasm"
+  build_bundle_wasm "${bundle}" wasm-release -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size \
+    -- -C link-arg=--emit-relocs
 
-  stage_dir="$(new_stage_dir "${bundle}")"
-  repo_web_tool bindgen "${WASM_INPUT}" --out-dir "${stage_dir}" --remove-producers-section
+  stage_dir="${WORK_DIR}/${bundle}.bindgen"
+  repo_web_tool bindgen "$(bundle_target_dir "${bundle}")/${TARGET}/wasm-release/nativeview_web_shell.wasm" --out-dir "${stage_dir}" --remove-producers-section
 
   BUDGET=$(bundle_budget "${bundle}")
   [[ "${BUDGET}" =~ ^[0-9]+$ ]] || { echo "Error: invalid budget '${BUDGET}' for ${bundle}" >&2; exit 1; }

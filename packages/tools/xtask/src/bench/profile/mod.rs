@@ -216,11 +216,13 @@ pub(crate) fn collect_artifact_sizes(
         {
             push_if_exists(format!("nativeview-web-shell WASM (pkg/{bundle})"), wasm);
         }
+        push_if_exists(
+            format!("nativeview-web-shell WASM (wasm-release, {bundle})"),
+            target_dir.join("nv-web-shell").join(bundle).join(
+                "wasm32-unknown-unknown/wasm-release/nativeview_web_shell.wasm",
+            ),
+        );
     }
-    push_if_exists(
-        "nativeview-web-shell WASM (wasm-release)".to_owned(),
-        target_dir.join("wasm32-unknown-unknown/wasm-release/nativeview_web_shell.wasm"),
-    );
 
     results
 }
