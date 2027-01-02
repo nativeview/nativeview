@@ -529,7 +529,8 @@ class Painter {
       UINT32 u16_pos = 0u;
       for (const WinTextRun& run : runs) {
         if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
-        const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(std::string_view(shown).substr(run.text_off, run.text_len)).size());
+        const std::string_view piece = std::string_view(shown).substr(run.text_off, run.text_len);
+        const UINT32 len = host::utf8_byte_to_utf16_index(piece, static_cast<uint32_t>(piece.size()));
         if (len > 0u && (run.flags & host::kTextRunFlagPlaceholder) == 0u) {
           const bool hidden = (run.flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
           masked = masked || hidden;
@@ -556,17 +557,20 @@ class Painter {
     const bool own_lines = std::any_of(runs.begin(), runs.end(), [](const WinTextRun& run) {
       return (run.flags & (host::kTextRunFlagPlaceholder | NV_TEXT_RUN_FLAG_HIDDEN)) == 0u && run.lines.own();
     });
+    const D2D1_COLOR_F fill = brush_->GetColor();
     if (own_lines) {
-      const D2D1_COLOR_F fill = brush_->GetColor();
       d2d_internal::draw_own_lines_of_runs(rt_, factory_, brush_, cache_, layout, r, shown, runs, host::kLinesBehindText);
-      brush_->SetColor(fill);
     }
+    d2d_internal::draw_styled_text_decorations(rt_, factory_, brush_, cache_, layout, r, shown, style, runs,
+                                               host::kLinesBehindText);
+    brush_->SetColor(fill);
     draw_text_layout(rt_, layout, D2D1::Point2F(r.x, r.y), brush_, options, shifted_,
                      shifted_.empty() ? nullptr : cache_.solid_brush(root_rt_, 0u, 1.0f));
     if (own_lines) {
       d2d_internal::draw_own_lines_of_runs(rt_, factory_, brush_, cache_, layout, r, shown, runs, NV_TEXT_DECORATION_LINE_THROUGH);
     }
-    d2d_internal::draw_styled_text_decorations(rt_, factory_, brush_, cache_, layout, r, shown, style, runs);
+    d2d_internal::draw_styled_text_decorations(rt_, factory_, brush_, cache_, layout, r, shown, style, runs,
+                                               NV_TEXT_DECORATION_LINE_THROUGH);
     d2d_internal::draw_selection_handles(rt_, brush_, handles);
   }
 

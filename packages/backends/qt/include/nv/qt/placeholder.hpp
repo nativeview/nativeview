@@ -111,17 +111,20 @@ inline void draw_own_lines(QPainter& p, qreal x0, qreal x1, qreal baseline, qrea
 }
 
 inline void draw_extra_deco_span(QPainter& p, qreal x0, qreal x1, qreal baseline, qreal ascent, const QFont& font,
-                                 const QColor& col, uint8_t deco, uint8_t dstyle) {
+                                 const QColor& col, uint8_t deco, uint8_t dstyle, bool behind) {
   if (x1 <= x0 || deco == 0u || dstyle == NV_TEXT_DECORATION_STYLE_SOLID) return;
   const QFontMetricsF fm(font);
   const qreal thick = std::max<qreal>(1.0, fm.lineWidth());
-  if (dstyle == NV_TEXT_DECORATION_STYLE_DOUBLE && (deco & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
-    const qreal y2 = baseline + fm.underlinePos() + std::max<qreal>(2.0, thick * 2.0);
-    p.setPen(QPen(col, thick));
-    p.drawLine(QPointF(x0, y2), QPointF(x1, y2));
+  if (behind) {
+    if (dstyle == NV_TEXT_DECORATION_STYLE_DOUBLE && (deco & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
+      const qreal y2 = baseline + fm.underlinePos() + std::max<qreal>(2.0, thick * 2.0);
+      p.setPen(QPen(col, thick));
+      p.drawLine(QPointF(x0, y2), QPointF(x1, y2));
+    }
+    if ((deco & NV_TEXT_DECORATION_OVERLINE) != 0u) stroke_qt_rule(p, x0, x1, baseline - ascent + thick * 0.5, dstyle, col, thick);
+  } else if ((deco & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) {
+    stroke_qt_rule(p, x0, x1, baseline - fm.strikeOutPos(), dstyle, col, thick);
   }
-  if ((deco & NV_TEXT_DECORATION_OVERLINE) != 0u) stroke_qt_rule(p, x0, x1, baseline - ascent + thick * 0.5, dstyle, col, thick);
-  if ((deco & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) stroke_qt_rule(p, x0, x1, baseline - fm.strikeOutPos(), dstyle, col, thick);
 }
 
 inline bool formats_have_baseline_shift(const QList<QTextLayout::FormatRange>& formats) noexcept {
@@ -133,6 +136,32 @@ inline bool formats_have_baseline_shift(const QList<QTextLayout::FormatRange>& f
 
 inline bool formats_have_own_lines(const QList<QTextLayout::FormatRange>& formats) noexcept {
   return std::any_of(formats.begin(), formats.end(), [](const auto& fr) { return fr.format.hasProperty(kLineSetProp); });
+}
+
+inline bool formats_have_deferred_bg(const QList<QTextLayout::FormatRange>& formats) noexcept {
+  return std::any_of(formats.begin(), formats.end(), [](const auto& fr) { return fr.format.hasProperty(kLineBgProp); });
+}
+
+inline bool formats_have_extra_deco(const QList<QTextLayout::FormatRange>& formats) noexcept {
+  return std::any_of(formats.begin(), formats.end(), [](const auto& fr) { return fr.format.hasProperty(kDecoProp); });
+}
+
+/// Lays `elided` out on a single aligned line positioned on the baseline of `last`.
+inline QTextLine layout_elided_line(QTextLayout& elided_layout, const QList<QTextLayout::FormatRange>& elided_formats,
+                                    const QtTextStyle& style, const QTextLine& last, qreal avail) {
+  QTextOption opt;
+  opt.setWrapMode(QTextOption::NoWrap);
+  opt.setAlignment(style.align);
+  elided_layout.setTextOption(opt);
+  if (!elided_formats.isEmpty()) elided_layout.setFormats(elided_formats);
+  elided_layout.beginLayout();
+  QTextLine line = elided_layout.createLine();
+  if (line.isValid()) {
+    line.setLineWidth(avail);
+    line.setPosition(QPointF(0.0, last.y() + last.ascent() - line.ascent()));
+  }
+  elided_layout.endLayout();
+  return line;
 }
 
 /// Slices layout-absolute `formats` onto the elided tail string beginning at `ls`, extending the
@@ -210,22 +239,26 @@ inline void draw_own_lines_of(QPainter& p, const QTextLine& line, const QList<QT
   }
 }
 
-/// Draws non-solid extra decorations (`kDecoProp`, excluding bits handled by `kLineSetProp`) across BiDi intervals.
+/// Draws non-solid extra decorations (`kDecoProp`, excluding bits handled by `kLineSetProp`) across BiDi intervals,
+/// split into behind-glyph (`DOUBLE` second underline bar, styled overlines) and over-glyph (`LINE_THROUGH`).
 inline void draw_extra_deco_of(QPainter& p, const QTextLine& line, const QList<QTextLayout::FormatRange>& formats,
-                               QPointF origin, const QColor& fallback_color) {
+                               QPointF origin, const QColor& fallback_color, bool behind) {
   thread_local host::VisualIntervals iv;
   const int ls = line.textStart(), le = ls + line.textLength();
   const qreal baseline = origin.y() + line.y() + line.ascent();
+  const uint8_t mask = behind ? host::kLinesBehindText : uint8_t{NV_TEXT_DECORATION_LINE_THROUGH};
   for (const auto& fr : formats) {
     if (!fr.format.hasProperty(kDecoProp)) continue;
+    const uint32_t packed = static_cast<uint32_t>(fr.format.intProperty(kDecoProp));
+    const uint8_t deco = static_cast<uint8_t>(((packed >> 8u) & 0xFFu) & mask);
+    if (deco == 0u) continue;
     const int s = std::max(ls, fr.start), e = std::min(le, fr.start + fr.length);
     if (e <= s) continue;
-    const uint32_t packed = static_cast<uint32_t>(fr.format.intProperty(kDecoProp));
     const QColor col = fr.format.hasProperty(QTextFormat::ForegroundBrush) ? fr.format.foreground().color() : fallback_color;
     collect_line_visual_intervals(line, s, e, iv);
     for (const host::VisualInterval& span : iv.items) {
       draw_extra_deco_span(p, origin.x() + span.x0, origin.x() + span.x1, baseline, line.ascent(), fr.format.font(), col,
-                           static_cast<uint8_t>((packed >> 8u) & 0xFFu), static_cast<uint8_t>(packed & 0xFFu));
+                           deco, static_cast<uint8_t>(packed & 0xFFu), behind);
     }
   }
 }
@@ -259,11 +292,6 @@ inline void draw_line_with_shifts(const QTextLine& line, const QList<QTextLayout
     }
     const QColor fg = fr.format.hasProperty(QTextFormat::ForegroundBrush) ? fr.format.foreground().color() : style.color;
     if (fg.alpha() == 0) continue;
-    p.setPen(fg);
-    const QPointF draw_pos(origin.x(), origin.y() - shift);
-    for (const QGlyphRun& gr : line.glyphRuns(s, e - s)) {
-      p.drawGlyphRun(draw_pos, gr);
-    }
     const QFont run_font = (fr.format.hasProperty(QTextFormat::FontFamily) ||
                             fr.format.hasProperty(QTextFormat::FontPixelSize))
                                ? fr.format.font() : style.font;
@@ -271,19 +299,30 @@ inline void draw_line_with_shifts(const QTextLine& line, const QList<QTextLayout
     const bool has_ol = run_font.overline() || fr.format.fontOverline();
     const bool has_st = run_font.strikeOut() || fr.format.fontStrikeOut();
     const int extra_deco = fr.format.hasProperty(kDecoProp) ? fr.format.intProperty(kDecoProp) : 0;
-    if (has_ul || has_ol || has_st || extra_deco != 0) {
-      thread_local host::VisualIntervals iv;
-      collect_line_visual_intervals(line, s, e, iv);
-      const qreal base_y = origin.y() + line.y() + line.ascent() - shift;
-      const QFontMetricsF fm(run_font);
-      const qreal thick = std::max<qreal>(1.0, fm.lineWidth());
-      const uint8_t dstyle = extra_deco != 0 ? static_cast<uint8_t>(extra_deco & 0xFF) : NV_TEXT_DECORATION_STYLE_SOLID;
-      const uint8_t dmask = extra_deco != 0 ? static_cast<uint8_t>((extra_deco >> 8) & 0xFF) : 0u;
+    const uint8_t dstyle = extra_deco != 0 ? static_cast<uint8_t>(extra_deco & 0xFF) : NV_TEXT_DECORATION_STYLE_SOLID;
+    const uint8_t dmask = extra_deco != 0 ? static_cast<uint8_t>((extra_deco >> 8) & 0xFF) : 0u;
+    const bool has_behind = has_ul || has_ol || (dmask & host::kLinesBehindText) != 0u;
+    const bool has_over = has_st || (dmask & NV_TEXT_DECORATION_LINE_THROUGH) != 0u;
+    thread_local host::VisualIntervals iv;
+    const qreal base_y = origin.y() + line.y() + line.ascent() - shift;
+    const QFontMetricsF fm(run_font);
+    const qreal thick = std::max<qreal>(1.0, fm.lineWidth());
+    if (has_behind || has_over) collect_line_visual_intervals(line, s, e, iv);
+    if (has_behind) {
       for (const host::VisualInterval& span : iv.items) {
         const qreal lo = origin.x() + span.x0, hi = origin.x() + span.x1;
         if (has_ul || (dmask & NV_TEXT_DECORATION_UNDERLINE) != 0u) stroke_qt_rule(p, lo, hi, base_y + fm.underlinePos(), dstyle, fg, thick);
         if (has_ol || (dmask & NV_TEXT_DECORATION_OVERLINE) != 0u) stroke_qt_rule(p, lo, hi, base_y - fm.ascent() + thick * 0.5, dstyle, fg, thick);
-        if (has_st || (dmask & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) stroke_qt_rule(p, lo, hi, base_y - fm.strikeOutPos(), dstyle, fg, thick);
+      }
+    }
+    p.setPen(fg);
+    const QPointF draw_pos(origin.x(), origin.y() - shift);
+    for (const QGlyphRun& gr : line.glyphRuns(s, e - s)) {
+      p.drawGlyphRun(draw_pos, gr);
+    }
+    if (has_over) {
+      for (const host::VisualInterval& span : iv.items) {
+        stroke_qt_rule(p, origin.x() + span.x0, origin.x() + span.x1, base_y - fm.strikeOutPos(), dstyle, fg, thick);
       }
     }
   }

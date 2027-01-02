@@ -338,6 +338,77 @@ void test_shared_cases_bidi_bg_hairline_and_offset() {
   }
 }
 
+void test_cached_intervals_no_duplicate_pango_ranges() {
+  ScriptedApp app;
+  auto& w = app.w;
+  w.create(1u);
+  w.create(kFrame);
+  size_node(w, kFrame, 240.0f, 120.0f);
+  w.set(kFrame, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.set(kFrame, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_PADDING_TOP, h::length_points(20.0f));
+  text_node(w, kText, "");
+  w.set(kText, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(200.0f));
+  w.set(kText, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, h::rgba(255, 255, 255));
+  w.set_f32(kText, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 20.0f);
+  text_node(w, kSpanA, "MMMM");
+  w.set(kSpanA, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(0, 0, 255));
+  w.set(kSpanA, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_DECORATION,
+        NV_TEXT_DECORATION_UNDERLINE | NV_TEXT_DECORATION_LINE_THROUGH);
+  w.set(kSpanA, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_STYLE, NV_TEXT_DECORATION_STYLE_SOLID);
+  w.set(kSpanA, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_COLOR, h::rgba(255, 0, 0));
+  w.set(kSpanA, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_THICKNESS, h::length_points(3.0f));
+  w.set(kSpanA, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_UNDERLINE_OFFSET, h::length_points(-12.0f));
+  const uint32_t spans[] = {kSpanA};
+  w.set_children(kText, spans);
+  const uint32_t fk[] = {kText};
+  w.set_children(kFrame, fk);
+  const uint32_t rk[] = {kFrame};
+  w.set_children(1u, rk);
+
+  gtk_internal::reset_text_lines_pango_range_calls();
+  NvGtkHost host;
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  GtkWidget* window = present(host, 300, 200);
+  spin();
+  GtkWidget* frame = host.widget_for_node_id(kFrame);
+  GtkWidget* label = host.widget_for_node_id(kText);
+  NV_CHECK(frame != nullptr && label != nullptr);
+  const int fw = gtk_widget_get_width(frame), fh = gtk_widget_get_height(frame);
+  auto capture = [&]() {
+    GtkSnapshot* snapshot = gtk_snapshot_new();
+    GTK_WIDGET_GET_CLASS(frame)->snapshot(frame, snapshot);
+    GskRenderNode* node = gtk_snapshot_free_to_node(snapshot);
+    NV_CHECK(node != nullptr);
+    cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, fw, fh);
+    cairo_t* cr = cairo_create(surface);
+    gsk_render_node_draw(node, cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    const unsigned char* data = cairo_image_surface_get_data(surface);
+    const int stride = cairo_image_surface_get_stride(surface);
+    Pixels px{fw, fh, std::vector<uint32_t>(static_cast<size_t>(fw * fh))};
+    for (int y = 0; y < fh; ++y) {
+      const auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
+      for (int x = 0; x < fw; ++x) px.argb[static_cast<size_t>(y * fw + x)] = row[x];
+    }
+    cairo_surface_destroy(surface);
+    gsk_render_node_unref(node);
+    return px;
+  };
+  // Initial layout + snapshot builds cached visual intervals in a single Pango range fetch (not 3).
+  const Pixels px1 = capture();
+  const uint64_t cold_calls = gtk_internal::text_lines_pango_range_calls();
+  // Steady-state repaint with unchanged layout must fetch zero Pango ranges.
+  gtk_internal::reset_text_lines_pango_range_calls();
+  const Pixels px2 = capture();
+  const uint64_t steady_calls = gtk_internal::text_lines_pango_range_calls();
+  gtk_window_destroy(GTK_WINDOW(window));
+  spin();
+  NV_CHECK(px1.argb == px2.argb);
+  NV_CHECK(cold_calls == 1u);
+  NV_CHECK(steady_calls == 0u);
+}
+
 }  // namespace
 
 void nv_test_gtk_text_lines() {
@@ -346,4 +417,5 @@ void nv_test_gtk_text_lines() {
   test_negative_offset_behind_glyphs_and_line_through_above();
   test_nested_link_and_wrapped_lines();
   test_shared_cases_bidi_bg_hairline_and_offset();
+  test_cached_intervals_no_duplicate_pango_ranges();
 }

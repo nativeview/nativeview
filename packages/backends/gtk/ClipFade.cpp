@@ -85,6 +85,54 @@ void push_gsk_path_mask(GtkSnapshot* snapshot, GskPath* path, GskFillRule rule, 
 }
 #endif
 
+uint64_t g_pango_range_calls = 0u;
+
+/// Populates `v.cached_line_spans` once per `(PangoLayout, serial, width, layout_offsets)` so
+/// deferred backgrounds, behind-glyph lines, and strike-through share one Pango range pass and
+/// steady-state repaints perform zero Pango range allocations.
+void ensure_cached_line_spans(const GtkNodeView& v, PangoLayout* pl, int lo_x, int lo_y) {
+  const guint serial = pango_layout_get_serial(pl);
+  const int width = pango_layout_get_width(pl);
+  if (v.cached_lines_layout == pl && v.cached_lines_serial == serial && v.cached_lines_width == width &&
+      v.cached_lines_lo_x == lo_x && v.cached_lines_lo_y == lo_y) {
+    return;
+  }
+  v.cached_line_spans.clear();
+  PangoLayoutIter* iter = pango_layout_get_iter(pl);
+  do {
+    PangoRectangle lr{};
+    pango_layout_iter_get_line_extents(iter, nullptr, &lr);
+    PangoLayoutLine* line = pango_layout_iter_get_line_readonly(iter);
+    const int line_start = pango_layout_line_get_start_index(line);
+    const int line_end = line_start + pango_layout_line_get_length(line);
+    const double base = static_cast<double>(pango_layout_iter_get_baseline(iter)) / PANGO_SCALE;
+    const double line_top = static_cast<double>(lo_y) + static_cast<double>(lr.y) / PANGO_SCALE;
+    const double line_h = static_cast<double>(lr.height) / PANGO_SCALE;
+    const float top_rel = static_cast<float>(static_cast<double>(lr.y) / PANGO_SCALE - base);
+    for (uint32_t ri = 0u; ri < static_cast<uint32_t>(v.text_lines.size()); ++ri) {
+      const GtkTextLines& t = v.text_lines[ri];
+      const int from = std::max(t.start, line_start), to = std::min(t.end, line_end);
+      if (to <= from) continue;
+      int* ranges = nullptr;
+      int count = 0;
+      ++g_pango_range_calls;
+      pango_layout_line_get_x_ranges(line, from, to, &ranges, &count);
+      for (int i = 0; i < count; ++i) {
+        const double x0 = static_cast<double>(lo_x) + static_cast<double>(ranges[2 * i]) / PANGO_SCALE;
+        const double x1 = static_cast<double>(lo_x) + static_cast<double>(ranges[2 * i + 1]) / PANGO_SCALE;
+        if (x1 > x0) v.cached_line_spans.push_back(GtkCachedLineSpan{ri, x0, x1, line_top, line_h, static_cast<double>(lo_y) + base, top_rel});
+      }
+      g_free(ranges);
+    }
+  } while (pango_layout_iter_next_line(iter));
+  pango_layout_iter_free(iter);
+  v.cached_lines_layout = pl;
+  v.cached_lines_serial = serial;
+  v.cached_lines_width = width;
+  v.cached_lines_lo_x = lo_x;
+  v.cached_lines_lo_y = lo_y;
+}
+
 void paint_label_lines(GtkSnapshot* snapshot, GtkWidget* child, const GtkNodeView& v, const graphene_rect_t& bounds,
                        bool behind_pass) {
   PangoLayout* pl = GTK_IS_LABEL(child) ? gtk_label_get_layout(GTK_LABEL(child)) : nullptr;
@@ -102,85 +150,60 @@ void paint_label_lines(GtkSnapshot* snapshot, GtkWidget* child, const GtkNodeVie
   if (!any) return;
   int lo_x = 0, lo_y = 0;
   gtk_label_get_layout_offsets(GTK_LABEL(child), &lo_x, &lo_y);
+  ensure_cached_line_spans(v, pl, lo_x, lo_y);
+  if (v.cached_line_spans.empty()) return;
   graphene_rect_t area = bounds;
   graphene_rect_inset(&area, 0.0f, -reach);
   cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &area);
   const float pixel = 1.0f / static_cast<float>(std::max(1, gtk_widget_get_scale_factor(child)));
-  const double left = bounds.origin.x + lo_x, above = bounds.origin.y + lo_y;
-  PangoLayoutIter* iter = pango_layout_get_iter(pl);
-  do {
-    PangoRectangle lr{};
-    pango_layout_iter_get_line_extents(iter, nullptr, &lr);
-    PangoLayoutLine* line = pango_layout_iter_get_line_readonly(iter);
-    const int line_start = pango_layout_line_get_start_index(line), line_end = line_start + pango_layout_line_get_length(line);
-    const double base = static_cast<double>(pango_layout_iter_get_baseline(iter)) / PANGO_SCALE;
-    const double line_top = above + static_cast<double>(lr.y) / PANGO_SCALE;
-    const double line_h = static_cast<double>(lr.height) / PANGO_SCALE;
-    const float top = static_cast<float>(static_cast<double>(lr.y) / PANGO_SCALE - base);
-    // Paint inline run backgrounds strictly before behind-glyph lines so paint order is
-    // background -> underline/overline -> glyphs -> line-through.
-    if (behind_pass) {
-      for (const GtkTextLines& t : v.text_lines) {
-        if ((t.bg_rgba >> 24u) == 0u) continue;
-        const int from = std::max(t.start, line_start), to = std::min(t.end, line_end);
-        if (to <= from) continue;
-        gtk_internal::set_cairo_rgba(cr, t.bg_rgba);
-        int* ranges = nullptr;
-        int count = 0;
-        pango_layout_line_get_x_ranges(line, from, to, &ranges, &count);
-        for (int i = 0; i < count; ++i) {
-          const double x0 = left + static_cast<double>(ranges[2 * i]) / PANGO_SCALE;
-          const double x1 = left + static_cast<double>(ranges[2 * i + 1]) / PANGO_SCALE;
-          if (x1 > x0 && line_h > 0.0) { cairo_rectangle(cr, x0, line_top, x1 - x0, line_h); cairo_fill(cr); }
+  const double ox = bounds.origin.x, oy = bounds.origin.y;
+  // Paint inline run backgrounds strictly before behind-glyph lines so paint order is
+  // background -> underline/overline -> glyphs -> line-through.
+  if (behind_pass) {
+    for (const GtkCachedLineSpan& sp : v.cached_line_spans) {
+      const GtkTextLines& t = v.text_lines[sp.run_index];
+      if ((t.bg_rgba >> 24u) == 0u || !(sp.line_h > 0.0)) continue;
+      gtk_internal::set_cairo_rgba(cr, t.bg_rgba);
+      cairo_rectangle(cr, ox + sp.x0, oy + sp.line_top, sp.x1 - sp.x0, sp.line_h);
+      cairo_fill(cr);
+    }
+  }
+  for (const GtkCachedLineSpan& sp : v.cached_line_spans) {
+    const GtkTextLines& t = v.text_lines[sp.run_index];
+    host::TextLines sub = t.lines;
+    sub.lines &= mask;
+    if (sub.lines == 0u || (sub.rgba >> 24u) == 0u) continue;
+    gtk_internal::set_cairo_rgba(cr, sub.rgba);
+    const double x0 = ox + sp.x0, x1 = ox + sp.x1;
+    host::for_each_text_rule(sub, sp.top_rel, pixel, [&](float down, const host::TextLineStroke& s) {
+      const double y = oy + sp.baseline - t.shift + down, thick = s.thickness;
+      if (sub.style == NV_TEXT_DECORATION_STYLE_SOLID || sub.style == NV_TEXT_DECORATION_STYLE_DOUBLE) {
+        const double row = std::round((y - thick * 0.5) / pixel) * pixel;
+        cairo_rectangle(cr, x0, row, x1 - x0, std::max(1.0, std::round(thick / pixel)) * pixel);
+        cairo_fill(cr);
+        return;
+      }
+      cairo_set_line_width(cr, thick);
+      cairo_move_to(cr, x0, y);
+      if (sub.style == NV_TEXT_DECORATION_STYLE_WAVY) {
+        cairo_set_dash(cr, nullptr, 0, 0.0);
+        double sign = 1.0;
+        for (double x = x0; x < x1; sign = -sign) {
+          // The quadratic wave of the other hosts as a cubic one.
+          const double next = std::min(x + s.wave_half, x1), third = (next - x) / 3.0, peak = y + sign * s.wave_amplitude * 2.0 / 3.0;
+          cairo_curve_to(cr, x + third, peak, next - third, peak, next, y);
+          x = next;
         }
-        g_free(ranges);
+      } else {
+        const bool dot = sub.style == NV_TEXT_DECORATION_STYLE_DOTTED;
+        const double dash[2] = {dot ? thick : thick * 4.0, dot ? thick * 1.6 : thick * 2.0};
+        cairo_set_dash(cr, dash, 2, 0.0);
+        cairo_line_to(cr, x1, y);
       }
-    }
-    for (const GtkTextLines& t : v.text_lines) {
-      host::TextLines sub = t.lines;
-      sub.lines &= mask;
-      if (sub.lines == 0u || (sub.rgba >> 24u) == 0u) continue;
-      const int from = std::max(t.start, line_start), to = std::min(t.end, line_end);
-      if (to <= from) continue;
-      gtk_internal::set_cairo_rgba(cr, sub.rgba);
-      int* ranges = nullptr;
-      int count = 0;
-      pango_layout_line_get_x_ranges(line, from, to, &ranges, &count);
-      for (int i = 0; i < count; ++i) {
-        const double x0 = left + static_cast<double>(ranges[2 * i]) / PANGO_SCALE, x1 = left + static_cast<double>(ranges[2 * i + 1]) / PANGO_SCALE;
-        if (x1 <= x0) continue;
-        host::for_each_text_rule(sub, top, pixel, [&](float down, const host::TextLineStroke& s) {
-          const double y = above + base - t.shift + down, thick = s.thickness;
-          if (sub.style == NV_TEXT_DECORATION_STYLE_SOLID || sub.style == NV_TEXT_DECORATION_STYLE_DOUBLE) {
-            const double row = std::round((y - thick * 0.5) / pixel) * pixel;
-            cairo_rectangle(cr, x0, row, x1 - x0, std::max(1.0, std::round(thick / pixel)) * pixel);
-            cairo_fill(cr);
-            return;
-          }
-          cairo_set_line_width(cr, thick);
-          cairo_move_to(cr, x0, y);
-          if (sub.style == NV_TEXT_DECORATION_STYLE_WAVY) {
-            cairo_set_dash(cr, nullptr, 0, 0.0);
-            double sign = 1.0;
-            for (double x = x0; x < x1; sign = -sign) {
-              // The quadratic wave of the other hosts as a cubic one.
-              const double next = std::min(x + s.wave_half, x1), third = (next - x) / 3.0, peak = y + sign * s.wave_amplitude * 2.0 / 3.0;
-              cairo_curve_to(cr, x + third, peak, next - third, peak, next, y);
-              x = next;
-            }
-          } else {
-            const bool dot = sub.style == NV_TEXT_DECORATION_STYLE_DOTTED;
-            const double dash[2] = {dot ? thick : thick * 4.0, dot ? thick * 1.6 : thick * 2.0};
-            cairo_set_dash(cr, dash, 2, 0.0);
-            cairo_line_to(cr, x1, y);
-          }
-          cairo_stroke(cr);
-        });
-      }
-      g_free(ranges);
-    }
-  } while (pango_layout_iter_next_line(iter));
-  pango_layout_iter_free(iter); cairo_destroy(cr);
+      cairo_stroke(cr);
+    });
+  }
+  cairo_destroy(cr);
 }
 
 #if !NV_GTK_CHECK_VERSION(4, 10, 0)
@@ -195,6 +218,9 @@ void add_cairo_stops(cairo_pattern_t* pat, const std::vector<host::BackgroundFil
 }  // namespace
 
 namespace gtk_internal {
+
+uint64_t text_lines_pango_range_calls() noexcept { return g_pango_range_calls; }
+void reset_text_lines_pango_range_calls() noexcept { g_pango_range_calls = 0u; }
 
 #if NV_GTK_CHECK_VERSION(4, 14, 0)
 GskPath* build_box_shape_gsk_path(std::span<const uint8_t> bytes, float ox, float oy, float fw, float fh, float inset_px) {

@@ -506,6 +506,7 @@ void NvGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
     } else { gtk_label_set_attributes(GTK_LABEL(w), nullptr); }
     if (auto over = gtk_internal::text_lines_over(node, w == v->own_label); v->text_lines != over) {
       v->text_lines = std::move(over);
+      v->cached_lines_layout = nullptr;
       gtk_widget_queue_draw(w);
       if (GtkWidget* parent = gtk_widget_get_parent(w)) gtk_widget_queue_draw(parent);
     }

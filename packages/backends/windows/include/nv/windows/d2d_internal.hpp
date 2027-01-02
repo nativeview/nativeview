@@ -183,12 +183,14 @@ inline void draw_own_lines_of_runs(ID2D1RenderTarget* rt, ID2D1Factory* factory,
   }
 }
 
-/// Paints non-solid (`DOUBLE`/`DOTTED`/`DASHED`/`WAVY`) and `OVERLINE` decorations for `layout`.
+/// Paints non-solid (`DOUBLE`/`DOTTED`/`DASHED`/`WAVY`) and `OVERLINE` decorations for `layout`,
+/// filtered by `which` (`host::kLinesBehindText` before glyphs, `NV_TEXT_DECORATION_LINE_THROUGH` after).
 inline void draw_styled_text_decorations(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
                                          D2DPaintCache& cache, IDWriteTextLayout* layout, const Rect& r,
                                          std::string_view shown, const TextPaint& style,
-                                         std::span<const WinTextRun> runs) {
+                                         std::span<const WinTextRun> runs, uint8_t which) {
   auto paint_range = [&](UINT32 pos, UINT32 len, uint8_t deco, uint8_t dstyle, uint32_t rgba, float fs) {
+    deco &= which;
     const bool solid = dstyle == NV_TEXT_DECORATION_STYLE_SOLID;
     if (deco == 0u || (solid && (deco & NV_TEXT_DECORATION_OVERLINE) == 0u) || (rgba >> 24u) == 0u || len == 0u) return;
     UINT32 count = 0u;

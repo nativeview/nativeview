@@ -50,6 +50,14 @@ struct GtkTextLines {
   friend bool operator==(const GtkTextLines&, const GtkTextLines&) noexcept = default;
 };
 
+/// One cached Pango visual X interval for `text_lines[run_index]`, relative to the label's bounds origin.
+struct GtkCachedLineSpan {
+  uint32_t run_index = 0u;
+  double x0 = 0.0, x1 = 0.0;
+  double line_top = 0.0, line_h = 0.0, baseline = 0.0;
+  float top_rel = 0.0f;
+};
+
 struct GtkNodeView {
   NvGtkHost* host = nullptr;
   uint32_t id = 0u;  // packed `NodeId`
@@ -102,6 +110,11 @@ struct GtkNodeView {
   bool clips_overflow = false;
   /// Lines of text that Pango and GTK CSS cannot draw, split behind/over the label's glyphs.
   std::vector<GtkTextLines> text_lines;
+  mutable PangoLayout* cached_lines_layout = nullptr;
+  mutable guint cached_lines_serial = 0u;
+  mutable int cached_lines_width = -2;
+  mutable int cached_lines_lo_x = 0, cached_lines_lo_y = 0;
+  mutable std::vector<GtkCachedLineSpan> cached_line_spans;
   GtkNodeSemantics sem;
 
   // Press / keyboard & focus / drag-and-drop.
@@ -179,6 +192,8 @@ namespace gtk_internal {
 }
 /// The lines of `node`'s text that `ClipFade.cpp` paints around its label.
 [[nodiscard]] std::vector<GtkTextLines> text_lines_over(const host::NodeData& node, bool own_label = false);
+[[nodiscard]] uint64_t text_lines_pango_range_calls() noexcept;
+void reset_text_lines_pango_range_calls() noexcept;
 
 /// Packed RGBA8888 (`r | g << 8 | b << 16 | a << 24`) as straight float channels.
 [[nodiscard]] inline GdkRGBA gdk_rgba(uint32_t rgba) noexcept {

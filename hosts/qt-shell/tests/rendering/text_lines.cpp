@@ -361,6 +361,70 @@ void test_elided_line_keeps_strike_and_background() {
   NV_CHECK(peak_mid_both >= peak_mid_ul + 15);
 }
 
+void test_automatic_styled_decorations_paint_behind_glyphs() {
+  auto render_emoji = [](uint32_t lines, uint32_t style, bool multi_run_bg, float font_sz = 48.0f,
+                         float shift = 0.0f) {
+    const std::string_view emoji = "\xF0\x9F\x9F\xA6\xF0\x9F\x9F\xA6";  // "🟦🟦"
+    QImage img(180, 110, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::white);
+    QPainter p(&img);
+    TextLayoutCache cache;
+    if (!multi_run_bg && shift == 0.0f) {
+      h::TextStyle st;
+      st.font_size = font_sz;
+      st.color = h::rgba(255, 0, 0);
+      st.text_decoration = static_cast<uint8_t>(lines);
+      st.text_decoration_style = static_cast<uint8_t>(style);
+      const QtTextStyle qst = text_style(st);
+      cache.paint(display_text(emoji), qst, 160.0, &p, QPointF(10.0, 16.0));
+    } else {
+      NvTextRun run = h::make_text_run(0u, static_cast<uint32_t>(emoji.size()), font_sz, 400u);
+      run.color = h::rgba(255, 0, 0);
+      run.background = multi_run_bg ? h::rgba(0, 200, 0) : 0u;
+      run.baseline_shift = shift;
+      run.text_decoration = static_cast<uint8_t>(lines);
+      run.text_decoration_style = static_cast<uint8_t>(style);
+      NvTextParagraphView para = h::make_single_run_paragraph(emoji, &run);
+      QString text;
+      QList<QTextLayout::FormatRange> formats;
+      build_paragraph_formats(para, true, text, formats);
+      QtTextStyle qst = text_style(para, run);
+      qst.color = QColor(255, 0, 0);
+      cache.paint(text, qst, 160.0, &p, QPointF(10.0, 16.0), formats);
+    }
+    p.end();
+    return img;
+  };
+  auto count_px = [](const QImage& img) {
+    struct C { int blue = 0, red = 0, green = 0; } c;
+    for (int y = 0; y < img.height(); ++y) {
+      for (int x = 0; x < img.width(); ++x) {
+        const QColor px = img.pixelColor(x, y);
+        if (px.blue() > 150 && px.red() < 120 && px.alpha() > 200) ++c.blue;
+        if (is_red(px)) ++c.red;
+        if (px.green() > 150 && px.red() < 90 && px.blue() < 90 && px.alpha() > 200) ++c.green;
+      }
+    }
+    return c;
+  };
+  const auto plain = count_px(render_emoji(0u, NV_TEXT_DECORATION_STYLE_SOLID, false));
+  NV_CHECK(plain.blue > 2000 && plain.red == 0);
+  // Automatic wavy overline (no custom color/thickness/offset) overlaps top of 48px emoji and must paint BEHIND glyphs.
+  const auto wavy_ol = count_px(render_emoji(NV_TEXT_DECORATION_OVERLINE, NV_TEXT_DECORATION_STYLE_WAVY, false));
+  NV_CHECK(wavy_ol.red > 10);
+  NV_CHECK(wavy_ol.blue >= plain.blue - 4);
+  // Multi-run with inline background + automatic wavy overline: bg -> overline -> glyphs.
+  const auto bg_ol = count_px(render_emoji(NV_TEXT_DECORATION_OVERLINE, NV_TEXT_DECORATION_STYLE_WAVY, true));
+  NV_CHECK(bg_ol.green > 50 && bg_ol.red > 10 && bg_ol.blue >= plain.blue - 4);
+  // Automatic wavy line-through MUST paint ABOVE the emoji glyphs, reducing blue glyph pixels.
+  const auto wavy_lt = count_px(render_emoji(NV_TEXT_DECORATION_LINE_THROUGH, NV_TEXT_DECORATION_STYLE_WAVY, false));
+  NV_CHECK(wavy_lt.blue < plain.blue - 100);
+  // Baseline-shifted run (`draw_line_with_shifts`) with automatic wavy overline must also paint BEHIND glyphs.
+  const auto shift_plain = count_px(render_emoji(0u, NV_TEXT_DECORATION_STYLE_SOLID, false, 48.0f, 4.0f));
+  const auto shift_ol = count_px(render_emoji(NV_TEXT_DECORATION_OVERLINE, NV_TEXT_DECORATION_STYLE_WAVY, false, 48.0f, 4.0f));
+  NV_CHECK(shift_ol.red > 10 && shift_ol.blue >= shift_plain.blue - 4);
+}
+
 }  // namespace
 
 void nv_test_qt_text_lines() {
@@ -370,4 +434,5 @@ void nv_test_qt_text_lines() {
   test_nested_link_and_wrapped_lines();
   test_shared_cases_bidi_bg_hairline_and_offset();
   test_elided_line_keeps_strike_and_background();
+  test_automatic_styled_decorations_paint_behind_glyphs();
 }
