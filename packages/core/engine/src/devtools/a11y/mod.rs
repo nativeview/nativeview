@@ -6,12 +6,12 @@
 
 use std::collections::BTreeMap;
 
-use crate::semantics::{effective_semantic_role, hidden_by};
+use crate::semantics::{SemanticStyleOracle, effective_semantic_role, hidden_by};
 use nativeview_abi::{InteractionEvent, NodeId};
 use nativeview_store::{MAX_TREE_DEPTH, NodeStore, NvTable, Rgba};
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, AriaTriState, DebugId, Display, HitOutset, Interaction,
-    Layout as NvLayout, PointerEvents, TextContent, Typography, Visual, is_closed_overlay,
+    Accessibility, AriaRole, AriaTriState, DebugId, HitOutset, Interaction, PointerEvents,
+    TextContent, Typography, Visual,
 };
 
 use super::agent::DevToolsContext;
@@ -44,23 +44,25 @@ pub fn is_interactive_target(store: &NodeStore, id: NodeId) -> bool {
 
 /// WCAG 2.2 SC 2.5.8 inline exception: a link constrained by the line-height of non-target text
 /// inside a block/sentence container is exempt from the minimum target box size.
-pub fn is_inline_prose_link(store: &NodeStore, id: NodeId, role: Option<AriaRole>) -> bool {
+pub fn is_inline_prose_link(
+    store: &NodeStore,
+    styles: &dyn SemanticStyleOracle,
+    id: NodeId,
+    role: Option<AriaRole>,
+) -> bool {
     if role != Some(AriaRole::Link) {
         return false;
     }
     let Some(parent) = store.parent(id).filter(|p| !p.is_null()) else {
         return false;
     };
-    let is_inline = store
-        .try_row::<NvLayout>(id)
-        .is_some_and(|l| matches!(l.display(), Display::Inline));
     let has_sibling_text = store.children(parent).iter().any(|&sib| {
         sib != id
             && store
                 .try_row::<TextContent>(sib)
                 .is_some_and(|t| !t.text().trim().is_empty())
     });
-    is_inline && has_sibling_text
+    styles.is_display_inline(store, id) && has_sibling_text
 }
 
 /// The `SMALL_TOUCH_TARGET` message for a `w x h` box grown by `outset` against `min_pt`, or
@@ -177,13 +179,7 @@ fn walk_a11y(
     last_heading_level: &mut Option<u8>,
     seen_test_ids: &mut BTreeMap<String, Vec<NodeId>>,
 ) {
-    if usize::from(depth) > MAX_TREE_DEPTH || !store.is_live(id) || is_closed_overlay(store, id) {
-        return;
-    }
-    if store
-        .try_row::<NvLayout>(id)
-        .is_some_and(|l| l.display() == Display::None)
-    {
+    if usize::from(depth) > MAX_TREE_DEPTH || !store.is_live(id) || ctx.styles.is_display_none(store, id) {
         return;
     }
 
@@ -194,12 +190,8 @@ fn walk_a11y(
         }
     }
 
-    let vis_row = store.try_row::<Visual>(id);
-    let vis_hidden = vis_row
-        .as_ref()
-        .map_or(ancestor_vis_hidden, |v| v.visibility().resolve(ancestor_vis_hidden));
-    let zero_opacity = ancestor_zero_opacity
-        || vis_row.as_ref().is_some_and(|v| v.opacity() <= 0.0);
+    let vis_hidden = ctx.styles.visibility(store, id).resolve(ancestor_vis_hidden);
+    let zero_opacity = ancestor_zero_opacity || ctx.styles.opacity(store, id) <= 0.0;
 
     let background = (ctx.background_of)(store, id).unwrap_or_else(|| {
         Visual::BACKGROUND.get(
@@ -280,7 +272,7 @@ fn walk_a11y(
         if interactive
             && !disabled
             && !pe_none
-            && !is_inline_prose_link(store, id, role_opt)
+            && !is_inline_prose_link(store, ctx.styles, id, role_opt)
             && let Some(r) = rect
             && r.width > 0.0
             && r.height > 0.0

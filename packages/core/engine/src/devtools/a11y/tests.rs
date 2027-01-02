@@ -1,5 +1,7 @@
 use super::*;
+use crate::semantics::StaticSemanticOracle;
 use crate::{LayoutRect, Viewport};
+use nativeview_tables::tables::Visibility;
 
 #[test]
 fn audit_uses_component_role_until_explicitly_overridden() {
@@ -238,4 +240,50 @@ fn small_target_counts_the_hit_outset_and_suggests_one() {
     );
     // A one-sided outset that leaves the other axis short still reports.
     assert!(small_target_message(16.0, 16.0, HitOutset::xy(4.0, 0.0)).is_some());
+}
+
+/// A rule (`@media`, `@container`, a state) can hide or show a node that its own row does not.
+#[test]
+fn the_audit_judges_what_the_cascade_shows() {
+    struct Rules {
+        gone: NodeId,
+        clear: NodeId,
+        unseen: NodeId,
+        shown: NodeId,
+    }
+    impl SemanticStyleOracle for Rules {
+        fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
+            id == self.gone || (id != self.shown && StaticSemanticOracle.is_display_none(store, id))
+        }
+        fn opacity(&self, store: &NodeStore, id: NodeId) -> f32 {
+            if id == self.clear { 0.0 } else { StaticSemanticOracle.opacity(store, id) }
+        }
+        fn visibility(&self, store: &NodeStore, id: NodeId) -> Visibility {
+            if id == self.unseen { Visibility::Hidden } else { StaticSemanticOracle.visibility(store, id) }
+        }
+    }
+    nativeview_tables::tables::register_core_tables();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let [gone, clear, unseen, shown, plain] = std::array::from_fn(|_| {
+        let id = tx.create();
+        tx.append_child(NodeId::ROOT, id);
+        tx.edit::<Accessibility>(id).role(Some(AriaRole::Button));
+        id
+    });
+    tx.edit::<nativeview_tables::tables::Layout>(shown).display(nativeview_tables::tables::Display::None);
+    tx.commit_into(&mut nativeview_store::ChangeSet::default());
+    let unnamed = |styles: &dyn SemanticStyleOracle| {
+        let ctx = DevToolsContext { styles, ..DevToolsContext::noop(Viewport::default()) };
+        let mut nodes: Vec<NodeId> = compute_a11y_audit(&store, &ctx)
+            .issues
+            .iter()
+            .filter(|issue| issue.code == "MISSING_NAME")
+            .map(|issue| issue.node_id)
+            .collect();
+        nodes.sort_unstable();
+        nodes
+    };
+    assert_eq!(unnamed(&StaticSemanticOracle), [gone, clear, unseen, plain]);
+    assert_eq!(unnamed(&Rules { gone, clear, unseen, shown }), [shown, plain]);
 }

@@ -191,6 +191,7 @@ mod tests {
             selected_node: None,
             hovered_node: None,
             layout_of: &|id| scene.layout_of(id),
+            styles: &scene.style_cascade(),
             background_of: &|store, id| Some(scene.style_cascade().scalar(
                 store, id, nativeview_tables::tables::Visual::BACKGROUND,
             )),

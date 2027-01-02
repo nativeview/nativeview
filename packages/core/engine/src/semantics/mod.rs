@@ -24,7 +24,7 @@ pub use role::{
 };
 
 use nativeview_tables::tables::{
-    Accessibility, Interaction, Overlay, OverlayFlags, OverlayLayer, Visibility, Visual,
+    Accessibility, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Visibility, Visual,
     is_display_contents, is_node_display_none, is_open_overlay,
 };
 
@@ -283,6 +283,18 @@ pub trait SemanticStyleOracle {
         store
             .try_row::<Visual>(id)
             .map_or(Visibility::Inherit, |v| v.visibility())
+    }
+
+    /// Whether `id` is laid out as a part of a line of text (`display: inline`).
+    #[inline]
+    fn is_display_inline(&self, store: &NodeStore, id: NodeId) -> bool {
+        Layout::DISPLAY.get(store.words(id, Layout::slot()).unwrap_or(Layout::DESC.defaults)) == Display::Inline
+    }
+
+    /// Returns the effective opacity of `id` itself, without that of its ancestors.
+    #[inline]
+    fn opacity(&self, store: &NodeStore, id: NodeId) -> f32 {
+        Visual::OPACITY.get(store.words(id, Visual::slot()).unwrap_or(Visual::DESC.defaults))
     }
 
     /// Returns `true` when `id` is marked disabled in its [`Interaction`] row.

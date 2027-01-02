@@ -8,6 +8,7 @@ use std::rc::Rc;
 use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_backend_web::WebBackend;
 use nativeview_devtools::{build_devtools_app, DevToolsCallbacks, DevToolsDockMode, FnTransport};
+use nativeview_engine::semantics::StaticSemanticOracle;
 use nativeview_engine::devtools::{
     DevToolsAgent, DevToolsContext, DevToolsRequest, DevToolsResponse, DevToolsStore, NodeHeatInfo,
     ReadOnlyStore,
@@ -111,6 +112,7 @@ impl WebAppFixture {
                 selected_node: None,
                 hovered_node: None,
                 layout_of: &|_| None,
+                styles: &StaticSemanticOracle,
                 background_of: &|_, _| None,
                 diagnostics_of: &|_, _, _| Default::default(),
                 hit_test: &|_, _, _| None,

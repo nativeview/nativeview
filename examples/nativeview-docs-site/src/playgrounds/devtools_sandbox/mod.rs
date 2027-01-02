@@ -286,12 +286,14 @@ impl SandboxEngine {
             self.agent.handle(req, &mut sm, &DevToolsContext::noop(vp))
         } else {
             let backend = &self.backend;
+            let styles = backend.styles();
             let ctx = DevToolsContext {
                 viewport: vp,
                 overlay_flags: nativeview_engine::devtools::OverlayFlags(overlay_flags),
                 selected_node: selected,
                 hovered_node: hovered,
                 layout_of: &|id| backend.layout_of(id),
+                styles: &*styles,
                 background_of: &|store, id| backend.background_of(store, id),
                 diagnostics_of: &|s, id, rect| {
                     compute_node_diagnostics(

@@ -24,6 +24,7 @@ use super::types::{
     TreeSnapshot, WarningEntry, WireTableSnapshot,
 };
 use super::{NodeDiagnostics, NodeHeatInfo, primary_table_name, test_id_of, truncate_preview};
+use crate::semantics::{SemanticStyleOracle, StaticSemanticOracle};
 use crate::{LayoutRect, StoreBackend, StoreWireReplica, Viewport};
 
 /// Mutable scene-store adapter passed to [`DevToolsAgent::handle`].
@@ -61,6 +62,9 @@ pub struct DevToolsContext<'a> {
     pub hovered_node: Option<NodeId>,
     /// Returns the laid-out border box for a node, if available.
     pub layout_of: &'a dyn Fn(NodeId) -> Option<LayoutRect>,
+    /// What the host's style cascade says about a node, so that a node which a rule hides is judged
+    /// as hidden.
+    pub styles: &'a dyn SemanticStyleOracle,
     /// Returns the host's effective solid background, if available.
     pub background_of: &'a dyn Fn(&NodeStore, NodeId) -> Option<nativeview_store::Rgba>,
     /// Returns box-model edges, warnings, and stacking reasons for a node, if available.
@@ -112,6 +116,7 @@ impl DevToolsContext<'static> {
             selected_node: None,
             hovered_node: None,
             layout_of: &|_| None,
+            styles: &StaticSemanticOracle,
             background_of: &|_, _| None,
             diagnostics_of: &|_, _, _| NodeDiagnostics::default(),
             hit_test: &|_, _, _| None,

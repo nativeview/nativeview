@@ -227,12 +227,17 @@ impl WebAppSession {
                 }
                 #[cfg(not(target_arch = "wasm32"))] { let _ = (x, y); None }
             };
+            #[cfg(target_arch = "wasm32")]
+            let styles = backend_ref.committed_styles();
+            #[cfg(not(target_arch = "wasm32"))]
+            let styles = nativeview_engine::semantics::StaticSemanticOracle;
             let ctx = DevToolsContext {
                 viewport: vp,
                 overlay_flags: nativeview_engine::devtools::OverlayFlags::EMPTY,
                 selected_node: None,
                 hovered_node: None,
                 layout_of: &layout_fn,
+                styles: &styles,
                 background_of: &|_, id| {
                     #[cfg(target_arch = "wasm32")]
                     {

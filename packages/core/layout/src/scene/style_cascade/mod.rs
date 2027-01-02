@@ -558,6 +558,16 @@ impl<R: ResponsivePatches + ?Sized> SemanticStyleOracle for StyleCascade<'_, R> 
     }
 
     #[inline]
+    fn is_display_inline(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.effective_box(store, id).display == Display::Inline
+    }
+
+    #[inline]
+    fn opacity(&self, store: &NodeStore, id: NodeId) -> f32 {
+        self.scalar(store, id, Visual::OPACITY)
+    }
+
+    #[inline]
     fn is_inert(&self, store: &NodeStore, id: NodeId) -> bool {
         self.inert.is_some_and(|o| o.is_inert_under_modal(store, id))
             || nativeview_engine::is_subtree_inert(store, id)

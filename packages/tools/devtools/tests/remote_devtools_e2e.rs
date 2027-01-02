@@ -32,6 +32,7 @@ use nativeview_devtools::{
     build_devtools_app, ConnectionStatus, DevToolsCallbacks, DevToolsDockMode, DevToolsTab,
     SharedWsTransport, ViewDevToolsPlugin,
 };
+use nativeview_engine::semantics::StaticSemanticOracle;
 use nativeview_engine::devtools::{
     DevToolsAgent, DevToolsContext, DevToolsPluginMeta, DevToolsRequest, DevToolsResponse,
     DevToolsStore, NodeHeatInfo, PluginValue, ReadOnlyStore,
@@ -255,6 +256,7 @@ impl MockTargetApp {
                 selected_node: self.selected,
                 hovered_node: self.hovered,
                 layout_of: &|id| backend.layout_of(id),
+                styles: &StaticSemanticOracle,
                 background_of: &|store, id| {
                     Some(backend.scene().style_cascade().scalar(store, id, Visual::BACKGROUND))
                 },

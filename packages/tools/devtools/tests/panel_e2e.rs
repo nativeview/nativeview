@@ -13,6 +13,7 @@ use nativeview_devtools::{
     build_devtools_app, DevToolsCallbacks, DevToolsDockMode, DevToolsTab, FnTransport,
     OVERLAY_BOX_MODEL, OVERLAY_PICKER,
 };
+use nativeview_engine::semantics::StaticSemanticOracle;
 use nativeview_engine::devtools::{
     DevToolsAgent, DevToolsContext, DevToolsRequest, DevToolsResponse, DevToolsStore, NodeHeatInfo,
     SourceAnswer, SourcePlace, SourceRequest, PSEUDO_HOVER,
@@ -137,6 +138,7 @@ impl InspectedFixture {
                 selected_node: selected,
                 hovered_node: hovered,
                 layout_of: &|id| backend.layout_of(id),
+                styles: &StaticSemanticOracle,
                 background_of: &|store, id| {
                     Some(backend.scene().style_cascade().scalar(store, id, Visual::BACKGROUND))
                 },

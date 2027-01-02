@@ -12,6 +12,7 @@ use nativeview_abi::{NodeId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 #[cfg(target_arch = "wasm32")]
 use nativeview_engine::BackendApplyStats;
+use nativeview_engine::semantics::{SemanticStyleOracle, StaticSemanticOracle};
 use nativeview_engine::{BackendError, LayoutRect, StoreBackend, Viewport};
 use nativeview_layout::ResolvedBoxEdges;
 use nativeview_store::{ChangeSet, NodeStore, Rgba};
@@ -60,6 +61,16 @@ impl SandboxBackend {
             let _ = id;
             None
         }
+    }
+
+    /// What the sandbox knows about styles: the cascade of the native layout, or the rows alone in a
+    /// browser, where the page has no laid-out scene.
+    pub(super) fn styles(&self) -> Box<dyn SemanticStyleOracle + '_> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.layout_ready.get() {
+            return Box::new(self.inner.scene().style_cascade());
+        }
+        Box::new(StaticSemanticOracle)
     }
 
     pub(super) fn background_of(&self, _store: &NodeStore, id: NodeId) -> Option<Rgba> {

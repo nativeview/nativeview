@@ -127,6 +127,7 @@ fn run_devtools_a11y<E: StoreLayoutEngine>(
         selected_node: None,
         hovered_node: None,
         layout_of: &|id| scene.layout_of(id),
+        styles: &scene.style_cascade(),
         background_of: &|s, id| Some(scene.style_cascade().scalar(s, id, Visual::BACKGROUND)),
         diagnostics_of: &|s, id, rect| {
             compute_node_diagnostics(s, id, rect, viewport, scene.layout_engine().box_edges_of(id))
@@ -215,7 +216,7 @@ fn check_interactive_targets<E: StoreLayoutEngine>(
             continue;
         }
         let role = effective_semantic_role(store, id);
-        if is_inline_prose_link(store, id, role) {
+        if is_inline_prose_link(store, &scene.style_cascade(), id, role) {
             continue;
         }
         let Some(rect) = scene.layout_of(id) else {

@@ -163,6 +163,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                 selected_node: overlay.selected_node(),
                 hovered_node: overlay.hovered_node(),
                 layout_of: &|id| lt.layout_of(id),
+                styles: &lt.scene().style_cascade(),
                 background_of: &|store, id| {
                     Some(lt.scene().style_cascade().scalar(
                         store,

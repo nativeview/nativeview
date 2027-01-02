@@ -12,7 +12,7 @@ use nativeview_engine::{
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::interaction::{conditional_patches, has_conditional_display_none, FocusModality};
 use nativeview_engine::semantics::{SemanticStyleOracle, StaticSemanticOracle};
-use nativeview_tables::tables::{Interaction, Visibility, Visual};
+use nativeview_tables::tables::{Interaction, Layout, Visibility, Visual};
 use wasm_bindgen::JsCast;
 
 use super::dom::check_visibility;
@@ -22,7 +22,7 @@ use crate::WebBackend;
 /// Post-commit [`SemanticStyleOracle`]: the static rows plus the browser's own cascade (`@media`,
 /// `@container`, state rules emitted as CSS) read from the committed DOM, which the native style
 /// cascade does not run on Web. Only valid after the DOM commit (pre-commit DOM is stale).
-struct CommittedDomOracle<'a> {
+pub struct CommittedDomOracle<'a> {
     window: Option<web_sys::Window>,
     live_elements: &'a nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
     registry: &'a crate::table::WebTableRegistry,
@@ -43,16 +43,24 @@ fn node_may_cascade_display_none(
     registry.has_class_tokens(store, id) || has_conditional_display_none(store, id)
 }
 
-/// Returns `true` only when CSS rules not reflected in `StaticSemanticOracle` (conditional
-/// `visibility` patches or plugin `class_tokens`) could change `id`'s computed `visibility`.
+/// Returns `true` only when CSS rules not reflected in `StaticSemanticOracle` (a conditional patch
+/// that `sets` the property, or plugin `class_tokens`) could change a computed property of `id`.
 #[inline]
-fn node_may_cascade_visibility(
+fn may_cascade(
     store: &NodeStore,
     registry: &crate::table::WebTableRegistry,
     id: NodeId,
+    sets: impl Fn(nativeview_store::RowPatchView<'_>) -> bool,
 ) -> bool {
-    registry.has_class_tokens(store, id)
-        || conditional_patches(store, id).any(|pv| pv.get_prop(Visual::VISIBILITY).is_some())
+    registry.has_class_tokens(store, id) || conditional_patches(store, id).any(sets)
+}
+
+impl CommittedDomOracle<'_> {
+    /// The browser's own value of `property` for the element of `id`.
+    fn computed(&self, id: NodeId, property: &str) -> Option<String> {
+        let element = self.live_elements.get(&id)?;
+        self.window.as_ref()?.get_computed_style(element).ok().flatten()?.get_property_value(property).ok()
+    }
 }
 
 impl SemanticStyleOracle for CommittedDomOracle<'_> {
@@ -69,13 +77,7 @@ impl SemanticStyleOracle for CommittedDomOracle<'_> {
         if !node_may_cascade_display_none(store, self.registry, id) {
             return false;
         }
-        self.window.as_ref().is_some_and(|w| {
-            w.get_computed_style(el)
-                .ok()
-                .flatten()
-                .and_then(|cs| cs.get_property_value("display").ok())
-                .is_some_and(|d| d == "none")
-        })
+        self.computed(id, "display").is_some_and(|d| d == "none")
     }
 
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
@@ -83,13 +85,8 @@ impl SemanticStyleOracle for CommittedDomOracle<'_> {
     }
 
     fn visibility(&self, store: &NodeStore, id: NodeId) -> Visibility {
-        if node_may_cascade_visibility(store, self.registry, id)
-            && let Some((w, el)) = self.window.as_ref().zip(self.live_elements.get(&id))
-            && let Some(vis) = w
-                .get_computed_style(el)
-                .ok()
-                .flatten()
-                .and_then(|cs| cs.get_property_value("visibility").ok())
+        if may_cascade(store, self.registry, id, |pv| pv.get_prop(Visual::VISIBILITY).is_some())
+            && let Some(vis) = self.computed(id, "visibility")
         {
             return match vis.as_str() {
                 "hidden" | "collapse" => Visibility::Hidden,
@@ -98,6 +95,24 @@ impl SemanticStyleOracle for CommittedDomOracle<'_> {
             };
         }
         StaticSemanticOracle.visibility(store, id)
+    }
+
+    fn is_display_inline(&self, store: &NodeStore, id: NodeId) -> bool {
+        if may_cascade(store, self.registry, id, |pv| pv.get_prop(Layout::DISPLAY).is_some())
+            && let Some(display) = self.computed(id, "display")
+        {
+            return display == "inline";
+        }
+        StaticSemanticOracle.is_display_inline(store, id)
+    }
+
+    fn opacity(&self, store: &NodeStore, id: NodeId) -> f32 {
+        if may_cascade(store, self.registry, id, |pv| pv.get_prop(Visual::OPACITY).is_some())
+            && let Some(opacity) = self.computed(id, "opacity").and_then(|o| o.parse().ok())
+        {
+            return opacity;
+        }
+        StaticSemanticOracle.opacity(store, id)
     }
 }
 
@@ -474,6 +489,11 @@ fn pick_focus_request_winner<O: SemanticStyleOracle + ?Sized>(
 }
 
 impl WebBackend {
+    /// What the browser's cascade says about the nodes of the committed page.
+    pub fn committed_styles(&self) -> CommittedDomOracle<'_> {
+        CommittedDomOracle { window: web_sys::window(), live_elements: &self.live_elements, registry: self.renderer.registry() }
+    }
+
     /// Drains pending `Interaction::focus_request` candidates through [`CommittedDomOracle`] +
     /// modal scope and focuses the final eligible winner with `prevent_scroll: true`.
     pub(crate) fn flush_pending_focus_requests(&mut self, doc: &web_sys::Document, store: &NodeStore) -> bool {
