@@ -2,7 +2,7 @@
 
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{EdgeStripeSide, SemanticColor, TypedStyle, tw};
-use nativeview_ui::prelude::{Button, Spinner, SpinnerSize};
+use nativeview_ui::prelude::{AttributedText, Button, Spinner, SpinnerSize};
 use nativeview_view::{AnyView, Node, Text, View, component, scroll_to, table_effect, view};
 
 // region: fading_edges
@@ -96,6 +96,24 @@ pub fn InvoiceNotices(overdue: LocalSignal<bool>) -> impl View {
     }
 }
 // endregion: edge_stripes
+
+// region: underlines
+#[component]
+pub fn TravelNotes() -> impl View {
+    view! {
+        AttributedText {
+            Text("Before you travel, read ")
+            Text(
+                "the packing list",
+                class: "underline decoration-2 underline-offset-4 decoration-primary/40 hover:decoration-primary",
+            )
+            Text(" and ")
+            Text("bring cash", class: "line-through decoration-destructive decoration-2")
+            Text(" a bank card.")
+        }
+    }
+}
+// endregion: underlines
 
 // region: rounded_borders
 #[component]

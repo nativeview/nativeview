@@ -32,8 +32,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **`text_decoration_color`, `text_decoration_thickness` and `text_underline_offset`** (`nativeview-style`), and the classes `decoration-red-500/50`, `decoration-current`, `decoration-2`, `decoration-[3px]`, `decoration-auto`, `underline-offset-4`, `-underline-offset-2` and `underline-offset-auto`. They apply to whole texts and to words in a paragraph, also in rules for states, media and containers. A line without a color has the color of its text, so it follows hover and dark mode.
   - **Underlines, overlines and strike-throughs** take the color and the thickness; the offset moves only the underline. A thicker underline grows down, an overline up, and a strike-through keeps its middle. A line is never thinner than a pixel of the screen.
-  - **Browsers, Skia and pictures as SVG** draw all three. In browsers a word with a color of its own cannot recolor the line of the text around it.
-- **Underlines and overlines lie behind the letters** in Skia and in pictures as SVG, as in browsers. They used to lie over them, which shows as soon as both have different colors.
+  - **All platforms** (Web, Skia, SVG, macOS AppKit, iOS UIKit, SwiftUI/watchOS, Android Views, Jetpack Compose, Flutter, GTK4, Qt 6, and Windows Direct2D) draw all three in CSS paint order: background, then underlines and overlines behind letters, then glyphs, then line-through above. In browsers a word with a color of its own cannot recolor the line of the text around it.
 - **Hidden text has no line**, on any platform.
 
 ## Margin Notes in a Pane of Their Own

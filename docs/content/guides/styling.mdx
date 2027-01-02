@@ -449,9 +449,43 @@ In this demo, switch the two cards at the top between straight and curved border
 
 - **Conic gradients**: `bg-conic from-red-500 via-emerald-500 to-blue-500` or arbitrary hard stops `bg-conic-[from_45deg,#ef4444_0%,#ef4444_25%,#3b82f6_25%,#3b82f6_100%]`.
 - **2D skew**: `skew-x-6`, `-skew-y-3`, `skew-x-[12deg]`.
-- **Text decoration styles**: `underline` / `line-through` / `overline` paired with `decoration-solid`, `decoration-double`, `decoration-dotted`, `decoration-dashed`, or `decoration-wavy`.
+- **Text decoration styles** (see [Underlines](#underlines)): `underline` / `line-through` / `overline` paired with `decoration-solid`, `decoration-double`, `decoration-dotted`, `decoration-dashed`, or `decoration-wavy`.
 - **Blend modes**: `mix-blend-multiply`, `mix-blend-screen`, `mix-blend-difference`, `mix-blend-overlay`, and the full CSS `mix-blend-*` set (creating an isolated stacking context whenever non-`normal`).
 - **Masks**: alpha and luminance gradient masks (`mask-b-from-40%`, `mask-x-from-20%`, `mask-linear-45`, `mask-radial`, `mask-conic`, `mask-luminance mask-b-from-white mask-b-to-black`, `mask-none`) rendered across Web, Skia, SVG, TUI, and all native hosts.
+
+### Underlines
+
+An underline, a line through a text and a line over it have the color of the text and a thickness that fits the font. You can change both, and the distance between a text and its underline. The values work in all style rules, for example `hover:` and `md:`, and for a part of a text.
+
+| Utility | Builder | Effect |
+| :--- | :--- | :--- |
+| `decoration-primary` `decoration-sky-500/40` `decoration-[#2563eb]` | `.text_decoration_color(...)` | Sets the color of the line. |
+| `decoration-current` | `.decoration_current()` | Gives the line the color of the text again. |
+| `decoration-2` `decoration-[3px]` `decoration-[0.1em]` `decoration-auto` | `.text_decoration_thickness(...)` | Sets the thickness of the line. A line is at least one pixel of the screen thick. |
+| `underline-offset-4` `-underline-offset-1` `underline-offset-[0.2em]` `underline-offset-auto` | `.text_underline_offset(...)` | Sets the distance from the baseline of the text to the upper edge of the underline. Lines through and over a text ignore it. |
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/styling.rs region=underlines
+```
+
+</LangOnly>
+
+<LiveDemo id="underlines" hydrate="interaction" height={260} />
+
+Set the values on the element that has the line. They are inherited, but in a browser a part of an underlined text cannot change the line that it gets from the text around it. Thickness and offset take points, pixels and lengths in `em`; any other length counts as `auto`.
+
+An underline with the default thickness and offset leaves a gap where a letter such as "g" crosses it, if the platform does that. In browsers this is the same for every underline. In native apps, a line with its own thickness or offset runs through.
+
+| Platform | Color, style, thickness, offset | Notes |
+| :--- | :--- | :--- |
+| Web | Yes | A nested span cannot recolor or move a line from an enclosing text; ink skipping applies to every underline. |
+| Skia & SVG | Yes | Backgrounds sit behind underlines and overlines, which sit behind letters; line-through sits above. |
+| macOS, iOS, watchOS | Yes | AppKit, UIKit, and SwiftUI paint backgrounds, then underlines and overlines behind letters, and line-through above. |
+| Android & Compose | Yes | Backgrounds paint first, underlines and overlines behind letters, and line-through above. |
+| Flutter | Yes | Backgrounds paint first, underlines and overlines behind letters, and line-through above. |
+| GTK4 & Qt 6 | Yes | Backgrounds paint first, underlines and overlines behind letters, and line-through above. |
+| Windows | Yes | Direct2D paints backgrounds first, underlines and overlines behind letters, and line-through above. |
 
 ## Component Recipes & Customization
 

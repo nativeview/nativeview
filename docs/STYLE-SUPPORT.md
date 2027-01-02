@@ -86,7 +86,7 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | Line height | `leading-none` `leading-tight` `leading-snug` `leading-normal` `leading-relaxed` `leading-loose` `leading-6` `leading-[1.4]` `leading-[22px]` |
 | Letter spacing | `tracking-tighter` `tracking-tight` `tracking-normal` `tracking-wide` `tracking-wider` `tracking-widest` `tracking-[0.04em]` |
 | Text alignment | `text-left` `text-center` `text-right` `text-justify` `text-start` `text-end` |
-| Decoration, style & case | `underline` `line-through` `no-underline` `overline` `decoration-solid` `decoration-double` `decoration-dotted` `decoration-dashed` `decoration-wavy` `uppercase` `lowercase` `capitalize` `normal-case` |
+| Decoration, style & case | `underline` `line-through` `no-underline` `overline` `decoration-solid` `decoration-double` `decoration-dotted` `decoration-dashed` `decoration-wavy` `decoration-primary/40` `decoration-current` `decoration-2` `decoration-[0.1em]` `decoration-auto` `underline-offset-4` `-underline-offset-1` `underline-offset-auto` `uppercase` `lowercase` `capitalize` `normal-case` |
 | Wrapping, truncation & selection | `whitespace-normal` `whitespace-nowrap` `whitespace-pre` `whitespace-pre-line` `whitespace-pre-wrap` `whitespace-break-spaces` `break-normal` `break-words` `break-all` `break-keep` `truncate` `select-none` `select-text` `select-all` `select-auto` |
 
 ### Effects, Overflow, Interaction, 2D/3D Transforms & Visibility

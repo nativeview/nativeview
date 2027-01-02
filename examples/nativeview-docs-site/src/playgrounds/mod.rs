@@ -25,6 +25,7 @@ pub mod router_sandbox;
 pub mod sidebar_glide;
 pub(crate) mod source;
 pub mod theme_studio;
+pub mod underlines;
 pub mod ui;
 pub mod virtual_list;
 
@@ -50,6 +51,7 @@ use rounded_drawer::{RoundedDrawerDemo, rounded_drawer_source};
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
 use sidebar_glide::{SIDEBAR_GLIDE_SOURCE, SidebarGlideDemo};
 use theme_studio::{THEME_STUDIO_SOURCE, ThemeStudioDemo};
+use underlines::{UnderlinesDemo, underlines_source};
 use ui::{UI_COMPONENTS_SOURCE, UiComponentsDemo};
 use virtual_list::{VIRTUAL_LIST_SOURCE, VirtualList100kDemo};
 
@@ -100,6 +102,7 @@ pub(crate) const PG_SYS_COLLECTION: u8 = 11;
 pub(crate) const PG_SYS_MEDIA_HEADER: u8 = 12;
 pub(crate) const PG_SYS_ROUNDED_BORDERS: u8 = 13;
 pub(crate) const PG_SYS_DOCK_LAYOUT: u8 = 14;
+pub(crate) const PG_SYS_UNDERLINES: u8 = 15;
 
 #[cfg(feature = "devtools")]
 define_split_view!(pg_devtools_split, "pg_devtools", || {
@@ -125,6 +128,7 @@ define_split_view!(
         PG_SYS_MEDIA_HEADER => AnyView::new(MediaHeaderDemo::new()),
         PG_SYS_ROUNDED_BORDERS => AnyView::new(RoundedBordersDemo::new()),
         PG_SYS_DOCK_LAYOUT => AnyView::new(DockLayoutDemo::new()),
+        PG_SYS_UNDERLINES => AnyView::new(UnderlinesDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -201,6 +205,15 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
         )
         .with_default_height(240),
         || pg_systems_split(PG_SYS_ROUNDED_BORDERS),
+    );
+
+    reg.register_split(
+        PlaygroundMeta::new("underlines", "Underlines", underlines_source())
+            .with_description(
+                "A text with a link, and controls for the color, the thickness, the offset and the style of its underline.",
+            )
+            .with_default_height(260),
+        || pg_systems_split(PG_SYS_UNDERLINES),
     );
 
     reg.register_split(
