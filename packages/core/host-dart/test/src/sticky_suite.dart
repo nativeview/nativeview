@@ -37,6 +37,7 @@ void runSticky(Check c) {
   final clipSticky = b.addNode(0, 300, 300, 40, parent: clipWrap);
   b.bits(layoutShape, clipSticky, LayoutTable.position, NvPosition.sticky);
   b.length(layoutShape, clipSticky, LayoutTable.insetTop, 0);
+  b.boxKind(clipSticky, nvBoxKindFlow);
   b.scrollOffset(scroller, 0, 380);
 
   final s = b.build();

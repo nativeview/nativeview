@@ -59,8 +59,9 @@ public func nvClampStickyAxis(
 public func nvIsStickyNode<V: SceneViewABI>(
     _ scene: SceneReader<V>, layout: TableReader?, at index: Int
 ) -> Bool {
-    guard let layout, scene.isLive(index),
-          scene.facts.boxKindsAt(UInt32(index)) == UInt8(nvBoxKindBox),
+    guard let layout, scene.isLive(index) else { return false }
+    let kind = scene.facts.boxKindsAt(UInt32(index))
+    guard kind != UInt8(nvBoxKindNone), kind != UInt8(nvBoxKindContents),
           scene.facts.topLayerStatesAt(UInt32(index)) != UInt8(nvTopLayerStateHoisted),
           let r = scene.tableRow(layout, forNode: index),
           let pos = layout.enumValue(r, NvTables.Layout.position)
