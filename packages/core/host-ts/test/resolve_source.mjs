@@ -1,7 +1,9 @@
 // Node `--import` / Bun `--preload` hook for in-repo consumers of `@nativeview/host` (the
 // `packages/modules/*/js` packages and their generated `ts/` leaves): resolves
 // `@nativeview/host[/<subpath>]` through this package's `@nativeview/source` export condition to
-// its TypeScript sources, so tests and benchmarks run with no install and no `dist/` build.
+// its TypeScript sources, so tests and benchmarks run with no install and no `dist/` build. A
+// relative import of a `.js` file that only exists as `.ts` (the generated clients, which TypeScript
+// wants imported under the name they are compiled to) resolves to the source; Bun does that itself.
 import { readFileSync } from 'node:fs';
 import * as nodeModule from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +33,12 @@ if (typeof globalThis.Bun !== 'undefined' && typeof globalThis.Bun.plugin === 'f
   nodeModule.registerHooks({
     resolve(specifier, context, nextResolve) {
       if (specifier !== PKG && !specifier.startsWith(`${PKG}/`)) {
-        return nextResolve(specifier, context);
+        try {
+          return nextResolve(specifier, context);
+        } catch (error) {
+          if (error?.code !== 'ERR_MODULE_NOT_FOUND' || !/^\.{1,2}\/.*\.js$/.test(specifier)) throw error;
+          return nextResolve(specifier.replace(/\.js$/, '.ts'), context);
+        }
       }
       return { url: resolveSubpath(specifier).href, shortCircuit: true };
     },

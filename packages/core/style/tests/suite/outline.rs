@@ -199,8 +199,14 @@ fn a_container_draws_nothing_around_itself_for_the_focus() {
     assert_eq!((ring.style_rules().len(), width(&ring)), (1, Some(3.0)));
     assert_eq!(width(&TypedStyle::new().focus_mark_none()), Some(0.0), "the shared rule is as it was");
     assert_eq!(width(&plain.merged(&ring)), Some(3.0), "an app can ask for a ring");
+}
 
-    // A sheet builds its style in every frame of a drag: the rule costs nothing beside the style itself.
+/// A sheet builds its style in every frame of a drag: the rule costs nothing beside the style itself.
+#[test]
+#[cfg_attr(feature = "origins", ignore = "recording places allocates")]
+fn leaving_out_the_mark_of_the_focus_costs_nothing() {
+    // Initialize the thread-local shared rule once before measuring steady-state per-frame cost.
+    let _ = TypedStyle::new().focus_mark_none();
     let base = count_allocs(|| TypedStyle::new().on_hover_with(|p| p)).1;
     let with_rule = count_allocs(|| TypedStyle::new().focus_mark_none()).1;
     assert!(with_rule <= 1 && with_rule < base, "{with_rule} of {base}");
