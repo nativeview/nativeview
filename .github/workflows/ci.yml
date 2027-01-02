@@ -248,7 +248,14 @@ jobs:
         run: |
           # Also runs every golden suite (nativeview-golden, nativeview-backend-skia, nativeview-skia-shell are members;
           # [INV:golden-artifacts-out-of-tree] checks every `tests/goldens/` crate is).
-          cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli --profile ci --no-fail-fast
+          cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli --exclude nativeview-rustc-codegen-js --profile ci --no-fail-fast
+
+      # Apart from the workspace: it is built on the inside of `rustc`, and while it does not compile, no test of the
+      # workspace would start.
+      - name: Test the JavaScript compiler
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 30
+        run: cargo nextest run --locked -p nativeview-rustc-codegen-js --profile ci --no-fail-fast
 
       # The feature `origins` lets every value remember where it was written. In one run with the CLI, which needs it,
       # Cargo would turn it on for all crates, and nothing would test the engine as apps ship it.
@@ -657,7 +664,7 @@ jobs:
         timeout-minutes: 150
         run: |
           # Also runs every golden suite (see the Linux job).
-          cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli --profile ci --no-fail-fast
+          cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli --exclude nativeview-rustc-codegen-js --profile ci --no-fail-fast
 
       # The feature `origins` lets every value remember where it was written. In one run with the CLI, which needs it,
       # Cargo would turn it on for all crates, and nothing would test the engine as apps ship it.
@@ -981,7 +988,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           # Also runs every golden suite (see the Linux job).
-          cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli --profile ci --no-fail-fast
+          cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --exclude nativeview-cli --exclude nativeview-rustc-codegen-js --profile ci --no-fail-fast
 
       # The feature `origins` lets every value remember where it was written. In one run with the CLI, which needs it,
       # Cargo would turn it on for all crates, and nothing would test the engine as apps ship it.
