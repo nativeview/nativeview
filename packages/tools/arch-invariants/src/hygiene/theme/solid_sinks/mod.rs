@@ -218,6 +218,74 @@ fn parse_format_placeholders(fmt: &str) -> (Vec<(usize, Sink)>, HashMap<String, 
     (positional, named)
 }
 
+/// The sink of a bound value: one for a name, one for each place of a tuple pattern.
+#[derive(Clone)]
+enum Bound {
+    One(Sink),
+    Each(Vec<Bound>),
+}
+
+impl Bound {
+    fn of(pat: &Pat) -> Self {
+        match pat {
+            Pat::Tuple(tuple) => Self::Each(tuple.elems.iter().map(Self::of).collect()),
+            Pat::Type(typed) => Self::of(&typed.pat),
+            other => Self::One(pat_ident(other).map_or(Sink::Unknown, |name| classify_name(&name))),
+        }
+    }
+}
+
+/// Calls `visit` with each tail of `expr` and the sink it ends in: the arms of a `match` and the
+/// branches of an `if` give their value to the same pattern, and a tuple gives each place its own.
+/// Everything else in `expr` ends in no known sink.
+fn each_tail<'e>(expr: &'e Expr, bound: &Bound, visit: &mut impl FnMut(Sink, Tail<'e>)) {
+    match (expr, bound) {
+        (_, Bound::One(sink)) => visit(*sink, Tail::Expr(expr)),
+        (Expr::Tuple(tuple), Bound::Each(places)) if tuple.elems.len() == places.len() => {
+            for (elem, place) in tuple.elems.iter().zip(places) {
+                each_tail(elem, place, visit);
+            }
+        }
+        (Expr::Match(m), _) => {
+            visit(Sink::Unknown, Tail::Expr(&m.expr));
+            for arm in &m.arms {
+                if let Some((_, guard)) = &arm.guard {
+                    visit(Sink::Unknown, Tail::Expr(guard));
+                }
+                each_tail(&arm.body, bound, visit);
+            }
+        }
+        (Expr::If(i), _) => {
+            visit(Sink::Unknown, Tail::Expr(&i.cond));
+            each_block_tail(&i.then_branch, bound, visit);
+            if let Some((_, other)) = &i.else_branch {
+                each_tail(other, bound, visit);
+            }
+        }
+        (Expr::Block(b), _) => each_block_tail(&b.block, bound, visit),
+        (Expr::Paren(p), _) => each_tail(&p.expr, bound, visit),
+        _ => visit(Sink::Unknown, Tail::Expr(expr)),
+    }
+}
+
+fn each_block_tail<'e>(block: &'e syn::Block, bound: &Bound, visit: &mut impl FnMut(Sink, Tail<'e>)) {
+    let Some((last, before)) = block.stmts.split_last() else {
+        return;
+    };
+    for stmt in before {
+        visit(Sink::Unknown, Tail::Stmt(stmt));
+    }
+    match last {
+        syn::Stmt::Expr(tail, None) => each_tail(tail, bound, visit),
+        stmt => visit(Sink::Unknown, Tail::Stmt(stmt)),
+    }
+}
+
+enum Tail<'e> {
+    Expr(&'e Expr),
+    Stmt(&'e syn::Stmt),
+}
+
 #[derive(Default)]
 struct SolidVisitor {
     sinks: Vec<Sink>,
@@ -442,15 +510,15 @@ impl<'ast> Visit<'ast> for SolidVisitor {
 
     fn visit_local(&mut self, local: &'ast Local) {
         if let Some(ref init) = local.init {
-            let sink = pat_ident(&local.pat)
-                .map(|n| classify_name(&n))
-                .unwrap_or(Sink::Unknown);
-            self.with_sink(sink, |v| {
-                v.visit_expr(&init.expr);
-                if let Some((_, ref diverge)) = init.diverge {
-                    v.visit_expr(diverge);
-                }
+            each_tail(&init.expr, &Bound::of(&local.pat), &mut |sink, tail| {
+                self.with_sink(sink, |v| match tail {
+                    Tail::Expr(expr) => v.visit_expr(expr),
+                    Tail::Stmt(stmt) => v.visit_stmt(stmt),
+                });
             });
+            if let Some((_, ref diverge)) = init.diverge {
+                self.visit_expr(diverge);
+            }
         }
     }
 

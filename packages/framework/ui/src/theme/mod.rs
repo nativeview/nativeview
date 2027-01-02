@@ -38,7 +38,6 @@ pub use platform_look::{ChromeMaterial, PlatformLook};
 pub use preset_code::{PresentationPresetKey, PresetCodeError, ThemePresetCode};
 pub use presets::Theme;
 #[cfg(feature = "icons")]
-pub(crate) use presets::to_rgba;
 pub use scale::{Accent, Polarity, Scale, Tone};
 pub use skin::{Skin, TenantBrand};
 pub use style_cache::{UiStyleCache, cached_theme_style, clear_ui_style_cache, ui_preset_key};

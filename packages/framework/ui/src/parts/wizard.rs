@@ -15,7 +15,7 @@ use nativeview_view::{AriaProps, For, Node, OptTextProp, Prop, Show, Text, View}
 
 use crate::parts::{InteractionProps, RovingFocusRequest, use_is_rtl};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::use_theme;
+use crate::theme::{Theme, Tone, use_theme};
 
 /// Stepper layout orientation for [`crate::Wizard`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -43,6 +43,17 @@ pub fn step_badge_glyph(index: usize, status: StepStatus) -> Cow<'static, str> {
         StepStatus::Error => Cow::Borrowed("!"),
         StepStatus::Skipped => Cow::Borrowed("\u{2013}"),
         StepStatus::Current | StepStatus::Pending => Cow::Owned((index + 1).to_string()),
+    }
+}
+
+/// The tone that fills a step's badge, or `None` for a step that is still open or was skipped. The
+/// current step is always filled.
+fn step_tone(theme: &Theme, status: StepStatus, current: bool) -> Option<Tone> {
+    match status {
+        StepStatus::Complete => Some(theme.status.success),
+        StepStatus::Error => Some(theme.status.danger),
+        StepStatus::Current => Some(theme.status.accent),
+        StepStatus::Skipped | StepStatus::Pending => current.then_some(theme.status.accent),
     }
 }
 
@@ -317,34 +328,12 @@ pub fn build_stepper_nav(
                                     .style(move || {
                                         let theme = use_theme();
                                         let st = status_memo.get();
-                                        let cur = is_current.get();
-                                        let (bg, border) = match st {
-                                            StepStatus::Complete => (
-                                                theme.status.success.solid,
-                                                theme.status.success.solid,
-                                            ),
-                                            StepStatus::Error => (
-                                                theme.status.danger.solid,
-                                                theme.status.danger.solid,
-                                            ),
-                                            StepStatus::Current => (
-                                                theme.status.accent.solid,
-                                                theme.status.accent.solid,
-                                            ),
-                                            StepStatus::Skipped if !cur => {
+                                        let (bg, border) = match step_tone(&theme, st, is_current.get()) {
+                                            Some(tone) => (tone.solid, tone.text),
+                                            None if st == StepStatus::Skipped => {
                                                 (theme.surface.subtle, theme.border.strong)
                                             }
-                                            StepStatus::Skipped => (
-                                                theme.status.accent.solid,
-                                                theme.status.accent.solid,
-                                            ),
-                                            StepStatus::Pending if cur => (
-                                                theme.status.accent.solid,
-                                                theme.status.accent.solid,
-                                            ),
-                                            StepStatus::Pending => {
-                                                (theme.surface.base, theme.border.strong)
-                                            }
+                                            None => (theme.surface.base, theme.border.strong),
                                         };
                                         let dim = theme.scaled_control_px(26.0);
                                         TypedStyle::row()
@@ -366,26 +355,8 @@ pub fn build_stepper_nav(
                                         Text(move || step_badge_glyph(idx, status_memo.get()))
                                             .style(move || {
                                                 let theme = use_theme();
-                                                let cur = is_current.get();
-                                                let color = match status_memo.get() {
-                                                    StepStatus::Complete => {
-                                                        theme.status.success.on_solid
-                                                    }
-                                                    StepStatus::Error => {
-                                                        theme.status.danger.on_solid
-                                                    }
-                                                    StepStatus::Current => {
-                                                        theme.status.accent.on_solid
-                                                    }
-                                                    StepStatus::Skipped | StepStatus::Pending
-                                                        if cur =>
-                                                    {
-                                                        theme.status.accent.on_solid
-                                                    }
-                                                    StepStatus::Skipped | StepStatus::Pending => {
-                                                        theme.text.primary
-                                                    }
-                                                };
+                                                let color = step_tone(&theme, status_memo.get(), is_current.get())
+                                                    .map_or(theme.text.primary, |tone| tone.on_solid);
                                                 TypedStyle::new().text_style(TypedTextStyle {
                                                     color,
                                                     font_size: theme.typography.caption.size,

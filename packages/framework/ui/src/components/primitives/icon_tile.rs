@@ -12,7 +12,6 @@ use nativeview_view::{AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop,
 
 use crate::components::primitives::icon::{Icon, IconSize, IconSource};
 use crate::theme::use_theme;
-use crate::theme::to_rgba;
 pub use crate::theme::{IconTilePalette, IconTileTone};
 
 /// Continuous-squircle tinted icon tile with layered inner glow, top specular highlight,
@@ -99,8 +98,8 @@ pub fn IconTile(
                 )
                 .border(1.0, pal.border)
                 .box_shadows([
-                    BoxShadow::new(0.0, 1.0, 1.5, to_rgba(pal.top_highlight)).inset(),
-                    BoxShadow::new(0.0, 0.0, 9.0, to_rgba(pal.inner_glow))
+                    BoxShadow::new(0.0, 1.0, 1.5, pal.top_highlight.into()).inset(),
+                    BoxShadow::new(0.0, 0.0, 9.0, pal.inner_glow.into())
                         .spread(1.5)
                         .inset(),
                 ]);

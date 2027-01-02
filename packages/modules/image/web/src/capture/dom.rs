@@ -1,6 +1,7 @@
 //! Browser DOM capture implementation (WASM-only): exclusion masks, CSSOM rule freezing,
 //! `<foreignObject>` preparation, and async `<canvas>` readback.
 
+use nativeview_backend_web::set_style_text;
 use nativeview_image::{CaptureError, CaptureOptions, CaptureResult, CaptureTarget};
 
 use super::{
@@ -263,7 +264,7 @@ pub fn prepare_dom_capture(
         let stamp_hidden = |el: &web_sys::Element| {
             let mut style = el.get_attribute("style").unwrap_or_default();
             style.push_str(";visibility:hidden !important;opacity:0 !important;");
-            let _ = el.set_attribute("style", &style);
+            set_style_text(el, &style);
         };
         if cloned_el.get_attribute(DATA_CAPTURE_EXCLUDE_ATTR).as_deref() == Some("1") {
             stamp_hidden(cloned_el);

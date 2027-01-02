@@ -146,3 +146,28 @@ fn fallback_token_walker_catches_ungrouped_solid_preserves_call_sinks_and_errors
         "syntax errors must fail loudly instead of silently returning empty"
     );
 }
+
+#[test]
+fn a_tuple_pattern_names_the_sink_of_each_place() {
+    let src = r#"
+        fn tuple(theme: &Theme, st: Status) {
+            let (pct, fill) = match st {
+                Status::Normal(p) => (p, theme.status.accent.solid),
+                Status::Error(p) if p > 0.0 => { log(p); (p, theme.status.danger.solid) }
+                _ => if st.warns() { (0.0, theme.status.warning.solid) } else { (0.0, theme.surface.base) },
+            };
+            let (bg, border): (ColorRgba, ColorRgba) = (theme.status.accent.solid, theme.status.accent.text);
+            let (left, (bg, right)) = (1.0, (theme.status.accent.solid, 2.0));
+            let (bg, border) = match st {
+                Status::Normal(_) => (
+                    theme.status.success.solid,
+                    theme.status.success.solid,
+                ),
+                _ => (theme.surface.base, theme.border.strong),
+            };
+            let (bg, label) = pair(theme.status.accent.solid);
+            let (a, b) = (theme.status.accent.solid, 1.0);
+        }
+    "#;
+    assert_eq!(non_fill_solid_lines(src).unwrap(), vec![13, 17, 18]);
+}
