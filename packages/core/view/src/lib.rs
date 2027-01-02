@@ -131,22 +131,22 @@ pub use control::{
     DEFAULT_MAX_SNAPSHOTS, Deferred, ErrorBoundary, ErrorBoundaryContext, For, ForKeyed,
     ForKeyedRange, IntoResetKey, KeepAlive, KeepAliveSwitch, KeyedRemount, LazyCache, LazyView,
     LoadWasmChunkFuture, MAX_CHUNK_ID_LEN, Match, MatchSwitch, MemoryPressurePolicy, MountBudget,
-    ProgressiveHandle, ProgressiveMount, RetainPolicy, RetainSet, RetainSlot,
-    SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT, SPLIT_HOST_PREFETCH_FN,
-    SPLIT_SYMBOL_PREFIX, Show, SplitChunk, SplitChunkError, SuspendedHideMode, SuspenseBoundary,
-    clear_split_chunk_prefetcher, clear_wasm_chunk_loader, is_valid_chunk_id,
-    is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded, prefetch_split_chunk,
-    reset_wasm_chunk_cache, set_default_split_chunk_is_loaded,
-    set_default_split_chunk_prefetcher, set_default_wasm_chunk_loader,
-    set_split_chunk_prefetcher, set_wasm_chunk_loader, split_export_symbol, use_error_boundary,
-    validate_chunk_id,
+    Portal, PortalKey, PortalShow, PortalTarget, ProgressiveHandle, ProgressiveMount, RetainPolicy,
+    RetainSet, RetainSlot, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT,
+    SPLIT_HOST_PREFETCH_FN, SPLIT_SYMBOL_PREFIX, Show, SplitChunk, SplitChunkError,
+    SuspendedHideMode, SuspenseBoundary, clear_split_chunk_prefetcher, clear_wasm_chunk_loader,
+    is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded,
+    prefetch_split_chunk, provide_portal_scope, reset_wasm_chunk_cache,
+    set_default_split_chunk_is_loaded, set_default_split_chunk_prefetcher,
+    set_default_wasm_chunk_loader, set_split_chunk_prefetcher, set_wasm_chunk_loader,
+    split_export_symbol, use_error_boundary, validate_chunk_id,
 };
 #[cfg(feature = "devtools")]
 pub use devtools::{ComponentFrame, ComponentId, ComponentTrace};
 pub use events::{
-    ContactFollower, ContactNotice, ContactWatcher, ContextMenuModifier, CustomEventModifier, DragPayloadView, EventCx, EventListener,
-    EventRegistry, FocusWithin,
-    FrameJob, FrameJobHandle, FrameRank, FrameShare, FrameStep, ListenerToken, PointerContact, PostDispatchHookId,
+    ContactFollower, ContactNotice, ContactWatcher, ContextMenuModifier, CustomEventModifier,
+    DragPayloadView, EventCx, EventListener, EventRegistry, FocusWithin, FrameJob, FrameJobHandle,
+    FrameRank, FrameShare, FrameStep, ListenerToken, PointerContact, PostDispatchHookId,
     PostDispatchModifier, RawEventModifier, ReconcileEndModifier, TypedEventModifier,
     ViewFrameTick, ViewInputCtx, ViewInputInterceptor, create_deferred_effect,
     on_dispatch_batch_end, on_reconcile_end, register_frame_job,
@@ -159,18 +159,18 @@ pub use hooks::{
 };
 pub use modifier::{
     AnyModifier, AriaProps, DragProps, Modifier, ModifierFn, ModifierList, OnVisibleModifier,
-    ScrollMemory, ScrollPlace, ScrollPosition, ScrollProps, TableCleanupModifier, TableEffectModifier,
-    TableFnModifier, WhenModifier, WhenTableModifier, merge_aria_ids, on_visible, on_visible_with,
-    table_cleanup, table_effect, table_fn, table_value,
+    ScrollMemory, ScrollPlace, ScrollPosition, ScrollProps, TableCleanupModifier,
+    TableEffectModifier, TableFnModifier, WhenModifier, WhenTableModifier, merge_aria_ids,
+    on_visible, on_visible_with, table_cleanup, table_effect, table_fn, table_value,
 };
+pub use nativeview_abi::MenuInput;
 pub use nativeview_abi::{
     PasteFileRef, PastePayloadView, VisibilityChange, VisibilityOptions, sanitize_paste_html,
 };
 pub use nativeview_reactive::with_component_mount;
 pub use nativeview_tables::tables::AriaRole;
-pub use nativeview_abi::MenuInput;
-pub use nativeview_tables::tables::{KeyModifiers, MenuInputs};
 pub use nativeview_tables::tables::MaintainVisibleContentPosition;
+pub use nativeview_tables::tables::{KeyModifiers, MenuInputs};
 pub use node::{
     LeafNode, ListItem, ListMarker, Node, NodeDataExt, OrderedList, Text, TextView, UnorderedList,
 };
@@ -295,9 +295,9 @@ pub mod prelude {
         SplitChunkError, SuspenseBoundary, use_error_boundary,
     };
     pub use crate::events::{
-        ContextMenuModifier, CustomEventModifier, DragPayloadView, EventCx, EventListener, PostDispatchHookId,
-        PostDispatchModifier, RawEventModifier, ReconcileEndModifier, TypedEventModifier,
-        on_dispatch_batch_end, on_reconcile_end,
+        ContextMenuModifier, CustomEventModifier, DragPayloadView, EventCx, EventListener,
+        PostDispatchHookId, PostDispatchModifier, RawEventModifier, ReconcileEndModifier,
+        TypedEventModifier, on_dispatch_batch_end, on_reconcile_end,
     };
     pub use crate::frame_loop::{FrameLoop, use_frame_loop};
     pub use crate::hooks::{
@@ -346,9 +346,11 @@ pub mod prelude {
         WithStatic,
     };
     pub use crate::{define_split_fn, define_split_view, lazy_split_view};
-    pub use nativeview_reactive::with_component_mount;
-    pub use nativeview_tables::tables::{AriaRole, KeyModifiers, MaintainVisibleContentPosition, MenuInputs};
     pub use nativeview_abi::MenuInput;
+    pub use nativeview_reactive::with_component_mount;
+    pub use nativeview_tables::tables::{
+        AriaRole, KeyModifiers, MaintainVisibleContentPosition, MenuInputs,
+    };
 }
 
 /// Reads the owned [`nativeview_tables::tables::TextContent`] of the node matching `test_id`

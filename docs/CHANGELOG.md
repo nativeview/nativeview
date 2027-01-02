@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A View Can Be Shown in Another Place of the App
+
+- **`PortalTarget` and `Portal`** (`nativeview-view`): a part of an app offers a place under a `PortalKey`, and whatever is declared with the same key anywhere on the surface appears there. The view keeps the contexts, the theme and the lifetime of where it is declared. Focus, reading order and events follow the place where it is shown. The page from the server already has it there.
+  - **Several contents** stand in the order of `Portal::order`. With `PortalShow::Newest` only the last one is shown, and the one before it returns with its state.
+  - **Without a place** the view waits with its state, and `Portal::otherwise` stands where it is declared. `PortalTarget::otherwise` is what the place shows while it has no content.
+  - **A view that moves** between places keeps its nodes and its state: use `PortalKey::unique` and a `PortalTarget` in each place. In a browser, scroll positions and the focus inside of it are lost by the move.
+  - **`provide_portal_scope`** keeps the keys below it apart from the same keys elsewhere.
+
 ## A Context Menu of Your Own for a Finger Only
 
 - **`on_context_menu_for`** on a node (`nativeview-view`): takes some requests for a context menu. `MenuInput::Touch` is a long press with a finger or a pen, `MenuInput::Pointer` the secondary button and the context-menu key. A request that a node does not take goes on to the nodes around it. If none of them takes it, the browser opens its own menu. `on_context_menu` takes all of them, as before.

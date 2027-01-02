@@ -48,4 +48,10 @@ impl MountedView {
         }
         let _ = cx.regions.detach_group(self.region);
     }
+
+    /// Forgets the region of a view whose scope ends.
+    pub(crate) fn end(self, cx: &mut MountCx<'_>) {
+        let _ = cx.regions.detach_group(self.region);
+        cx.regions.free_region_subtree(self.region);
+    }
 }

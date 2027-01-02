@@ -5,8 +5,8 @@ mod error_boundary;
 mod keyed;
 pub mod lazy;
 mod list;
-#[cfg(feature = "origins")]
 pub(crate) mod mounted;
+mod portal;
 mod progressive;
 mod range;
 pub mod retain;
@@ -31,6 +31,7 @@ pub use error_boundary::{ErrorBoundary, ErrorBoundaryContext, IntoResetKey, use_
 pub use keyed::ForKeyed;
 pub use lazy::{LazyCache, LazyView};
 pub use list::For;
+pub use portal::{Portal, PortalKey, PortalShow, PortalTarget, provide_portal_scope};
 pub use progressive::{Deferred, MountBudget, ProgressiveHandle, ProgressiveMount};
 pub use range::ForKeyedRange;
 pub use retain::{
