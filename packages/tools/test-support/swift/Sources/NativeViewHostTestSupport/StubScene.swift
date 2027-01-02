@@ -69,6 +69,10 @@ public struct StubTextRun: TextRunABI {
     public var font_style: UInt8
     public var text_decoration: UInt8
     public var text_decoration_style: UInt8
+    public var text_decoration_set: UInt8
+    public var text_decoration_color: UInt32
+    public var text_decoration_thickness: Float
+    public var text_underline_offset: Float
     public var run_flags: UInt8
     public var font_family: UInt32
     public var font_variations: UInt32
@@ -86,6 +90,8 @@ public struct StubTextRun: TextRunABI {
         font_family_off: UInt32 = 0, font_family_len: UInt32 = 0,
         font_weight: UInt16 = 400, line_height_unit: UInt8 = 0,
         font_style: UInt8 = 0, text_decoration: UInt8 = 0, text_decoration_style: UInt8 = 0,
+        text_decoration_set: UInt8 = 0, text_decoration_color: UInt32 = 0,
+        text_decoration_thickness: Float = 0, text_underline_offset: Float = 0,
         run_flags: UInt8 = 0, font_family: UInt32 = 0,
         font_variations: UInt32 = 0, font_var_off: UInt16 = 0, font_var_len: UInt16 = 0,
         font_features: UInt32 = 0, font_feat_off: UInt16 = 0, font_feat_len: UInt16 = 0,
@@ -97,7 +103,12 @@ public struct StubTextRun: TextRunABI {
         self.font_family_off = font_family_off; self.font_family_len = font_family_len
         self.font_weight = font_weight; self.line_height_unit = line_height_unit
         self.font_style = font_style; self.text_decoration = text_decoration
-        self.text_decoration_style = text_decoration_style; self.run_flags = run_flags
+        self.text_decoration_style = text_decoration_style
+        self.text_decoration_set = text_decoration_set
+        self.text_decoration_color = text_decoration_color
+        self.text_decoration_thickness = text_decoration_thickness
+        self.text_underline_offset = text_underline_offset
+        self.run_flags = run_flags
         self.font_family = font_family
         self.font_variations = font_variations; self.font_var_off = font_var_off; self.font_var_len = font_var_len
         self.font_features = font_features; self.font_feat_off = font_feat_off; self.font_feat_len = font_feat_len
