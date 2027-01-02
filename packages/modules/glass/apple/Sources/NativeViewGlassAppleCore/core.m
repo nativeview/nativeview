@@ -9,7 +9,18 @@
 
 #if !TARGET_OS_WATCH
 
+#ifndef NV_APPLE_HAS_LIQUID_GLASS_SDK
+#if (TARGET_OS_OSX && defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000) || \
+    (!TARGET_OS_OSX && !TARGET_OS_VISION && !TARGET_OS_TV && defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000)
+#define NV_APPLE_HAS_LIQUID_GLASS_SDK 1
+#else
+#define NV_APPLE_HAS_LIQUID_GLASS_SDK 0
+#endif
+#endif
+
+#if NV_APPLE_HAS_LIQUID_GLASS_SDK
 static const uint32_t kNvGlassFlagInteractive = 1u << 0;
+#endif
 
 static CGFloat nv_glass_sanitize_radius(CGFloat radius) {
   return (isfinite(radius) && radius > 0.0) ? radius : 0.0;
@@ -88,7 +99,7 @@ NS_ASSUME_NONNULL_BEGIN
   CGFloat _requestedBR;
   CGFloat _requestedBL;
   BOOL _continuousCorners;
-#if TARGET_OS_OSX || (!TARGET_OS_VISION && !TARGET_OS_TV)
+#if NV_APPLE_HAS_LIQUID_GLASS_SDK
   BOOL _appliedEffectInitialized;
   uint32_t _appliedEffectVariantRaw;
   BOOL _appliedEffectInteractive;
@@ -126,6 +137,7 @@ NS_ASSUME_NONNULL_BEGIN
     _childContainer.wantsLayer = YES;
     _childContainer.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
+#if NV_APPLE_HAS_LIQUID_GLASS_SDK
     if (@available(macOS 26.0, *)) {
       _nvUsingNativeLiquidGlass = YES;
       if (isContainer) {
@@ -142,7 +154,9 @@ NS_ASSUME_NONNULL_BEGIN
         _hostView = gv;
       }
       [self addSubview:_hostView];
-    } else {
+    } else
+#endif
+    {
       _nvUsingNativeLiquidGlass = NO;
       if (isContainer) {
         _hostView = _childContainer;
@@ -167,7 +181,7 @@ NS_ASSUME_NONNULL_BEGIN
 #else
   UIVisualEffect *initialEffect = nil;
   BOOL nativeGlass = NO;
-#if !TARGET_OS_VISION && !TARGET_OS_TV
+#if NV_APPLE_HAS_LIQUID_GLASS_SDK
   if (@available(iOS 26.0, *)) {
     nativeGlass = YES;
     if (isContainer) {
@@ -256,6 +270,7 @@ NS_ASSUME_NONNULL_BEGIN
 #if TARGET_OS_OSX
   if (_hostView != nil) _hostView.frame = self.bounds;
   if (_childContainer != nil) _childContainer.frame = self.bounds;
+#if NV_APPLE_HAS_LIQUID_GLASS_SDK
   if (@available(macOS 26.0, *)) {
     if ([_hostView isKindOfClass:[NSGlassEffectView class]]) {
       if (!_appliedCornersInitialized || fabs(_appliedTL - maxR) > 1e-3) {
@@ -265,7 +280,9 @@ NS_ASSUME_NONNULL_BEGIN
         _appliedTL = maxR;
       }
     }
-  } else {
+  } else
+#endif
+  {
     if (_hostView != nil && _hostView.layer != nil) {
       _hostView.layer.cornerRadius = maxR;
       if (@available(macOS 10.15, *)) {
@@ -281,7 +298,7 @@ NS_ASSUME_NONNULL_BEGIN
   }
 #else
   if (!_isContainer) {
-#if !TARGET_OS_VISION && !TARGET_OS_TV
+#if NV_APPLE_HAS_LIQUID_GLASS_SDK
     if (@available(iOS 26.0, *)) {
       const BOOL cornersChanged = !_appliedCornersInitialized
           || fabs(_appliedTL - tl) > 1e-3
@@ -369,7 +386,9 @@ NS_ASSUME_NONNULL_BEGIN
            bottomRightRadius:(CGFloat)bottomRightRadius
             bottomLeftRadius:(CGFloat)bottomLeftRadius
            continuousCorners:(BOOL)continuousCorners {
+#if NV_APPLE_HAS_LIQUID_GLASS_SDK
   const BOOL interactive = (flags & kNvGlassFlagInteractive) != 0u;
+#endif
   const CGFloat spacing = nv_glass_sanitize_spacing(mergeSpacing);
   const float op = nv_glass_clamp01(baseOpacity, 1.0f);
   const float spec = nv_glass_clamp01(specular, variantRaw == NV_APPLE_GLASS_VARIANT_CLEAR ? 0.90f : 0.85f);
@@ -394,6 +413,7 @@ NS_ASSUME_NONNULL_BEGIN
   if (self.hidden != nextHidden) self.hidden = nextHidden;
   const CGFloat nextAlpha = visible ? (CGFloat)op : 0.0;
   if (fabs(self.alphaValue - nextAlpha) > 1e-5) self.alphaValue = nextAlpha;
+#if NV_APPLE_HAS_LIQUID_GLASS_SDK
   if (@available(macOS 26.0, *)) {
     const BOOL isContainer = [_hostView isKindOfClass:[NSGlassEffectContainerView class]];
     const BOOL effectChanged = !_appliedEffectInitialized
@@ -419,9 +439,11 @@ NS_ASSUME_NONNULL_BEGIN
         } else {
           gv.tintColor = nil;
         }
+#if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
         if (@available(macOS 27.0, *)) {
           gv.effectIsInteractive = interactive;
         }
+#endif
       }
       _appliedEffectInitialized = YES;
       _appliedEffectVariantRaw = variantRaw;
@@ -430,7 +452,9 @@ NS_ASSUME_NONNULL_BEGIN
       _appliedEffectTintRgba = effTintRgba;
       _appliedEffectSpacing = spacing;
     }
-  } else if (_fallbackTintAndRim != nil) {
+  } else
+#endif
+  if (_fallbackTintAndRim != nil) {
     NSColor *bg = nil;
     if (effHasTint) {
       bg = nv_glass_color(effTintRgba);
@@ -448,7 +472,7 @@ NS_ASSUME_NONNULL_BEGIN
   if (self.hidden != nextHidden) self.hidden = nextHidden;
   const CGFloat nextAlpha = visible ? (CGFloat)op : 0.0;
   if (fabs(self.alpha - nextAlpha) > 1e-5) self.alpha = nextAlpha;
-#if !TARGET_OS_VISION && !TARGET_OS_TV
+#if NV_APPLE_HAS_LIQUID_GLASS_SDK
   if (@available(iOS 26.0, *)) {
     _nvUsingNativeLiquidGlass = YES;
     const BOOL isContainer = (variantRaw == NV_APPLE_GLASS_VARIANT_CONTAINER);
