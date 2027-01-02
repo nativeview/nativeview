@@ -433,7 +433,7 @@ GtkWidget* NvGtkHost::Adapter::detach_unmounted(uint32_t id, Handle& view) {
     v->drop_target = nullptr;
   }
   host->sticky_index_.erase(v->id); host->forget_stacking_node(v->id, v);
-  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
+  host->mark_stacking_dirty();
   gtk_internal::detach_from_parent(v->widget);
   g_object_set_data(G_OBJECT(v->widget), kViewKey, nullptr);
   GtkWidget* w = v->widget;
@@ -595,7 +595,7 @@ void NvGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
   if (v->click != nullptr) remove_controller(*v, GTK_EVENT_CONTROLLER(v->click));
   if (v->drop_target != nullptr) { remove_controller(*v, GTK_EVENT_CONTROLLER(v->drop_target)); v->drop_target = nullptr; }
   host->sticky_index_.erase(v->id); host->forget_stacking_node(v->id, v);
-  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
+  host->mark_stacking_dirty();
   gtk_internal::detach_from_parent(v->widget); g_object_set_data(G_OBJECT(v->widget), kViewKey, nullptr);
   g_object_unref(v->widget); delete v; v = nullptr;
 }
@@ -616,7 +616,7 @@ void NvGtkHost::Adapter::set_children(const host::NodeGeometry&, GtkNodeView** p
       }
     }
   }
-  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
+  host->mark_stacking_dirty();
   host->sort_stacked_views(ordered, sr);
   GtkWidget* own_lbl = (parent_view != nullptr && (*parent_view)->own_label != nullptr) ? (*parent_view)->own_label : nullptr;
   bool placed_label = (own_lbl == nullptr);

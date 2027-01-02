@@ -11,6 +11,7 @@
 //!   Wayland fallback across all bar edges, extreme spring overflow hardening, `HostAppScene`
 //!   integration, and 0-alloc steady-state tick).
 
+use nativeview_physics::{SpringSpec, SpringState};
 use std::hint::black_box;
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use nativeview_abi::{NvDirectEventSink, SurfaceId};
 use nativeview_app_scene::{
     project_detent, AppSceneBackend, AppSceneCommand, ColorPolarity, DetentMorphConfig,
     DetentMorphEngine, DetentSpec, DisplayInfo, FlyoutEdge, HostAppScene, LiftConfig,
-    LiftController, LiftPhase, MorphSpringSpec, MorphSpringState, ResolvedStatusAnchor,
+    LiftController, LiftPhase, ResolvedStatusAnchor,
     ScreenAnchorRect, ScreenRect, Size2f, SurfaceOpenSpec,
 };
 use nativeview_interop::BarEdge;
@@ -455,8 +456,8 @@ fn review_edge_cases_detent_sorting_cross_segment_single_detent_horizontal_bars_
     assert!(lf.bounds.x <= 16.0);
 
     // 5. Extreme spring stiffness/mass/damping never produces NaN or Inf.
-    let extreme = MorphSpringSpec::from_raw(1e38, 1e38, 1e-4);
-    let mut sp = MorphSpringState::with_velocity(0.0, 1e12, 100.0);
+    let extreme = SpringSpec::from_raw(1e38, 1e38, 1e-4);
+    let mut sp = SpringState::with_velocity(0.0, 1e12, 100.0);
     let _ = sp.step(&extreme, 0.016);
     assert!(sp.value.is_finite() && sp.velocity.is_finite(), "extreme spring must stay finite");
 
@@ -493,11 +494,11 @@ fn review_edge_cases_detent_sorting_cross_segment_single_detent_horizontal_bars_
 
     // Extreme spring stiffness/mass ratios must never produce NaN/inf in `step()` or `eval_at()`.
     for spec in [
-        MorphSpringSpec::from_raw(1e38, 10.0, 1e-4),
-        MorphSpringSpec::from_raw(1e-6, 1.0, 1e9),
-        MorphSpringSpec::from_raw(1e38, 1e30, 1e-6),
+        SpringSpec::from_raw(1e38, 10.0, 1e-4),
+        SpringSpec::from_raw(1e-6, 1.0, 1e9),
+        SpringSpec::from_raw(1e38, 1e30, 1e-6),
     ] {
-        let mut s = MorphSpringState::with_velocity(0.0, 1200.0, 250.0);
+        let mut s = SpringState::with_velocity(0.0, 1200.0, 250.0);
         for _ in 0..8 {
             let _ = s.step(&spec, 1.0 / 60.0);
             assert!(s.value.is_finite() && s.velocity.is_finite(), "extreme spring step must stay finite");

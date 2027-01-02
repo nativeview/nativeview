@@ -5,6 +5,7 @@
 #import <nv/apple/surface.h>
 
 #include <nv/host/environment.hpp>
+#include <nv/host/keyboard_reveal.hpp>
 #include <nv/host/private_api.h>
 
 #include <algorithm>
@@ -12,20 +13,11 @@
 
 extern "C" float nv_apple_keyboard_reveal_limit(float layout_height, float keyboard_height, bool visible,
                                                 bool os_adjusts_resize) {
-  if (!visible || !std::isfinite(layout_height) || layout_height <= 0.0f) return NAN;
-  const float covered =
-      os_adjusts_resize ? 0.0f : ((std::isfinite(keyboard_height) && keyboard_height > 0.0f) ? keyboard_height : 0.0f);
-  return std::max(0.0f, layout_height - covered - static_cast<float>(NV_KEYBOARD_REVEAL_MARGIN_PX));
+  return nv::host::keyboard_reveal_limit(layout_height, keyboard_height, visible, os_adjusts_resize);
 }
 
 extern "C" float nv_apple_reveal_delta(float target_start, float target_end, float view_start, float view_end) {
-  if (!std::isfinite(target_start) || !std::isfinite(target_end) || !std::isfinite(view_start) ||
-      !std::isfinite(view_end) || view_end <= view_start) {
-    return 0.0f;
-  }
-  if (target_start < view_start) return target_start - view_start;
-  if (target_end > view_end) return std::min(target_end - view_end, target_start - view_start);
-  return 0.0f;
+  return nv::host::reveal_delta(target_start, target_end, view_start, view_end);
 }
 
 extern "C" bool nv_apple_keyboard_guide_sync_eval(float guide_height, float safe_area_bottom,

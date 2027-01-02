@@ -21,21 +21,22 @@ static const CGFloat kNvOcrRasterScale = (CGFloat)(200.0 / 72.0);
 /* Cap rasterized page dimensions to bound per-page bitmap memory (~27 MiB max RGBA). */
 static const size_t kNvMaxRasterDimension = 2600u;
 
+/* Calls `deliver` once with the UTF-8 bytes of `text`, or with an empty slice if it has none. */
+static void nv_with_utf8(NSString * _Nullable text, void (NS_NOESCAPE ^deliver)(const uint8_t *bytes, size_t len)) {
+  static const uint8_t kEmpty = 0u;
+  NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
+  if (utf8.length == 0u || utf8.bytes == NULL) {
+    deliver(&kEmpty, 0u);
+  } else {
+    deliver((const uint8_t *)utf8.bytes, (size_t)utf8.length);
+  }
+}
+
 static void nv_deliver_nsstring(
     NSString * _Nullable text,
     nv_document_extract_apple_text_cb on_text,
     void *ctx) {
-  static const uint8_t kEmpty = 0u;
-  if (text == nil || text.length == 0u) {
-    on_text(ctx, &kEmpty, 0u);
-    return;
-  }
-  NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
-  if (utf8 == nil || utf8.length == 0u || utf8.bytes == NULL) {
-    on_text(ctx, &kEmpty, 0u);
-    return;
-  }
-  on_text(ctx, (const uint8_t *)utf8.bytes, (size_t)utf8.length);
+  nv_with_utf8(text, ^(const uint8_t *bytes, size_t len) { on_text(ctx, bytes, len); });
 }
 
 static void nv_deliver_page_nsstring(
@@ -43,17 +44,7 @@ static void nv_deliver_page_nsstring(
     NSString * _Nullable text,
     nv_document_extract_apple_page_text_cb on_page_text,
     void *ctx) {
-  static const uint8_t kEmpty = 0u;
-  if (text == nil || text.length == 0u) {
-    on_page_text(ctx, page_index, &kEmpty, 0u);
-    return;
-  }
-  NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
-  if (utf8 == nil || utf8.length == 0u || utf8.bytes == NULL) {
-    on_page_text(ctx, page_index, &kEmpty, 0u);
-    return;
-  }
-  on_page_text(ctx, page_index, (const uint8_t *)utf8.bytes, (size_t)utf8.length);
+  nv_with_utf8(text, ^(const uint8_t *bytes, size_t len) { on_page_text(ctx, page_index, bytes, len); });
 }
 
 static NSArray<NSString *> *nv_parse_languages(

@@ -6,6 +6,7 @@
 
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/api.h>
+#include <nv/host/rgba.hpp>
 #include <nv/host/scene_reader.hpp>
 #include <nv/host/xxh64.hpp>
 
@@ -34,12 +35,6 @@ inline constexpr uint8_t kTextHighlightFlagDarkScheme = 1u << 2u;
 inline constexpr float kSelectionHandleKnobRadius = 5.5f;
 inline constexpr float kSelectionHandleStemWidth = 2.0f;
 inline constexpr float kSelectionHandleHitRadius = 18.0f;
-
-// Canonical packed RGBA8888 (R | G<<8 | B<<16 | A<<24) matching `nativeview_abi::ColorRgba`.
-inline constexpr uint32_t pack_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) noexcept {
-  return static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8u) |
-         (static_cast<uint32_t>(b) << 16u) | (static_cast<uint32_t>(a) << 24u);
-}
 
 inline constexpr uint32_t kSelectionFillLight = pack_rgba(10u, 132u, 255u, 66u);
 inline constexpr uint32_t kSelectionFillDark = pack_rgba(64u, 156u, 255u, 96u);

@@ -285,7 +285,7 @@ void NvQtQuickItem::Impl::Adapter::destroy(uint32_t id, QuickNodeView*& v) {
   host->sticky_index_.erase(id);
   host->forget_stacking_node(id, v);
   host->pending_paint_order_.erase(v);
-  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
+  host->mark_stacking_dirty();
   if (std::erase_if(host->top_layers_, [v](const TopLayerMount& m) { return m.view == v; }) > 0u) {
     host->top_layers_dirty_ = true;
   }
@@ -336,7 +336,7 @@ void NvQtQuickItem::Impl::Adapter::set_children(const host::NodeGeometry&, Quick
     parent.children.push_back(k);
   }
   host->schedule_paint_order(parent);
-  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
+  host->mark_stacking_dirty();
   mark_children_dirty(parent);
   host->sync_subtree_native_items(parent);
   if (parent.fading_edge_length > 0.0f || parent.raster.captures_subtree || quick_captures_subtree(parent)) {

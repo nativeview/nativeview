@@ -1,11 +1,10 @@
 //! Composable cross-surface portal [`LiftController`] and scrubbable multi-detent floating panel
 //! morph engine ([`DetentMorphEngine`]), backed by zero-allocation closed-form analytical spring
-//! physics ([`MorphSpringSpec`], [`MorphSpringState`]).
+//! physics ([`nativeview_physics::SpringSpec`]).
 
 mod anchor;
 mod detent;
 mod lift;
-mod spring;
 
 pub use anchor::ScreenAnchorRect;
 pub use detent::{
@@ -13,4 +12,3 @@ pub use detent::{
     MorphFrame, MAX_MORPH_DETENTS,
 };
 pub use lift::{LiftConfig, LiftController, LiftPhase, LiftSnapshot};
-pub use spring::{MorphSpringSpec, MorphSpringState};

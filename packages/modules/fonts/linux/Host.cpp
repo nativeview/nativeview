@@ -129,10 +129,7 @@ class LinuxFontsHost final : public hybrid::FontsProvider {
 
   std::vector<hybrid::RegisteredFont> listRegistered(NvSurfaceToken) override {
     std::lock_guard lk(mu_);
-    std::vector<hybrid::RegisteredFont> out;
-    out.reserve(entries_.size());
-    for (const auto& [_, e] : entries_) out.push_back(e.info);
-    return out;
+    return registered_fonts(entries_);
   }
 
   std::vector<std::string> listSystemFamilies(NvSurfaceToken) override {

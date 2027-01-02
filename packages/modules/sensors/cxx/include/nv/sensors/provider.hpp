@@ -13,7 +13,7 @@ inline uint32_t normalize_interval(uint32_t ms) {
   return ms;
 }
 
-class UnsupportedProvider : public hybrid::SensorsProvider {
+class UnsupportedSensors : public hybrid::SensorsProvider {
  public:
   using DoneAvail = std::function<void(int32_t, hybrid::SensorAvailability)>;
   hybrid::SensorCapabilities capabilities(NvSurfaceToken) override { return {}; }

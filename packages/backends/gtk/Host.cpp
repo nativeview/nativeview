@@ -428,9 +428,7 @@ void NvGtkHost::sync_views() {
       if (guard) {
         had_scene = true;
         scene_ = &*guard;
-        const bool has_stacking = !promoted_nodes_.empty() || !stacking_candidates_.empty();
-        any_stacking_dirty_in_sync_ =
-            has_stacking && (!guard->reader().moved_indices().empty() || !guard->reader().removed_ids().empty());
+        begin_stacking_sync(guard->reader());
         pending_restack_.clear();
         const size_t touched = tree_.sync(guard->reader(), tables_, adapter_);
         reconcile_stacking_promotions(guard->reader());
@@ -548,12 +546,6 @@ void NvGtkHost::sync_views() {
   settle_overlay_focus();
 }
 
-static void place_or_alloc_gtk(GtkWidget* p, GtkNodeView& n) {
-  const NvLayoutRect& loc = n.effective_local();
-  if (GTK_IS_FIXED(p)) place_in_fixed(p, n, loc.x + n.sticky_dx, loc.y + n.sticky_dy);
-  else gtk_widget_queue_allocate(p);
-}
-
 void NvGtkHost::refresh_sticky(GtkNodeView& v, uint32_t index) {
   bool toggled = false;
   const host::SceneReader* sr = scene_ != nullptr ? &scene_->reader() : nullptr;
@@ -571,7 +563,7 @@ void NvGtkHost::refresh_sticky(GtkNodeView& v, uint32_t index) {
         return {off.x, off.y};
       });
   if (GtkWidget* p = v.widget != nullptr ? gtk_widget_get_parent(v.widget) : nullptr) {
-    if (toggled) schedule_restack(p); else if (moved) place_or_alloc_gtk(p, v);
+    if (toggled) schedule_restack(p); else if (moved) place_or_allocate(p, v);
   }
 }
 
@@ -589,7 +581,7 @@ void NvGtkHost::update_sticky_for_scroller(uint32_t scroller_id, float sx, float
   sticky_index_.update_scroller(scroller_id, sx, sy, [&](uint32_t nid, float dx, float dy) {
     if (auto* s = tree_.find(nid); s && *s && (*s)->widget != nullptr) {
       (*s)->sticky_dx = dx; (*s)->sticky_dy = dy;
-      if (GtkWidget* p = gtk_widget_get_parent((*s)->widget)) place_or_alloc_gtk(p, **s);
+      if (GtkWidget* p = gtk_widget_get_parent((*s)->widget)) place_or_allocate(p, **s);
     }
   });
 }

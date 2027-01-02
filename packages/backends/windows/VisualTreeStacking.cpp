@@ -13,28 +13,11 @@ void NvWinVisualTree::clear_stacking_state() {
   root_ordered_ = false;
   root_ordered_known_ = false;
   pending_resort_.clear();
-  promoted_nodes_.clear();
-  promoted_by_host_.clear();
-  stacking_candidates_.clear();
-  stacking_candidates_scratch_.clear();
-  comp_anim_sc_nodes_.clear();
-  any_stacking_dirty_in_sync_ = false;
-}
-
-void NvWinVisualTree::begin_stacking_sync(const host::SceneReader& scene) {
-  const bool has_stacking = !promoted_nodes_.empty() || !stacking_candidates_.empty();
-  any_stacking_dirty_in_sync_ = has_stacking && (!scene.moved_indices().empty() || !scene.removed_ids().empty());
-}
-
-void NvWinVisualTree::set_promoted_host(WinNodeVisual& v, uint32_t next_host) {
-  host::set_promoted_host_in(v.id, v.stacking_host_id, next_host, promoted_nodes_, promoted_by_host_);
+  clear_stacking();
 }
 
 void NvWinVisualTree::forget_stacking_node(uint32_t nid, WinNodeVisual* v) {
-  host::forget_stacking_node_in(
-      nid, v != nullptr ? &v->stacking_host_id : nullptr, promoted_nodes_, promoted_by_host_,
-      stacking_candidates_, [&](uint32_t hid) { schedule_resort(hid); });
-  comp_anim_sc_nodes_.erase(nid);
+  StackingState::forget_stacking_node(nid, v, [&](uint32_t hid) { schedule_resort(hid); });
 }
 
 void NvWinVisualTree::schedule_resort(uint32_t host_id) {

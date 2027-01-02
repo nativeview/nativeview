@@ -13,12 +13,6 @@ namespace nv::gtk {
 
 namespace {
 
-void place_or_alloc_child(GtkWidget* p, GtkNodeView& n) {
-  const NvLayoutRect& loc = n.effective_local();
-  if (GTK_IS_FIXED(p)) place_in_fixed(p, n, loc.x + n.sticky_dx, loc.y + n.sticky_dy);
-  else gtk_widget_queue_allocate(p);
-}
-
 GtkWidget* container_for_host_id(host::RetainedTree<NvGtkHost::Adapter>& tree,
                                  GtkWidget* root_widget, uint32_t host_id) noexcept {
   if (host_id == 0u || host::node_index(host_id) == host::kRootIndex) return root_widget;
@@ -39,17 +33,6 @@ const GtkNodeView* NvGtkHost::logical_parent_of(const GtkNodeView* v) const noex
     return *found;
   }
   return nullptr;
-}
-
-void NvGtkHost::set_promoted_host(GtkNodeView& v, uint32_t next_host) {
-  host::set_promoted_host_in(v.id, v.stacking_host_id, next_host, promoted_nodes_, promoted_by_host_);
-}
-
-void NvGtkHost::forget_stacking_node(uint32_t nid, GtkNodeView* v) {
-  host::forget_stacking_node_in(
-      nid, v != nullptr ? &v->stacking_host_id : nullptr, promoted_nodes_, promoted_by_host_,
-      stacking_candidates_, [](uint32_t) {});
-  comp_anim_sc_nodes_.erase(nid);
 }
 
 void NvGtkHost::schedule_restack(GtkWidget* p) {
@@ -112,7 +95,7 @@ void NvGtkHost::restack_parent_with_scene(GtkWidget* p, const host::SceneReader*
       placed_label = true;
     }
     if (gtk_widget_get_prev_sibling(k->widget) != prev) gtk_widget_insert_after(k->widget, p, prev);
-    place_or_alloc_child(p, *k);
+    place_or_allocate(p, *k);
     prev = k->widget;
   }
   if (!placed_label && gtk_widget_get_prev_sibling(own_lbl) != prev) gtk_widget_insert_after(own_lbl, p, prev);
@@ -185,7 +168,7 @@ void NvGtkHost::reconcile_stacking_promotions(const host::SceneReader& scene) {
             gtk_internal::detach_from_parent(v->widget);
             gtk_widget_insert_after(v->widget, dst, nullptr);
           }
-          place_or_alloc_child(dst, *v);
+          place_or_allocate(dst, *v);
           mark_scroll_extents(dst);
           schedule_restack(dst);
         } else {
@@ -195,7 +178,7 @@ void NvGtkHost::reconcile_stacking_promotions(const host::SceneReader& scene) {
             gtk_internal::detach_from_parent(v->widget);
             gtk_widget_insert_after(v->widget, dst, nullptr);
           }
-          place_or_alloc_child(dst, *v);
+          place_or_allocate(dst, *v);
           mark_scroll_extents(dst);
           schedule_restack(dst);
         }
@@ -207,7 +190,7 @@ void NvGtkHost::reconcile_stacking_promotions(const host::SceneReader& scene) {
           gtk_widget_insert_after(v->widget, dst, nullptr);
           schedule_restack(dst);
         }
-        place_or_alloc_child(dst, *v);
+        place_or_allocate(dst, *v);
       }
     }
   }

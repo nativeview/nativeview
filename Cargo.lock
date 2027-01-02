@@ -4677,6 +4677,7 @@ dependencies = [
  "nativeview-hybrid-macros",
  "nativeview-interop",
  "nativeview-module-build",
+ "nativeview-physics",
  "nativeview-test-support",
  "nativeview-workspace-hack",
 ]

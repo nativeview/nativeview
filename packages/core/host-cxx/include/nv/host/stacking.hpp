@@ -18,6 +18,9 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace nv::host {
@@ -413,6 +416,54 @@ inline void forget_stacking_node_in(uint32_t node_id, uint32_t* host_slot, Set& 
   }
   stacking_candidates.erase(node_id);
 }
+
+/// What a host with native views remembers about CSS `z-index` promotion between two frames. A host
+/// derives from it; its node handle has an `id` and a `stacking_host_id`.
+struct StackingState {
+  std::unordered_set<uint32_t> promoted_nodes_;
+  std::unordered_map<uint32_t, std::vector<uint32_t>> promoted_by_host_;
+  std::unordered_set<uint32_t> stacking_candidates_;
+  std::vector<uint32_t> stacking_candidates_scratch_;
+  std::unordered_set<uint32_t> comp_anim_sc_nodes_;
+  bool any_stacking_dirty_in_sync_ = false;
+
+  /// `true` while a node is promoted or could be: only then can another change move one.
+  [[nodiscard]] bool has_stacking() const noexcept {
+    return !promoted_nodes_.empty() || !stacking_candidates_.empty();
+  }
+
+  /// The promotions have to be worked out again in this sync, if there are any.
+  void mark_stacking_dirty() noexcept {
+    if (has_stacking()) any_stacking_dirty_in_sync_ = true;
+  }
+
+  /// Starts a sync: moved and removed nodes change the promotions.
+  void begin_stacking_sync(const SceneReader& scene) {
+    any_stacking_dirty_in_sync_ = false;
+    if (!scene.moved_indices().empty() || !scene.removed_ids().empty()) mark_stacking_dirty();
+  }
+
+  template <class Node>
+  void set_promoted_host(Node& v, uint32_t next_host) {
+    set_promoted_host_in(v.id, v.stacking_host_id, next_host, promoted_nodes_, promoted_by_host_);
+  }
+
+  /// Forgets the removed node `nid` (`v` if its view still exists) and tells `on_host_affected`
+  /// every host that loses a promoted child.
+  template <class Node, class OnHostAffected>
+  void forget_stacking_node(uint32_t nid, Node* v, OnHostAffected&& on_host_affected) {
+    forget_stacking_node_in(nid, v != nullptr ? &v->stacking_host_id : nullptr, promoted_nodes_, promoted_by_host_,
+                            stacking_candidates_, std::forward<OnHostAffected>(on_host_affected));
+    comp_anim_sc_nodes_.erase(nid);
+  }
+  template <class Node>
+  void forget_stacking_node(uint32_t nid, Node* v) {
+    forget_stacking_node(nid, v, [](uint32_t) {});
+  }
+
+  /// Forgets everything (the scene goes away).
+  void clear_stacking() { *this = StackingState{}; }
+};
 
 /// Classifies `idx`, updates `(paint_rank, layout_order, barrier_bits)`, maintains candidate /
 /// dirty tracking, and returns `true` iff `paint_rank` or `layout_order` changed.

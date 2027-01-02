@@ -25,7 +25,7 @@ inline double haversine_m(double lat1, double lon1, double lat2, double lon2) {
   return 2.0 * 6371008.8 * std::asin(std::sqrt(a < 0.0 ? 0.0 : (a > 1.0 ? 1.0 : a)));
 }
 
-class UnsupportedProvider : public hybrid::LocationProvider {
+class UnsupportedLocation : public hybrid::LocationProvider {
  public:
   template <class T> using Done = std::function<void(int32_t, T)>;
   hybrid::AuthorizationStatus authorizationStatus(NvSurfaceToken) override {

@@ -370,7 +370,7 @@ void NvQtWidget::Impl::Adapter::destroy(uint32_t id, QtNodeView*& v) {
   }
   host->sticky_index_.erase(id);
   host->forget_stacking_node(id, v);
-  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
+  host->mark_stacking_dirty();
   QWidget* w = detach_unmounted(id, v);
   if (w == nullptr) return;
   if (host->tearing_down_) delete w; else w->deleteLater();
@@ -403,7 +403,7 @@ void NvQtWidget::Impl::Adapter::set_children(const host::NodeGeometry&, QtNodeVi
       }
     }
   }
-  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
+  host->mark_stacking_dirty();
   // Node widgets no longer in this parent's scene children are stale here (walked over a
   // snapshot: `setParent(nullptr)` removes them from the live list).
   const QObjectList children = container->children();

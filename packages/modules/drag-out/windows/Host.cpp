@@ -16,8 +16,6 @@
 namespace nv::drag_out {
 namespace {
 
-std::wstring utf8_to_wide(std::string_view s) { return nv::host::utf8_to_wstring_lossy(s); }
-
 DWORD ole_effects(uint8_t m) noexcept {
   return ((m & kAllowCopy) ? DROPEFFECT_COPY : 0) | ((m & kAllowMove) ? DROPEFFECT_MOVE : 0) |
          ((m & kAllowLink) ? DROPEFFECT_LINK : 0);
@@ -141,17 +139,17 @@ std::vector<FormatEntry> build_entries(const hybrid::DragOutRequest& req) {
     if (item.filename && !safe_filename(*item.filename)) return {};
     if (item.kind == hybrid::DragItemKind::Text && item.text && !item.text->empty()) {
       if (!text_buf.empty()) text_buf += L"\r\n";
-      text_buf += utf8_to_wide(*item.text);
+      text_buf += nv::host::utf8_to_wstring_lossy(*item.text);
     } else if (item.kind == hybrid::DragItemKind::Uri && item.text && allowed_drag_uri(*item.text)) {
       if (!text_buf.empty()) text_buf += L"\r\n";
-      text_buf += utf8_to_wide(*item.text);
+      text_buf += nv::host::utf8_to_wstring_lossy(*item.text);
     } else if (item.kind == hybrid::DragItemKind::File && item.text) {
       const auto path = local_file_path(*item.text); if (!path) return {};
-      files_buf += utf8_to_wide(*path); files_buf.push_back(L'\0');
+      files_buf += nv::host::utf8_to_wstring_lossy(*path); files_buf.push_back(L'\0');
     } else if ((item.kind == hybrid::DragItemKind::Image || item.kind == hybrid::DragItemKind::Bytes) && !item.bytes.empty()) {
-      vfiles.emplace_back(utf8_to_wide(item.filename.value_or(item.kind == hybrid::DragItemKind::Image ? "image.png" : "data.bin")), item.bytes);
+      vfiles.emplace_back(nv::host::utf8_to_wstring_lossy(item.filename.value_or(item.kind == hybrid::DragItemKind::Image ? "image.png" : "data.bin")), item.bytes);
       if (!item.mimeType.empty()) {
-        if (UINT cf = RegisterClipboardFormatW(utf8_to_wide(item.mimeType).c_str()))
+        if (UINT cf = RegisterClipboardFormatW(nv::host::utf8_to_wstring_lossy(item.mimeType).c_str()))
           out.push_back({{static_cast<CLIPFORMAT>(cf), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL}, item.bytes});
       }
     }

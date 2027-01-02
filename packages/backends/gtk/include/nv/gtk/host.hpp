@@ -13,6 +13,7 @@
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>
 #include <nv/host/retained_tree.hpp>
+#include <nv/host/stacking.hpp>
 #include <nv/host/sticky.hpp>
 #include <nv/host/platform/glib_helpers.hpp>
 
@@ -94,7 +95,7 @@ using host::reveal_delta;
 /// `GtkNativeViewComponent` plugins. Scoped CSS for visuals and inherited typography, GTK
 /// accessible roles/properties/states, Pango text measurement fed to layout, press / focus /
 /// scroll / table events, live resize, and hot-reload / paired / app-state lifecycles.
-class NvGtkHost {
+class NvGtkHost : private host::StackingState {
  public:
   using EventCallback = host::HostSession::EventSink;
 
@@ -491,21 +492,13 @@ class NvGtkHost {
   void restack_parent_with_scene(GtkWidget* p, const host::SceneReader* scene);
   void sync_stacking_rank(GtkNodeView& v, uint32_t index);
   void sync_ordered_container(uint32_t idx, bool& flag, bool& known);
-  void set_promoted_host(GtkNodeView& v, uint32_t next_host);
-  void forget_stacking_node(uint32_t nid, GtkNodeView* v);
   [[nodiscard]] const GtkNodeView* logical_parent_of(const GtkNodeView* v) const noexcept;
   void sort_stacked_views(std::vector<GtkNodeView*>& kids, const host::SceneReader* scene) const;
   void reconcile_stacking_promotions(const host::SceneReader& scene);
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};
   host::StickyScrollIndex sticky_index_;
-  std::unordered_set<uint32_t> promoted_nodes_;
-  std::unordered_map<uint32_t, std::vector<uint32_t>> promoted_by_host_;
-  std::unordered_set<uint32_t> stacking_candidates_;
-  std::vector<uint32_t> stacking_candidates_scratch_;
-  std::unordered_set<uint32_t> comp_anim_sc_nodes_;
   std::unordered_set<GtkWidget*> pending_restack_;
-  bool any_stacking_dirty_in_sync_ = false;
   bool root_ordered_container_ = false, root_ordered_known_ = false;
   std::vector<GtkNodeView*> dirty_scroll_extents_;  // each once (`GtkNodeView::extents_dirty`)
   std::vector<GtkNodeView*> pending_scroll_requests_;

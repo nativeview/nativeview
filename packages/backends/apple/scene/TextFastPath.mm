@@ -2,6 +2,9 @@
 #import <nv/apple/support.h>
 #import <nv/apple/text_layout.h>
 
+#include <nv/host/platform/apple_cg.h>
+#include <nv/host/utf16.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -62,17 +65,6 @@ inline void nv_rgba_to_components(uint32_t rgba, CGFloat &r, CGFloat &g, CGFloat
   a = static_cast<CGFloat>((rgba >> 24u) & 0xFFu) / 255.0;
 }
 
-inline bool is_strong_rtl_unichar(unichar ch) noexcept {
-  return (ch >= 0x0590u && ch <= 0x08FFu) || ch == 0x200Fu ||
-         (ch >= 0xFB1Du && ch <= 0xFDFFu) || (ch >= 0xFE70u && ch <= 0xFEFFu);
-}
-
-inline bool is_strong_ltr_unichar(unichar ch) noexcept {
-  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= 0x00C0u && ch <= 0x02AFu) ||
-         (ch >= 0x0370u && ch <= 0x052Fu) || ch == 0x200Eu ||
-         (ch >= 0x3040u && ch <= 0x9FFFu) || (ch >= 0xAC00u && ch <= 0xD7AFu);
-}
-
 struct StringScan { bool eligible = true; bool firstStrongRtl = false; };
 
 /// Single-pass scan for hard breaks and BiDi runs matching `TextLayout.mm`'s `is_paragraph_rtl`.
@@ -87,10 +79,10 @@ StringScan scan_single_line_string(NSString *str) {
       res.eligible = false;
       return res;
     }
-    if (is_strong_rtl_unichar(c)) {
+    if (nv::host::is_strong_rtl_unit(c)) {
       if (!haveFirst) { haveFirst = true; res.firstStrongRtl = true; }
       sawRtl = true;
-    } else if (is_strong_ltr_unichar(c)) {
+    } else if (nv::host::is_strong_ltr_unit(c)) {
       if (!haveFirst) { haveFirst = true; res.firstStrongRtl = false; }
       sawLtr = true;
     }
@@ -388,16 +380,6 @@ void draw_resolved_single_line(CGContextRef ctx, NvAppleSingleLineEntry *entry, 
 }
 @end
 
-static CGColorSpaceRef nv_srgb_color_space(void) {
-  static CGColorSpaceRef srgbSpace = NULL;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    srgbSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    if (srgbSpace == NULL) srgbSpace = CGColorSpaceCreateDeviceRGB();
-  });
-  return srgbSpace;
-}
-
 static void nv_assign_raster_contents(CALayer *layer, CGImageRef img, CGSize boundsSize, CGFloat scale) {
   const CGFloat imgW = static_cast<CGFloat>(CGImageGetWidth(img));
   const CGFloat imgH = static_cast<CGFloat>(CGImageGetHeight(img));
@@ -559,7 +541,7 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
     const size_t w = static_cast<size_t>(pxW), h = static_cast<size_t>(pxH);
     const size_t bpr = ((w * 4u) + 15u) & ~static_cast<size_t>(15u);
     CGContextRef ctx = CGBitmapContextCreate(
-        NULL, w, h, 8u, bpr, nv_srgb_color_space(),
+        NULL, w, h, 8u, bpr, nv_cg_srgb_space(),
         static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) | static_cast<uint32_t>(kCGBitmapByteOrderDefault));
     if (ctx != NULL) {
       if (self.contentsAreFlipped) { CGContextTranslateCTM(ctx, 0.0, static_cast<CGFloat>(h)); CGContextScaleCTM(ctx, scale, -scale); }

@@ -238,7 +238,7 @@ std::unique_ptr<hybrid::PrintProvider> make_windows_host(NvDirectEventSink) {
 #else
 namespace nv::print {
 std::unique_ptr<hybrid::PrintProvider> make_windows_host(NvDirectEventSink) {
-  return std::make_unique<Unavailable>();
+  return std::make_unique<PrintUnavailable>();
 }
 }  // namespace nv::print
 #endif

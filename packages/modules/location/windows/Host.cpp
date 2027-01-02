@@ -3,6 +3,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #if __has_include(<winrt/Windows.Devices.Geolocation.h>)
+#include <nv/host/platform/winrt_apartment.hpp>
 #include <winrt/Windows.Devices.Geolocation.h>
 #include <winrt/Windows.Foundation.h>
 #if __has_include(<winrt/Windows.Security.Authorization.AppCapabilityAccess.h>)
@@ -28,11 +29,6 @@ using hybrid::WatchConfig;
 
 #if NV_HAS_WINRT_GEOLOCATION
 namespace geo = winrt::Windows::Devices::Geolocation;
-
-static void ensure_winrt_apartment() {
-  try { winrt::init_apartment(winrt::apartment_type::multi_threaded); }
-  catch (const winrt::hresult_error& e) { if (e.code() != RPC_E_CHANGED_MODE) throw; }
-}
 
 static AuthorizationStatus translate_access(geo::GeolocationAccessStatus status) {
   switch (status) {
@@ -89,7 +85,7 @@ class WindowsLocationHost final : public hybrid::LocationProvider {
     }
     std::lock_guard wlock(winrt_mu_);
     if (!active) { revoker_.revoke(); return; }
-    ensure_winrt_apartment();
+    nv::host::ensure_winrt_apartment();
     if (!locator_) locator_ = geo::Geolocator();
     locator_.DesiredAccuracy(best >= Accuracy::High ? geo::PositionAccuracy::High : geo::PositionAccuracy::Default);
     locator_.MovementThreshold(min_dist);
@@ -138,7 +134,7 @@ class WindowsLocationHost final : public hybrid::LocationProvider {
   AuthorizationStatus authorizationStatus(NvSurfaceToken) override {
 #if NV_HAS_WINRT_CAP
     try {
-      ensure_winrt_apartment();
+      nv::host::ensure_winrt_apartment();
       using namespace winrt::Windows::Security::Authorization::AppCapabilityAccess;
       const auto acc = AppCapability::Create(L"location").CheckAccess();
       const auto cur = acc == AppCapabilityAccessStatus::Allowed ? AuthorizationStatus::Granted
@@ -157,7 +153,7 @@ class WindowsLocationHost final : public hybrid::LocationProvider {
   void requestAuthorization(NvSurfaceToken, uint64_t id, bool, Done<AuthorizationStatus> done) override {
     auto flag = state_->cancels->register_or_suppress(id); if (!flag) return;
     try {
-      ensure_winrt_apartment();
+      nv::host::ensure_winrt_apartment();
       auto op = geo::Geolocator::RequestAccessAsync();
       { std::lock_guard lock(state_->mu); state_->active_ops.emplace(id, op); }
       std::weak_ptr<State> weak = state_;
@@ -177,7 +173,7 @@ class WindowsLocationHost final : public hybrid::LocationProvider {
   void currentPosition(NvSurfaceToken, uint64_t id, Accuracy acc, uint32_t timeout_ms, Done<LocationFix> done) override {
     auto flag = state_->cancels->register_or_suppress(id); if (!flag) return;
     try {
-      ensure_winrt_apartment();
+      nv::host::ensure_winrt_apartment();
       geo::Geolocator loc;
       loc.DesiredAccuracy(acc >= Accuracy::High ? geo::PositionAccuracy::High : geo::PositionAccuracy::Default);
       auto op = timeout_ms > 0 ? loc.GetGeopositionAsync(std::chrono::seconds(0), std::chrono::milliseconds(timeout_ms)) : loc.GetGeopositionAsync();
@@ -240,7 +236,7 @@ std::unique_ptr<hybrid::LocationProvider> make_windows_host(NvDirectEventSink si
 #if NV_HAS_WINRT_GEOLOCATION
   return std::make_unique<WindowsLocationHost>(sink);
 #else
-  (void)sink; return std::make_unique<UnsupportedProvider>();
+  (void)sink; return std::make_unique<UnsupportedLocation>();
 #endif
 }
 }  // namespace nv::location

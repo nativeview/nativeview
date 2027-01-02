@@ -116,7 +116,7 @@ std::unique_ptr<hybrid::BiometricsProvider> make_windows_host(NvDirectEventSink)
 #if NV_HAS_HELLO
   return std::make_unique<Hello>();
 #else
-  return std::make_unique<Unavailable>();
+  return std::make_unique<BiometricsUnavailable>();
 #endif
 }
 }  // namespace nv::biometrics

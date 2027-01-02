@@ -82,8 +82,6 @@ bool ensure_accessory_popup_class() {
   return registered;
 }
 
-std::wstring utf8_to_wide(std::string_view utf8) { return nv::host::utf8_to_wstring_lossy(utf8); }
-
 void build_win32_menu(HMENU menu, const std::vector<nv::context_menu::MenuItem>& items,
                       const nv::context_menu::DeferredPayload& deferred, UINT& next_cmd,
                       std::unordered_map<UINT, uint32_t>& cmd_to_item, std::vector<uint32_t>& pending_deferred,
@@ -103,17 +101,17 @@ void build_win32_menu(HMENU menu, const std::vector<nv::context_menu::MenuItem>&
       UINT flags = MF_STRING | (it.is_disabled() ? (MF_GRAYED | MF_DISABLED) : 0u) | (it.state == nv::context_menu::MenuItemState::On ? MF_CHECKED : 0u);
       std::string label = (it.state == nv::context_menu::MenuItemState::Mixed) ? ("\u2212 " + it.title) : it.title;
       const UINT cmd = next_cmd++; cmd_to_item[cmd] = it.id;
-      ::AppendMenuW(menu, flags, cmd, utf8_to_wide(label).c_str());
+      ::AppendMenuW(menu, flags, cmd, nv::host::utf8_to_wstring_lossy(label).c_str());
     } else if (it.kind == nv::context_menu::kElementSubmenu) {
       if (it.is_display_inline()) {
         ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        if (!it.title.empty()) ::AppendMenuW(menu, MF_STRING | MF_GRAYED | MF_DISABLED, 0, utf8_to_wide(it.title).c_str());
+        if (!it.title.empty()) ::AppendMenuW(menu, MF_STRING | MF_GRAYED | MF_DISABLED, 0, nv::host::utf8_to_wstring_lossy(it.title).c_str());
         build_win32_menu(menu, it.children, deferred, next_cmd, cmd_to_item, pending_deferred, depth + 1u, visited);
         ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
       } else {
         HMENU sub = ::CreatePopupMenu();
         build_win32_menu(sub, it.children, deferred, next_cmd, cmd_to_item, pending_deferred, depth + 1u, visited);
-        ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), utf8_to_wide(it.title).c_str());
+        ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), nv::host::utf8_to_wstring_lossy(it.title).c_str());
       }
     }
   }
@@ -387,7 +385,7 @@ void WinContextMenuComponent::present_popup(nv::win::WinNativeSyncContext& ctx, 
   std::vector<uint32_t> pending_deferred;
   std::unordered_set<uint32_t> visited;
   if (!it->second.state.spec.title.empty()) {
-    const std::wstring hdr = utf8_to_wide(it->second.state.spec.title);
+    const std::wstring hdr = nv::host::utf8_to_wstring_lossy(it->second.state.spec.title);
     ::AppendMenuW(menu, MF_STRING | MF_GRAYED | MF_DISABLED, 0, hdr.c_str());
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   }

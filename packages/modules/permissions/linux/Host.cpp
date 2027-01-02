@@ -158,7 +158,7 @@ std::unique_ptr<hybrid::PermissionsProvider> make_linux_host(NvDirectEventSink s
 }  // namespace nv::permissions
 #else
 namespace nv::permissions {
-class Unavailable final : public hybrid::PermissionsProvider {
+class PermissionsUnavailable final : public hybrid::PermissionsProvider {
  public:
   void check(NvSurfaceToken, uint64_t, hybrid::Permission, Answer done) override {
     done(NV_MOD_OK, hybrid::PermissionState::Unsupported);
@@ -169,7 +169,7 @@ class Unavailable final : public hybrid::PermissionsProvider {
   void openAppSettings(NvSurfaceToken, uint64_t, Settings done) override { done(NV_MOD_OK, false); }
 };
 std::unique_ptr<hybrid::PermissionsProvider> make_linux_host(NvDirectEventSink) {
-  return std::make_unique<Unavailable>();
+  return std::make_unique<PermissionsUnavailable>();
 }
 }  // namespace nv::permissions
 #endif

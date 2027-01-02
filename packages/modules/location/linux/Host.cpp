@@ -255,6 +255,6 @@ std::unique_ptr<hybrid::LocationProvider> make_linux_host(NvDirectEventSink sink
 }  // namespace nv::location
 #else
 namespace nv::location {
-std::unique_ptr<hybrid::LocationProvider> make_linux_host(NvDirectEventSink) { return std::make_unique<UnsupportedProvider>(); }
+std::unique_ptr<hybrid::LocationProvider> make_linux_host(NvDirectEventSink) { return std::make_unique<UnsupportedLocation>(); }
 }  // namespace nv::location
 #endif

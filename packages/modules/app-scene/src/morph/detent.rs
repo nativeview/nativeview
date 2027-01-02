@@ -4,6 +4,8 @@
 //!
 //! Zero heap allocations in steady-state ticks (inline fixed-capacity detent table).
 
+use nativeview_abi::num::{finite_non_neg_f32, finite_or_f32, positive_or_f32};
+use nativeview_physics::{SpringSpec, SpringState};
 use nativeview_interop::{
     compute_flyout_placement, snap_rect_to_scale, BarEdge, WindowRect,
     DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
@@ -12,8 +14,7 @@ use nativeview_interop::{
 use crate::convert::edge_to_interop;
 use crate::spec::{FlyoutEdge, ScreenRect};
 
-use super::anchor::{sanitize_f, sanitize_non_neg, sanitize_pos, ScreenAnchorRect};
-use super::spring::{MorphSpringSpec, MorphSpringState};
+use super::anchor::ScreenAnchorRect;
 
 /// Maximum number of detents stored inline per [`DetentMorphEngine`] (zero heap allocation).
 pub const MAX_MORPH_DETENTS: usize = 8;
@@ -64,10 +65,10 @@ impl DetentSpec {
     #[inline]
     fn sanitized(self) -> Self {
         Self {
-            kind: self.kind, width: sanitize_pos(self.width, 200.0), height: sanitize_pos(self.height, 44.0),
-            corner_radius: sanitize_non_neg(self.corner_radius),
-            squircle_continuity: sanitize_f(self.squircle_continuity, 1.0).clamp(0.0, 1.0),
-            vibrancy_alpha: sanitize_f(self.vibrancy_alpha, 0.92).clamp(0.0, 1.0),
+            kind: self.kind, width: positive_or_f32(self.width, 200.0), height: positive_or_f32(self.height, 44.0),
+            corner_radius: finite_non_neg_f32(self.corner_radius),
+            squircle_continuity: finite_or_f32(self.squircle_continuity, 1.0).clamp(0.0, 1.0),
+            vibrancy_alpha: finite_or_f32(self.vibrancy_alpha, 0.92).clamp(0.0, 1.0),
         }
     }
 }
@@ -75,7 +76,7 @@ impl DetentSpec {
 /// Configuration for [`DetentMorphEngine`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DetentMorphConfig {
-    pub spring: MorphSpringSpec,
+    pub spring: SpringSpec,
     pub anchor_gap_px: f32,
     pub screen_margin_px: f32,
     pub rubber_band_limit: f32,
@@ -88,7 +89,7 @@ impl Default for DetentMorphConfig {
     #[inline]
     fn default() -> Self {
         Self {
-            spring: MorphSpringSpec::from_duration_bounce(0.36, 0.14),
+            spring: SpringSpec::from_duration_bounce(0.36, 0.14),
             anchor_gap_px: DEFAULT_FLYOUT_ANCHOR_GAP_PX,
             screen_margin_px: DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
             rubber_band_limit: 0.35,
@@ -106,8 +107,8 @@ pub fn project_detent(pos: f32, vel: f32, detents: &[f32], projection_time_s: f3
     if detents.is_empty() {
         return 0;
     }
-    let p = sanitize_f(pos, detents[0]);
-    let v = sanitize_f(vel, 0.0);
+    let p = finite_or_f32(pos, detents[0]);
+    let v = finite_or_f32(vel, 0.0);
     let horizon = if projection_time_s.is_finite() && projection_time_s >= 0.0 {
         projection_time_s
     } else {
@@ -176,7 +177,7 @@ pub struct DetentMorphEngine {
     config: DetentMorphConfig,
     detents: [DetentSpec; MAX_MORPH_DETENTS],
     detent_count: usize,
-    spring: MorphSpringState,
+    spring: SpringState,
     target_detent: usize,
     scrubbing: bool,
     raw_scrub_progress: f32,
@@ -252,7 +253,7 @@ impl DetentMorphEngine {
             config,
             detents: table,
             detent_count: count,
-            spring: MorphSpringState::settled(init as f32),
+            spring: SpringState::settled(init as f32),
             target_detent: init,
             scrubbing: false,
             raw_scrub_progress: init as f32,
@@ -504,7 +505,7 @@ impl DetentMorphEngine {
 
         let (placed_rect, resolved_edge) = if !self.anchor.is_exact {
             // Wayland or unknown anchor: align cleanly along the reported bar edge inside work area.
-            let margin = sanitize_non_neg(self.config.screen_margin_px);
+            let margin = finite_non_neg_f32(self.config.screen_margin_px);
             let avail_w = (work.width - margin * 2.0).max(1.0);
             let avail_h = (work.height - margin * 2.0).max(1.0);
             let cw = w.min(avail_w);
@@ -556,7 +557,7 @@ impl DetentMorphEngine {
                 && matches!(placed.resolved_edge, nativeview_interop::FlyoutEdge::Bottom | nativeview_interop::FlyoutEdge::Top)
             {
                 let margin = if work.width > self.config.screen_margin_px * 2.0 {
-                    sanitize_non_neg(self.config.screen_margin_px)
+                    finite_non_neg_f32(self.config.screen_margin_px)
                 } else {
                     0.0
                 };

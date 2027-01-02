@@ -53,17 +53,6 @@ void NvQtWidget::Impl::sync_promoted_disabled_states() {
   }
 }
 
-void NvQtWidget::Impl::set_promoted_host(QtNodeView& v, uint32_t next_host) {
-  host::set_promoted_host_in(v.id, v.stacking_host_id, next_host, promoted_nodes_, promoted_by_host_);
-}
-
-void NvQtWidget::Impl::forget_stacking_node(uint32_t nid, QtNodeView* v) {
-  host::forget_stacking_node_in(
-      nid, v != nullptr ? &v->stacking_host_id : nullptr, promoted_nodes_, promoted_by_host_,
-      stacking_candidates_, [](uint32_t) {});
-  comp_anim_sc_nodes_.erase(nid);
-}
-
 void NvQtWidget::Impl::apply_visibility(QtNodeView& v, bool display_none, bool visibility_hidden) {
   const bool next_vis = !display_none && !visibility_hidden;
   const bool changed = v.display_none != display_none || v.visible != next_vis;

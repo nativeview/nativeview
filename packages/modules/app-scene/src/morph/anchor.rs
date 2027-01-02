@@ -1,17 +1,13 @@
 //! Live screen-coordinate anchor geometry ([`ScreenAnchorRect`]) bridging desktop tray / status
 //! bar items into multi-monitor, notch/taskbar-clamped, and RTL-aware flyout & morph placement.
 
-use core::mem::{offset_of, size_of};
-
+use nativeview_abi::num::{finite_non_neg_f32, finite_or_f32, positive_or_f32};
 use nativeview_interop::BarEdge;
 
 use crate::spec::{DisplayInfo, ScreenRect};
 
 /// Live screen-coordinate anchor rect carrying monitor work-area bounds, display scale, bar edge,
 /// exactness, and RTL layout direction for cross-surface flyout & detent morph positioning.
-///
-/// Matches `nativeview_desktop_menu::ScreenAnchorRect` byte-for-byte (44-byte `#[repr(C)]` POD).
-#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScreenAnchorRect {
     pub rect: ScreenRect,
@@ -21,34 +17,6 @@ pub struct ScreenAnchorRect {
     pub bar_edge: BarEdge,
     pub is_exact: bool,
     pub is_rtl: bool,
-    /// Explicit padding byte (always `0`) for canonical 44-byte C-ABI parity with `desktop-menu`.
-    pub reserved: u8,
-}
-
-const _: () = {
-    assert!(size_of::<ScreenAnchorRect>() == 44);
-    assert!(offset_of!(ScreenAnchorRect, work_area) == 16);
-    assert!(offset_of!(ScreenAnchorRect, scale_factor) == 32);
-    assert!(offset_of!(ScreenAnchorRect, display_id) == 36);
-    assert!(offset_of!(ScreenAnchorRect, bar_edge) == 40);
-    assert!(offset_of!(ScreenAnchorRect, is_exact) == 41);
-    assert!(offset_of!(ScreenAnchorRect, is_rtl) == 42);
-    assert!(offset_of!(ScreenAnchorRect, reserved) == 43);
-};
-
-#[inline]
-pub(super) fn sanitize_f(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() { v } else { fallback }
-}
-
-#[inline]
-pub(super) fn sanitize_pos(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { fallback }
-}
-
-#[inline]
-pub(super) fn sanitize_non_neg(v: f32) -> f32 {
-    if v.is_finite() && v >= 0.0 { v } else { 0.0 }
 }
 
 impl ScreenAnchorRect {
@@ -73,7 +41,6 @@ impl ScreenAnchorRect {
             bar_edge,
             is_exact,
             is_rtl,
-            reserved: 0,
         }
         .sanitized()
     }
@@ -121,10 +88,10 @@ impl ScreenAnchorRect {
         is_exact: bool,
         is_rtl: bool,
     ) -> Self {
-        let rx = sanitize_f(rect.x, 0.0);
-        let ry = sanitize_f(rect.y, 0.0);
-        let rw = sanitize_non_neg(rect.width);
-        let rh = sanitize_non_neg(rect.height);
+        let rx = finite_or_f32(rect.x, 0.0);
+        let ry = finite_or_f32(rect.y, 0.0);
+        let rw = finite_non_neg_f32(rect.width);
+        let rh = finite_non_neg_f32(rect.height);
         let cx = rx + rw * 0.5;
         let cy = ry + rh * 0.5;
         let chosen = displays
@@ -163,23 +130,22 @@ impl ScreenAnchorRect {
     #[must_use]
     #[inline]
     pub fn sanitized(self) -> Self {
-        let wx = sanitize_f(self.work_area.x, 0.0);
-        let wy = sanitize_f(self.work_area.y, 0.0);
-        let ww = sanitize_pos(self.work_area.width, 1440.0);
-        let wh = sanitize_pos(self.work_area.height, 900.0);
-        let rw = sanitize_non_neg(self.rect.width);
-        let rh = sanitize_non_neg(self.rect.height);
-        let rx = sanitize_f(self.rect.x, wx + (ww - rw) * 0.5);
-        let ry = sanitize_f(self.rect.y, wy);
+        let wx = finite_or_f32(self.work_area.x, 0.0);
+        let wy = finite_or_f32(self.work_area.y, 0.0);
+        let ww = positive_or_f32(self.work_area.width, 1440.0);
+        let wh = positive_or_f32(self.work_area.height, 900.0);
+        let rw = finite_non_neg_f32(self.rect.width);
+        let rh = finite_non_neg_f32(self.rect.height);
+        let rx = finite_or_f32(self.rect.x, wx + (ww - rw) * 0.5);
+        let ry = finite_or_f32(self.rect.y, wy);
         Self {
             rect: ScreenRect::new(rx, ry, rw, rh),
             work_area: ScreenRect::new(wx, wy, ww, wh),
-            scale_factor: sanitize_pos(self.scale_factor, 1.0),
+            scale_factor: positive_or_f32(self.scale_factor, 1.0),
             display_id: self.display_id,
             bar_edge: self.bar_edge,
             is_exact: self.is_exact,
             is_rtl: self.is_rtl,
-            reserved: 0,
         }
     }
 

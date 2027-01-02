@@ -591,7 +591,7 @@ void NvWinVisualTree::Adapter::destroy(uint32_t id, Handle& handle) {
   }
   tree->forget_stacking_node(id, handle.get());
   tree->pending_resort_.erase(id);
-  if (!tree->promoted_nodes_.empty() || !tree->stacking_candidates_.empty()) tree->any_stacking_dirty_in_sync_ = true;
+  tree->mark_stacking_dirty();
   tree->sticky_index_.erase(id);
   handle.reset();
   ++tree->destroyed_;
@@ -613,7 +613,7 @@ void NvWinVisualTree::Adapter::set_children(const host::NodeGeometry&, Handle* p
     tree->schedule_resort(tree->root_id_);
     tree->full_damage_ = true;
   }
-  if (!tree->promoted_nodes_.empty() || !tree->stacking_candidates_.empty()) tree->any_stacking_dirty_in_sync_ = true;
+  tree->mark_stacking_dirty();
   ++tree->revision_;
 }
 

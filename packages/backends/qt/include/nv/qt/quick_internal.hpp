@@ -244,7 +244,7 @@ inline bool pick_step_3d(const QuickNodeView& v, QPointF p, const host::Mat4& pa
   return true;
 }
 
-class NvQtQuickItem::Impl final : public QtHost {
+class NvQtQuickItem::Impl final : public QtHost, private host::StackingState {
  public:
   Impl(NvQtQuickItem* owner, QtHostConfig config);
   ~Impl() override;
@@ -372,11 +372,7 @@ class NvQtQuickItem::Impl final : public QtHost {
   host::OverlayFocusRestore modal_focus_;
   std::unordered_set<QuickNodeView*> scrollers_;
   host::StickyScrollIndex sticky_index_;
-  std::unordered_set<uint32_t> promoted_nodes_, stacking_candidates_, comp_anim_sc_nodes_;
-  std::unordered_map<uint32_t, std::vector<uint32_t>> promoted_by_host_;
-  std::vector<uint32_t> stacking_candidates_scratch_;
   std::unordered_set<QuickNodeView*> pending_paint_order_;
-  bool any_stacking_dirty_in_sync_ = false;
   std::vector<QuickNodeView*> sg_dirty_;  // records to update next (null: destroyed since queued)
   std::vector<NodeSG*> sg_dead_;          // wrappers of destroyed records (deleted render-side)
   std::unordered_map<uint32_t, QAccessible::Id> a11y_ids_;
@@ -447,10 +443,8 @@ class NvQtQuickItem::Impl final : public QtHost {
  private:
   void sync_stacking(QuickNodeView& v, uint32_t idx);
   void sync_ordered_container(QuickNodeView& v, uint32_t idx);
-  void set_promoted_host(QuickNodeView& v, uint32_t next_host);
   void forget_stacking_node(uint32_t nid, QuickNodeView* v);
   void clear_stacking_state();
-  void begin_stacking_sync(const host::SceneReader& scene);
   void schedule_paint_order(QuickNodeView& v);
   void reconcile_stacking_promotions(const host::SceneReader& scene);
   void rebuild_paint_order(QuickNodeView& host_view, const host::SceneReader* scene);

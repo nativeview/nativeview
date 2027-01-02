@@ -22,10 +22,6 @@ QRectF quick_relative_rect(const host::SceneReader& scene, uint32_t idx, uint32_
 
 }  // namespace
 
-void NvQtQuickItem::Impl::set_promoted_host(QuickNodeView& v, uint32_t next_host) {
-  host::set_promoted_host_in(v.id, v.stacking_host_id, next_host, promoted_nodes_, promoted_by_host_);
-}
-
 void NvQtQuickItem::Impl::forget_stacking_node(uint32_t nid, QuickNodeView* v) {
   if (v != nullptr) {
     if (QuickNodeView* host_v = v->paint_host; host_v != nullptr) {
@@ -44,10 +40,7 @@ void NvQtQuickItem::Impl::forget_stacking_node(uint32_t nid, QuickNodeView* v) {
       promoted_by_host_.erase(hit);
     }
   }
-  host::forget_stacking_node_in(
-      nid, v != nullptr ? &v->stacking_host_id : nullptr, promoted_nodes_, promoted_by_host_,
-      stacking_candidates_, [](uint32_t) {});
-  comp_anim_sc_nodes_.erase(nid);
+  StackingState::forget_stacking_node(nid, v);
 }
 
 void NvQtQuickItem::Impl::clear_stacking_state() {
@@ -55,18 +48,8 @@ void NvQtQuickItem::Impl::clear_stacking_state() {
   root_.ordered_container = false;
   root_.ordered_container_known = false;
   sticky_index_.clear();
-  promoted_nodes_.clear();
-  promoted_by_host_.clear();
-  stacking_candidates_.clear();
-  comp_anim_sc_nodes_.clear();
+  clear_stacking();
   pending_paint_order_.clear();
-  any_stacking_dirty_in_sync_ = false;
-}
-
-void NvQtQuickItem::Impl::begin_stacking_sync(const host::SceneReader& scene) {
-  const bool has_stacking = !promoted_nodes_.empty() || !stacking_candidates_.empty();
-  any_stacking_dirty_in_sync_ =
-      has_stacking && (!scene.moved_indices().empty() || !scene.removed_ids().empty());
 }
 
 void NvQtQuickItem::Impl::schedule_paint_order(QuickNodeView& v) {

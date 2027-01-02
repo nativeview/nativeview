@@ -32,21 +32,10 @@ struct PulseApi {
 
 class LinuxAudioHost final : public PcmClipHostBase {
   PulseApi pa_;
-  std::atomic<bool> cap_stop_{false};
-  bool capturing_ = false;
-  uint32_t cap_rate_ = 16000;
-  uint8_t cap_ch_ = 1;
-  std::vector<uint8_t> cap_buf_;
-  std::thread cap_thread_;
 
  public:
   explicit LinuxAudioHost(NvDirectEventSink sink) : PcmClipHostBase(sink) {}
-  ~LinuxAudioHost() override {
-    cap_stop_.store(true);
-    if (cap_thread_.joinable()) cap_thread_.join();
-    std::lock_guard lk(mu_);
-    clips_.clear();
-  }
+  ~LinuxAudioHost() override { shut_down(); }
 
   hybrid::AudioCapabilities capabilities(NvSurfaceToken) override {
     const bool ok = pa_.available();
@@ -140,8 +129,7 @@ class LinuxAudioHost final : public PcmClipHostBase {
   }
 
   void stopCapture(NvSurfaceToken, uint64_t, std::function<void(int32_t, hybrid::CapturedAudio)> done) override {
-    cap_stop_.store(true);
-    if (cap_thread_.joinable()) cap_thread_.join();
+    stop_capture();
     hybrid::CapturedAudio out{};
     {
       std::lock_guard lk(mu_);

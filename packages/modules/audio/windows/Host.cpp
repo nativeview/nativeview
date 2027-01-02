@@ -28,12 +28,6 @@ MixFmt classify_mix(const WAVEFORMATEX* wf) noexcept {
 }
 
 class WasapiAudioHost final : public PcmClipHostBase {
-  std::atomic<bool> cap_stop_{false};
-  bool capturing_ = false;
-  uint32_t cap_rate_ = 16000;
-  uint8_t cap_ch_ = 1;
-  std::vector<uint8_t> cap_buf_;
-  std::thread cap_thread_;
 
   static bool open_endpoint(EDataFlow flow, ComPtr<IAudioClient>& client, WAVEFORMATEX** mix) {
     ComPtr<IMMDeviceEnumerator> en;
@@ -46,12 +40,7 @@ class WasapiAudioHost final : public PcmClipHostBase {
 
  public:
   explicit WasapiAudioHost(NvDirectEventSink sink) : PcmClipHostBase(sink) {}
-  ~WasapiAudioHost() override {
-    cap_stop_.store(true);
-    if (cap_thread_.joinable()) cap_thread_.join();
-    std::lock_guard lk(mu_);
-    clips_.clear();
-  }
+  ~WasapiAudioHost() override { shut_down(); }
 
   hybrid::AudioCapabilities capabilities(NvSurfaceToken) override { return {true, true, false, true, false}; }
 
@@ -176,8 +165,7 @@ class WasapiAudioHost final : public PcmClipHostBase {
   }
 
   void stopCapture(NvSurfaceToken, uint64_t, std::function<void(int32_t, hybrid::CapturedAudio)> done) override {
-    cap_stop_.store(true);
-    if (cap_thread_.joinable()) cap_thread_.join();
+    stop_capture();
     hybrid::CapturedAudio out{};
     {
       std::lock_guard lk(mu_);

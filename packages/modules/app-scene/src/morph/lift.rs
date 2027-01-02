@@ -4,11 +4,12 @@
 //! cross-surface handoff while preserving its exact layout slot geometry and interrupting cleanly
 //! back to origin with full velocity preservation (zero heap allocations in steady-state tick).
 
+use nativeview_abi::num::finite_non_neg_f32;
+use nativeview_physics::{SpringSpec, SpringState};
 use nativeview_interop::{snap_rect_to_scale, WindowRect};
 
 use crate::spec::ScreenRect;
 
-use super::spring::{MorphSpringSpec, MorphSpringState};
 
 /// Lifecycle phase of a lifted portal element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +32,7 @@ pub enum LiftPhase {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LiftConfig {
     /// Spring governing lift elevation, return-to-origin, and cross-surface flight.
-    pub spring: MorphSpringSpec,
+    pub spring: SpringSpec,
     /// Subtle pickup scale multiplier when lifted (`1.04` default).
     pub lifted_scale: f32,
     /// Optional screen work-area bounds clamping lifted flight coordinates.
@@ -44,7 +45,7 @@ impl Default for LiftConfig {
     #[inline]
     fn default() -> Self {
         Self {
-            spring: MorphSpringSpec::from_duration_bounce(0.32, 0.12),
+            spring: SpringSpec::from_duration_bounce(0.32, 0.12),
             lifted_scale: 1.04,
             work_area: None,
             scale_factor: 1.0,
@@ -83,11 +84,6 @@ fn sanitize_rect(r: ScreenRect) -> ScreenRect {
     )
 }
 
-#[inline]
-fn sanitize_non_neg(v: f32) -> f32 {
-    if v.is_finite() && v >= 0.0 { v } else { 0.0 }
-}
-
 /// Pure, sans-IO, zero-allocation controller for composable portal [`LiftController`].
 #[derive(Debug, Clone, Copy)]
 pub struct LiftController {
@@ -95,12 +91,12 @@ pub struct LiftController {
     slot_rect: ScreenRect,
     origin_radius: f32,
     phase: LiftPhase,
-    cx: MorphSpringState,
-    cy: MorphSpringState,
-    w: MorphSpringState,
-    h: MorphSpringState,
-    radius: MorphSpringState,
-    elevation: MorphSpringState,
+    cx: SpringState,
+    cy: SpringState,
+    w: SpringState,
+    h: SpringState,
+    radius: SpringState,
+    elevation: SpringState,
 }
 
 impl LiftController {
@@ -108,18 +104,18 @@ impl LiftController {
     #[must_use]
     pub fn new(slot_rect: ScreenRect, origin_radius: f32, config: LiftConfig) -> Self {
         let slot = sanitize_rect(slot_rect);
-        let r = sanitize_non_neg(origin_radius);
+        let r = finite_non_neg_f32(origin_radius);
         Self {
             config,
             slot_rect: slot,
             origin_radius: r,
             phase: LiftPhase::Grounded,
-            cx: MorphSpringState::settled(slot.x + slot.width * 0.5),
-            cy: MorphSpringState::settled(slot.y + slot.height * 0.5),
-            w: MorphSpringState::settled(slot.width),
-            h: MorphSpringState::settled(slot.height),
-            radius: MorphSpringState::settled(r),
-            elevation: MorphSpringState::settled(0.0),
+            cx: SpringState::settled(slot.x + slot.width * 0.5),
+            cy: SpringState::settled(slot.y + slot.height * 0.5),
+            w: SpringState::settled(slot.width),
+            h: SpringState::settled(slot.height),
+            radius: SpringState::settled(r),
+            elevation: SpringState::settled(0.0),
         }
     }
 
@@ -150,10 +146,10 @@ impl LiftController {
         let cy = self.slot_rect.y + self.slot_rect.height * 0.5;
         match self.phase {
             LiftPhase::Grounded => {
-                self.cx = MorphSpringState::settled(cx);
-                self.cy = MorphSpringState::settled(cy);
-                self.w = MorphSpringState::settled(self.slot_rect.width);
-                self.h = MorphSpringState::settled(self.slot_rect.height);
+                self.cx = SpringState::settled(cx);
+                self.cy = SpringState::settled(cy);
+                self.w = SpringState::settled(self.slot_rect.width);
+                self.h = SpringState::settled(self.slot_rect.height);
             }
             LiftPhase::SettlingToOrigin => {
                 self.cx.retarget(cx);
@@ -177,12 +173,12 @@ impl LiftController {
     /// Elevates the live element into the overlay portal while preserving `slot_rect`.
     pub fn begin_lift(&mut self) {
         if self.phase == LiftPhase::HandedOff {
-            self.cx = MorphSpringState::settled(self.slot_rect.x + self.slot_rect.width * 0.5);
-            self.cy = MorphSpringState::settled(self.slot_rect.y + self.slot_rect.height * 0.5);
-            self.w = MorphSpringState::settled(self.slot_rect.width);
-            self.h = MorphSpringState::settled(self.slot_rect.height);
-            self.radius = MorphSpringState::settled(self.origin_radius);
-            self.elevation = MorphSpringState::settled(0.0);
+            self.cx = SpringState::settled(self.slot_rect.x + self.slot_rect.width * 0.5);
+            self.cy = SpringState::settled(self.slot_rect.y + self.slot_rect.height * 0.5);
+            self.w = SpringState::settled(self.slot_rect.width);
+            self.h = SpringState::settled(self.slot_rect.height);
+            self.radius = SpringState::settled(self.origin_radius);
+            self.elevation = SpringState::settled(0.0);
         }
         let scale = self.effective_lifted_scale();
         self.phase = LiftPhase::Lifting;
@@ -253,7 +249,7 @@ impl LiftController {
         self.cy.retarget(dst.y + dst.height * 0.5);
         self.w.retarget(dst.width);
         self.h.retarget(dst.height);
-        self.radius.retarget(sanitize_non_neg(target_radius));
+        self.radius.retarget(finite_non_neg_f32(target_radius));
         self.elevation.retarget(1.0);
     }
 

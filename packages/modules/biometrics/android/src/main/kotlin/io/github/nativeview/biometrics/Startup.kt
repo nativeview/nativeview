@@ -12,26 +12,14 @@ class BiometricsInitializer : Initializer<Unit> {
     override fun create(context: Context) {
         val id = BiometricsDirectConstants.SERVICE_ID
         val app = context.applicationContext as? Application ?: return
-        val providers = java.util.WeakHashMap<Activity, BiometricsProvider>()
-        var foreground: Activity? = null
+        val providers = NvForegroundProviders<Activity, BiometricsProvider>(id)
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, state: Bundle?) {
                 if (a !is androidx.fragment.app.FragmentActivity) return
-                providers[a] = AndroidBiometricsHost(a)
-                onActivityResumed(a)
+                providers.add(a, AndroidBiometricsHost(a))
             }
-            override fun onActivityResumed(a: Activity) {
-                val host = providers[a] ?: return
-                foreground = a
-                NvServiceRegistry.registerProvider(id, host)
-            }
-            override fun onActivityDestroyed(a: Activity) {
-                providers.remove(a)
-                if (foreground === a) {
-                    foreground = null
-                    NvServiceRegistry.unregisterProvider(id)
-                }
-            }
+            override fun onActivityResumed(a: Activity) = providers.enter(a)
+            override fun onActivityDestroyed(a: Activity) { providers.remove(a) }
             override fun onActivityStarted(a: Activity) = Unit
             override fun onActivityStopped(a: Activity) = Unit
             override fun onActivityPaused(a: Activity) = Unit

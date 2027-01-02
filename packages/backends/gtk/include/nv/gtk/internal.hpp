@@ -420,4 +420,11 @@ inline void place_in_fixed(GtkWidget* parent, const GtkNodeView& v, float x, flo
   gtk_widget_set_can_target(v.widget, !culled);
 }
 
+/// Puts `v` where its layout and its sticky offset want it inside of `parent`.
+inline void place_or_allocate(GtkWidget* parent, const GtkNodeView& v) {
+  const NvLayoutRect& loc = v.effective_local();
+  if (GTK_IS_FIXED(parent)) place_in_fixed(parent, v, loc.x + v.sticky_dx, loc.y + v.sticky_dy);
+  else gtk_widget_queue_allocate(parent);
+}
+
 }  // namespace nv::gtk

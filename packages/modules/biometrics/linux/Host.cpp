@@ -164,7 +164,7 @@ std::unique_ptr<hybrid::BiometricsProvider> make_linux_host(NvDirectEventSink) {
 #else
 namespace nv::biometrics {
 std::unique_ptr<hybrid::BiometricsProvider> make_linux_host(NvDirectEventSink) {
-  return std::make_unique<Unavailable>();
+  return std::make_unique<BiometricsUnavailable>();
 }
 }  // namespace nv::biometrics
 #endif

@@ -109,6 +109,27 @@ class PcmClipHostBase : public hybrid::AudioProvider {
   uint32_t next_id_ = 1;
   std::map<uint32_t, std::shared_ptr<ClipState>> clips_;
 
+  // The one recording that can run: its thread fills `cap_buf_` until `cap_stop_`.
+  std::atomic<bool> cap_stop_{false};
+  bool capturing_ = false;
+  uint32_t cap_rate_ = 16000;
+  uint8_t cap_ch_ = 1;
+  std::vector<uint8_t> cap_buf_;
+  std::thread cap_thread_;
+
+  void stop_capture() {
+    cap_stop_.store(true);
+    if (cap_thread_.joinable()) cap_thread_.join();
+  }
+
+  /// Ends the recording and every clip. A host calls it in its destructor, while the API its threads
+  /// use still exists.
+  void shut_down() {
+    stop_capture();
+    std::lock_guard lk(mu_);
+    clips_.clear();
+  }
+
   std::shared_ptr<ClipState> require_clip(uint32_t clipId) {
     std::lock_guard lk(mu_);
     auto it = clips_.find(clipId);

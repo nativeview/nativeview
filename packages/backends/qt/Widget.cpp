@@ -144,11 +144,7 @@ void NvQtWidget::Impl::clear_views() {
   transformed_nodes_.clear();
   transformed_mouse_grab_.clear();
   transformed_hover_widget_.clear();
-  promoted_nodes_.clear();
-  promoted_by_host_.clear();
-  stacking_candidates_.clear();
-  comp_anim_sc_nodes_.clear();
-  any_stacking_dirty_in_sync_ = false;
+  clear_stacking();
   root_ordered_container_ = false;
   root_ordered_known_ = false;
   restack_.clear();
@@ -182,9 +178,7 @@ void NvQtWidget::Impl::on_frame0_booted() {
 
 size_t NvQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   const uint32_t focused_before = focused_node();  // before hiding a closed overlay moves Qt focus
-  const bool has_stacking = !promoted_nodes_.empty() || !stacking_candidates_.empty();
-  any_stacking_dirty_in_sync_ =
-      has_stacking && (!scene.reader().moved_indices().empty() || !scene.reader().removed_ids().empty());
+  begin_stacking_sync(scene.reader());
   const size_t touched = sync_tree(scene.reader(), tree_, adapter_);
   reconcile_stacking_promotions(scene.reader());
   if (!restack_.empty()) {
@@ -530,7 +524,7 @@ QWidget* NvQtWidget::Impl::Adapter::detach_unmounted(uint32_t, Handle& view) {
   if (v == nullptr) return nullptr;
   host->sticky_index_.erase(v->id);
   host->forget_stacking_node(v->id, v);
-  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
+  host->mark_stacking_dirty();
   host->forget_overlay(v);
   host->transformed_nodes_.erase(v->id);
   host->scroll_dirty_.erase(v);

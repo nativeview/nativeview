@@ -5,7 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import androidx.startup.Initializer
-import io.github.nativeview.host.NvServiceRegistry
+import io.github.nativeview.host.NvForegroundProviders
 import io.github.nativeview.hybrid.PrintDirectConstants
 import io.github.nativeview.hybrid.PrintProvider
 
@@ -13,25 +13,13 @@ class PrintInitializer : Initializer<Unit> {
     override fun create(context: Context) {
         val id = PrintDirectConstants.SERVICE_ID
         val app = context.applicationContext as? Application ?: return
-        val providers = java.util.WeakHashMap<Activity, PrintProvider>()
-        var foreground: Activity? = null
+        val providers = NvForegroundProviders<Activity, PrintProvider>(id)
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, state: Bundle?) {
-                providers[a] = AndroidPrintHost(a)
-                onActivityResumed(a)
+                providers.add(a, AndroidPrintHost(a))
             }
-            override fun onActivityResumed(a: Activity) {
-                val host = providers[a] ?: return
-                foreground = a
-                NvServiceRegistry.registerProvider(id, host)
-            }
-            override fun onActivityDestroyed(a: Activity) {
-                providers.remove(a)?.cancelActive(0L)
-                if (foreground === a) {
-                    foreground = null
-                    NvServiceRegistry.unregisterProvider(id)
-                }
-            }
+            override fun onActivityResumed(a: Activity) = providers.enter(a)
+            override fun onActivityDestroyed(a: Activity) { providers.remove(a)?.cancelActive(0L) }
             override fun onActivityStarted(a: Activity) = Unit
             override fun onActivityStopped(a: Activity) = Unit
             override fun onActivityPaused(a: Activity) = Unit

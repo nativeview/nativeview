@@ -13,6 +13,7 @@
 
 #include <nv/charts/nv_chart_spec.generated.hpp>
 #include <nv/host/bound_table.hpp>
+#include <nv/host/rgba.hpp>
 #include <nv/host/xxh64.h>
 #include <nv/host/xxh64.hpp>
 
@@ -118,10 +119,7 @@ enum class ColorSlot : uint8_t {
   return static_cast<ColorSlot>(index % 6u);
 }
 
-[[nodiscard]] constexpr uint32_t pack_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 0xFFu) noexcept {
-  return static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8u) | (static_cast<uint32_t>(b) << 16u) |
-         (static_cast<uint32_t>(a) << 24u);
-}
+using host::pack_rgba;
 
 /// Resolved 14-slot RGBA chart palette (`nv.res.chart_palette`, 56 bytes).
 struct ChartPalette {

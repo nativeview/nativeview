@@ -10,7 +10,7 @@
 
 namespace nv::print {
 
-class Unavailable final : public hybrid::PrintProvider {
+class PrintUnavailable final : public hybrid::PrintProvider {
  public:
   template <class T> using Done = std::function<void(int32_t, T)>;
   hybrid::PrintCapabilities capabilities(NvSurfaceToken) override {

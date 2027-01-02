@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace nv::fonts {
 
@@ -20,6 +21,15 @@ inline bool has_valid_font_magic(std::span<const uint8_t> data) noexcept {
   const bool woff = (std::memcmp(p, "wOFF", 4) == 0 && data.size() >= 44) ||
                     (std::memcmp(p, "wOF2", 4) == 0 && data.size() >= 48);
   return ttf || otf || ttc || woff;
+}
+
+/// The registered fonts of a host's `entries` (handle to an entry with an `info`).
+template <class Entries>
+[[nodiscard]] std::vector<hybrid::RegisteredFont> registered_fonts(const Entries& entries) {
+  std::vector<hybrid::RegisteredFont> out;
+  out.reserve(entries.size());
+  for (const auto& [_, e] : entries) out.push_back(e.info);
+  return out;
 }
 
 std::unique_ptr<hybrid::FontsProvider> make_linux_host(NvDirectEventSink sink);

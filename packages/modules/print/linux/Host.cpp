@@ -232,6 +232,6 @@ std::unique_ptr<hybrid::PrintProvider> make_linux_host(NvDirectEventSink) { retu
 }  // namespace nv::print
 #else
 namespace nv::print {
-std::unique_ptr<hybrid::PrintProvider> make_linux_host(NvDirectEventSink) { return std::make_unique<Unavailable>(); }
+std::unique_ptr<hybrid::PrintProvider> make_linux_host(NvDirectEventSink) { return std::make_unique<PrintUnavailable>(); }
 }  // namespace nv::print
 #endif

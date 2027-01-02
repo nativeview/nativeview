@@ -8,6 +8,8 @@
 
 #include <nv/host/scene_reader.hpp>
 
+#include <memory>
+
 #if !TARGET_OS_OSX && !TARGET_OS_TV
 
 namespace nv::apple::detail {
@@ -25,6 +27,23 @@ inline UIViewController *_Nullable find_presenting_vc(UIView *_Nullable view) {
     r = r.nextResponder;
   }
   return nil;
+}
+
+/// Presents what `impl` still has to present a moment later, because no view controller can do it
+/// now. At most one retry waits, and `attempts` limits how often it starts again.
+template <class Impl>
+void schedule_pending_retry(const std::shared_ptr<Impl> &impl, int attempts) {
+  if (impl->retry_scheduled || attempts <= 0) return;
+  impl->retry_scheduled = true;
+  std::weak_ptr<Impl> weakImpl = impl;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * static_cast<int64_t>(NSEC_PER_MSEC)),
+                 dispatch_get_main_queue(), ^{
+    auto shared = weakImpl.lock();
+    if (!shared) return;
+    shared->retry_scheduled = false;
+    if (shared->pending.dest_id == 0u || shared->presented_vc != nil) return;
+    shared->present_pending(attempts - 1);
+  });
 }
 
 inline bool is_subtree_hidden(const nv::host::SceneReader &scene, uint32_t startIdx) noexcept {

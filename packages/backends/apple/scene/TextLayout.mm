@@ -3,6 +3,8 @@
 
 #import <CoreText/CoreText.h>
 
+#include <nv/host/utf16.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -25,18 +27,13 @@ CGFloat fixed_line_height(NSParagraphStyle *para) {
              ? para.maximumLineHeight : 0.0;
 }
 
-inline bool is_rtl_unichar(unichar ch) noexcept {
-  return (ch >= 0x0590u && ch <= 0x08FFu) || ch == 0x200Fu || (ch >= 0xFB1Du && ch <= 0xFDFFu) || (ch >= 0xFE70u && ch <= 0xFEFFu);
-}
 bool is_paragraph_rtl(NSString *str, NSRange paraRange, NSWritingDirection dir, CTLineRef firstLine) {
   if (dir == NSWritingDirectionLeftToRight) return false;
   if (dir == NSWritingDirectionRightToLeft) return true;
   for (NSUInteger i = paraRange.location, end = NSMaxRange(paraRange); i < end; ++i) {
     const unichar ch = [str characterAtIndex:i];
-    if (is_rtl_unichar(ch)) return true;
-    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= 0x00C0u && ch <= 0x02AFu) ||
-        (ch >= 0x0370u && ch <= 0x052Fu) || ch == 0x200Eu ||
-        (ch >= 0x3040u && ch <= 0x9FFFu) || (ch >= 0xAC00u && ch <= 0xD7AFu)) return false;
+    if (nv::host::is_strong_rtl_unit(ch)) return true;
+    if (nv::host::is_strong_ltr_unit(ch)) return false;
   }
   if (firstLine != nullptr) {
     CFArrayRef runs = CTLineGetGlyphRuns(firstLine);
@@ -180,7 +177,7 @@ bool text_is_left_anchored(NSAttributedString *_Nullable text) {
   if (text == nil || text.length == 0u) return true;
   NSString *str = text.string;
   for (NSUInteger i = 0u, len = str.length; i < len; ++i) {
-    if (is_rtl_unichar([str characterAtIndex:i])) return false;
+    if (nv::host::is_strong_rtl_unit([str characterAtIndex:i])) return false;
   }
   __block bool ok = true;
   [text enumerateAttribute:NSParagraphStyleAttributeName inRange:NSMakeRange(0u, text.length) options:0

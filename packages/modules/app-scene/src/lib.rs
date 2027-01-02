@@ -98,8 +98,7 @@ pub use coordinator::{
 pub use memory::MemoryAppScene;
 pub use morph::{
     project_detent, ColorPolarity, DetentKind, DetentMorphConfig, DetentMorphEngine, DetentSpec,
-    LiftConfig, LiftController, LiftPhase, LiftSnapshot, MorphFrame, MorphSpringSpec,
-    MorphSpringState, ScreenAnchorRect, MAX_MORPH_DETENTS,
+    LiftConfig, LiftController, LiftPhase, LiftSnapshot, MorphFrame, ScreenAnchorRect, MAX_MORPH_DETENTS,
 };
 #[cfg(feature = "native")]
 pub use native::{input_pane_occluded_to_insets, NativeAppScenePlatform, WinInputPaneObserver};

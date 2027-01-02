@@ -12,6 +12,21 @@
 
 namespace nv::host {
 
+/// `true` for a UTF-16 unit that makes a paragraph right-to-left (Hebrew, Arabic and their
+/// presentation forms, RLM).
+[[nodiscard]] constexpr bool is_strong_rtl_unit(char16_t ch) noexcept {
+  return (ch >= 0x0590u && ch <= 0x08FFu) || ch == 0x200Fu || (ch >= 0xFB1Du && ch <= 0xFDFFu) ||
+         (ch >= 0xFE70u && ch <= 0xFEFFu);
+}
+
+/// `true` for a UTF-16 unit that makes a paragraph left-to-right (Latin, Greek, Cyrillic, CJK, Hangul,
+/// LRM).
+[[nodiscard]] constexpr bool is_strong_ltr_unit(char16_t ch) noexcept {
+  return (ch >= u'A' && ch <= u'Z') || (ch >= u'a' && ch <= u'z') || (ch >= 0x00C0u && ch <= 0x02AFu) ||
+         (ch >= 0x0370u && ch <= 0x052Fu) || ch == 0x200Eu || (ch >= 0x3040u && ch <= 0x9FFFu) ||
+         (ch >= 0xAC00u && ch <= 0xD7AFu);
+}
+
 namespace utf16_detail {
 
 /// Generic over the 16-bit code unit (`char16_t`, Win32 `wchar_t`) so neither needs a copy or an

@@ -274,7 +274,7 @@ struct PaintFrame {
 /// How far `shadows`' outer shadows paint beyond their box (offset, spread, 3 sigma of blur).
 [[nodiscard]] float shadow_reach(std::span<const host::BoxShadow> shadows) noexcept;
 
-class NvWinVisualTree {
+class NvWinVisualTree : private host::StackingState {
  public:
   NvWinVisualTree() = default;
 
@@ -493,10 +493,8 @@ class NvWinVisualTree {
   void update_sticky_for_scroller(uint32_t scroller_id, float sx, float sy);
   void refresh_sticky(WinNodeVisual& v, uint32_t index);
   void clear_stacking_state();
-  void begin_stacking_sync(const host::SceneReader& scene);
   void sync_node_stacking(WinNodeVisual& v, uint32_t index, uint32_t parent_id);
   void sync_container_ordered(uint32_t node_id, uint32_t index, bool& known, bool& ordered);
-  void set_promoted_host(WinNodeVisual& v, uint32_t next_host);
   void forget_stacking_node(uint32_t nid, WinNodeVisual* v);
   void schedule_resort(uint32_t host_id);
   void reconcile_stacking_promotions(const host::SceneReader& scene);
@@ -546,12 +544,6 @@ class NvWinVisualTree {
   uint64_t touch_pass_ = 1u;        // current damage pass (`settle_damage` ends it)
   std::vector<uint32_t> subtree_;   // `touch_descendants` scratch
   std::unordered_set<uint32_t> pending_resort_;  // containers needing paint_order rebuild (deduplicated)
-  std::unordered_set<uint32_t> promoted_nodes_;
-  std::unordered_map<uint32_t, std::vector<uint32_t>> promoted_by_host_;
-  std::unordered_set<uint32_t> stacking_candidates_;
-  std::vector<uint32_t> stacking_candidates_scratch_;
-  std::unordered_set<uint32_t> comp_anim_sc_nodes_;
-  bool any_stacking_dirty_in_sync_ = false;
   std::vector<uint32_t> backdrops_;
   host::StickyScrollIndex sticky_index_;  // nodes with a `backdrop_filter` (damage spreads over them)
   Rect damage_;

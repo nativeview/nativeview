@@ -308,19 +308,6 @@ struct DockedSheetHost::Impl : std::enable_shared_from_this<Impl> {
     }
   }
 
-  void schedule_pending_retry(int attempts) {
-    if (retry_scheduled || attempts <= 0) return;
-    retry_scheduled = true;
-    std::weak_ptr<Impl> weakSelf = shared_from_this();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * static_cast<int64_t>(NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-      auto shared = weakSelf.lock();
-      if (!shared) return;
-      shared->retry_scheduled = false;
-      if (shared->pending.dest_id == 0u || shared->presented_vc != nil) return;
-      shared->present_pending(attempts - 1);
-    });
-  }
-
   void present_pending(int remaining_retries = 20) {
     if (!nv_apple_docked_sheet_spi_available() || pending.dest_id == 0u || presented_vc != nil) return;
     if (dismissed_by_os_id == pending.dest_id) return;
@@ -328,7 +315,7 @@ struct DockedSheetHost::Impl : std::enable_shared_from_this<Impl> {
     if (root == nil) return;
     UIViewController *presenter = root.window != nil ? find_presenting_vc(root) : nil;
     if (presenter == nil || presenter.viewIfLoaded.window == nil || presenter.presentedViewController != nil) {
-      if (remaining_retries > 0) schedule_pending_retry(remaining_retries);
+      if (remaining_retries > 0) nv::apple::detail::schedule_pending_retry(shared_from_this(), remaining_retries);
       return;
     }
     UIView *destView = callbacks.resolve_view ? callbacks.resolve_view(pending.dest_id) : nil;
@@ -441,7 +428,7 @@ struct DockedSheetHost::Impl : std::enable_shared_from_this<Impl> {
       [destView removeFromSuperview];
       clear_presented_state();
       vc.onOsDismiss = nil;
-      if (remaining_retries > 0) schedule_pending_retry(remaining_retries);
+      if (remaining_retries > 0) nv::apple::detail::schedule_pending_retry(shared_from_this(), remaining_retries);
     } else {
       pending.dest_id = 0u;
     }

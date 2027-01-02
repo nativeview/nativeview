@@ -28,6 +28,7 @@ nativeview-abi = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
 nativeview-interop = { workspace = true }
+nativeview-physics = { workspace = true }
 
 [build-dependencies]
 nativeview-codegen = { workspace = true }

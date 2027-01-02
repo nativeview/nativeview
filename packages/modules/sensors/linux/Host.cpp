@@ -5,6 +5,6 @@
 // pedometer streams. Report `Unsupported` honestly instead of fabricating synthetic IMU samples.
 namespace nv::sensors {
 std::unique_ptr<hybrid::SensorsProvider> make_linux_host(NvDirectEventSink) {
-  return std::make_unique<UnsupportedProvider>();
+  return std::make_unique<UnsupportedSensors>();
 }
 }  // namespace nv::sensors

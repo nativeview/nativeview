@@ -24,7 +24,7 @@ class LocalProvider : public hybrid::BiometricsProvider {
   void isConditionalMediationAvailable(NvSurfaceToken, uint64_t, Done<bool> done) final { done(NV_MOD_OK, false); }
 };
 
-class Unavailable final : public LocalProvider {
+class BiometricsUnavailable final : public LocalProvider {
  public:
   void probe(NvSurfaceToken, uint64_t, hybrid::Authenticator, Done<hybrid::Availability> done) override {
     done(NV_MOD_OK, hybrid::Availability::Unavailable);

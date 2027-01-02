@@ -2,6 +2,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #if __has_include(<winrt/Windows.Devices.Sensors.h>)
+#include <nv/host/platform/winrt_apartment.hpp>
 #include <winrt/Windows.Devices.Sensors.h>
 #include <winrt/Windows.Foundation.h>
 #include <algorithm>
@@ -25,11 +26,6 @@ constexpr double kG = 9.80665;
 constexpr double kDegToRad = 0.017453292519943295;
 // Offset between Windows FILETIME epoch (1601-01-01) and Unix epoch (1970-01-01) in nanoseconds.
 constexpr int64_t kFileTimeToUnixNs = 11644473600000000000LL;
-
-static void ensure_winrt_apartment() {
-  try { winrt::init_apartment(winrt::apartment_type::multi_threaded); }
-  catch (const winrt::hresult_error& e) { if (e.code() != RPC_E_CHANGED_MODE) throw; }
-}
 
 static int64_t unix_ts_ns(winrt::Windows::Foundation::DateTime dt) {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(dt.time_since_epoch()).count() - kFileTimeToUnixNs;
@@ -122,7 +118,7 @@ class WindowsSensorsHost final : public hybrid::SensorsProvider {
  public:
   explicit WindowsSensorsHost(NvDirectEventSink sink) : state_(std::make_shared<State>(sink)) {
     try {
-      ensure_winrt_apartment();
+      nv::host::ensure_winrt_apartment();
       accel_ = ds::Accelerometer::GetDefault();
       gyro_ = ds::Gyrometer::GetDefault();
       mag_ = ds::Magnetometer::GetDefault();
@@ -198,7 +194,7 @@ std::unique_ptr<hybrid::SensorsProvider> make_windows_host(NvDirectEventSink sin
 #if NV_HAS_WINRT_SENSORS
   return std::make_unique<WindowsSensorsHost>(sink);
 #else
-  (void)sink; return std::make_unique<UnsupportedProvider>();
+  (void)sink; return std::make_unique<UnsupportedSensors>();
 #endif
 }
 }  // namespace nv::sensors

@@ -6,11 +6,11 @@
 //! via [`Accelerator`].
 
 pub use nativeview_desktop_menu::{
-    resolve_screen_anchor, validate_context_menu_request, validate_menu_item_patch,
+    validate_context_menu_request, validate_menu_item_patch,
     validate_menu_items, validate_tray_icon_patch, validate_tray_icon_spec, validate_tray_id,
     Accelerator, AcceleratorKey, AcceleratorPlatform, BarEdge, ContextMenuRequest,
     DesktopMenuBackend, DesktopMenuCapabilities, MenuBuilder, MenuItemPatch, MenuItemSpec,
-    MenuTree, Modifiers, ScreenAnchorRect, TrayAnchorRect, TrayIconFrame, TrayIconPatch,
+    MenuTree, Modifiers, TrayAnchorRect, TrayIconFrame, TrayIconPatch,
     TrayIconSpec,
 };
 use nativeview_abi::NvModStatus;

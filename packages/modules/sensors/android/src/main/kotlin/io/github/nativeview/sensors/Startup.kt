@@ -35,13 +35,12 @@ private fun permissionRelay(a: Activity): SensorsPermissionFragment? {
 @Suppress("DEPRECATION")
 class SensorsInitializer : Initializer<Unit> {
     override fun create(context: Context) {
-        val id = SensorsDirectConstants.SERVICE_ID; val hub = NvLocalEventHub(); var active: Activity? = null
-        fun track(a: Activity) { if (!a.isFinishing && !a.isDestroyed) active = a }
+        val id = SensorsDirectConstants.SERVICE_ID; val hub = NvLocalEventHub(); val front = NvForeground<Activity>()
         (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityCreated(a: Activity, s: Bundle?) { track(a) }
-            override fun onActivityStarted(a: Activity) { track(a) }
-            override fun onActivityResumed(a: Activity) { track(a) }
-            override fun onActivityDestroyed(a: Activity) { if (active === a) active = null }
+            override fun onActivityCreated(a: Activity, s: Bundle?) = front.enter(a)
+            override fun onActivityStarted(a: Activity) = front.enter(a)
+            override fun onActivityResumed(a: Activity) = front.enter(a)
+            override fun onActivityDestroyed(a: Activity) { front.leave(a) }
             override fun onActivityStopped(a: Activity) = Unit; override fun onActivityPaused(a: Activity) = Unit
             override fun onActivitySaveInstanceState(a: Activity, out: Bundle) = Unit
         })
@@ -60,7 +59,7 @@ class SensorsInitializer : Initializer<Unit> {
                     hub.emit(id, SensorsDirectConstants.EVENT_PEDOMETER, 0, w.toByteArray())
                 },
                 requestActivityPermission = { perm, cb ->
-                    val a = active ?: return@AndroidSensorsHost false
+                    val a = front.get() ?: return@AndroidSensorsHost false
                     if (a.isFinishing || a.isDestroyed) return@AndroidSensorsHost false
                     a.runOnUiThread {
                         if (a.isFinishing || a.isDestroyed) { cb(false); return@runOnUiThread }

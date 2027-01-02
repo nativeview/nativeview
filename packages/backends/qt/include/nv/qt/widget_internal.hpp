@@ -6,6 +6,7 @@
 
 #include <nv/host/filter_stages.hpp>
 #include <nv/host/retained_tree.hpp>
+#include <nv/host/stacking.hpp>
 #include <nv/host/sticky.hpp>
 
 #include <QPointer>
@@ -244,7 +245,7 @@ inline void place_node_widget(QtNodeView& n) {
   if (n.shadow != nullptr) n.shadow->set_shadow(n.visual, QRectF(r.x, r.y, r.width, r.height));
 }
 
-class NvQtWidget::Impl final : public QtHost {
+class NvQtWidget::Impl final : public QtHost, private host::StackingState {
  public:
   Impl(NvQtWidget* owner, QtHostConfig config);
   ~Impl() override;
@@ -313,8 +314,6 @@ class NvQtWidget::Impl final : public QtHost {
   /// Cross-parent CSS `z_index` promotion & restacking (WidgetStacking.cpp).
   void sync_stacking_rank(QtNodeView& v, uint32_t index);
   void sync_ordered_container(uint32_t idx, bool& flag, bool& known);
-  void set_promoted_host(QtNodeView& v, uint32_t next_host);
-  void forget_stacking_node(uint32_t nid, QtNodeView* v);
   [[nodiscard]] const QtNodeView* logical_parent_of(const QtNodeView* v) const noexcept;
   [[nodiscard]] bool is_subtree_disabled(const QtNodeView* v) const noexcept;
   void sync_promoted_disabled_states();
@@ -357,12 +356,6 @@ class NvQtWidget::Impl final : public QtHost {
   QPointer<QWidget> transformed_hover_widget_;
   bool retargeting_mouse_ = false;
   bool retargeting_wheel_ = false;
-  std::unordered_set<uint32_t> promoted_nodes_;
-  std::unordered_map<uint32_t, std::vector<uint32_t>> promoted_by_host_;
-  std::unordered_set<uint32_t> stacking_candidates_;
-  std::vector<uint32_t> stacking_candidates_scratch_;
-  std::unordered_set<uint32_t> comp_anim_sc_nodes_;
-  bool any_stacking_dirty_in_sync_ = false;
   bool root_ordered_container_ = false, root_ordered_known_ = false;
   host::CanvasTextSelection selection_;
   std::vector<QtNodeView*> sel_views_scratch_;

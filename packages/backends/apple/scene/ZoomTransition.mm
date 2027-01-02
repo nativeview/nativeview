@@ -203,20 +203,6 @@ struct ZoomTransitionHost::Impl : std::enable_shared_from_this<Impl> {
     }
   }
 
-  void schedule_pending_retry(int attempts) {
-    if (retry_scheduled || attempts <= 0) return;
-    retry_scheduled = true;
-    std::weak_ptr<Impl> weakSelf = shared_from_this();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * static_cast<int64_t>(NSEC_PER_MSEC)),
-                   dispatch_get_main_queue(), ^{
-      auto shared = weakSelf.lock();
-      if (!shared) return;
-      shared->retry_scheduled = false;
-      if (shared->pending.dest_id == 0u || shared->presented_vc != nil) return;
-      shared->present_pending(attempts - 1);
-    });
-  }
-
   void present_pending(int remaining_retries = 20) {
     if (@available(iOS 18.0, *)) {
       if (pending.dest_id == 0u || presented_vc != nil) return;
@@ -225,7 +211,7 @@ struct ZoomTransitionHost::Impl : std::enable_shared_from_this<Impl> {
       if (root == nil) return;
       UIViewController *presenter = root.window != nil ? find_presenting_vc(root) : nil;
       if (presenter == nil || presenter.viewIfLoaded.window == nil || presenter.presentedViewController != nil) {
-        if (remaining_retries > 0) schedule_pending_retry(remaining_retries);
+        if (remaining_retries > 0) nv::apple::detail::schedule_pending_retry(shared_from_this(), remaining_retries);
         return;
       }
       UIView *destView = callbacks.resolve_view ? callbacks.resolve_view(pending.dest_id) : nil;
@@ -335,7 +321,7 @@ struct ZoomTransitionHost::Impl : std::enable_shared_from_this<Impl> {
           nv_apple_remove_top_layer_press(vc.pressRecognizer);
           vc.pressRecognizer = nil;
         }
-        if (remaining_retries > 0) schedule_pending_retry(remaining_retries);
+        if (remaining_retries > 0) nv::apple::detail::schedule_pending_retry(shared_from_this(), remaining_retries);
       } else {
         pending.dest_id = 0u;
         sync_modal_hoist(hasModal, root);
