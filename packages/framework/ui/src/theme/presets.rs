@@ -4,7 +4,7 @@ use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 #[cfg(feature = "charts")]
 use nativeview_charts::ChartPalette;
 use nativeview_interop::ThemeContext;
-#[cfg(any(feature = "charts", feature = "icons"))]
+#[cfg(feature = "charts")]
 use nativeview_store::Rgba;
 use nativeview_interop::traits::{TextScale, UiDensity};
 use nativeview_style::TypedStyle;
