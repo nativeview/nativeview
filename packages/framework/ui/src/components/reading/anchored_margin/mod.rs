@@ -22,7 +22,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{Dimension, InteractionEvent};
 use nativeview_interop::traits::{ReducedMotion, use_trait};
-use nativeview_reactive::{CopyProp, LocalSignal, Memo, ReadSignal, StoredValue, create_effect, untrack};
+use nativeview_reactive::{CopyProp, LocalSignal, Memo, ReadSignal, StoredValue, create_effect, on_cleanup, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::media::MediaQuery;
@@ -78,7 +78,9 @@ pub struct AnchoredMarginEntry {
     /// Key of the passage that the entry belongs to. With an empty key, or one that nothing binds, the entry stands below the
     /// one before it.
     pub anchor_key: Cow<'static, str>,
-    /// Entry content builder receiving `is_active: bool` (so inactive items can stay compact).
+    /// Makes the content, given whether the entry is active, so that the others can stay compact. The content is made again when
+    /// that changes, or when the entry with this id comes with another builder. To keep what is in the content, such as an open
+    /// field, pass a clone of the same entry and let the content read a signal.
     pub render: Rc<dyn Fn(bool) -> AnyView>,
 }
 
@@ -95,6 +97,19 @@ impl AnchoredMarginEntry {
             anchor_key: anchor_key.into(),
             render: Rc::new(render),
         }
+    }
+}
+
+/// What the content of an entry is made from.
+#[derive(Clone)]
+struct Body {
+    is_active: bool,
+    render: Rc<dyn Fn(bool) -> AnyView>,
+}
+
+impl PartialEq for Body {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_active == other.is_active && Rc::ptr_eq(&self.render, &other.render)
     }
 }
 
@@ -348,10 +363,13 @@ pub fn AnchoredMargin(
                     key.with(|key| !key.is_empty() && active.with(|active| active.as_deref() == Some(key.as_ref())))
                 });
                 let body = KeyedRemount::new(
-                    move || is_active.get(),
-                    move |&is_active| untrack(|| row.with(|(_, entry)| Rc::clone(&entry.render)))(is_active),
+                    move || Body { is_active: is_active.get(), render: row.with(|(_, entry)| Rc::clone(&entry.render)) },
+                    |body: &Body| (body.render)(body.is_active),
                 );
-                let entry_id = id.clone();
+                let (entry_id, old_id) = (id.clone(), id.clone());
+                on_cleanup(move || {
+                    heights.with_mut(|heights| heights.remove(&old_id));
+                });
                 let note = Node::new()
                     .test_id(format!("{item_base}-item-{id}"))
                     .data_slot("anchored-margin-item")

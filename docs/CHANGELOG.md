@@ -40,6 +40,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **`detached` on `AnchoredMargin`** (`nativeview-ui`): the margin stands in a pane beside the text, not in what the text scrolls. The notes still stand level with their words and follow them. Notes can go on further than the text, and people can scroll them by hand: they stay then, and follow again as soon as the text is scrolled.
   - **Several texts**: `links` and `side` can change, so one margin can serve the text that somebody reads.
+  - **Edited notes**: an entry with another builder under the same `id` shows its new content at once. It used to show the old one until somebody picked the note.
   - **Between pane and text**: put the margin in a `Portal` with a target in both places. The notes stay the same ones and are seen where they were.
   - **In browsers** the notes follow in the same frame (Chrome 115, Safari 26, Firefox 159), and about one frame later in older ones. In a page from the server they are a list until the page has started.
 - **`PassageLinks::scroll_timeline`**: a minimap, a progress line or anything else can follow one of the texts.
