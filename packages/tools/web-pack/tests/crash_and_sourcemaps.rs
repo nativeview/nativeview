@@ -523,3 +523,73 @@ fn real_wasm_opt_preserves_dwarf_and_emits_source_map_when_available() {
             .ends_with("https://maps.example.com/sm.hash.wasm.map")
     );
 }
+
+#[test]
+fn wrapped_default_function_and_class_declarations_survive_minification() {
+    use nativeview_web_pack::js_bundle::{JsBundleOptions, bundle_esm_entry};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let snippets = tmp.path().join("snippets");
+    fs::create_dir_all(&snippets).expect("mkdir snippets");
+    fs::write(
+        snippets.join("helper.js"),
+        "export function greet() { return 'hello-from-helper'; }\nexport function tag() { return 'class-from-helper'; }\n",
+    )
+    .expect("write helper");
+
+    let fn_entry = tmp.path().join("fn_entry.js");
+    fs::write(
+        &fn_entry,
+        "import { greet } from './snippets/helper.js';\nexport default async function init() { return greet(); }\n",
+    )
+    .expect("write fn_entry");
+
+    let cls_entry = tmp.path().join("cls_entry.js");
+    fs::write(
+        &cls_entry,
+        "import { tag } from './snippets/helper.js';\nexport default class Widget { label() { return tag(); } }\n",
+    )
+    .expect("write cls_entry");
+
+    let opts = JsBundleOptions {
+        minify: true,
+        wasm_trap_guard: true,
+        ..JsBundleOptions::default()
+    };
+
+    let fn_bundled = bundle_esm_entry(&fn_entry, &opts).expect("bundle fn_entry");
+    assert!(
+        fn_bundled.code.contains("hello-from-helper"),
+        "minified wrapped default function dropped called helper: {}",
+        fn_bundled.code
+    );
+
+    let cls_bundled = bundle_esm_entry(&cls_entry, &opts).expect("bundle cls_entry");
+    assert!(
+        cls_bundled.code.contains("class-from-helper"),
+        "minified wrapped default class dropped called helper: {}",
+        cls_bundled.code
+    );
+
+    if Command::new("node").arg("--version").output().is_err() {
+        return;
+    }
+    let run_dir = tmp.path().join("run");
+    fs::create_dir_all(&run_dir).expect("mkdir run");
+    fs::write(run_dir.join("package.json"), r#"{"type":"module"}"#).expect("package.json");
+    fs::write(run_dir.join("fn.mjs"), &fn_bundled.code).expect("write fn.mjs");
+    fs::write(run_dir.join("cls.mjs"), &cls_bundled.code).expect("write cls.mjs");
+    let out = Command::new("node")
+        .current_dir(&run_dir)
+        .args([
+            "-e",
+            "const {default:init}=await import('./fn.mjs'); const {default:Widget}=await import('./cls.mjs'); if (await init()!=='hello-from-helper' || new Widget().label()!=='class-from-helper') process.exit(1);",
+        ])
+        .output()
+        .expect("run node");
+    assert!(
+        out.status.success(),
+        "node check failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

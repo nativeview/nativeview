@@ -19,8 +19,8 @@ use std::path::Path;
 
 use oxc::allocator::{Allocator, ArenaVec, TakeIn};
 use oxc::ast::ast::{
-    Argument, CallExpression, ExportDefaultDeclarationKind, Expression, IdentifierReference,
-    ModuleExportName, NewExpression, Statement, StringLiteral,
+    Argument, CallExpression, ClassType, ExportDefaultDeclarationKind, Expression, FunctionType,
+    IdentifierReference, ModuleExportName, NewExpression, Statement, StringLiteral,
 };
 use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::VisitMut;
@@ -224,10 +224,12 @@ fn wrap_entry_exports<'a>(
         match stmt {
             Statement::ExportDefaultDeclaration(decl) => {
                 let inner_expr = match decl.declaration.take_in(&allocator) {
-                    ExportDefaultDeclarationKind::FunctionDeclaration(f) => {
+                    ExportDefaultDeclarationKind::FunctionDeclaration(mut f) => {
+                        f.r#type = FunctionType::FunctionExpression;
                         Expression::FunctionExpression(f)
                     }
-                    ExportDefaultDeclarationKind::ClassDeclaration(c) => {
+                    ExportDefaultDeclarationKind::ClassDeclaration(mut c) => {
+                        c.r#type = ClassType::ClassExpression;
                         Expression::ClassExpression(c)
                     }
                     other => other.into_expression(),
