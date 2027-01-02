@@ -74,10 +74,10 @@ assert_eq!(nativeview_motion_web::starting_style_decls(&pose).as_deref(), Some("
   arena per surface with that surface's root element. Elements are matched by `data-nv-id`.
   Animations launch with `Element.animate(...)`, resting values are held by zero-duration
   `fill: forwards` animations (the backend's inline styles stay untouched), and transform channels
-  animate the registered `--nv-mv-*` custom properties. Only the bound groups are composed
-  (`translate` for x/y, `scale` for scale x/y, `rotate`), on top of the node's `transform`; an
-  unbound group keeps its stylesheet value. Completion callbacks run from the last track's
-  `finish` event.
+  merge per group onto native compositor properties (`translate`, `scale`, `rotate`, `transform`,
+  `perspective`) — falling back to `--nv-mv-*` custom properties only for incompatible dual-infinite
+  loops. Spring followers of animated sources compile their evolving trajectory into WAAPI
+  keyframes. Completion callbacks run from the last track's `finish` event.
 
 ```rust
 use nativeview_motion::value::{with_repeat, with_spring, with_timing, Repeat};

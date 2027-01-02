@@ -14,7 +14,7 @@ Web DOM & SSR adapter for `nativeview-glass` (`WebTableSystem`).
 
 - **Chromium (live DOM)**: attaches an invisible `<svg data-nv-decoration>` `<filter>` carrying
   an optical lens normal map (`feImage` + `feDisplacementMap`) computed from core
-  [`nativeview_glass::sdf::encode_lens_displacement_png`](https://docs.rs/nativeview-glass/latest/nativeview_glass/?search=sdf%3A%3Aencode_lens_displacement_png), combined with `backdrop-filter:
+  [`nativeview_glass::sdf::Lens::displacement_png`](https://docs.rs/nativeview-glass/latest/nativeview_glass/?search=sdf%3A%3ALens%3A%3Adisplacement_png), combined with `backdrop-filter:
   blur(...) url(#nv-glass-...) saturate(...) brightness(...)`, luminous tint wash, and dual
   opposing specular rim highlights.
 - **Safari, Firefox, & SSR**: emits crisp `backdrop-filter: blur(...) saturate(...)

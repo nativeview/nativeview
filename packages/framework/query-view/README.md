@@ -70,7 +70,7 @@ impl Transport for StaticTransport {
 }
 
 let client = erased_query_client(StaticTransport);
-client.set_query_data::<Greeting>(&(), "Hello NativeView".into()).unwrap();
+let _ = client.set_query_data::<Greeting>(&(), "Hello NativeView".into());
 let _root = QueryClientProvider::new(client, || {
     let q = use_query_with::<Greeting>((), QueryOptions::default().stale_time_ms(60_000));
     Text(move || q.data().map(|s| (*s).clone()).unwrap_or_default())

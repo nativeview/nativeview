@@ -70,6 +70,8 @@ r.finish().unwrap();
 - [`FlatRecordDesc`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=FlatRecordDesc) — Schema descriptor of flat `u32` records that are read by field,
   [`FlatRecordRules`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=FlatRecordRules), its validator resolved at compile time, and [`resource_uri_allowed`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=resource_uri_allowed), the
   rule for URI strings in them.
+- [`cbor`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=cbor) — Iterative, zero-allocation RFC 8949 CBOR byte-slice ingress validator
+  ([`cbor::validate_cbor`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=cbor%3A%3Avalidate_cbor), [`cbor::CborLimits`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=cbor%3A%3ACborLimits), [`cbor::CborValidationError`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=cbor%3A%3ACborValidationError)).
 - [`json`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json) — Strict, bounded RFC 8259 JSON pull scanner ([`json::JsonScanner`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3AJsonScanner)) and string
   escaper ([`json::push_string`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3Apush_string)) for the small JSON text formats the engine reads and writes
   (Connect error bodies, manifests).
