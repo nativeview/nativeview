@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Maps in the browser
+
+- `nativeview-map-web` mounts `Map` and `Marker` without app registration. It uses MapLibre GL JS with OpenFreeMap by default. Choose a self-hosted VersaTiles service or an app style through `MapSource`. Styles can reference PMTiles archives.
+- Marker views follow the camera. The map accepts GeoJSON points, lines and polygons and reports taps, long presses and camera changes. Server pages link to the selected coordinates.
+
 ## Map coordinates moved out of Location
 
 - **Breaking change.** The public `nativeview_location::map` module was removed. Import camera, marker, projection and map view types from `nativeview_map` in the `nativeview-map` crate. Location still provides device positions, permissions and geofences.
