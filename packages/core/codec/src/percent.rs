@@ -153,11 +153,15 @@ pub fn decode_utf8_with(
     };
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(&bytes[..first]);
-    let _ = visit_strict_bytes(&input[first..], opts, |_, byte, _| {
+    match visit_strict_bytes(&input[first..], opts, |_, byte, _| {
         out.push(byte);
-        ControlFlow::<()>::Continue(())
+        ControlFlow::<core::convert::Infallible>::Continue(())
     })
-    .map_err(|err| shift_error(err, first))?;
+    .map_err(|err| shift_error(err, first))?
+    {
+        ControlFlow::Continue(()) => {}
+        ControlFlow::Break(never) => match never {},
+    }
     String::from_utf8(out)
         .map(Cow::Owned)
         .map_err(|_| PercentDecodeError::InvalidUtf8)
