@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use super::*;
 
 #[test]
-fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_manifest() {
+fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_preserves_existing_entries() {
     let root = std::env::temp_dir().join(format!(
         "nv-cli-web-shell-stage-test-{}",
         std::process::id()
@@ -40,8 +40,14 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
         "Drop guard must remove unpublished staging directory"
     );
 
-    // Publish first bundle.
+    // Publish first bundle into a directory that already holds unrelated user files and a hash-like dir.
     let out_dir = root.join("pkg/dev");
+    fs::create_dir_all(out_dir.join("photos")).unwrap();
+    fs::create_dir_all(out_dir.join("deadbeef01234567")).unwrap();
+    fs::write(out_dir.join("index.html"), "<html>keep</html>").unwrap();
+    fs::write(out_dir.join("photos/pic.jpg"), b"jpg").unwrap();
+    fs::write(out_dir.join("deadbeef01234567/keep.txt"), "keep-hex").unwrap();
+
     let staged1 = StagedWebShellBundle::from_stage_dir(stage1.clone()).unwrap();
     let published1 = publish_staged_bundle(staged1, &out_dir).unwrap();
     assert_eq!(published1, out_dir.join(&h1));
@@ -61,7 +67,7 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
     assert_eq!(published_dup, out_dir.join(&h1));
     assert!(!stage2.exists(), "duplicate stage dir cleaned up");
 
-    // Publishing a new hash atomically updates manifest.json and prunes the old hash dir.
+    // Publishing a new hash atomically updates manifest.json while keeping prior generations and foreign entries.
     let stage3 = root.join(".dev.staging-3");
     fs::create_dir_all(stage3.join("snippets/s1")).unwrap();
     fs::write(stage3.join("nativeview_web_shell.js"), "export default 2;\n").unwrap();
@@ -75,8 +81,14 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
     assert_eq!(published3, out_dir.join(&h3));
     assert!(published3.join("nativeview_web_shell.js").is_file());
     assert!(
-        !out_dir.join(&h1).exists(),
-        "stale hash dir must be pruned after manifest.json update"
+        out_dir.join(&h1).join("nativeview_web_shell.js").is_file(),
+        "prior generation must stay intact after manifest.json update"
+    );
+    assert_eq!(fs::read_to_string(out_dir.join("index.html")).unwrap(), "<html>keep</html>");
+    assert_eq!(fs::read(out_dir.join("photos/pic.jpg")).unwrap(), b"jpg");
+    assert_eq!(
+        fs::read_to_string(out_dir.join("deadbeef01234567/keep.txt")).unwrap(),
+        "keep-hex"
     );
     let manifest3: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out_dir.join("manifest.json")).unwrap()).unwrap();
@@ -148,8 +160,8 @@ fn real_build_web_shell_dev_bundle_stages_and_publishes_into_temp_out_dir() {
         Some(format!("{expected_hash}/nativeview_web_shell_bg.wasm").as_str())
     );
     assert!(
-        !stale_dir.exists(),
-        "stale hash dir must be pruned after manifest.json is live"
+        stale_dir.join("old.js").is_file(),
+        "pre-existing hash-like foreign dir must never be deleted on publish"
     );
 
     let _ = fs::remove_dir_all(&temp_root);
