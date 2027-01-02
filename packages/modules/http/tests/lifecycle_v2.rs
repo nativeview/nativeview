@@ -320,8 +320,16 @@ fn sessions_refuse_options_they_cannot_honour() {
     background.background_session_id = Some("bg".into());
     let mut webview_cookies = default_session_config();
     webview_cookies.cookies.mode = HttpCookieMode::SharedWithWebView;
-    for config in [no_cellular, waits, background, webview_cookies] {
+    let supports_background = engine.capabilities().unwrap().background_download;
+    let mut refused = vec![no_cellular, waits, webview_cookies];
+    if !supports_background {
+        refused.push(background.clone());
+    }
+    for config in refused {
         assert_eq!(engine.create_session(config), Err(NvModStatus::Unsupported));
+    }
+    if supports_background {
+        assert!(engine.create_session(background).is_ok());
     }
     assert!(engine.create_session(default_session_config()).is_ok());
 }
