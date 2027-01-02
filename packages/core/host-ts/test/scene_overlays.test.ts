@@ -15,6 +15,7 @@ import {
   NV_TOP_LAYER_STATE_NONE as NONE,
   SceneReader,
 } from '../src/index.ts';
+import * as host from '../src/index.ts';
 import type { SceneSlabs } from '../src/index.ts';
 import {
   SCHEMA,
@@ -86,7 +87,14 @@ test('top-layer overlays and ingress rejections', () => {
   assert.equal(s.facts.closeTarget, 0, 'no close target by default');
   expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES.subarray(0, CAP - 1) })), 'short topLayerStates');
   expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: Uint8Array.of(0, HIDDEN + 1, HOISTED, 0) })), 'state out of range');
-  expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES, boxKinds: Uint8Array.of(0, 1, 2, 3) })), 'box kind out of range');
+  const boxKinds = Object.entries(host).flatMap(([name, kind]) => (name.startsWith('NV_BOX_KIND_') ? [Number(kind)] : []));
+  assert.ok(boxKinds.length > 1, 'the generated box kinds');
+  for (const kind of boxKinds) {
+    const scene = new SceneReader(withFacts({ topLayerStates: STATES, boxKinds: new Uint8Array(CAP).fill(kind) }));
+    assert.equal(scene.facts.boxKinds[1], kind);
+  }
+  const invalidKind = new Uint8Array(CAP).fill(Math.max(...boxKinds) + 1, CAP - 1);
+  expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES, boxKinds: invalidKind })), 'box kind out of range');
   expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES, closeTarget: NODE_ID(2, 9) })), 'stale close target');
   expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES, topmostModal: NODE_ID(99, 0) })), 'modal out of range');
   expectScene('invalidTopLayerState', () => new SceneReader(withFacts({ topLayerStates: STATES, topmostModal: NODE_ID(3, 1) })), 'hidden modal');
