@@ -89,14 +89,15 @@ void paint_label_lines(GtkSnapshot* snapshot, GtkWidget* child, const GtkNodeVie
                        bool behind_pass) {
   PangoLayout* pl = GTK_IS_LABEL(child) ? gtk_label_get_layout(GTK_LABEL(child)) : nullptr;
   if (pl == nullptr) return;
+  const uint8_t mask = behind_pass ? host::kLinesBehindText : uint8_t{NV_TEXT_DECORATION_LINE_THROUGH};
   float reach = 0.0f;
   bool any = false;
   for (const GtkTextLines& t : v.text_lines) {
-    const uint8_t under = t.behind ? host::kLinesBehindText : uint8_t{0};
-    const uint8_t mask = behind_pass ? under : static_cast<uint8_t>(~under);
-    if ((t.lines.lines & mask) == 0u || (t.lines.rgba >> 24u) == 0u) continue;
+    const bool has_bg = behind_pass && (t.bg_rgba >> 24u) != 0u;
+    const bool has_line = (t.lines.lines & mask) != 0u && (t.lines.rgba >> 24u) != 0u;
+    if (!has_bg && !has_line) continue;
     any = true;
-    reach = std::max(reach, t.lines.reach());
+    if (has_line) reach = std::max(reach, t.lines.reach());
   }
   if (!any) return;
   int lo_x = 0, lo_y = 0;
@@ -113,11 +114,31 @@ void paint_label_lines(GtkSnapshot* snapshot, GtkWidget* child, const GtkNodeVie
     PangoLayoutLine* line = pango_layout_iter_get_line_readonly(iter);
     const int line_start = pango_layout_line_get_start_index(line), line_end = line_start + pango_layout_line_get_length(line);
     const double base = static_cast<double>(pango_layout_iter_get_baseline(iter)) / PANGO_SCALE;
+    const double line_top = above + static_cast<double>(lr.y) / PANGO_SCALE;
+    const double line_h = static_cast<double>(lr.height) / PANGO_SCALE;
     const float top = static_cast<float>(static_cast<double>(lr.y) / PANGO_SCALE - base);
+    // Paint inline run backgrounds strictly before behind-glyph lines so paint order is
+    // background -> underline/overline -> glyphs -> line-through.
+    if (behind_pass) {
+      for (const GtkTextLines& t : v.text_lines) {
+        if ((t.bg_rgba >> 24u) == 0u) continue;
+        const int from = std::max(t.start, line_start), to = std::min(t.end, line_end);
+        if (to <= from) continue;
+        gtk_internal::set_cairo_rgba(cr, t.bg_rgba);
+        int* ranges = nullptr;
+        int count = 0;
+        pango_layout_line_get_x_ranges(line, from, to, &ranges, &count);
+        for (int i = 0; i < count; ++i) {
+          const double x0 = left + static_cast<double>(ranges[2 * i]) / PANGO_SCALE;
+          const double x1 = left + static_cast<double>(ranges[2 * i + 1]) / PANGO_SCALE;
+          if (x1 > x0 && line_h > 0.0) { cairo_rectangle(cr, x0, line_top, x1 - x0, line_h); cairo_fill(cr); }
+        }
+        g_free(ranges);
+      }
+    }
     for (const GtkTextLines& t : v.text_lines) {
-      const uint8_t under = t.behind ? host::kLinesBehindText : uint8_t{0};
       host::TextLines sub = t.lines;
-      sub.lines &= behind_pass ? under : static_cast<uint8_t>(~under);
+      sub.lines &= mask;
       if (sub.lines == 0u || (sub.rgba >> 24u) == 0u) continue;
       const int from = std::max(t.start, line_start), to = std::min(t.end, line_end);
       if (to <= from) continue;
@@ -358,10 +379,15 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
     return;
   }
 #endif
-  if ((has_conic || has_stripe) && !defer_backdrop) {
+  const bool has_behind_lines = has_lines && std::any_of(v->text_lines.begin(), v->text_lines.end(), [](const GtkTextLines& t) {
+    return (t.lines.lines & host::kLinesBehindText) != 0u && (t.lines.rgba >> 24u) != 0u;
+  });
+  const bool paint_label_bg = has_behind_lines && !has_conic && !has_stripe && !defer_backdrop &&
+                              (v->background_fill.has_value() || (v->background_rgba >> 24u) != 0u);
+  if (((has_conic || has_stripe) && !defer_backdrop) || paint_label_bg) {
     const bool round = v->border_radius > 0.0f;
     if (round) { GskRoundedRect rr{}; gsk_rounded_rect_init_from_rect(&rr, &bounds, std::min(v->border_radius, std::min(fw, fh) * 0.5f)); gtk_snapshot_push_rounded_clip(snapshot, &rr); }
-    append_background_fill(snapshot, bounds, v->background_fill, has_stripe ? v->background_rgba : 0u);
+    append_background_fill(snapshot, bounds, v->background_fill, (has_stripe || paint_label_bg) ? v->background_rgba : 0u);
     if (round) gtk_snapshot_pop(snapshot);
     if (has_stripe) paint_edge_stripe(snapshot, *v, bounds);
   }

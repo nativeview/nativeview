@@ -2,8 +2,12 @@
 #include "../helpers.hpp"
 #include <nv/gtk/internal.hpp>
 
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -100,6 +104,7 @@ Pixels snapshot_frame(ScriptedApp&) {
 
 bool is_red(uint32_t c) { return ((c >> 16u) & 0xFFu) > 200u && ((c >> 8u) & 0xFFu) < 90u && (c & 0xFFu) < 90u; }
 bool is_blue(uint32_t c) { return (c & 0xFFu) > 200u && ((c >> 8u) & 0xFFu) < 90u && ((c >> 16u) & 0xFFu) < 90u; }
+bool is_white(uint32_t c) { return ((c >> 16u) & 0xFFu) > 200u && ((c >> 8u) & 0xFFu) > 200u && (c & 0xFFu) > 200u; }
 bool is_dark(uint32_t c) { return ((c >> 16u) & 0xFFu) < 60u && ((c >> 8u) & 0xFFu) < 60u && (c & 0xFFu) < 60u; }
 
 /// Rows with more than ten red pixels.
@@ -194,7 +199,7 @@ void test_nested_link_and_wrapped_lines() {
   size_node(w, kFrame, 200.0f, 120.0f);
   w.set(kFrame, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
   w.set(kFrame, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_PADDING_TOP, h::length_points(20.0f));
-  w.create(kText);
+  text_node(w, kText, "");
   w.set(kText, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(180.0f));
   w.set(kText, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, h::rgba(0, 0, 0));
   w.set_f32(kText, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 20.0f);
@@ -217,6 +222,122 @@ void test_nested_link_and_wrapped_lines() {
   NV_CHECK(red > 30 && blue > 20);
 }
 
+void test_shared_cases_bidi_bg_hairline_and_offset() {
+  std::string path = __FILE__;
+  const size_t cut = path.find("/hosts/gtk-shell/");
+  NV_CHECK(cut != std::string::npos);
+  std::ifstream in(path.substr(0u, cut) + "/packages/core/text/fixtures/text_lines_cases.tsv");
+  NV_CHECK(in.is_open());
+  std::vector<std::vector<std::string>> cases;
+  std::string row;
+  while (std::getline(in, row)) {
+    if (row.empty() || row[0] == '#') continue;
+    std::vector<std::string> cols;
+    std::stringstream ss(row);
+    std::string cell;
+    while (std::getline(ss, cell, '\t')) cols.push_back(cell);
+    if (cols.size() >= 13u) cases.push_back(std::move(cols));
+  }
+  NV_CHECK(cases.size() >= 9u);
+
+  auto x_spans = [](const Pixels& px, int y0, int y1) {
+    std::vector<bool> col(static_cast<size_t>(px.w), false);
+    for (int x = 0; x < px.w; ++x)
+      for (int y = y0; y <= y1; ++y)
+        if (is_red(px.at(x, y))) { col[static_cast<size_t>(x)] = true; break; }
+    std::vector<std::pair<int, int>> out;
+    for (int x = 0; x < px.w; ++x) {
+      if (!col[static_cast<size_t>(x)]) continue;
+      int e = x + 1;
+      while (e < px.w && col[static_cast<size_t>(e)]) ++e;
+      if (e - x >= 2) out.emplace_back(x, e);
+      x = e - 1;
+    }
+    return out;
+  };
+  auto render_runs = [](const std::string& before, const std::string& decorated, const std::string& after,
+                        const Line& line, uint32_t bg_rgba = 0u) {
+    ScriptedApp app;
+    auto& w = app.w;
+    w.create(1u);
+    w.create(kFrame);
+    size_node(w, kFrame, 260.0f, 120.0f);
+    w.set(kFrame, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+    w.set(kFrame, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_PADDING_TOP, h::length_points(20.0f));
+    text_node(w, kText, "");
+    w.set(kText, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(240.0f));
+    w.set(kText, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, line.text_rgba);
+    w.set_f32(kText, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 20.0f);
+    std::vector<uint32_t> kids;
+    uint32_t next_id = kSpanA;
+    if (!before.empty()) { text_node(w, next_id, before); kids.push_back(next_id++); }
+    const uint32_t mid = next_id++;
+    text_node(w, mid, decorated);
+    if ((bg_rgba >> 24u) != 0u) w.set(mid, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, bg_rgba);
+    w.set(mid, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_DECORATION, line.lines);
+    w.set(mid, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_STYLE, line.style);
+    if (line.colored) w.set(mid, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_COLOR, line.line_rgba);
+    if (line.thickness >= 0.0f) w.set(mid, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_THICKNESS, h::length_points(line.thickness));
+    if (line.set_offset) w.set(mid, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_UNDERLINE_OFFSET, h::length_points(line.offset));
+    kids.push_back(mid);
+    if (!after.empty()) { text_node(w, next_id, after); kids.push_back(next_id++); }
+    w.set_children(kText, kids);
+    const uint32_t fk[] = {kText};
+    w.set_children(kFrame, fk);
+    const uint32_t rk[] = {kFrame};
+    w.set_children(1u, rk);
+    return snapshot_frame(app);
+  };
+
+  for (const auto& c : cases) {
+    if (c[0] == "bidi_single_rtl" || c[0] == "bidi_split_prefix") {
+      const Pixels px = render_runs(c[1], c[2], c[3], {.thickness = 3.0f, .set_offset = true, .offset = 3.0f});
+      std::vector<int> ys;
+      for (int y = 0; y < px.h; ++y) {
+        int r = 0;
+        for (int x = 0; x < px.w; ++x) r += is_red(px.at(x, y));
+        if (r >= 2) ys.push_back(y);
+      }
+      NV_CHECK(!ys.empty());
+      const auto xs = x_spans(px, ys.front(), ys.back());
+      if (static_cast<int>(xs.size()) != std::stoi(c[11])) {
+        std::fprintf(stderr, "gtk %s: got %zu intervals (expected %s):", c[0].c_str(), xs.size(), c[11].c_str());
+        for (const auto& sp : xs) std::fprintf(stderr, " [%d,%d)", sp.first, sp.second);
+        std::fprintf(stderr, " ys=[%d..%d]\n", ys.front(), ys.back());
+      }
+      NV_CHECK(static_cast<int>(xs.size()) == std::stoi(c[11]));
+      if (c[0] == "bidi_single_rtl" && xs.size() == 1u) NV_CHECK(xs[0].first >= 30);
+      if (c[0] == "bidi_split_prefix" && xs.size() == 2u) NV_CHECK(xs[1].first - xs[0].second >= 6);
+    } else if (c[0] == "bg_z_order") {
+      const Pixels px = render_runs("", "MMMM", "",
+          {.lines = NV_TEXT_DECORATION_UNDERLINE, .thickness = 4.0f, .set_offset = true, .offset = -6.0f,
+           .text_rgba = h::rgba(255, 255, 255)}, h::rgba(0, 0, 255));
+      std::vector<int> ys;
+      for (int y = 0; y < px.h; ++y) {
+        int r = 0;
+        for (int x = 0; x < px.w; ++x) r += is_red(px.at(x, y));
+        if (r > 6) ys.push_back(y);
+      }
+      NV_CHECK(ys.size() == 4u);
+      const int mid = ys[ys.size() / 2u];
+      int white = 0, blue = 0;
+      for (int x = 0; x < px.w; ++x) white += is_white(px.at(x, mid));
+      for (uint32_t p : px.argb) blue += is_blue(p);
+      NV_CHECK(blue > 20 && white > 8);
+    } else if (c[0] == "double_zero_hairline") {
+      const std::vector<int> ys = red_rows({.style = NV_TEXT_DECORATION_STYLE_DOUBLE, .thickness = 0.0f, .set_offset = true, .offset = 4.0f});
+      NV_CHECK(ys.size() == 2u && ys[1] - ys[0] >= 2);
+    } else if (c[0] == "offset_keeps_strike_solid") {
+      NvTextRun r{};
+      r.text_decoration = NV_TEXT_DECORATION_UNDERLINE | NV_TEXT_DECORATION_LINE_THROUGH;
+      r.text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
+      r.text_decoration_set = NV_TEXT_DECORATION_SET_OFFSET;
+      r.text_underline_offset = 3.0f;
+      NV_CHECK(gtk_internal::custom_lines_for(r) == NV_TEXT_DECORATION_UNDERLINE);
+    }
+  }
+}
+
 }  // namespace
 
 void nv_test_gtk_text_lines() {
@@ -224,4 +345,5 @@ void nv_test_gtk_text_lines() {
   test_styles_and_line_through();
   test_negative_offset_behind_glyphs_and_line_through_above();
   test_nested_link_and_wrapped_lines();
+  test_shared_cases_bidi_bg_hairline_and_offset();
 }

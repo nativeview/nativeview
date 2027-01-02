@@ -159,9 +159,10 @@ class DirectWriteTextMeasurer {
                                                                                 : DWRITE_FONT_STYLE_NORMAL;
         (void)layout->SetFontStyle(st, range);
         const bool hidden = (run.flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
-        const bool solid_deco = run.text_decoration_style == NV_TEXT_DECORATION_STYLE_SOLID && !run.lines.own() && !hidden;
-        (void)layout->SetUnderline(solid_deco && (run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u ? TRUE : FALSE, range);
-        (void)layout->SetStrikethrough(solid_deco && (run.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u ? TRUE : FALSE,
+        const uint8_t native_deco = hidden ? uint8_t{0} : static_cast<uint8_t>(run.text_decoration & ~run.lines.custom_lines());
+        const bool solid_deco = run.text_decoration_style == NV_TEXT_DECORATION_STYLE_SOLID;
+        (void)layout->SetUnderline(solid_deco && (native_deco & NV_TEXT_DECORATION_UNDERLINE) != 0u ? TRUE : FALSE, range);
+        (void)layout->SetStrikethrough(solid_deco && (native_deco & NV_TEXT_DECORATION_LINE_THROUGH) != 0u ? TRUE : FALSE,
                                        range);
         if (l1 != nullptr && run.letter_spacing != 0.0f) (void)l1->SetCharacterSpacing(0.0f, run.letter_spacing, 0.0f, range);
         if (l4 != nullptr) apply_run_variations(l4, run.font_variations, range);

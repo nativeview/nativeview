@@ -3,6 +3,7 @@
 
 #include <nv/host/box_shape.hpp>
 #include <nv/generated/nv_mask_image.generated.hpp>
+#include <nv/host/text_selection.hpp>
 #include <nv/host/utf16.hpp>
 #include <nv/windows/d2d_clip_guard.hpp>
 #include <nv/windows/host_window.hpp>
@@ -134,16 +135,19 @@ inline void draw_own_text_lines(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID
   if (len == 0u || (lines.rgba >> 24u) == 0u) return;
   UINT32 line_count = 0u, count = 0u;
   (void)layout->GetLineMetrics(nullptr, 0u, &line_count);
-  std::vector<DWRITE_LINE_METRICS> rows(line_count);
+  thread_local std::vector<DWRITE_LINE_METRICS> rows;
+  rows.resize(line_count);
   if (line_count == 0u || FAILED(layout->GetLineMetrics(rows.data(), line_count, &line_count))) return;
   (void)layout->HitTestTextRange(pos, len, r.x, r.y, nullptr, 0u, &count);
-  std::vector<DWRITE_HIT_TEST_METRICS> boxes(count);
+  thread_local std::vector<DWRITE_HIT_TEST_METRICS> boxes;
+  boxes.resize(count);
   if (count == 0u || FAILED(layout->HitTestTextRange(pos, len, r.x, r.y, boxes.data(), count, &count))) return;
   float dpi_x = 96.0f, dpi_y = 96.0f;
   rt->GetDpi(&dpi_x, &dpi_y);
   const float pixel = dpi_y > 0.0f ? 96.0f / dpi_y : 1.0f;
   brush->SetColor(to_d2d(lines.rgba));
-  for (const DWRITE_HIT_TEST_METRICS& box : boxes) {
+  for (UINT32 bi = 0u; bi < count; ++bi) {
+    const DWRITE_HIT_TEST_METRICS& box = boxes[bi];
     if (!(box.width > 0.0f)) continue;
     UINT32 row = 0u, seen = rows[0].length;
     while (row + 1u < line_count && box.textPosition >= seen) seen += rows[++row].length;
@@ -168,10 +172,11 @@ inline void draw_own_lines_of_runs(ID2D1RenderTarget* rt, ID2D1Factory* factory,
   UINT32 u16_pos = 0u;
   for (const WinTextRun& run : runs) {
     if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
-    const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(shown.substr(run.text_off, run.text_len)).size());
-    if ((run.flags & (host::kTextRunFlagPlaceholder | NV_TEXT_RUN_FLAG_HIDDEN)) == 0u && run.lines.own()) {
+    const std::string_view piece = shown.substr(run.text_off, run.text_len);
+    const UINT32 len = host::utf8_byte_to_utf16_index(piece, static_cast<uint32_t>(piece.size()));
+    if ((run.flags & (host::kTextRunFlagPlaceholder | NV_TEXT_RUN_FLAG_HIDDEN)) == 0u) {
       host::TextLines lines = run.lines;
-      lines.lines &= which;
+      lines.lines = static_cast<uint8_t>(run.lines.custom_lines() & which);
       if (lines.lines != 0u) draw_own_text_lines(rt, factory, brush, cache, layout, r, u16_pos, len, run.baseline_shift, lines);
     }
     u16_pos += len;
@@ -189,7 +194,8 @@ inline void draw_styled_text_decorations(ID2D1RenderTarget* rt, ID2D1Factory* fa
     UINT32 count = 0u;
     const HRESULT probe = layout->HitTestTextRange(pos, len, r.x, r.y, nullptr, 0u, &count);
     if (!(probe == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) || SUCCEEDED(probe)) || count == 0u) return;
-    std::vector<DWRITE_HIT_TEST_METRICS> hm(count);
+    thread_local std::vector<DWRITE_HIT_TEST_METRICS> hm;
+    hm.resize(count);
     if (FAILED(layout->HitTestTextRange(pos, len, r.x, r.y, hm.data(), count, &count))) return;
     brush->SetColor(to_d2d(rgba));
     const float thick = std::max(1.0f, fs / 14.0f);
@@ -208,16 +214,18 @@ inline void draw_styled_text_decorations(ID2D1RenderTarget* rt, ID2D1Factory* fa
     }
   };
   if (runs.empty()) {
-    const UINT32 total = static_cast<UINT32>(host::utf8_to_wstring_lossy(shown).size());
+    const UINT32 total = host::utf8_byte_to_utf16_index(shown, static_cast<uint32_t>(shown.size()));
     paint_range(0u, total, style.text_decoration, style.text_decoration_style, style.color, style.font_size);
     return;
   }
   UINT32 u16_pos = 0u;
   for (const WinTextRun& run : runs) {
     if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
-    const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(shown.substr(run.text_off, run.text_len)).size());
-    if (!run.lines.own() && (run.flags & NV_TEXT_RUN_FLAG_HIDDEN) == 0u) {
-      paint_range(u16_pos, len, run.text_decoration, run.text_decoration_style, run.color, run.font_size);
+    const std::string_view piece = shown.substr(run.text_off, run.text_len);
+    const UINT32 len = host::utf8_byte_to_utf16_index(piece, static_cast<uint32_t>(piece.size()));
+    if ((run.flags & NV_TEXT_RUN_FLAG_HIDDEN) == 0u) {
+      const uint8_t rem = static_cast<uint8_t>(run.text_decoration & ~run.lines.custom_lines());
+      if (rem != 0u) paint_range(u16_pos, len, rem, run.text_decoration_style, run.color, run.font_size);
     }
     u16_pos += len;
   }

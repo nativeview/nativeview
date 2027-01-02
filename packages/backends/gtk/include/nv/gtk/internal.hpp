@@ -39,13 +39,13 @@ enum class WidgetKind : uint32_t { Fixed, Label, Scrolled, NativeComponent };
 
 /// One retained GTK view: its widget plus every signal binding it owns (no side tables).
 /// The lines of bytes `start..end` of a label, `shift` points above its baseline.
-/// `behind` is true when the label and run have no opaque background, so underline/overline paint
-/// behind the label's glyphs while line-through paints over them.
+/// `bg_rgba` holds an inline run's opaque background when it must paint before behind-glyph lines
+/// (background -> underline/overline -> glyphs -> line-through).
 struct GtkTextLines {
   int start = 0;
   int end = 0;
   float shift = 0.0f;
-  bool behind = true;
+  uint32_t bg_rgba = 0u;
   host::TextLines lines;
   friend bool operator==(const GtkTextLines&, const GtkTextLines&) noexcept = default;
 };
@@ -166,11 +166,16 @@ struct GtkNodeView {
 
 namespace gtk_internal {
 
-/// Pango has no dotted and no dashed lines, and no thickness, offset or transparent color of a line.
-[[nodiscard]] inline bool pango_draws_lines(const NvTextRun& run) noexcept {
-  return !host::TextLines::of(run).own() &&
-         run.text_decoration_style != NV_TEXT_DECORATION_STYLE_DOTTED &&
-         run.text_decoration_style != NV_TEXT_DECORATION_STYLE_DASHED;
+/// Line bits of `run` that Pango cannot draw (dotted/dashed styles, overlines, and any bit claimed
+/// by color, thickness, or underline offset via `TextLines::custom_lines()`).
+[[nodiscard]] inline uint8_t custom_lines_for(const NvTextRun& run) noexcept {
+  if (run.text_decoration == 0u) return 0u;
+  if (run.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED ||
+      run.text_decoration_style == NV_TEXT_DECORATION_STYLE_DASHED) {
+    return run.text_decoration;
+  }
+  return static_cast<uint8_t>(host::TextLines::of(run).custom_lines() |
+                              (run.text_decoration & NV_TEXT_DECORATION_OVERLINE));
 }
 /// The lines of `node`'s text that `ClipFade.cpp` paints around its label.
 [[nodiscard]] std::vector<GtkTextLines> text_lines_over(const host::NodeData& node, bool own_label = false);
@@ -224,7 +229,8 @@ void build_css_rule_into(std::string& out, std::string_view selector, const host
                          const std::optional<host::BackgroundFill>& bg_fill = std::nullopt,
                          std::span<const host::FontSetting> font_variations = {},
                          std::span<const host::FontSetting> font_features = {},
-                         bool has_border_shape = false, bool text_inset = false);
+                         bool has_border_shape = false, bool text_inset = false,
+                         bool defer_label_bg = false);
 [[nodiscard]] std::string css_rgba(uint32_t rgba);
 [[nodiscard]] std::string css_background_fill(const std::optional<host::BackgroundFill>& fill, uint32_t fallback_rgba);
 /// An authored `font-family` list made safe for a CSS string and Pango (control bytes, quotes,

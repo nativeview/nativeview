@@ -12,14 +12,13 @@ namespace nv::gtk {
 
 using gtk_internal::positive_or;
 
-std::vector<GtkTextLines> gtk_internal::text_lines_over(const host::NodeData& node, bool own_label) {
+std::vector<GtkTextLines> gtk_internal::text_lines_over(const host::NodeData& node, bool /*own_label*/) {
   std::vector<GtkTextLines> out;
   const host::TextStyle& s = node.text_style;
-  const bool label_has_bg = !own_label && ((node.visual.background >> 24u) != 0u || node.visual.background_fill != 0u);
   if (!node.paragraph.has_value() || !host::paragraph_needs_runs(*node.paragraph, s)) {
     if (s.text_decoration != 0u && (s.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED ||
                                     s.text_decoration_style == NV_TEXT_DECORATION_STYLE_DASHED)) {
-      out.push_back(GtkTextLines{0, std::numeric_limits<int>::max(), 0.0f, !label_has_bg,
+      out.push_back(GtkTextLines{0, std::numeric_limits<int>::max(), 0.0f, 0u,
                                  host::TextLines{.lines = s.text_decoration, .style = s.text_decoration_style,
                                                  .rgba = s.color, .font_size = s.font_size}});
     }
@@ -29,11 +28,11 @@ std::vector<GtkTextLines> gtk_internal::text_lines_over(const host::NodeData& no
     const NvTextRun& run = node.paragraph->runs[i];
     if ((run.run_flags & (host::kTextRunFlagPlaceholder | NV_TEXT_RUN_FLAG_HIDDEN)) != 0u) continue;
     host::TextLines lines = host::TextLines::of(run);
-    if (pango_draws_lines(run)) lines.lines &= NV_TEXT_DECORATION_OVERLINE;
+    lines.lines = custom_lines_for(run);
     if (lines.lines == 0u || (lines.rgba >> 24u) == 0u) continue;
-    const bool behind = !label_has_bg && (run.background >> 24u) == 0u;
+    const uint32_t bg = (lines.lines & host::kLinesBehindText) != 0u ? run.background : 0u;
     out.push_back(GtkTextLines{static_cast<int>(run.text_off), static_cast<int>(run.text_off + run.text_len),
-                               run.baseline_shift, behind, lines});
+                               run.baseline_shift, bg, lines});
   }
   return out;
 }
@@ -184,7 +183,11 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
         fa_attr->end_index = end;
         pango_attr_list_insert(attrs, fa_attr);
       }
-      if (!hidden && (run.background >> 24u) != 0u) {
+      const uint8_t custom = hidden ? uint8_t{0} : gtk_internal::custom_lines_for(run);
+      const uint32_t line_rgba = hidden ? 0u : host::TextLines::of(run).rgba;
+      const bool own_bg = !hidden && (run.background >> 24u) != 0u &&
+                          (custom & host::kLinesBehindText) != 0u && (line_rgba >> 24u) != 0u;
+      if (!hidden && (run.background >> 24u) != 0u && !own_bg) {
         const uint32_t bg = run.background;
         PangoAttribute* bg_attr = pango_attr_background_new(
             pango_channel(bg & 0xFFu), pango_channel((bg >> 8u) & 0xFFu), pango_channel((bg >> 16u) & 0xFFu));
@@ -199,7 +202,7 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
           pango_attr_list_insert(attrs, ba_attr);
         }
       }
-      const uint8_t pango_lines = (!hidden && gtk_internal::pango_draws_lines(run)) ? run.text_decoration : uint8_t{0};
+      const uint8_t pango_lines = hidden ? uint8_t{0} : static_cast<uint8_t>(run.text_decoration & ~custom);
       if ((pango_lines & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
         const PangoUnderline pango_ul = run.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOUBLE ? PANGO_UNDERLINE_DOUBLE
                                         : run.text_decoration_style == NV_TEXT_DECORATION_STYLE_WAVY ? PANGO_UNDERLINE_ERROR

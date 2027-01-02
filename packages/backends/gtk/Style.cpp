@@ -172,7 +172,7 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
                          const std::optional<host::BackgroundFill>& bg_fill,
                          std::span<const host::FontSetting> font_variations,
                          std::span<const host::FontSetting> font_features, bool has_border_shape,
-                         bool text_inset) {
+                         bool text_inset, bool defer_label_bg) {
   const host::VisualStyle& v = node.visual;
   d.clear();
   if (d.capacity() < 320u) d.reserve(320u);
@@ -191,11 +191,11 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
   const bool has_stripe = borders.has_visible_stripe();
   const bool has_conic = bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
                          bg_fill->kind == host::BackgroundFill::Kind::Conic;
-  const bool has_css_grad = !custom_bg && !has_stripe && bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
+  const bool has_css_grad = !custom_bg && !defer_label_bg && !has_stripe && bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
                             (bg_fill->kind == host::BackgroundFill::Kind::Linear ||
                              bg_fill->kind == host::BackgroundFill::Kind::Radial);
   d += " {\n  background-color: ";
-  if (custom_bg || has_css_grad || has_conic || has_stripe) d += "transparent";
+  if (custom_bg || defer_label_bg || has_css_grad || has_conic || has_stripe) d += "transparent";
   else append_css_background_fill(d, bg_fill, v.background);
   d += ";\n  background-image: ";
   if (has_css_grad) {
@@ -431,6 +431,10 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
   const int selector_len = std::snprintf(selector_buf, sizeof(selector_buf), "nv-host-%u-node-%u",
                                          host_instance_id_, view.id);
   const std::string_view selector(selector_buf, selector_len > 0 ? static_cast<size_t>(selector_len) : 0u);
+  const bool defer_label_bg = view.kind == WidgetKind::Label &&
+                              std::any_of(view.text_lines.begin(), view.text_lines.end(), [](const GtkTextLines& t) {
+                                return (t.lines.lines & host::kLinesBehindText) != 0u && (t.lines.rgba >> 24u) != 0u;
+                              });
   gtk_internal::build_css_rule_into(css_scratch_, selector, node, view.kind,
                                     custom_shadows ? std::span<const host::BoxShadow>{}
                                                    : std::span<const host::BoxShadow>(view.box_shadows),
@@ -442,7 +446,8 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
                                                         : std::span<const host::FontSetting>{},
                                     shaped,
                                     view.kind == WidgetKind::NativeComponent &&
-                                        view.widget != nullptr && GTK_IS_EDITABLE(view.widget));
+                                        view.widget != nullptr && GTK_IS_EDITABLE(view.widget),
+                                    defer_label_bg);
   set_css_rule(view.id, css_scratch_);
 }
 

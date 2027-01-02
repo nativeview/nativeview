@@ -28,15 +28,37 @@ void test_values_of_a_run() {
   r.text_decoration_set = NV_TEXT_DECORATION_SET_COLOR;
   r.text_decoration_color = 0x80FF0000u;
   CHECK(TextLines::of(r).own() && TextLines::of(r).rgba == 0x80FF0000u);
-  // An underline offset alone must not claim a line-through or overline.
+  // An underline offset alone claims only underline, never line-through or overline.
   r.text_decoration = NV_TEXT_DECORATION_LINE_THROUGH;
   r.text_decoration_set = NV_TEXT_DECORATION_SET_OFFSET;
   r.text_underline_offset = 4.0f;
-  CHECK(!TextLines::of(r).own());
+  CHECK(!TextLines::of(r).own() && TextLines::of(r).custom_lines() == 0u);
+  r.text_decoration = NV_TEXT_DECORATION_UNDERLINE | NV_TEXT_DECORATION_LINE_THROUGH;
+  CHECK(TextLines::of(r).custom_lines() == NV_TEXT_DECORATION_UNDERLINE);
   r.text_decoration = NV_TEXT_DECORATION_UNDERLINE;
-  CHECK(TextLines::of(r).own());
+  CHECK(TextLines::of(r).own() && TextLines::of(r).custom_lines() == NV_TEXT_DECORATION_UNDERLINE);
   r.text_decoration = 0u;
-  CHECK(!TextLines::of(r).own());  // no line, nothing to draw
+  CHECK(!TextLines::of(r).own() && TextLines::of(r).custom_lines() == 0u);  // no line, nothing to draw
+
+  // Double line of zero thickness keeps a >= 1px gap at 1x and 2x.
+  for (const float pixel : {1.0f, 0.5f}) {
+    const TextLineStroke s = place_text_line(lines(NV_TEXT_DECORATION_UNDERLINE, kThick | kOffset, 0.0f, 4.0f,
+                                                   NV_TEXT_DECORATION_STYLE_DOUBLE),
+                                             NV_TEXT_DECORATION_UNDERLINE, -16.0f, pixel);
+    CHECK(near(s.thickness, pixel) && (s.pitch - s.thickness) >= 0.99f);
+  }
+
+  // VisualIntervals sorts out-of-order BiDi glyph spans and merges adjacent pieces while keeping gaps.
+  VisualIntervals iv;
+  iv.add(50.0f, 58.0f);
+  iv.add(0.0f, 18.0f);
+  iv.add(18.2f, 38.0f);
+  iv.add(58.0f, 50.0f);  // reversed RTL span
+  iv.add(10.0f, 10.0f);  // empty ignored
+  iv.sort_and_merge();
+  CHECK(iv.items.size() == 2u);
+  CHECK(near(iv.items[0].x0, 0.0f) && near(iv.items[0].x1, 38.0f));
+  CHECK(near(iv.items[1].x0, 50.0f) && near(iv.items[1].x1, 58.0f));
 }
 
 void test_places() {

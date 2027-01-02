@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 #include "../generated/nv_runtime_abi.generated.h"
 #include "../generated/nv_tables.generated.h"
@@ -28,12 +29,16 @@ struct TextLines {
                      colored ? r.text_decoration_color : r.color, r.text_decoration_thickness,
                      r.text_underline_offset, r.font_size};
   }
-  /// The run specifies color, thickness, or an underline offset that applies to its lines.
-  /// An underline offset alone does not claim an overline or line-through.
-  [[nodiscard]] bool own() const noexcept {
-    return lines != 0u && ((set & (NV_TEXT_DECORATION_SET_COLOR | NV_TEXT_DECORATION_SET_THICKNESS)) != 0u ||
-                           ((set & NV_TEXT_DECORATION_SET_OFFSET) != 0u && (lines & NV_TEXT_DECORATION_UNDERLINE) != 0u));
+  /// The bits of `lines` that carry a custom override: color or thickness applies to every line,
+  /// while an underline offset applies only to `NV_TEXT_DECORATION_UNDERLINE`.
+  [[nodiscard]] uint8_t custom_lines() const noexcept {
+    if (lines == 0u) return 0u;
+    if ((set & (NV_TEXT_DECORATION_SET_COLOR | NV_TEXT_DECORATION_SET_THICKNESS)) != 0u) return lines;
+    return (set & NV_TEXT_DECORATION_SET_OFFSET) != 0u ? static_cast<uint8_t>(lines & NV_TEXT_DECORATION_UNDERLINE)
+                                                       : uint8_t{0};
   }
+  /// True when any bit of `lines` needs custom drawing (`custom_lines() != 0`).
+  [[nodiscard]] bool own() const noexcept { return custom_lines() != 0u; }
   /// Upper bound of how far the lines reach from the baseline, past the box of the text included.
   [[nodiscard]] float reach() const noexcept {
     const float thick = (set & NV_TEXT_DECORATION_SET_THICKNESS) != 0u ? thickness : font_size / 14.0f;
@@ -93,5 +98,36 @@ void for_each_text_rule(const TextLines& t, float top, float pixel, Rule&& rule)
     }
   }
 }
+
+/// One horizontal visual span `[x0, x1]` of a decorated text run on a single line.
+struct VisualInterval {
+  float x0 = 0.0f;
+  float x1 = 0.0f;
+};
+
+/// Reusable collector that sorts visual intervals left-to-right and merges touching/overlapping runs.
+struct VisualIntervals {
+  std::vector<VisualInterval> items;
+
+  void clear() noexcept { items.clear(); }
+  void add(float a, float b) {
+    const float lo = std::min(a, b), hi = std::max(a, b);
+    if (hi > lo && std::isfinite(lo) && std::isfinite(hi)) items.push_back(VisualInterval{lo, hi});
+  }
+  void sort_and_merge(float eps = 0.5f) {
+    if (items.size() <= 1u) return;
+    std::sort(items.begin(), items.end(),
+              [](const VisualInterval& a, const VisualInterval& b) { return a.x0 < b.x0; });
+    size_t w = 0u;
+    for (size_t r = 1u; r < items.size(); ++r) {
+      if (items[r].x0 <= items[w].x1 + eps) {
+        items[w].x1 = std::max(items[w].x1, items[r].x1);
+      } else {
+        items[++w] = items[r];
+      }
+    }
+    items.resize(w + 1u);
+  }
+};
 
 }  // namespace nv::host
