@@ -20,8 +20,11 @@ struct Progress {
         failed(std::holds_alternative<nv::hybrid::AppProgress::Error>(request.value)),
         paused(std::holds_alternative<nv::hybrid::AppProgress::Warning>(request.value)),
         percent(std::visit([](const auto& state) -> uint8_t {
-          if constexpr (requires { state.value; }) return (std::min<uint8_t>)(state.value, 100);
-          return 0;
+          if constexpr (requires { state.value; }) {
+            return (std::min<uint8_t>)(state.value, 100);
+          } else {
+            return 0;
+          }
         }, request.value)) {}
 };
 
