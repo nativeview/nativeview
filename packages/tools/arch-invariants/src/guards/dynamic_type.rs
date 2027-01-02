@@ -46,7 +46,7 @@ pub const GEOMETRY: &[(&str, &str, &str)] = &[
     ("packages/framework/ui/src/components/collection/list/card.rs", "mark", "the line where a card is dropped, as high as the measured row"),
     ("packages/framework/ui/src/components/craft/media_header.rs", "MediaHeader", "the square of the artwork, scaled with the text"),
     ("packages/framework/ui/src/components/layout/sliding_panes/spine.rs", "build_spine_view", "the dot that shows a status, beside the title"),
-    ("packages/framework/ui/src/components/reading/anchored_margin.rs", "viewport", "scroll viewport, as high as the measured surface"),
+    ("packages/framework/ui/src/components/reading/anchored_margin/follow.rs", "viewport", "scroll viewport, as high as the measured surface"),
     ("packages/framework/ui/src/components/collection/picture.rs", "cover", "a picture, not higher than a part of the page"),
 ];
 

@@ -4,9 +4,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use nativeview_abi::xxh64;
+use nativeview_abi::Key64;
 use nativeview_reactive::{
     LocalSignal, ScopeId, Trigger, create_child_scope, create_effect_with_payload_in_scope,
     current_scope_id, dispose_scope, is_scope_active, on_activate_in_scope, on_deactivate_in_scope,
@@ -22,21 +21,19 @@ use crate::view::{AnyView, View};
 
 /// Names a place. The same key goes to the [`PortalTarget`] and to every [`Portal`] that is shown there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PortalKey(u64);
+pub struct PortalKey(Key64);
 
 impl PortalKey {
     /// A key for the whole app, as a constant: `const STATUS: PortalKey = PortalKey::new("status");`. Equal names are equal keys.
     #[must_use]
     pub const fn new(name: &str) -> Self {
-        Self(xxh64(name.as_bytes(), 0))
+        Self(Key64::of(name))
     }
 
     /// A key that equals no other one, for places that one component keeps to itself.
     #[must_use]
     pub fn unique() -> Self {
-        static LAST: AtomicU64 = AtomicU64::new(0);
-        let number = LAST.fetch_add(1, Ordering::Relaxed);
-        Self(xxh64(&number.to_le_bytes(), 0x706F_7274_616C))
+        Self(Key64::unique())
     }
 }
 
@@ -344,7 +341,7 @@ impl PortalTarget {
     /// What stands here while no content does.
     #[must_use]
     pub fn otherwise(mut self, view: impl View + 'static) -> Self {
-        self.rest = AnyView::new(view);
+        self.rest = AnyView::passed_on(view);
         self
     }
 }
@@ -409,7 +406,7 @@ impl Portal {
     pub fn new(key: PortalKey, view: impl View + 'static) -> Self {
         Self {
             key,
-            view: AnyView::new(view),
+            view: AnyView::passed_on(view),
             order: 0,
             otherwise: None,
         }
@@ -425,7 +422,7 @@ impl Portal {
     /// What stands here, where the portal is declared, while there is no place for it.
     #[must_use]
     pub fn otherwise<V: View + 'static>(mut self, view: impl Fn() -> V + 'static) -> Self {
-        self.otherwise = Some(Box::new(move || AnyView::new(view())));
+        self.otherwise = Some(Box::new(move || AnyView::passed_on(view())));
         self
     }
 }

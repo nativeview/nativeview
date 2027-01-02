@@ -7,15 +7,22 @@
 //!   begins, and how it stays while nothing is active.
 //! - [`resolve_margin_positions`], from what was measured, once a note is active and the ones before it have to move up, or
 //!   once the margin comes to rest at the top. Without an active note both give the same places.
+//!
+//! The margin can also stand in a pane of its own (`detached`). [`follow`] says how the notes move there.
+
+pub mod follow;
+pub mod places;
+
+pub use places::{MarginAnchorItem, ResolvedMarginItem, resolve_margin_positions};
 
 use nativeview_abi::num::finite_non_neg_f32;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use nativeview_abi::Dimension;
+use nativeview_abi::{Dimension, InteractionEvent};
 use nativeview_interop::traits::{ReducedMotion, use_trait};
-use nativeview_reactive::{LocalSignal, Memo, ReadSignal, StoredValue, create_effect, untrack};
+use nativeview_reactive::{CopyProp, LocalSignal, Memo, ReadSignal, StoredValue, create_effect, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::media::MediaQuery;
@@ -27,7 +34,8 @@ use nativeview_view::{
 };
 
 use crate::components::interactive::use_instance_id;
-use crate::components::passage_links::{LinkSide, PassageLinks};
+use crate::components::passage_links::{LinkSide, PassageLinks, beside_any};
+use follow::{Follow, Rest, Seen, Track};
 
 /// Default width of the margin in logical pixels (dp).
 pub const DEFAULT_MARGIN_WIDTH_PX: f32 = 260.0;
@@ -35,71 +43,6 @@ pub const DEFAULT_MARGIN_WIDTH_PX: f32 = 260.0;
 const REST_PADDING: f32 = 16.0;
 /// Default minimum vertical spacing between adjacent margin entries in logical pixels (dp).
 pub const DEFAULT_MARGIN_GAP_PX: f32 = 8.0;
-
-/// Pure layout input for one entry inside [`resolve_margin_positions`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MarginAnchorItem {
-    /// Target block's top offset in content coordinates (dp). Use `f32::NAN` (or any non-finite
-    /// value) for unanchored entries that should flow sequentially below preceding entries.
-    pub anchor_y: f32,
-    /// Measured (or estimated) height of this margin entry in dp.
-    pub height: f32,
-    /// Whether this entry belongs to the currently active/selected block.
-    pub active: bool,
-}
-
-/// Resolved vertical placement computed by [`resolve_margin_positions`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ResolvedMarginItem {
-    /// Resolved top offset in dp inside the margin content container (`>= 0.0`).
-    pub top: f32,
-    /// Sanitized height in dp (`>= 0.0`).
-    pub height: f32,
-}
-
-/// Resolves non-overlapping vertical positions for `items` into `out` and returns the total
-/// required margin content height in dp.
-///
-/// - Every entry stands at its anchor, or directly below the previous entry where that one reaches
-///   further down. Entries without an anchor (`!anchor_y.is_finite()`) always stand below the
-///   previous entry, or at the top when they are the first.
-/// - The first anchored entry marked `active` stands exactly at its anchor whenever the entries
-///   before it fit above. Those move up for it, each only as far as it has to. When they do not
-///   fit, they stand close together from the top and the active entry follows them.
-/// - Nothing overlaps, and nothing stands above `0.0`.
-pub fn resolve_margin_positions(
-    items: &[MarginAnchorItem],
-    min_gap_px: f32,
-    out: &mut Vec<ResolvedMarginItem>,
-) -> f32 {
-    out.clear();
-    out.reserve(items.len());
-    let gap = finite_non_neg_f32(min_gap_px);
-    let active = items.iter().position(|it| it.active && it.anchor_y.is_finite());
-
-    // `free` is where the next entry may begin, `packed` where it would if all stood close together.
-    let (mut free, mut packed) = (0.0f32, 0.0f32);
-    for (i, it) in items.iter().enumerate() {
-        let height = finite_non_neg_f32(it.height);
-        let anchor = finite_non_neg_f32(it.anchor_y);
-        let top = if active == Some(i) { anchor.max(packed) } else { anchor.max(free) };
-        out.push(ResolvedMarginItem { top, height });
-        free = top + height + gap;
-        packed += height + gap;
-    }
-    if let Some(active) = active {
-        // No entry ends up above 0: the active one has room for all of them above it.
-        let mut limit = out[active].top;
-        for item in out[..active].iter_mut().rev() {
-            limit = (limit - gap - item.height).max(0.0);
-            if item.top <= limit {
-                break;
-            }
-            item.top = limit;
-        }
-    }
-    out.last().map_or(0.0, |last| last.top + last.height)
-}
 
 /// When the notes are an ordinary list instead, one below the other in the place where the margin stands.
 ///
@@ -155,37 +98,22 @@ impl AnchoredMarginEntry {
     }
 }
 
-/// The margin that rests at the top of the surface.
-#[derive(Clone, Copy, PartialEq)]
-struct Rest {
-    /// How far the text is scrolled when it comes to rest.
-    from: f32,
-    /// What of it has left the surface at the top then.
-    above: f32,
-    /// How high the part is in which the notes scroll: down to the end of the surface, or of the text if that comes first.
-    height: f32,
-    /// How high the text beside it is.
-    text: f32,
-}
-
-impl Rest {
-    /// The notes scroll in it, so it may cut them.
-    fn viewport(self, style: TypedStyle) -> TypedStyle {
-        style.height_px(self.height)
-    }
-}
-
 /// Notes beside the passages of one side of `links`. See the [module](self).
 ///
-/// Put it in the same row as the text, inside of what [`PassageLinks::content`] binds. Which passage is active stays with the
-/// application, as do the looks of a note. Call [`PassageLinks::show`] when somebody picks a note whose words are out of view.
+/// Put it in the same row as the text, inside of what [`PassageLinks::content`] binds, or anywhere else with `detached`. Which
+/// passage is active stays with the application, as do the looks of a note. Call [`PassageLinks::show`] when somebody picks a
+/// note whose words are out of view.
+///
+/// To let it change between the two places, put it in a [`nativeview_view::Portal`] with a target in each of them, and switch
+/// `detached` together with the targets. The notes stay the same ones, and are seen where they were.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn AnchoredMargin(
-    links: PassageLinks,
+    /// The text that the margin belongs to. It can change, for one margin beside several texts.
+    links: Prop<PassageLinks>,
     entries: Prop<Vec<AnchoredMarginEntry>>,
     /// The side of `links` whose passages the entries belong to.
-    #[prop(default = LinkSide::Start)] side: LinkSide,
+    #[prop(default = LinkSide::Start)] side: Prop<LinkSide>,
     /// Key of the active passage. Its first note stands exactly level with it, if there is room for the ones before.
     #[prop(default)] active: OptTextProp,
     #[prop(default = DEFAULT_MARGIN_GAP_PX)] min_gap_px: Prop<f32>,
@@ -193,6 +121,10 @@ pub fn AnchoredMargin(
     /// The margin moves with the text until its first note reaches the top, and rests there. People scroll it by hand then.
     /// It never makes the text longer: notes that go on below its end, or below the surface, scroll in the margin.
     #[prop(default = false)] rest_at_top: Prop<bool>,
+    /// The margin stands in a pane of its own, outside of what the text scrolls, and is as large as this pane. The notes
+    /// follow the text. They can go on further than the text, and people can scroll them by hand: then they stay, and follow
+    /// again as soon as the text is scrolled. In a page from the server they are a list until the page has started.
+    #[prop(default = false)] detached: Prop<bool>,
     #[prop(default)] list_when: MarginListRule,
     #[prop(default = true)] hide_when_empty: Prop<bool>,
     #[prop(default)] accessibility_label: OptTextProp,
@@ -201,6 +133,9 @@ pub fn AnchoredMargin(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
+    let links = links.into_copy();
+    let side = side.into_copy();
+    let detached = detached.into_copy();
     let entries = entries.into_copy();
     let active = active.into_copy();
     let gap = min_gap_px.into_copy();
@@ -214,11 +149,19 @@ pub fn AnchoredMargin(
 
     let heights = LocalSignal::new(HashMap::<Cow<'static, str>, f32>::new());
     let column_top = LocalSignal::new(None::<f32>);
+    let pane_height = LocalSignal::new(0.0f32);
+    let is_list = LocalSignal::new(false);
     let active = Memo::new(move || active.get().filter(|key| !key.is_empty()));
 
     // Where the passage of every note is, and how high the note: all that layout says. `None` until everything is measured.
+    // In a pane that begins lower than the text, they all stand lower by this much, and the pane scrolls it away.
+    let lead = Memo::new(move || {
+        let surface = links.get().frame(side.get());
+        column_top.get().filter(|_| detached.get()).map_or(0.0, |top| (top - surface.top).max(0.0))
+    });
     let measured = Memo::new(move || {
-        let (column_top, gap) = (column_top.get()?, finite_non_neg_f32(gap.get()));
+        let (links, side) = (links.get(), side.get());
+        let (column_top, gap) = (column_top.get()? - lead.get(), finite_non_neg_f32(gap.get()));
         entries.with(|list| {
             heights.with(|heights| {
                 let measure = |entry: &AnchoredMarginEntry| {
@@ -247,12 +190,13 @@ pub fn AnchoredMargin(
         let end = resolve_margin_positions(&items, gap.get(), &mut places);
         Some((places, end))
     });
-    let is_resolved = Memo::new(move || (active.get().is_some() || rest_at_top.get()) && resolved.with(Option::is_some));
+    let is_resolved = Memo::new(move || (active.get().is_some() || rest_at_top.get() || detached.get()) && resolved.with(Option::is_some));
     // How the margin rests. Nothing of it depends on the height of the notes, and a resting margin adds nothing to the text, so
     // the content is as high as the text alone.
+    let first = Memo::new(move || resolved.with(|r| r.as_ref().and_then(|(places, _)| places.first().map(|place| place.top))));
     let rest = Memo::new(move || {
-        let first = resolved.with(|r| r.as_ref().and_then(|(places, _)| places.first().map(|place| place.top)))?;
-        let surface = links.frame(side);
+        let first = first.get().filter(|_| !detached.get())?;
+        let surface = links.get().frame(side.get());
         let begin = column_top.get()? - surface.top;
         let above = (first - REST_PADDING).max(0.0);
         (rest_at_top.get() && surface.height > 0.0).then(|| Rest {
@@ -293,17 +237,103 @@ pub fn AnchoredMargin(
         }
     });
 
-    // While the margin rests, the active note is brought level with its passage by scrolling the margin.
-    let brought = LocalSignal::new((0.0f32, 0u32));
-    create_effect(move || {
-        if active.get().is_none() {
-            return;
-        }
-        let Some(rest) = untrack(|| rest.get()) else { return };
-        let offset = (untrack(|| links.scrolled(side)) - rest.from).max(0.0);
-        let sequence = untrack(|| brought.get()).1;
-        brought.set((offset, sequence.wrapping_add(1).max(1)));
+    // How the notes move in a pane of their own. An active one stays level with its words, so nothing rests then.
+    let track = Memo::new(move || {
+        let first = first.get().filter(|_| detached.get())?;
+        let surface = links.get().frame(side.get());
+        let is_resting = rest_at_top.get() && active.get().is_none();
+        Some(Track {
+            lead: lead.get(),
+            length: (surface.content - surface.height).max(0.0),
+            limit: if is_resting { (first - REST_PADDING).max(0.0) } else { f32::INFINITY },
+        })
     });
+    let follow = LocalSignal::new(Follow::Text);
+    // Where the margin is scrolled to itself, and the requests for it.
+    let own_scroll = StoredValue::new(0.0f32);
+    let request = LocalSignal::new((0.0f32, 0u32));
+    let scroll_to_own = move |offset: f32| {
+        let sequence = untrack(|| request.get()).1;
+        own_scroll.set(offset);
+        request.set((offset, sequence.wrapping_add(1).max(1)));
+    };
+    let hold = move |own: f32| {
+        follow.set(Follow::Hand);
+        scroll_to_own(own);
+    };
+    let let_go = move || {
+        follow.set(Follow::Text);
+        scroll_to_own(0.0);
+    };
+    let seen = move || {
+        untrack(|| Seen {
+            text: links.get().scrolled(side.get()),
+            own: own_scroll.get(),
+            track: track.get(),
+            follow: follow.get(),
+            rest: rest.get(),
+        })
+    };
+    let glide = use_glide();
+
+    let last = StoredValue::new(None::<(Seen, Option<Cow<'static, str>>, (PassageLinks, LinkSide))>);
+    create_effect(move || {
+        // Whatever can change who moves the notes. What layout changes is only noted.
+        let text = (links.get(), side.get());
+        let _ = text.0.scrolled(text.1);
+        let picked = active.get();
+        let _ = (track.get(), rest.get());
+        let now = seen();
+        let Some((before, was_picked, was_text)) = last.with_mut(|last| last.replace((now, picked.clone(), text))) else { return };
+        // What people have scrolled meanwhile is only known there.
+        let before = Seen { own: now.own, follow: now.follow, ..before };
+        let is_other_text = text != was_text;
+        let is_picked = picked != was_picked && picked.is_some();
+        match (before.track, now.track) {
+            (None, Some(track)) if !is_other_text => match before.in_pane(track) {
+                (Follow::Hand, own) => hold(own),
+                (Follow::Text, _) => let_go(),
+            },
+            (Some(_), None) => {
+                let own = before.in_text(now.rest);
+                let_go();
+                scroll_to_own(own);
+            }
+            (None, None) => {
+                // While the margin rests, the active note is brought level with its passage by scrolling the margin.
+                if let Some(rest) = now.rest.filter(|_| is_picked) {
+                    scroll_to_own((now.text - rest.from).max(0.0));
+                }
+            }
+            (_, Some(track)) => {
+                let is_scrolled = now.text != before.text;
+                let is_changed = is_other_text || picked != was_picked;
+                if !(is_changed || is_scrolled && now.follow == Follow::Hand) {
+                    return;
+                }
+                let way = track.shift(now.text) - (before.shift() + track.lead);
+                let is_seen = is_changed || before.is_moved_by_hand();
+                if now.follow == Follow::Hand {
+                    let_go();
+                }
+                glide.from(if is_seen && !is_other_text && !is_list.get() { way } else { 0.0 });
+            }
+        }
+        last.with_mut(|last| *last = Some((seen(), picked, text)));
+    });
+    let is_followed = move || detached.get() && !is_list.get() && follow.get() == Follow::Text;
+    let come = move || {
+        if let Some(track) = untrack(|| track.get().filter(|_| is_followed())) {
+            hold(track.shift(seen().text));
+        }
+    };
+    let leave = move || {
+        if untrack(|| follow.get()) == Follow::Hand && !seen().is_moved_by_hand() {
+            let_go();
+        }
+    };
+    // How far the notes are to move up, and over which part of the text.
+    let moved = Memo::new(move || track.get().filter(|_| is_followed()));
 
     let visible = Prop::Derived(Box::new(move || !hide_when_empty.get() || entries.with(|list| !list.is_empty())));
     let margin = Show::new(visible, move || {
@@ -326,10 +356,13 @@ pub fn AnchoredMargin(
                     .test_id(format!("{item_base}-item-{id}"))
                     .data_slot("anchored-margin-item")
                     .style(move || {
-                        let mut style = TypedStyle::col()
-                            .position_absolute()
-                            .width_px(width.get())
-                            .padding_bottom(finite_non_neg_f32(gap.get()));
+                        let style = TypedStyle::col().padding_bottom(finite_non_neg_f32(gap.get()));
+                        let mut style = match detached.get() {
+                            // A list, until it is known where the notes belong.
+                            true if !is_resolved.get() => return style.width_pct(100.0),
+                            true => style.position_absolute().width_pct(100.0),
+                            false => style.position_absolute().width_px(width.get()),
+                        };
                         if is_resolved.get() {
                             let index = row.with(|(index, _)| *index);
                             let top = resolved.with(|r| r.as_ref().and_then(|(places, _)| places.get(index).map(|place| place.top)));
@@ -349,17 +382,24 @@ pub fn AnchoredMargin(
                         }
                     })
                     .child(body);
-                links.beside(side, move || (!is_resolved.get()).then(|| key.get()), note)
+                beside_any(move || (links.get(), side.get()), move || (!is_resolved.get() && !detached.get()).then(|| key.get()), note)
             },
         );
 
         // Positioned only once the places count from here: before, the notes need a box around the text and themselves.
-        let notes = Node::new().data_slot("anchored-margin-notes").child(items).style(move || {
+        let following = follow_node(links, side, moved).child(items).style(move || {
+            let style = TypedStyle::col().width_pct(100.0);
+            if detached.get() && is_resolved.get() { style.position_relative() } else { style }
+        });
+        let notes = glide.on(Node::new().data_slot("anchored-margin-notes"), detached).child(following).style(move || {
             let end = resolved.with(|r| r.as_ref().map_or(0.0, |(_, end)| *end));
             let mut style = TypedStyle::col().width_pct(100.0).flex_shrink(0.0);
             if is_resolved.get() {
                 // As high as the text while it rests, so that the last note can come level with the last words.
-                style = style.position_relative().min_height_px(rest.get().map_or(end, |rest| end.max(rest.text)));
+                let text = rest.get().map_or(0.0, |rest| rest.text);
+                // By hand, a pane can go as far as the text can bring it.
+                let pane = track.get().map_or(0.0, |track| track.shift(track.length) + pane_height.get());
+                style = style.position_relative().min_height_px(end.max(text).max(pane));
             } else {
                 style = style.min_height_px(end);
             }
@@ -368,13 +408,17 @@ pub fn AnchoredMargin(
         // Hangs out of the surface at the top by what has scrolled away, and ends where the surface ends.
         let resting = Node::new()
             .data_slot("anchored-margin-rest")
-            .with(table_effect(move || brought.get(), |tx, node, &(offset, sequence)| {
+            .test_id(format!("{base_id}-scroll"))
+            .with(table_effect(move || request.get(), |tx, node, &(offset, sequence)| {
                 if sequence != 0 {
                     scroll_to(tx, node, None, Some(offset));
                 }
             }))
             .style(move || {
                 let style = TypedStyle::col().width_pct(100.0);
+                if detached.get() {
+                    return style.height_pct(100.0).overflow_y(Overflow::Auto);
+                }
                 let Some(rest) = is_resting() else {
                     return style.overflow(Overflow::Visible);
                 };
@@ -382,12 +426,29 @@ pub fn AnchoredMargin(
                 let in_list = RowPatch::new().position(Position::Static).height(Dimension::Auto).overflow_y(Overflow::Visible);
                 list_when.apply(style, in_list)
             })
+            .on_scroll(move |cx| {
+                let own = cx.event().y();
+                own_scroll.set(own);
+                // Somebody scrolls it with the pointer already there, or by going through the notes with the keyboard.
+                if own > 0.5
+                    && let Some(track) = untrack(|| track.get().filter(|_| is_followed()))
+                {
+                    hold(own + track.shift(seen().text));
+                }
+            })
+            .on_pointer(InteractionEvent::PointerEnter, move |_| come())
+            .on_pointer(InteractionEvent::PointerDown, move |_| come())
+            .on_pointer(InteractionEvent::PointerLeave, move |_| leave())
+            .child(list_probe(list_when, is_list))
             .child(notes);
         // As high as the text beside it, without a height of its own.
         let track = Node::new()
             .data_slot("anchored-margin-track")
             .style(move || {
                 let style = TypedStyle::col().width_pct(100.0);
+                if detached.get() {
+                    return style.height_pct(100.0);
+                }
                 if is_resting().is_none() {
                     return style;
                 }
@@ -403,8 +464,12 @@ pub fn AnchoredMargin(
             .class(class)
             .on_layout(move |cx| {
                 column_top.set_if_changed(Some(cx.event().y()));
+                pane_height.set_if_changed(cx.event().height());
             })
             .style(move || {
+                if detached.get() {
+                    return TypedStyle::col().width_pct(100.0).height_pct(100.0).min_height_px(0.0).merge_opt(nv_style.get().as_ref());
+                }
                 let mut style = TypedStyle::col().width_px(width.get()).flex_shrink(0.0);
                 if is_resting().is_some() {
                     style = style.position_relative();
@@ -422,157 +487,93 @@ pub fn AnchoredMargin(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Is displayed while the notes are placed, and not while they are a list. Only the host knows which rule applies.
+fn list_probe(list_when: MarginListRule, is_list: LocalSignal<bool>) -> Node {
+    Node::new()
+        .aria(AriaProps::new().hidden(true))
+        .style(move || list_when.apply(TypedStyle::new().width_pct(100.0).height_px(0.0), RowPatch::new().display(Display::None)))
+        .on_layout(move |cx| {
+            is_list.set_if_changed(cx.event().width() <= 0.0);
+        })
+}
 
-    #[test]
-    fn resolves_downward_collisions_with_min_gap() {
-        let items = [
-            MarginAnchorItem { anchor_y: 100.0, height: 80.0, active: false },
-            MarginAnchorItem { anchor_y: 130.0, height: 60.0, active: false },
-            MarginAnchorItem { anchor_y: 400.0, height: 50.0, active: false },
-        ];
-        let mut out = Vec::new();
-        let total = resolve_margin_positions(&items, 8.0, &mut out);
-        assert_eq!(out[0].top, 100.0);
-        assert_eq!(out[1].top, 188.0);
-        assert_eq!(out[2].top, 400.0);
-        assert_eq!(total, 450.0);
+/// What moves up with the text, as `track` says.
+#[cfg(feature = "motion")]
+fn follow_node(links: CopyProp<PassageLinks>, side: CopyProp<LinkSide>, track: Memo<Option<Track>>) -> Node {
+    use nativeview_motion::{NodeMotionExt, ScrollAnimationSpec, ScrollAnimations, ScrollDrivenProperty};
+    Node::new().scroll_animation(move || {
+        let spec = track.get().map(|track| {
+            let source = links.get().scroll_timeline(side.get(), 0.0..track.range());
+            let (from, to) = (-track.shift(0.0), -track.shift(track.range()));
+            // Not for show: without it, the notes would stand beside other words.
+            ScrollAnimationSpec::from_to(ScrollDrivenProperty::TranslateY, source, from, to).reduced_motion_instant(false)
+        });
+        ScrollAnimations::new(spec.into_iter().collect::<Vec<_>>())
+    })
+}
+
+/// Without `motion`, each scroll event moves it: one frame later in a browser.
+#[cfg(not(feature = "motion"))]
+fn follow_node(links: CopyProp<PassageLinks>, side: CopyProp<LinkSide>, track: Memo<Option<Track>>) -> Node {
+    use nativeview_tables::tables::Transform;
+    Node::new().with(table_effect(
+        move || track.get().map_or(0.0, |track| -track.shift(links.get().scrolled(side.get()))),
+        |tx, node, &shift| {
+            tx.edit::<Transform>(node).translate_y(shift);
+        },
+    ))
+}
+
+/// Brings the notes back to their words in a movement, after somebody has scrolled them away or picked another one.
+#[derive(Clone, Copy)]
+struct Glide {
+    #[cfg(feature = "motion")]
+    value: nativeview_motion::MotionValue<f32>,
+}
+
+fn use_glide() -> Glide {
+    Glide {
+        #[cfg(feature = "motion")]
+        value: nativeview_motion::value::use_motion_value(0.0),
     }
+}
 
-    #[test]
-    fn active_entry_pins_at_anchor_and_packs_earlier_upward_without_overlap() {
-        let items = [
-            MarginAnchorItem { anchor_y: 100.0, height: 120.0, active: false },
-            MarginAnchorItem { anchor_y: 150.0, height: 80.0, active: true },
-            MarginAnchorItem { anchor_y: 180.0, height: 40.0, active: false },
-        ];
-        let mut out = Vec::new();
-        let total = resolve_margin_positions(&items, 8.0, &mut out);
-        assert_eq!(out[0].top, 22.0);
-        assert_eq!(out[1].top, 150.0);
-        assert_eq!(out[2].top, 238.0);
-        assert_eq!(total, 278.0);
-    }
-
-    #[test]
-    fn upward_packing_clamps_to_zero_and_cascades_downward() {
-        let items = [
-            MarginAnchorItem { anchor_y: 10.0, height: 120.0, active: false },
-            MarginAnchorItem { anchor_y: 80.0, height: 60.0, active: true },
-        ];
-        let mut out = Vec::new();
-        let total = resolve_margin_positions(&items, 8.0, &mut out);
-        assert_eq!(out[0].top, 0.0);
-        assert_eq!(out[1].top, 128.0);
-        assert_eq!(total, 188.0);
-    }
-
-    #[test]
-    fn unanchored_entries_stack_sequentially_without_gaps_or_overlap() {
-        let items = [
-            MarginAnchorItem { anchor_y: f32::NAN, height: 40.0, active: false },
-            MarginAnchorItem { anchor_y: f32::NAN, height: 60.0, active: false },
-            MarginAnchorItem { anchor_y: f32::NAN, height: 50.0, active: false },
-        ];
-        let mut out = Vec::new();
-        let total = resolve_margin_positions(&items, 8.0, &mut out);
-        assert_eq!(out[0].top, 0.0);
-        assert_eq!(out[1].top, 48.0);
-        assert_eq!(out[2].top, 116.0);
-        assert_eq!(total, 166.0);
-    }
-
-    #[test]
-    fn mixed_anchored_and_unanchored_entries_keep_all_items_non_overlapping() {
-        let items = [
-            MarginAnchorItem { anchor_y: 100.0, height: 40.0, active: false },
-            MarginAnchorItem { anchor_y: f32::NAN, height: 30.0, active: false },
-            MarginAnchorItem { anchor_y: 300.0, height: 50.0, active: false },
-        ];
-        let mut out = Vec::new();
-        let total = resolve_margin_positions(&items, 8.0, &mut out);
-        assert_eq!(out[0].top, 100.0);
-        assert_eq!(out[1].top, 148.0);
-        assert_eq!(out[2].top, 300.0);
-        assert_eq!(total, 350.0);
-    }
-
-    fn margin(rows: &[(f32, f32)], active: Option<usize>) -> Vec<MarginAnchorItem> {
-        let row = |(i, &(anchor_y, height))| MarginAnchorItem { anchor_y, height, active: active == Some(i) };
-        rows.iter().enumerate().map(row).collect()
-    }
-
-    fn tops(rows: &[(f32, f32)], active: Option<usize>) -> Vec<f32> {
-        let mut out = Vec::new();
-        resolve_margin_positions(&margin(rows, active), 8.0, &mut out);
-        out.iter().map(|item| item.top).collect()
-    }
-
-    #[test]
-    fn the_active_entry_keeps_its_place_and_the_ones_before_it_move_no_further_than_needed() {
-        let rows = [(74.0, 76.0), (143.0, 103.0), (148.0, 45.0), (256.0, 8.0)];
-        assert_eq!(tops(&rows, None), [74.0, 158.0, 269.0, 322.0]);
-        assert_eq!(tops(&rows, Some(3)), [8.0, 92.0, 203.0, 256.0]);
-    }
-
-    #[test]
-    fn an_entry_without_an_anchor_stays_below_the_one_before_it_when_a_later_one_is_active() {
-        let rows = [(100.0, 40.0), (f32::NAN, 30.0), (1_000.0, 50.0)];
-        assert_eq!(tops(&rows, Some(2)), tops(&rows, None));
-    }
-
-    #[test]
-    fn random_margins_never_overlap_and_the_active_entry_keeps_its_place_when_it_can() {
-        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
-        let mut below = |end: u32| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 32) as u32 % end
-        };
-        for round in 0..50_000 {
-            let count = 1 + below(12) as usize;
-            let room = 1 + below(1_500);
-            // Whole pixels, so that sums are exact. Anchors are not always in order.
-            let mut rows: Vec<(f32, f32)> = (0..count).map(|_| (below(room) as f32, below(140) as f32)).collect();
-            if below(4) != 0 {
-                rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+impl Glide {
+    /// The notes are where they belong, and are seen as if they came from `way` below.
+    fn from(self, way: f32) {
+        #[cfg(feature = "motion")]
+        {
+            let is_short = way.abs() < 1.0 || use_trait::<ReducedMotion>();
+            self.value.set(if is_short { 0.0 } else { way });
+            if !is_short {
+                self.value.animate(nativeview_motion::value::with_timing(0.0, 200, nativeview_motion::EasingCurve::EaseOut));
             }
-            for row in &mut rows {
-                match below(12) {
-                    0 => row.0 = f32::NAN,
-                    1 => row.0 = -row.0,
-                    _ => {}
-                }
-            }
-            let gap = below(20) as f32;
-            let active = below(count as u32) as usize;
-            let solve = |active| {
-                let mut out = Vec::new();
-                let total = resolve_margin_positions(&margin(&rows, active), gap, &mut out);
-                assert_eq!(total, out[count - 1].top + out[count - 1].height);
-                out
-            };
-            let (rest, got) = (solve(None), solve(Some(active)));
-            let case = format!("round {round}, gap {gap}, active {active}: {rows:?} -> {got:?}");
-            for out in [&rest, &got] {
-                assert!(out[0].top >= 0.0, "{case}");
-                assert!(out.windows(2).all(|w| w[1].top >= w[0].top + w[0].height + gap), "{case}");
-            }
-            if !rows[active].0.is_finite() {
-                assert_eq!(rest, got, "{case}");
-                continue;
-            }
-            let needed: f32 = rows[..active].iter().map(|row| row.1 + gap).sum();
-            let anchor = rows[active].0.max(0.0);
-            assert_eq!(got[active].top, anchor.max(needed), "{case}");
-            // Before it: only up, and only an entry that the next one pushes.
-            for (pair, rest) in got[..=active].windows(2).zip(&rest) {
-                let pushed = pair[1].top - gap - pair[0].height;
-                assert_eq!(pair[0].top, rest.top.min(pushed), "{case}");
-            }
+        }
+        #[cfg(not(feature = "motion"))]
+        let _ = way;
+    }
+
+    /// Only in a pane: a transform makes a node the one that its notes are placed in, and beside a text that is another one.
+    fn on(self, node: Node, is_pane: CopyProp<bool>) -> Node {
+        #[cfg(feature = "motion")]
+        {
+            use nativeview_motion::value::MotionChannel;
+            node.with(table_effect(
+                move || is_pane.get(),
+                move |_, node, &is_pane| {
+                    let values = self.value.values();
+                    if is_pane {
+                        values.bind(node, MotionChannel::TranslateY, self.value);
+                    } else {
+                        values.unbind_value(node, MotionChannel::TranslateY, self.value);
+                    }
+                },
+            ))
+        }
+        #[cfg(not(feature = "motion"))]
+        {
+            let _ = is_pane;
+            node
         }
     }
 }

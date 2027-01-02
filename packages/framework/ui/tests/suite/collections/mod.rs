@@ -10,6 +10,8 @@ mod dock;
 mod document_pdf;
 mod filter_bar;
 mod infinite_canvas;
+#[cfg(feature = "motion")]
+mod margin_pane;
 mod live_feed;
 mod media;
 #[cfg(feature = "svg")]

@@ -58,6 +58,7 @@ pub use digest::is_sha256_hex;
 pub use digest::{sha256_bytes, sha256_hex};
 
 use core::hash::Hasher;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// XXH64 reference prime constant `PRIME64_1`.
 pub const PRIME1: u64 = 0x9E37_79B1_85EB_CA87;
@@ -272,6 +273,14 @@ impl Key64 {
     #[inline]
     pub const fn of(name: &str) -> Self {
         Self(const_id(name))
+    }
+
+    /// A key that equals no other one in this process, for what has no name of its own.
+    #[must_use]
+    pub fn unique() -> Self {
+        static LAST: AtomicUsize = AtomicUsize::new(0);
+        let number = LAST.fetch_add(1, Ordering::Relaxed) as u64;
+        Self::of("nv.unique").combine(Self(number))
     }
 
     /// Order-dependent key of the pair `(self, local)`: `xxh64_words([self.lo, self.hi,

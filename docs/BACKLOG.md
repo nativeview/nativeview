@@ -206,8 +206,7 @@ Remaining unshipped craft patterns from the 2,245-post audit (shipped craft prim
 - [ ] **`DockLayout`: drag a tab along its row to reorder it** (`packages/framework/ui/src/components/layout/dock/`). `Shift` with an arrow does it now.
 - [ ] **The column handles of `DataTable` and of the collection table still have their own keys and drags** (`packages/framework/ui/src/components/data_table/header.rs`, `collection/table/`). They are dividers with one side. Build them on `nativeview_primitives::split_divider`, which `SplitPane` and `DockLayout` share.
 - [ ] **`cargo clippy -p nativeview-example-kitchen-sink-app --all-targets` stops at an `unsafe` block without a safety comment** in `packages/modules/assets/src/c_api.rs` (`nv_assets_hybrid_create`).
-- [ ] **Margin notes and links between two texts** (`packages/framework/ui/src/components/reading/anchored_margin.rs`, `packages/framework/ui/src/components/passage_links/`):
-  - **A margin in a pane of its own**: one margin for several texts that follows the active one, can be longer than the text and be scrolled by hand. It needs a scroll timeline that is bound to another scroll container (`nativeview-motion`).
+- [ ] **Margin notes and links between two texts** (`packages/framework/ui/src/components/reading/anchored_margin/`, `packages/framework/ui/src/components/passage_links/`):
   - **Ribbons and lines are one frame behind in browsers** (12 to 15 px at 800 px/s, about 50 px at 3000 px/s in Chrome): correct them in the compositor with the same timeline.
   - **Drawing allocates while scrolling**: 26 allocations per frame for one `Ribbon`, 39 for a `PassageGutter` with 20 passages. `SvgPicture` cannot be changed after it was made, so a picture that is drawn anew needs a buffer that it can use again (`nativeview-svg`).
   - **A pane with a background of its own**: a `Ribbon` lies above it in browsers and below it on native hosts. Today the background has to be on the parent.

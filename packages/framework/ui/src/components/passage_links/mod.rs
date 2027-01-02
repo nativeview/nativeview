@@ -20,7 +20,11 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+#[cfg(feature = "motion")]
+use nativeview_abi::Key64;
 use nativeview_engine::LayoutRect;
+#[cfg(feature = "motion")]
+use nativeview_motion::{NodeMotionExt, ScrollTimelineSource};
 use nativeview_reactive::{create_effect, on_cleanup, untrack, LocalSignal, Memo, ReadSignal, StoredValue};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AnchorPlacement, ScrollAxes};
@@ -122,7 +126,7 @@ fn anchor_name(key: &str) -> String {
 }
 
 /// Handle of [`use_passage_links`]. `Copy`: hand it to every row.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct PassageLinks {
     /// What layout says. Scrolling changes none of it, so whoever only places things does no work while it goes on.
     surfaces: [LocalSignal<Surface>; 2],
@@ -136,6 +140,9 @@ pub struct PassageLinks {
     /// How far a part begins below the top of its node, for the first binding of a key.
     insides: [LocalSignal<HashMap<Rc<str>, f32>>; 2],
     bindings: StoredValue<u32>,
+    /// By which scroll timelines find the two surfaces.
+    #[cfg(feature = "motion")]
+    names: [Key64; 2],
 }
 
 /// The name of a node as an anchor, `None` while another node of the same passage has it.
@@ -185,6 +192,8 @@ pub fn use_passage_links() -> PassageLinks {
         pending: LocalSignal::new(None),
         insides: [LocalSignal::new(HashMap::new()), LocalSignal::new(HashMap::new())],
         bindings: StoredValue::new(0),
+        #[cfg(feature = "motion")]
+        names: [Key64::unique(), Key64::unique()],
     }
 }
 
@@ -196,6 +205,8 @@ impl PassageLinks {
     pub fn surface(self, side: LinkSide, node: Node) -> Node {
         let surface = self.surfaces[side.index()];
         let (request, scrolled) = (self.requests[side.index()], self.scrolls[side.index()]);
+        #[cfg(feature = "motion")]
+        let node = node.scroll_name(self.names[side.index()]);
         node.with(ScrollProps::new().axes(ScrollAxes::Vertical))
             .with(table_effect(
                 move || request.get(),
@@ -356,6 +367,15 @@ impl PassageLinks {
         }
     }
 
+    /// The scroll position of the surface on `side`, for a [`ScrollAnimationSpec`](nativeview_motion::ScrollAnimationSpec) of a
+    /// node anywhere on the page: a minimap, a second margin, a line that shows how far somebody has read. `range` is in
+    /// logical pixels from the top.
+    #[cfg(feature = "motion")]
+    #[must_use]
+    pub fn scroll_timeline(self, side: LinkSide, range: core::ops::Range<f32>) -> ScrollTimelineSource {
+        ScrollTimelineSource::named(self.names[side.index()], range)
+    }
+
     /// Places `node` level with the passage of the key on `side`, and below the sibling before it that is placed like this too.
     ///
     /// Layout does that alone, so it also holds in a page from the server. Both have to be inside of what [`Self::content`]
@@ -363,13 +383,7 @@ impl PassageLinks {
     /// parent must not be positioned itself. While `key` gives `None` the node is not placed.
     #[must_use]
     pub fn beside(self, side: LinkSide, key: impl Fn() -> Option<Cow<'static, str>> + 'static, node: Node) -> Node {
-        let insides = self.insides[side.index()];
-        let key = Memo::new(key);
-        node.anchor_target(move || key.with(|key| key.as_deref().map(|key| Cow::Owned(anchor_name(key)))))
-            .anchor_placement(AnchorPlacement::Stack)
-            .anchor_offset(move || {
-                key.with(|key| insides.with(|insides| key.as_deref().and_then(|key| insides.get(key).copied()).unwrap_or(0.0)))
-            })
+        beside_any(move || (self, side), key, node)
     }
 
     /// The top of the passage `key` on `side` in the window as if nothing were scrolled. Tracks layout, not scrolling.
@@ -450,4 +464,19 @@ impl PassageLinks {
         let sequence = untrack(|| request.get()).1;
         request.set((offset, sequence.wrapping_add(1).max(1)));
     }
+}
+
+/// [`PassageLinks::beside`] for links and a side that can change, such as one margin for several texts.
+#[must_use]
+pub fn beside_any(
+    links: impl Fn() -> (PassageLinks, LinkSide) + 'static, key: impl Fn() -> Option<Cow<'static, str>> + 'static, node: Node,
+) -> Node {
+    let key = Memo::new(key);
+    node.anchor_target(move || key.with(|key| key.as_deref().map(|key| Cow::Owned(anchor_name(key)))))
+        .anchor_placement(AnchorPlacement::Stack)
+        .anchor_offset(move || {
+            let (links, side) = links();
+            let insides = links.insides[side.index()];
+            key.with(|key| insides.with(|insides| key.as_deref().and_then(|key| insides.get(key).copied()).unwrap_or(0.0)))
+        })
 }
