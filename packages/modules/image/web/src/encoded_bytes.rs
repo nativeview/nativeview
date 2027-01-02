@@ -45,11 +45,10 @@ pub(crate) fn write_css_url(url: &str, out: &mut String) {
 pub(crate) mod wasm {
     use std::cell::RefCell;
 
-    use nativeview_image::{sniff_image_mime, ImageRevealPhase, ImageRevealState};
+    use nativeview_image::sniff_image_mime;
     use nativeview_store::{NodeId, ResourceId};
-    use wasm_bindgen::closure::Closure;
     use wasm_bindgen::{JsCast, JsValue};
-    use web_sys::{Blob, BlobPropertyBag, Element, Event, HtmlImageElement, Url};
+    use web_sys::{Blob, BlobPropertyBag, Element, HtmlImageElement, Url};
 
     struct BlobEntry {
         system: u64,
@@ -60,23 +59,8 @@ pub(crate) mod wasm {
         url: String,
     }
 
-    struct RevealEntry {
-        system: u64,
-        node: NodeId,
-        el: HtmlImageElement,
-        source_sig: (ResourceId, u64, u64),
-        state: ImageRevealState,
-        emulation_owns_bg: bool,
-        touched_style: bool,
-        prev_filter: Option<String>,
-        prev_transition: Option<String>,
-        prev_bg_image: Option<String>,
-        on_done: Option<Closure<dyn FnMut(Event)>>,
-    }
-
     thread_local! {
         static BLOBS: RefCell<Vec<BlobEntry>> = const { RefCell::new(Vec::new()) };
-        static REVEALS: RefCell<Vec<RevealEntry>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Confines the `Uint8Array::view` borrow to a synchronous browser `Blob` snapshot with zero
@@ -96,20 +80,22 @@ pub(crate) mod wasm {
     }
 
     /// Zero-copy `Uint8Array::view` -> `Blob` object URL handover for `ImageSrcView::EncodedBytes`.
+    /// `has_url` says that the image now has a URL as its source, which the core has written.
     pub(crate) fn sync_encoded_bytes(
         system: u64,
         node: NodeId,
         el: &Element,
         src_id: ResourceId,
         bytes: Option<&[u8]>,
+        has_url: bool,
     ) {
         let Some(img) = el.dyn_ref::<HtmlImageElement>() else { return };
         let Some(raw) = bytes else {
-            revoke_node(system, node, Some(img));
+            revoke_node(system, node, has_url);
             return;
         };
         let Some(mime) = sniff_image_mime(raw) else {
-            revoke_node(system, node, Some(img));
+            revoke_node(system, node, false);
             if !raw.is_empty() {
                 crate::error_events::emit_error_once(
                     system,
@@ -127,15 +113,10 @@ pub(crate) mod wasm {
                 && existing.revision == revision
                 && existing.el == *img
             {
-                if img.get_attribute("src").as_deref() != Some(existing.url.as_str()) {
-                    let _ = img.set_attribute("src", &existing.url);
-                }
                 return;
             }
             if let Some(pos) = list.iter().position(|e| e.system == system && e.node == node) {
-                let old = list.swap_remove(pos);
-                remove_if_managed_blob(&old.el, &old.url);
-                let _ = Url::revoke_object_url(&old.url);
+                release(list.swap_remove(pos), false);
             }
             if let Ok(blob) = create_blob_from_bytes(raw, mime)
                 && let Ok(url) = Url::create_object_url_with_blob(&blob)
@@ -152,232 +133,25 @@ pub(crate) mod wasm {
         });
     }
 
-    fn remove_if_managed_blob(img: &HtmlImageElement, blob_url: &str) {
-        if img.get_attribute("src").as_deref() == Some(blob_url) {
-            let _ = img.remove_attribute("src");
+    /// Gives an image's blob back. The image shows nothing after it, unless the caller says that the
+    /// attribute already names another source.
+    fn release(entry: BlobEntry, src_replaced: bool) {
+        if !src_replaced {
+            let _ = entry.el.remove_attribute("src");
         }
+        let _ = Url::revoke_object_url(&entry.url);
     }
 
-    fn revoke_node(system: u64, node: NodeId, img: Option<&HtmlImageElement>) {
+    fn revoke_node(system: u64, node: NodeId, src_replaced: bool) {
         BLOBS.with(|cell| {
             let mut list = cell.borrow_mut();
             if let Some(pos) = list.iter().position(|e| e.system == system && e.node == node) {
-                let old = list.swap_remove(pos);
-                if let Some(target) = img {
-                    remove_if_managed_blob(target, &old.url);
-                } else {
-                    remove_if_managed_blob(&old.el, &old.url);
-                }
-                let _ = Url::revoke_object_url(&old.url);
+                release(list.swap_remove(pos), src_replaced);
             }
         });
     }
 
-    /// Drives live blur-up reveal via shared [`ImageRevealState`] with monotonic generation fencing,
-    /// full selected-source revision identity, saved prior author-style restoration, and
-    /// `object-view-box` emulation cooperation.
-    pub(crate) fn sync_blur_up(
-        system: u64,
-        node: NodeId,
-        el: &Element,
-        source_sig: (ResourceId, u64, u64),
-        enabled: bool,
-        emulation_owns_bg: bool,
-    ) {
-        let Some(img) = el.dyn_ref::<HtmlImageElement>() else { return };
-        if !enabled {
-            clear_reveal(system, node);
-            return;
-        }
-        let reduced =
-            nativeview_backend_web::table::reduce_animations::prefers_reduce_animations();
-        let already_loaded = img.complete() && img.natural_width() > 0;
-        REVEALS.with(|cell| {
-            let mut list = cell.borrow_mut();
-            if let Some(entry) = list.iter_mut().find(|e| e.system == system && e.node == node) {
-                let same_el = entry.el == *img;
-                entry.emulation_owns_bg = emulation_owns_bg;
-                if same_el && entry.source_sig == source_sig {
-                    entry.state.set_reduced_motion(reduced);
-                    if already_loaded && entry.state.phase() == ImageRevealPhase::Placeholder {
-                        let g = entry.state.generation();
-                        entry.state.on_load_complete(g);
-                    }
-                    apply_reveal_style(entry);
-                    return;
-                }
-                detach_listeners(&entry.el, entry.on_done.as_ref());
-                if !same_el && entry.touched_style {
-                    restore_reveal_style(entry);
-                }
-                entry.el = img.clone();
-                entry.source_sig = source_sig;
-                if !same_el {
-                    entry.touched_style = false;
-                    entry.prev_filter = None;
-                    entry.prev_transition = None;
-                    entry.prev_bg_image = None;
-                }
-                let generation = entry.state.on_source_changed(true, reduced, already_loaded);
-                apply_reveal_style(entry);
-                entry.on_done = (!already_loaded).then(|| attach_reveal_listeners(system, node, img, generation));
-                return;
-            }
-            let mut state = ImageRevealState::new(true, reduced);
-            let generation = state.on_source_changed(true, reduced, already_loaded);
-            let mut entry = RevealEntry {
-                system,
-                node,
-                el: img.clone(),
-                source_sig,
-                state,
-                emulation_owns_bg,
-                touched_style: false,
-                prev_filter: None,
-                prev_transition: None,
-                prev_bg_image: None,
-                on_done: None,
-            };
-            apply_reveal_style(&mut entry);
-            entry.on_done = (!already_loaded).then(|| attach_reveal_listeners(system, node, img, generation));
-            list.push(entry);
-        });
-    }
-
-    fn attach_reveal_listeners(
-        system: u64,
-        node: NodeId,
-        img: &HtmlImageElement,
-        generation: u64,
-    ) -> Closure<dyn FnMut(Event)> {
-        let img_cb = img.clone();
-        let on_done = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
-            let kind = ev.type_();
-            REVEALS.with(|c| {
-                let mut l = c.borrow_mut();
-                if let Some(e) = l.iter_mut().find(|e| e.system == system && e.node == node && e.el == img_cb) {
-                    match kind.as_str() {
-                        "error" => {
-                            e.state.on_load_error(generation);
-                        }
-                        "transitionend" => {
-                            e.state.on_reveal_settled(generation);
-                        }
-                        _ => {
-                            e.state.on_load_complete(generation);
-                        }
-                    }
-                    apply_reveal_style(e);
-                    if matches!(e.state.phase(), ImageRevealPhase::Loaded | ImageRevealPhase::Error) {
-                        detach_listeners(&e.el, e.on_done.as_ref());
-                        e.on_done = None;
-                    }
-                }
-            });
-        });
-        let _ = img.add_event_listener_with_callback("load", on_done.as_ref().unchecked_ref());
-        let _ = img.add_event_listener_with_callback("error", on_done.as_ref().unchecked_ref());
-        let _ = img.add_event_listener_with_callback("transitionend", on_done.as_ref().unchecked_ref());
-        on_done
-    }
-
-    fn set_or_restore(style: &web_sys::CssStyleDeclaration, prop: &str, saved: Option<&str>) {
-        if let Some(v) = saved && !v.is_empty() {
-            let _ = style.set_property(prop, v);
-        } else {
-            let _ = style.remove_property(prop);
-        }
-    }
-
-    fn capture_prior_styles(entry: &mut RevealEntry) {
-        if entry.touched_style {
-            return;
-        }
-        let style = entry.el.style();
-        entry.prev_filter = style.get_property_value("filter").ok().filter(|s| !s.is_empty());
-        entry.prev_transition = style.get_property_value("transition").ok().filter(|s| !s.is_empty());
-        if !entry.emulation_owns_bg {
-            entry.prev_bg_image = style.get_property_value("background-image").ok().filter(|s| !s.is_empty());
-        }
-        entry.touched_style = true;
-    }
-
-    fn apply_reveal_style(entry: &mut RevealEntry) {
-        capture_prior_styles(entry);
-        let style = entry.el.style();
-        match entry.state.phase() {
-            ImageRevealPhase::Placeholder => {
-                if !entry.emulation_owns_bg {
-                    set_or_restore(&style, "background-image", entry.prev_bg_image.as_deref());
-                }
-                if entry.state.is_blurred() {
-                    let next_filter = match entry.prev_filter.as_deref() {
-                        Some(prev) => format!("{prev} blur(12px)"),
-                        None => "blur(12px)".to_owned(),
-                    };
-                    let next_trans = match entry.prev_transition.as_deref() {
-                        Some(prev) => format!("{prev}, filter 220ms ease-out"),
-                        None => "filter 220ms ease-out".to_owned(),
-                    };
-                    let _ = style.set_property("filter", &next_filter);
-                    let _ = style.set_property("transition", &next_trans);
-                } else {
-                    set_or_restore(&style, "filter", entry.prev_filter.as_deref());
-                    set_or_restore(&style, "transition", entry.prev_transition.as_deref());
-                }
-            }
-            ImageRevealPhase::Revealing => {
-                set_or_restore(&style, "filter", entry.prev_filter.as_deref());
-                let next_trans = match entry.prev_transition.as_deref() {
-                    Some(prev) => format!("{prev}, filter 220ms ease-out"),
-                    None => "filter 220ms ease-out".to_owned(),
-                };
-                let _ = style.set_property("transition", &next_trans);
-                if !entry.emulation_owns_bg && entry.prev_bg_image.is_none() {
-                    let _ = style.set_property("background-image", "none");
-                }
-            }
-            ImageRevealPhase::Loaded | ImageRevealPhase::Error | ImageRevealPhase::Idle => {
-                set_or_restore(&style, "filter", entry.prev_filter.as_deref());
-                set_or_restore(&style, "transition", entry.prev_transition.as_deref());
-                if !entry.emulation_owns_bg && entry.prev_bg_image.is_none() {
-                    let _ = style.set_property("background-image", "none");
-                }
-            }
-        }
-    }
-
-    fn restore_reveal_style(entry: &RevealEntry) {
-        let style = entry.el.style();
-        set_or_restore(&style, "filter", entry.prev_filter.as_deref());
-        set_or_restore(&style, "transition", entry.prev_transition.as_deref());
-        if !entry.emulation_owns_bg {
-            set_or_restore(&style, "background-image", entry.prev_bg_image.as_deref());
-        }
-    }
-
-    fn detach_listeners(img: &HtmlImageElement, cb: Option<&Closure<dyn FnMut(Event)>>) {
-        if let Some(cb) = cb {
-            let _ = img.remove_event_listener_with_callback("load", cb.as_ref().unchecked_ref());
-            let _ = img.remove_event_listener_with_callback("error", cb.as_ref().unchecked_ref());
-            let _ = img.remove_event_listener_with_callback("transitionend", cb.as_ref().unchecked_ref());
-        }
-    }
-
-    fn clear_reveal(system: u64, node: NodeId) {
-        REVEALS.with(|cell| {
-            let mut list = cell.borrow_mut();
-            if let Some(pos) = list.iter().position(|e| e.system == system && e.node == node) {
-                let old = list.swap_remove(pos);
-                detach_listeners(&old.el, old.on_done.as_ref());
-                if old.touched_style {
-                    restore_reveal_style(&old);
-                }
-            }
-        });
-    }
-
-    /// Revokes detached/replaced `blob:` URLs and detaches reveal listeners after each live commit.
+    /// Revokes detached/replaced `blob:` URLs after each live commit.
     pub(crate) fn after_commit(
         system: u64,
         live: &nativeview_abi::hash::HashMap<NodeId, Element>,
@@ -391,62 +165,22 @@ pub(crate) mod wasm {
                         AsRef::<JsValue>::as_ref(el) == AsRef::<JsValue>::as_ref(&list[i].el)
                     }) && list[i].el.is_connected());
                 if !keep {
-                    let old = list.swap_remove(i);
-                    remove_if_managed_blob(&old.el, &old.url);
-                    let _ = Url::revoke_object_url(&old.url);
+                    release(list.swap_remove(i), false);
                 } else {
                     i += 1;
                 }
             }
         });
-        REVEALS.with(|cell| {
-            let mut list = cell.borrow_mut();
-            let mut i = 0;
-            while i < list.len() {
-                let keep = list[i].system != system
-                    || (live.get(&list[i].node).is_some_and(|el| {
-                        AsRef::<JsValue>::as_ref(el) == AsRef::<JsValue>::as_ref(&list[i].el)
-                    }) && list[i].el.is_connected());
-                if !keep {
-                    let old = list.swap_remove(i);
-                    detach_listeners(&old.el, old.on_done.as_ref());
-                    if old.touched_style {
-                        restore_reveal_style(&old);
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-        });
-        crate::error_events::after_commit(system, live);
     }
 
-    /// Releases every Blob URL and reveal listener owned by `system` when its backend drops.
+    /// Releases every Blob URL owned by `system` when its backend drops.
     pub(crate) fn dispose_system(system: u64) {
-        crate::error_events::dispose_system(system);
         BLOBS.with(|cell| {
             let mut list = cell.borrow_mut();
             let mut i = 0;
             while i < list.len() {
                 if list[i].system == system {
-                    let old = list.swap_remove(i);
-                    remove_if_managed_blob(&old.el, &old.url);
-                    let _ = Url::revoke_object_url(&old.url);
-                } else {
-                    i += 1;
-                }
-            }
-        });
-        REVEALS.with(|cell| {
-            let mut list = cell.borrow_mut();
-            let mut i = 0;
-            while i < list.len() {
-                if list[i].system == system {
-                    let old = list.swap_remove(i);
-                    detach_listeners(&old.el, old.on_done.as_ref());
-                    if old.touched_style {
-                        restore_reveal_style(&old);
-                    }
+                    release(list.swap_remove(i), false);
                 } else {
                     i += 1;
                 }

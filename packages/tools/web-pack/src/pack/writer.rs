@@ -136,7 +136,7 @@ impl<'a> AssetWriter<'a> {
     }
 }
 
-pub(crate) fn join_rel(subdir: &str, filename: &str) -> String {
+fn join_rel(subdir: &str, filename: &str) -> String {
     if subdir.is_empty() {
         filename.to_owned()
     } else {

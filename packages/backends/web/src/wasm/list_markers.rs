@@ -40,7 +40,7 @@ function nvFirstTextNode(root, skipEl) {
       continue;
     }
     if (n.nodeType === 1) {
-      if (n.classList && n.classList.contains('nv-mk')) continue;
+      if (n.matches('.nv-mk')) continue;
       const cs = getComputedStyle(n);
       if (cs.display === 'none') continue;
       for (let i = n.childNodes.length - 1; i >= 0; i--) stack.push(n.childNodes[i]);

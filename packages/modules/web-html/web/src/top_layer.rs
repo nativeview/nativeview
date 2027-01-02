@@ -113,10 +113,9 @@ fn sync_scroll_lock(has_modal: bool) {
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
     {
-        let locked = doc_el.has_attribute("data-nv-scroll-locked");
-        if has_modal && !locked {
+        if has_modal {
             let _ = doc_el.set_attribute("data-nv-scroll-locked", "true");
-        } else if !has_modal && locked {
+        } else {
             let _ = doc_el.remove_attribute("data-nv-scroll-locked");
         }
     }
@@ -134,9 +133,7 @@ fn drop_disconnected_entries(
                 let entry = &mut tl.open[i];
                 let _ = restore_from_portal(&entry.el, &mut entry.toast_anchor);
                 if entry.el.is_connected() {
-                    if entry.el.has_attribute("popover") {
-                        restored_toasts.push(entry.el.clone());
-                    }
+                    restored_toasts.push(entry.el.clone());
                     i += 1;
                     continue;
                 }
@@ -291,7 +288,6 @@ pub(crate) fn track(el: &web_sys::Element, mode: Option<OpenMode>, anchor_id: &s
                 None => false,
             };
             if (dom_moved || moved_above_modal.iter().any(|m| m == &o.el))
-                && o.el.has_attribute("popover")
                 && !toasts_to_promote.iter().any(|t| t == &o.el)
             {
                 toasts_to_promote.push(o.el.clone());

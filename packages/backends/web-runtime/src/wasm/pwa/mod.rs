@@ -44,7 +44,7 @@ export function nvStoreBeforeInstallPrompt(ev) {
   try { if (ev && ev.preventDefault) ev.preventDefault(); nvDeferredInstall = ev || null; return !!nvDeferredInstall; } catch (_) { return false; }
 }
 export function nvClearDeferredInstallPrompt() { nvDeferredInstall = null; }
-export function nvTriggerInstallPrompt(id, dispatch) {
+export function nvShowInstallPrompt(id, dispatch) {
   const ev = nvDeferredInstall; nvDeferredInstall = null;
   if (!ev || typeof ev.prompt !== "function") return false;
   try {
@@ -95,7 +95,7 @@ extern "C" {
     fn nv_store_before_install_prompt(ev: &JsValue) -> bool;
     #[wasm_bindgen(js_name = nvClearDeferredInstallPrompt)]
     fn nv_clear_deferred_install_prompt();
-    #[wasm_bindgen(js_name = nvTriggerInstallPrompt)]
+    #[wasm_bindgen(js_name = nvShowInstallPrompt)]
     fn nv_trigger_install_prompt(call_id: u64, dispatch: &js_sys::Function) -> bool;
     #[wasm_bindgen(js_name = nvAttachSwControllerChange)]
     fn nv_attach_sw_controller_change(cb: &js_sys::Function) -> bool;

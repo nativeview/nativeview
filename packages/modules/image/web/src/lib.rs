@@ -34,6 +34,8 @@ mod encoded_bytes;
 mod framing;
 
 #[cfg(target_arch = "wasm32")]
+mod blur_up;
+#[cfg(target_arch = "wasm32")]
 mod emulation;
 #[cfg(target_arch = "wasm32")]
 mod error_events;
@@ -161,6 +163,8 @@ struct SystemDropGuard(u64);
 impl Drop for SystemDropGuard {
     fn drop(&mut self) {
         encoded_bytes::wasm::dispose_system(self.0);
+        error_events::dispose_system(self.0);
+        blur_up::dispose_system(self.0);
     }
 }
 
@@ -231,10 +235,13 @@ impl WebTableSystem for ImageWebSystem {
             // HTML `<img>` `"error"` events do not bubble, so capture on the surface root catches
             // every live image load failure with zero per-node listener overhead.
             ctx.on_root("error", true, move |ev| {
-                let Some(target) = ev.target() else { return };
-                let Ok(img) = target.dyn_into::<web_sys::HtmlImageElement>() else { return };
-                let Some(raw_id) = img.get_attribute("data-nv-id") else { return };
-                let Some(node) = nativeview_backend_web::parse_dom_node_id(&raw_id) else { return };
+                let Some(root) = ev.current_target().and_then(|r| r.dyn_into().ok()) else { return };
+                let Some((_, chain)) =
+                    nativeview_backend_web::node_element_target::<web_sys::HtmlImageElement>(&ev, &root)
+                else {
+                    return;
+                };
+                let node = chain[0].0;
                 sinks.emit(|q, sid, ts| q.push_custom(sid, node, ts, "error", &[]));
             });
         }
@@ -374,22 +381,25 @@ impl WebTableSystem for ImageWebSystem {
         if let Some(img) = store.try_row::<Image>(node) {
             let sid = self.system_id();
             let src_id = img.src();
-            let (bytes, src_content_hash) = match read_image_src(store, src_id) {
+            let (bytes, has_url, src_content_hash) = match read_image_src(store, src_id) {
                 Some(ImageSrcView::EncodedBytes(b)) => {
-                    (Some(b), nativeview_abi::xxh64(b, b.len() as u64))
+                    (Some(b), false, nativeview_abi::xxh64(b, b.len() as u64))
                 }
-                Some(ImageSrcView::Url(u)) => (None, nativeview_abi::xxh64(u.as_bytes(), u.len() as u64)),
-                None => (None, 0),
+                Some(ImageSrcView::Url(u)) => {
+                    (None, web_image_src(u).is_some(), nativeview_abi::xxh64(u.as_bytes(), u.len() as u64))
+                }
+                None => (None, false, 0),
             };
-            encoded_bytes::wasm::sync_encoded_bytes(sid, node, el, src_id, bytes);
-            error_events::probe_failed_image(sid, node, el, (src_id, src_content_hash));
+            encoded_bytes::wasm::sync_encoded_bytes(sid, node, el, src_id, bytes, has_url);
+            let has_source = has_url || bytes.is_some_and(|b| !b.is_empty());
+            error_events::probe_failed_image(sid, node, el, (src_id, src_content_hash), has_source);
             let blur_enabled = img.image_flags().contains(ImageFlags::BLUR_UP)
                 && img.validated_placeholder_uri().and_then(web_image_src).is_some()
                 && !src_id.is_none();
             let srcset_hash = nativeview_abi::xxh64(img.srcset().as_bytes(), img.srcset().len() as u64);
             let emulation_owns_bg = !img.framing().view_box.is_full()
                 && !nativeview_backend_web::web_caps().has(nativeview_backend_web::WebCap::ObjectViewBox);
-            encoded_bytes::wasm::sync_blur_up(
+            blur_up::sync(
                 sid,
                 node,
                 el,
@@ -413,6 +423,8 @@ impl WebTableSystem for ImageWebSystem {
         live: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
     ) {
         encoded_bytes::wasm::after_commit(self.system_id(), live);
+        error_events::after_commit(self.system_id(), live);
+        blur_up::after_commit(self.system_id(), live);
         emulation::after_commit();
     }
 

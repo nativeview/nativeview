@@ -28,7 +28,6 @@ use crate::wasm_opt::{WasmOptOptions, WasmOptReport};
 use crate::wasm_split::SplitOptions;
 use wasm::pack_wasm_asset;
 pub use writer::AssetWriter;
-pub(crate) use writer::join_rel;
 
 /// Error returned by [`pack_web_bundle`].
 #[derive(Debug)]

@@ -6,11 +6,15 @@ use nativeview_backend_web::document_host::{
 };
 use wasm_bindgen::JsCast;
 
-/// Saved original DOM location of a portaled toast element so it can be restored cleanly.
-#[derive(Clone)]
+/// The place a portaled toast came from: a comment that stands there until the toast returns.
 pub(crate) struct SavedDomAnchor {
-    parent: web_sys::Node,
-    next_sibling: Option<web_sys::Node>,
+    mark: web_sys::Comment,
+}
+
+impl Drop for SavedDomAnchor {
+    fn drop(&mut self) {
+        self.mark.remove();
+    }
 }
 
 /// Returns `true` when `a` and `b` belong to the same `[data-nv-root]` surface (or both sit
@@ -26,14 +30,11 @@ pub(crate) fn same_mount_root(a: &web_sys::Element, b: &web_sys::Element) -> boo
     }
 }
 
-/// Captures `el`'s current DOM parent and next sibling prior to portaling.
-pub(crate) fn capture_anchor(el: &web_sys::Element) -> Option<SavedDomAnchor> {
-    let parent = el.parent_node()?;
-    let next_sibling = el.next_sibling();
-    Some(SavedDomAnchor {
-        parent,
-        next_sibling,
-    })
+/// Puts a mark in front of `el`, where it returns to.
+fn capture_anchor(el: &web_sys::Element) -> Option<SavedDomAnchor> {
+    let mark = el.owner_document()?.create_comment("");
+    el.parent_node()?.insert_before(&mark, Some(el)).ok()?;
+    Some(SavedDomAnchor { mark })
 }
 
 /// Portals `toast_el` into `modal_dialog` if not already a direct child of it, stamping
@@ -69,8 +70,8 @@ pub(crate) fn portal_into_modal(
     }
 }
 
-/// Restores a previously portaled `toast_el` back to its saved DOM parent/sibling if connected,
-/// clearing [`PORTALED_TOAST_ATTR`] so normal reconciliation resumes.
+/// Brings a portaled `toast_el` back to where it came from, if that place still is in the document,
+/// and clears [`PORTALED_TOAST_ATTR`] so normal reconciliation resumes.
 /// Returns `true` if `toast_el` was moved back in the DOM.
 pub(crate) fn restore_from_portal(
     toast_el: &web_sys::Element,
@@ -81,25 +82,8 @@ pub(crate) fn restore_from_portal(
     let Some(anchor) = saved.take() else {
         return false;
     };
-    if !anchor.parent.is_connected() {
-        return false;
-    }
-    if toast_el
-        .parent_node()
-        .is_some_and(|p| p.is_same_node(Some(&anchor.parent)))
-    {
-        return false;
-    }
-    let valid_sibling = anchor.next_sibling.as_ref().filter(|sib| {
-        sib.parent_node()
-            .is_some_and(|p| p.is_same_node(Some(&anchor.parent)))
-            && !sib.is_same_node(Some(toast_el))
-    });
-    if let Some(sib) = valid_sibling {
-        anchor.parent.insert_before(toast_el, Some(sib)).is_ok()
-    } else {
-        anchor.parent.append_child(toast_el).is_ok()
-    }
+    anchor.mark.is_connected()
+        && anchor.mark.parent_node().is_some_and(|parent| parent.replace_child(toast_el, &anchor.mark).is_ok())
 }
 
 /// Returns `true` when `el` is a live open modal `<dialog>` (`:modal`).

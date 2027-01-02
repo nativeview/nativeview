@@ -74,12 +74,13 @@ pub(crate) fn probe_failed_image(
     node: NodeId,
     el: &Element,
     source_sig: (ResourceId, u64),
+    has_source: bool,
 ) {
     let Some(img) = el.dyn_ref::<HtmlImageElement>() else { return };
     if img.complete() {
         if img.natural_width() > 0 {
             clear_reported_error(system, node);
-        } else if img.get_attribute("src").is_some_and(|s| !s.is_empty()) {
+        } else if has_source {
             emit_error_once(system, node, source_sig);
         }
     }

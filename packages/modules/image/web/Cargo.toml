@@ -25,6 +25,7 @@ js-sys = { workspace = true }
 nativeview-abi = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
+    "Animation",
     "Blob",
     "BlobPropertyBag",
     "CanvasRenderingContext2d",

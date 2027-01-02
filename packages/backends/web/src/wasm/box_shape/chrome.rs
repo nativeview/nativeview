@@ -177,8 +177,7 @@ pub(super) fn ensure_chrome_bg_fo(
             let _ = fo.set_attribute("height", "100%");
             crate::events::wasm_helpers::set_style_text(&div, CHROME_BG_FILL_STYLE);
             let _ = fo.append_child(&div);
-            let first = chrome.first_child();
-            let _ = chrome.insert_before(&fo, first.as_ref());
+            let _ = chrome.prepend_with_node_1(&fo);
             entry.chrome_bg_fo = Some(fo.clone());
             fo
         }
