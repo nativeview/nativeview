@@ -46,6 +46,9 @@ host_runtime_has_tools() {
 # bindings (emitted by each spec crate's `build.rs` when built via Cargo); they are gitignored,
 # so generate both first.
 host_runtime_generate() {
+  if [ "${NV_SKIP_CODEGEN:-0}" = "1" ] || [ "${NV_SKIP_CODEGEN:-}" = "true" ]; then
+    return 0
+  fi
   if ! command -v cargo >/dev/null 2>&1; then
     echo "error: cargo is needed to generate the host ABI and spec binding files" >&2
     return 1

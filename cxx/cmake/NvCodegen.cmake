@@ -82,7 +82,7 @@ function(nv_ensure_abi_codegen)
     return()
   endif()
 
-  if(NV_SKIP_CODEGEN OR _nv_codegen_done)
+  if(NV_SKIP_CODEGEN OR "$ENV{NV_SKIP_CODEGEN}" STREQUAL "1" OR "$ENV{NV_SKIP_CODEGEN}" STREQUAL "true" OR _nv_codegen_done)
     _nv_add_host_cxx("${_nv_repo_root}")
     return()
   endif()

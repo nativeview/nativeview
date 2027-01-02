@@ -228,7 +228,9 @@ printf '  Suites     : %s\n' "${ONLY_SUITES:-all}"
 # 0. ABI codegen generate + parity check first: the background lane (ast-grep scans the tree), the
 # host runtimes and every native host build read the generated (gitignored) host ABI / table /
 # XXH64 vector files.
-if command -v cargo >/dev/null 2>&1; then
+if [ "${NV_SKIP_CODEGEN:-0}" = "1" ] || [ "${NV_SKIP_CODEGEN:-}" = "true" ]; then
+  :
+elif command -v cargo >/dev/null 2>&1; then
   run_suite "ABI codegen parity" suite_abi_codegen_parity "codegen abi + --check (29 host files)"
 fi
 if unselected abi; then :

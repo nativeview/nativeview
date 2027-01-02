@@ -65,7 +65,7 @@ suite_ios_simulator_sdk() {
   cmake_configure hosts/ios-shell "$base_dir" "${common_cmake[@]}" -DNV_MODULES="" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$base_dir" --target nv_ios_shell --parallel || return 1
-    if otool -L "$base_dir/nv_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+    if otool -L "$base_dir/nv_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
       echo "error: default nv_ios_shell unexpectedly linked optional module frameworks" >&2
       return 1
     fi

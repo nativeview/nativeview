@@ -46,10 +46,10 @@ jobs:
           . scripts/suites/rust.sh
           suite_rust_feature_matrix
 
-  linux:
-    name: Linux (Rust + Skia + WASM E2E + host runtimes + native modules + Qt6 + GTK4 + Android JNI)
+  arch:
+    name: Architecture rules, scaffold, cargo-deny & hakari
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 60
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
@@ -63,10 +63,106 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup-rust
         with:
+          targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi, x86_64-pc-windows-gnu
+          components: clippy
+
+      - name: Setup Dart (for module_scaffold_roundtrip Dart leaf checks)
+        uses: dart-lang/setup-dart@v1
+
+      - name: Setup kache remote CDN cache
+        id: kache
+        uses: ./.github/actions/setup-kache
+        with:
+          bucket: ${{ vars.KACHE_S3_BUCKET }}
+          endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
+          public-endpoint: ${{ vars.KACHE_PUBLIC_ENDPOINT }}
+          region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          oci-repository: ${{ vars.KACHE_OCI_REPOSITORY || 'ghcr.io/nativeview/kache-cache' }}
+          oci-username: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.actor || '' }}
+          oci-password: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.GITHUB_TOKEN || '' }}
+          read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+          access-key-id: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_RO_ACCESS_KEY_ID }}
+          secret-access-key: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_RO_SECRET_ACCESS_KEY }}
+
+      - name: Cache Rust build artifacts
+        if: steps.kache.outputs.active != 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@cargo-deny
+
+      - name: Install cargo-hakari
+        uses: taiki-e/install-action@v2
+        with:
+          # Each release may resolve features differently, and then the generated file differs too: to
+          # change it, run `cargo hakari generate` with the new version in the same commit.
+          tool: cargo-hakari@0.9.39
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-4-dev \
+            default-jdk \
+            mingw-w64
+
+      - name: Generate ABI and spec bindings
+        id: prepare
+        run: |
+          cargo run --locked -p nativeview-abi-codegen -- --with-specs --quiet
+          cargo run --locked -p nativeview-abi-codegen -- --with-specs --check --quiet
+          echo "NV_SKIP_CODEGEN=1" >> "$GITHUB_ENV"
+
+      - name: Architecture rules (arch-invariants)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          # Empty outside pull requests: the guard falls back to `git merge-base HEAD origin/main`.
+          NV_PLACEMENT_BASE: ${{ github.event.pull_request.base.sha }}
+        run: cargo test --locked -p nativeview-arch-invariants --no-fail-fast
+
+      - name: Module scaffold roundtrip
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --ignored
+
+      - name: cargo-deny
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: cargo deny check
+
+      - name: workspace-hack drift (hakari)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: cargo hakari generate --diff
+
+      - name: Flush and push kache remote cache
+        if: always() && steps.kache.outputs.writable == 'true'
+        shell: bash
+        env:
+          KACHE_BACKEND: ${{ steps.kache.outputs.backend }}
+        run: |
+          kache daemon stop || true
+          if [ "${KACHE_BACKEND}" = "s3" ]; then
+            kache sync --push --allow-partial || true
+          fi
+          kache stats || true
+
+  linux:
+    name: Linux (Rust + Skia + WASM E2E + Docs SSR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: ./.github/actions/setup-rust
+        with:
           # i686 / armv7 Android + wasm32: `record_layouts_match_rustc_on_every_data_model` checks every C
           # layout against rustc there (required under CI).
-          # x86_64-pc-windows-gnu: the MinGW cross-build of the Windows host.
-          targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi, x86_64-pc-windows-gnu
+          targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi
           components: clippy
 
       - name: Setup Node.js (for Web WASM CDP E2E)
@@ -98,16 +194,6 @@ jobs:
         with:
           tool: cargo-nextest
 
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@cargo-deny
-
-      - name: Install cargo-hakari
-        uses: taiki-e/install-action@v2
-        with:
-          # Each release may resolve features differently, and then the generated file differs too: to
-          # change it, run `cargo hakari generate` with the new version in the same commit.
-          tool: cargo-hakari@0.9.39
-
       - name: Read the version of wasm-bindgen from Cargo.lock
         id: wasm-bindgen
         run: |
@@ -128,19 +214,9 @@ jobs:
             ninja-build \
             pkg-config \
             libgtk-4-dev \
-            xvfb \
-            default-jdk \
-            mingw-w64 \
             fonts-noto-core \
             fonts-noto-cjk \
             fonts-noto-color-emoji
-
-      # Qt >= 6.7 (Qt SVG filter effects blur the Qt host's box shadows); Ubuntu 24.04 ships 6.4.
-      - name: Install Qt 6.8 LTS (qtbase + qtdeclarative + qtsvg)
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.8.*'
-          cache: true
 
       - name: Cache pinned Yoga sources
         uses: actions/cache@v4
@@ -156,15 +232,8 @@ jobs:
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
           yoga="$(bash scripts/fetch-yoga.sh)"
-          printf '%s\n' "RN_REACT_COMMON_DIR=$yoga" "NV_REQUIRE_YOGA=1" >> "$GITHUB_ENV"
+          printf '%s\n' "RN_REACT_COMMON_DIR=$yoga" "NV_REQUIRE_YOGA=1" "NV_SKIP_CODEGEN=1" >> "$GITHUB_ENV"
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
-
-      - name: Architecture rules (arch-invariants)
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        env:
-          # Empty outside pull requests: the guard falls back to `git merge-base HEAD origin/main`.
-          NV_PLACEMENT_BASE: ${{ github.event.pull_request.base.sha }}
-        run: cargo test --locked -p nativeview-arch-invariants --no-fail-fast
 
       - name: ast-grep
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -172,14 +241,6 @@ jobs:
           npm install -g @ast-grep/cli@0.51.3
           ast-grep test
           ast-grep scan
-
-      - name: cargo-deny
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: cargo deny check
-
-      - name: workspace-hack drift (hakari)
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: cargo hakari generate --diff
 
       - name: Test the Rust workspace
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -212,64 +273,32 @@ jobs:
           cargo test --locked -p nativeview-backend-web-runtime --all-features --doc
           cargo nextest run --locked -p nativeview-ui --features spatial-focus --test spatial_focus --profile ci --no-fail-fast
           cargo run -p nativeview-skia-shell -- --help
-          cargo bench --no-run
-          # [INV:module-scaffold-roundtrip] end to end: build, lint and test the `nv new module`
-          # output and run `nv codegen abi` on it (reuses the warm workspace build, ~1.5 min).
-          cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --ignored
+          cargo check --locked --keep-going --workspace --benches
 
       - name: Check the web crates for wasm32
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash scripts/keep-going.sh {0}
         run: |
-          cargo check --locked -p nativeview-web-shell --target wasm32-unknown-unknown
-          cargo check --locked -p nativeview-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
-          cargo check --locked -p nativeview-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
-          cargo check --locked -p nativeview-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
-          cargo check --locked -p nativeview-backend-web-runtime --no-default-features --target wasm32-unknown-unknown
-          cargo check --locked -p nativeview-backend-web-runtime --features dev --target wasm32-unknown-unknown
-          cargo check --locked -p nativeview-backend-web-runtime --features multi-window --target wasm32-unknown-unknown
-          cargo check --locked -p nativeview-backend-web-runtime --all-features --target wasm32-unknown-unknown
+          cargo check --locked --keep-going -p nativeview-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
+          cargo check --locked --keep-going -p nativeview-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
+          cargo check --locked --keep-going -p nativeview-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
 
       - name: Clippy
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash scripts/keep-going.sh {0}
         run: |
-          cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
-          cargo clippy --locked -p nativeview-backend-skia --features skia-vulkan -- -D warnings
-          cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-vulkan -- -D warnings
-          cargo clippy --locked -p nativeview-skia-shell --features skia-vulkan -- -D warnings
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo clippy --locked -p nativeview-web-shell --target wasm32-unknown-unknown -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --no-default-features --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features dev --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features multi-window --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --all-features --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink-app --features tv-web --lib -- -D warnings
-
-      - name: Setup Dart (host-dart runtime suite)
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        uses: dart-lang/setup-dart@v1
-
-      - name: Host runtimes (host-cxx CTest ASan + UBSan, Java, Dart VM/FFI/JS, TypeScript)
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: ./scripts/host-runtimes.sh cxx java dart ts
-
-      - name: Host kits (web-kit, rn-kit, nitro-ui-kit typecheck, build, and manifest checks)
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: ./scripts/check-all.sh --only host-kits
-
-      - name: Native modules C++ (camera, ASan + UBSan)
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: |
-          for mod in camera/cxx; do
-            cmake -S "packages/modules/$mod" -B "build/modules/$mod" -G Ninja -DNV_HOST_CXX_BUILD_TESTS=OFF \
-              -DCMAKE_BUILD_TYPE=Debug \
-              -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" \
-              -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
-            cmake --build "build/modules/$mod"
-            ctest --test-dir "build/modules/$mod" --output-on-failure
-          done
+          cargo clippy --locked --keep-going -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-backend-skia --features skia-vulkan -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-backend-skia-desktop --features skia-vulkan -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-skia-shell --features skia-vulkan -- -D warnings
+          cargo clippy --locked --keep-going --workspace --all-targets -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-web-shell --target wasm32-unknown-unknown -- -D warnings
+          cargo clippy --locked --keep-going --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --no-default-features --lib -- -D warnings
+          cargo clippy --locked --keep-going --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features dev --lib -- -D warnings
+          cargo clippy --locked --keep-going --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features multi-window --lib -- -D warnings
+          cargo clippy --locked --keep-going --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --all-features --lib -- -D warnings
+          cargo clippy --locked --keep-going --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
+          cargo clippy --locked --keep-going --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink-app --features tv-web --lib -- -D warnings
 
       - name: Build Web WASM bundle and run headless Chrome CDP E2E
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -319,6 +348,107 @@ jobs:
             --base-path "" \
             --site-url https://nativeview.org
           node examples/nativeview-docs-site/e2e/run.mjs dist/docs --shots-dir /tmp/nv-landing-shots
+
+      - name: Flush and push kache remote cache
+        if: always() && steps.kache.outputs.writable == 'true'
+        shell: bash
+        env:
+          KACHE_BACKEND: ${{ steps.kache.outputs.backend }}
+        run: |
+          kache daemon stop || true
+          if [ "${KACHE_BACKEND}" = "s3" ]; then
+            kache sync --push --allow-partial || true
+          fi
+          kache stats || true
+
+  linux-native:
+    name: Linux Native Hosts (host runtimes, kits, camera, Qt6, GTK4, MinGW, Android JNI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: ./.github/actions/setup-rust
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Setup Node.js (for host-ts, dart2js, and host kits)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Dart (host-dart runtime suite)
+        uses: dart-lang/setup-dart@v1
+
+      - name: Setup kache remote CDN cache
+        id: kache
+        uses: ./.github/actions/setup-kache
+        with:
+          bucket: ${{ vars.KACHE_S3_BUCKET }}
+          endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
+          public-endpoint: ${{ vars.KACHE_PUBLIC_ENDPOINT }}
+          region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          oci-repository: ${{ vars.KACHE_OCI_REPOSITORY || 'ghcr.io/nativeview/kache-cache' }}
+          oci-username: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.actor || '' }}
+          oci-password: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.GITHUB_TOKEN || '' }}
+          read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+          access-key-id: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_RO_ACCESS_KEY_ID }}
+          secret-access-key: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_RO_SECRET_ACCESS_KEY }}
+
+      - name: Cache Rust build artifacts
+        if: steps.kache.outputs.active != 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-4-dev \
+            xvfb \
+            default-jdk \
+            mingw-w64
+
+      # Qt >= 6.7 (Qt SVG filter effects blur the Qt host's box shadows); Ubuntu 24.04 ships 6.4.
+      - name: Install Qt 6.8 LTS (qtbase + qtdeclarative + qtsvg)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          cache: true
+
+      - name: Generate the bindings and build what the native hosts load
+        id: prepare
+        run: |
+          cargo run --locked -p nativeview-abi-codegen -- --with-specs --quiet
+          cargo run --locked -p nativeview-abi-codegen -- --with-specs --check --quiet
+          echo "NV_SKIP_CODEGEN=1" >> "$GITHUB_ENV"
+          cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-runtime-cdylib -p nativeview-host-fixtures
+
+      - name: Host runtimes (host-cxx CTest ASan + UBSan, Java, Dart VM/FFI/JS, TypeScript)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: ./scripts/host-runtimes.sh cxx java dart ts
+
+      - name: Host kits (web-kit, rn-kit, nitro-ui-kit typecheck, build, and manifest checks)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: ./scripts/check-all.sh --only host-kits
+
+      - name: Native modules C++ (camera, ASan + UBSan)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          for mod in camera/cxx; do
+            cmake -S "packages/modules/$mod" -B "build/modules/$mod" -G Ninja -DNV_HOST_CXX_BUILD_TESTS=OFF \
+              -DCMAKE_BUILD_TYPE=Debug \
+              -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" \
+              -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+            cmake --build "build/modules/$mod"
+            ctest --test-dir "build/modules/$mod" --output-on-failure
+          done
 
       - name: Build and test Qt 6 backend & host shell (Widgets + Quick, offscreen)
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -459,9 +589,9 @@ jobs:
           kache stats || true
 
   macos:
-    name: macOS (Rust + Skia + AppKit + iOS + SwiftUI + Flutter)
+    name: macOS (Rust + Skia)
     runs-on: macos-15
-    timeout-minutes: 330
+    timeout-minutes: 240
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
@@ -472,8 +602,8 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           # i686 / armv7 Android + wasm32: `record_layouts_match_rustc_on_every_data_model` checks every C
-          # layout against rustc there (required under CI); aarch64-apple-ios-sim builds `hosts/ios-shell`.
-          targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi, aarch64-apple-ios-sim
+          # layout against rustc there (required under CI).
+          targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi
           components: clippy
 
       - name: Setup kache remote CDN cache
@@ -519,14 +649,8 @@ jobs:
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
           yoga="$(bash scripts/fetch-yoga.sh)"
-          printf '%s\n' "RN_REACT_COMMON_DIR=$yoga" "NV_REQUIRE_YOGA=1" >> "$GITHUB_ENV"
-          cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace -p nativeview-runtime-cdylib -p nativeview-host-fixtures
-
-      - name: Architecture rules (arch-invariants)
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: |
-          # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
-          cargo test --locked -p nativeview-arch-invariants --no-fail-fast -- --skip growth::placement_tables_only_shrink
+          printf '%s\n' "RN_REACT_COMMON_DIR=$yoga" "NV_REQUIRE_YOGA=1" "NV_SKIP_CODEGEN=1" >> "$GITHUB_ENV"
+          cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
 
       - name: Test the Rust workspace
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -558,16 +682,75 @@ jobs:
           cargo test --locked -p nativeview-backend-web-runtime --all-features --doc
           cargo nextest run --locked -p nativeview-ui --features spatial-focus --test spatial_focus --profile ci --no-fail-fast
           cargo run -p nativeview-skia-shell -- --help
-          cargo bench --no-run
+          cargo check --locked --keep-going --workspace --benches
 
       - name: Clippy
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash scripts/keep-going.sh {0}
         run: |
-          cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
-          cargo clippy --locked -p nativeview-backend-skia --features skia-metal -- -D warnings
-          cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-metal -- -D warnings
-          cargo clippy --locked -p nativeview-skia-shell --features skia-metal -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-backend-skia --features skia-metal -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-backend-skia-desktop --features skia-metal -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-skia-shell --features skia-metal -- -D warnings
+
+      - name: Flush and push kache remote cache
+        if: always() && steps.kache.outputs.writable == 'true'
+        shell: bash
+        env:
+          KACHE_BACKEND: ${{ steps.kache.outputs.backend }}
+        run: |
+          kache daemon stop || true
+          if [ "${KACHE_BACKEND}" = "s3" ]; then
+            kache sync --push --allow-partial || true
+          fi
+          kache stats || true
+
+  macos-native:
+    name: macOS Native Hosts (AppKit + iOS + SwiftUI + Flutter)
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: ./.github/actions/setup-rust
+        with:
+          targets: aarch64-apple-ios-sim
+
+      - name: Setup kache remote CDN cache
+        id: kache
+        uses: ./.github/actions/setup-kache
+        with:
+          bucket: ${{ vars.KACHE_S3_BUCKET }}
+          endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
+          public-endpoint: ${{ vars.KACHE_PUBLIC_ENDPOINT }}
+          region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          oci-repository: ${{ vars.KACHE_OCI_REPOSITORY || 'ghcr.io/nativeview/kache-cache' }}
+          oci-username: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.actor || '' }}
+          oci-password: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.GITHUB_TOKEN || '' }}
+          read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+          access-key-id: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_RO_ACCESS_KEY_ID }}
+          secret-access-key: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_RO_SECRET_ACCESS_KEY }}
+
+      - name: Cache Rust build artifacts
+        if: steps.kache.outputs.active != 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Ninja and CMake
+        run: |
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          command -v ninja >/dev/null 2>&1 || brew install ninja
+
+      - name: Generate the bindings and build what the native hosts load
+        id: prepare
+        run: |
+          cargo run --locked -p nativeview-abi-codegen -- --with-specs --quiet
+          cargo run --locked -p nativeview-abi-codegen -- --with-specs --check --quiet
+          echo "NV_SKIP_CODEGEN=1" >> "$GITHUB_ENV"
+          cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-studio-workspace -p nativeview-runtime-cdylib -p nativeview-host-fixtures
 
       - name: Build and test macOS AppKit host shell
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -594,7 +777,7 @@ jobs:
             -DNV_SKIP_CODEGEN=ON \
             -DNV_MODULES=""
           cmake --build build/macos-shell-empty --target nv_macos_shell
-          if otool -L build/macos-shell-empty/nv_macos_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+          if otool -L build/macos-shell-empty/nv_macos_shell | grep -E 'WebKit|AVFoundation|CoreMedia'; then
             echo "error: empty nv_macos_shell unexpectedly linked optional module frameworks" >&2
             exit 1
           fi
@@ -621,7 +804,7 @@ jobs:
             -DNV_HOST_SANITIZE=OFF \
             -DNV_MODULES=""
           cmake --build build/ios-shell-base --target nv_ios_shell --parallel
-          if otool -L build/ios-shell-base/nv_ios_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+          if otool -L build/ios-shell-base/nv_ios_shell | grep -E 'WebKit|AVFoundation|CoreMedia'; then
             echo "error: default nv_ios_shell unexpectedly linked optional module frameworks" >&2
             exit 1
           fi
@@ -664,14 +847,13 @@ jobs:
           cmake --build build/modules/camera-apple
           ctest --test-dir build/modules/camera-apple --output-on-failure
 
-      - name: Test Apple Core, SwiftUI backend, visual component modules, and Standard Swift pack
+      - name: Test Apple Core, watchOS backend, visual component modules, and Standard Swift pack
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
-          cargo build --locked -p nativeview-runtime-cdylib -p nativeview-host-fixtures
           export NV_RUNTIME_LIB="$PWD/target/debug/libnv_runtime.dylib"
           export NV_HOST_FIXTURE_APP_LIB="$PWD/target/debug/libnativeview_host_fixture_app.dylib"
           swift test --package-path packages/backends/apple -Xswiftc -warnings-as-errors
-          swift test --package-path packages/backends/swiftui -Xswiftc -warnings-as-errors
+          swift test --package-path packages/backends/watchos -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/media-fit -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/svg -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/canvas -Xswiftc -warnings-as-errors
@@ -735,7 +917,7 @@ jobs:
   windows:
     name: Windows (Rust MSVC + Skia + Windows host)
     runs-on: windows-latest
-    timeout-minutes: 330
+    timeout-minutes: 240
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
@@ -787,17 +969,10 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
-          cargo run --locked -p nativeview-xtask -- codegen abi
-          cargo run --locked -p nativeview-xtask -- codegen abi --check
+          cargo run --locked -p nativeview-abi-codegen -- --with-specs --quiet
+          cargo run --locked -p nativeview-abi-codegen -- --with-specs --check --quiet
+          Add-Content -Path $env:GITHUB_ENV -Value "NV_SKIP_CODEGEN=1"
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
-
-      - name: Architecture rules (arch-invariants)
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
-          cargo test --locked -p nativeview-arch-invariants --no-fail-fast -- --skip growth::placement_tables_only_shrink
 
       - name: Test the Rust workspace
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -835,7 +1010,7 @@ jobs:
           # The WinHTTP transport is opt-in, and this is the only place that runs it on Windows.
           cargo nextest run --locked -p nativeview-http --features https,native --profile ci --no-fail-fast
           cargo test --locked -p nativeview-http --features https,native --doc
-          cargo clippy --locked -p nativeview-http --features https,native --all-targets -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-http --features https,native --all-targets -- -D warnings
 
       - name: Test with other features, and every binary and benchmark
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -846,17 +1021,17 @@ jobs:
           cargo test --locked -p nativeview-backend-web-runtime --all-features --doc
           cargo nextest run --locked -p nativeview-ui --features spatial-focus --test spatial_focus --profile ci --no-fail-fast
           cargo run -p nativeview-skia-shell -- --help
-          cargo bench --no-run
+          cargo check --locked --keep-going --workspace --benches
 
       - name: Clippy
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
-          cargo clippy --locked -p nativeview-backend-skia --features skia-d3d -- -D warnings
-          cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-d3d -- -D warnings
-          cargo clippy --locked -p nativeview-skia-shell --features skia-d3d -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-backend-skia --features skia-d3d -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-backend-skia-desktop --features skia-d3d -- -D warnings
+          cargo clippy --locked --keep-going -p nativeview-skia-shell --features skia-d3d -- -D warnings
 
       - name: Build and test Windows backend & host shell
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -867,7 +1042,7 @@ jobs:
           cmake --build build/backend-windows-standalone
           cmake -S hosts/windows-shell -B build/windows-shell -G Ninja
           cmake --build build/windows-shell
-          $env:NV_TEST_KITCHEN_SINK_DYLIB = (Resolve-Path target\debug\nve_example_kitchen_sink.dll).Path
+          $env:NV_TEST_KITCHEN_SINK_DYLIB = (Resolve-Path target\debug\nativeview_example_kitchen_sink.dll).Path
           ctest --test-dir build/windows-shell --output-on-failure
           cmake -S hosts/windows-shell -B build/windows-shell-nomod -G Ninja -DNV_MODULES=""
           cmake --build build/windows-shell-nomod

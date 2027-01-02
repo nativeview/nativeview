@@ -133,6 +133,9 @@ jobs:
             # Feature-parity builds matching `.github/workflows/ci.yml`.
             "$@" cargo test --locked -p nativeview-ui --features spatial-focus --all-targets --no-run
             "$@" cargo test --locked -p nativeview-backend-web-runtime --all-features --no-run
+            "$@" cargo test --locked -p nativeview-cli -p nativeview-app -p nativeview-style -p nativeview-view --features nativeview-app/origins --no-run
+            "$@" cargo test --locked -p nativeview-ui -p nativeview-backend-skia-desktop --features nativeview-ui/origins,nativeview-backend-skia-desktop/origins --test component_page --test component_page_tab --no-run
+            "$@" cargo build --locked --profile docs-build -p nativeview-docs-site --bin nativeview-docs-site
             "$@" cargo build --locked -p nativeview-backend-skia --features "${SKIA_FEATURE}"
             "$@" cargo build --locked -p nativeview-backend-skia-desktop --features "${SKIA_FEATURE}"
             "$@" cargo build --locked -p nativeview-skia-shell --features "${SKIA_FEATURE}"
@@ -165,6 +168,7 @@ jobs:
                 "$@" cargo build --locked -p nativeview-runtime --no-default-features --lib --target aarch64-linux-android
                 ;;
               x86_64-pc-windows-msvc)
+                "$@" cargo test --locked -p nativeview-http --features https,native --all-targets --no-run
                 ;;
             esac
           }
