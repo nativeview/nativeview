@@ -112,6 +112,15 @@ fn ci_shows_every_failure_of_a_run() {
     }
 }
 
+/// The long jobs find a crate that needs a feature of its neighbours only after half an hour, or never.
+#[test]
+fn the_feature_combinations_have_a_job_that_waits_for_nothing() {
+    let wf = workflow(".github/workflows/ci.yml");
+    let features = job(&wf, "features");
+    assert!(features.get("needs").is_none() && features.get("if").is_none(), "{features}");
+    assert!(run_text(features).lines().any(|line| line.trim() == "suite_rust_feature_matrix"));
+}
+
 /// `cargo test` runs the tests of a crate in one process, without a time limit: one that waits for ever holds
 /// up the job until GitHub ends it after six hours, and tests that count allocations count those of others.
 #[test]
