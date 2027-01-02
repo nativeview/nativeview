@@ -14,6 +14,7 @@
 //! - `html`: standalone HTML entry URL rewriting and preload tag injection.
 
 pub mod fs_util;
+pub mod publish;
 #[cfg(feature = "bindgen")]
 pub mod bindgen;
 #[cfg(feature = "bundle")]

@@ -94,47 +94,57 @@ enum Wasm {
     },
     /// Pack a `wasm-bindgen --target web` bundle via `nativeview-web-pack` (oxc flatten/minify,
     /// wasm-opt, xxh64 content hashing, `.br`/`.gz`/`.dcb`, step cache, and manifests).
-    Pack {
-        /// Primary `wasm-bindgen` entry JS file (e.g. `nativeview_web_shell.js`).
-        #[arg(long)]
-        entry_js: PathBuf,
-        /// Optional `.wasm` binary paired with `entry_js`.
-        #[arg(long)]
-        wasm: Option<PathBuf>,
-        /// Output directory where packed assets and `assets.manifest.json` are written.
-        #[arg(long)]
-        out_dir: PathBuf,
-        /// Subdirectory inside `out_dir` for hashed assets (default `assets`).
-        #[arg(long, default_value = "assets")]
-        assets_subdir: String,
-        /// Fast dev mode: flatten snippets without minification, `wasm-opt`, or `.br`/`.gz`.
-        #[arg(long)]
-        dev: bool,
-        /// Optional combined JS + WASM brotli budget in bytes.
-        #[arg(long)]
-        brotli_budget: Option<u64>,
-        /// Fail with non-zero exit status if `brotli_budget` is exceeded.
-        #[arg(long)]
-        strict_budget: bool,
-        /// Fail if `wasm-opt` is missing on PATH.
-        #[arg(long)]
-        strict_tools: bool,
-        /// Optional `xxh64` step build cache directory (e.g. `target/nv-web-cache`).
-        #[arg(long)]
-        cache_dir: Option<PathBuf>,
-        /// Optional history directory of prior release `.wasm` files for RFC 9842 `.dcb` deltas.
-        #[arg(long)]
-        dict_history_dir: Option<PathBuf>,
-        /// Maximum number of prior `.wasm` binaries retained in `dict_history_dir`.
-        #[arg(long, default_value_t = 5)]
-        dict_history_limit: usize,
-        /// Optional hosting adapter (`static`, `cloudflare`, `netlify`, `vercel`, `server`).
-        #[arg(long)]
-        adapter: Option<String>,
-        /// Optional path to also emit a web-shell `manifest.json` (`{"js","wasm","hash"}`).
-        #[arg(long)]
-        shell_manifest: Option<PathBuf>,
-    },
+    Pack(Box<WasmPackCliArgs>),
+}
+
+#[cfg(feature = "web-pack")]
+#[derive(clap::Args)]
+struct WasmPackCliArgs {
+    /// Primary `wasm-bindgen` entry JS file (e.g. `nativeview_web_shell.js`).
+    #[arg(long)]
+    entry_js: PathBuf,
+    /// Optional `.wasm` binary paired with `entry_js`.
+    #[arg(long)]
+    wasm: Option<PathBuf>,
+    /// Output directory where packed assets and `assets.manifest.json` are written.
+    #[arg(long)]
+    out_dir: PathBuf,
+    /// Subdirectory inside `out_dir` for hashed assets (default `assets`).
+    #[arg(long, default_value = "assets")]
+    assets_subdir: String,
+    /// Fast dev mode: flatten snippets without minification, `wasm-opt`, or `.br`/`.gz`.
+    #[arg(long)]
+    dev: bool,
+    /// Optional combined JS + WASM brotli budget in bytes.
+    #[arg(long)]
+    brotli_budget: Option<u64>,
+    /// Fail with non-zero exit status if `brotli_budget` is exceeded.
+    #[arg(long)]
+    strict_budget: bool,
+    /// Fail if `wasm-opt` is missing on PATH.
+    #[arg(long)]
+    strict_tools: bool,
+    /// Optional `xxh64` step build cache directory (e.g. `target/nv-web-cache`).
+    #[arg(long)]
+    cache_dir: Option<PathBuf>,
+    /// Optional history directory of prior release `.wasm` files for RFC 9842 `.dcb` deltas.
+    #[arg(long)]
+    dict_history_dir: Option<PathBuf>,
+    /// Maximum number of prior `.wasm` binaries retained in `dict_history_dir`.
+    #[arg(long, default_value_t = 5)]
+    dict_history_limit: usize,
+    /// Optional hosting adapter (`static`, `cloudflare`, `netlify`, `vercel`, `server`).
+    #[arg(long)]
+    adapter: Option<String>,
+    /// Optional path to also emit a web-shell `manifest.json` (`{"js","wasm","hash"}`).
+    #[arg(long)]
+    shell_manifest: Option<PathBuf>,
+    /// Optional static asset directories copied into `<out>/assets/` before atomic publication.
+    #[arg(long = "asset-dir")]
+    asset_dirs: Vec<PathBuf>,
+    /// Atomically publish into `<dir>/<hash>/` and swap `<dir>/manifest.json` as the last step.
+    #[arg(long)]
+    publish_to: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -399,35 +409,42 @@ fn run(cmd: Cmd) -> Res<()> {
             .or_else(fail)
         }
         #[cfg(feature = "web-pack")]
-        Cmd::Wasm(Wasm::Pack {
-            entry_js,
-            wasm,
-            out_dir,
-            assets_subdir,
-            dev: is_dev,
-            brotli_budget,
-            strict_budget,
-            strict_tools,
-            cache_dir,
-            dict_history_dir,
-            dict_history_limit,
-            adapter,
-            shell_manifest,
-        }) => dev::wasm_pack::pack(&dev::wasm_pack::WasmPackArgs {
-            entry_js,
-            wasm,
-            out_dir,
-            assets_subdir,
-            dev: is_dev,
-            brotli_budget,
-            strict_budget,
-            strict_tools,
-            cache_dir,
-            dict_history_dir,
-            dict_history_limit,
-            adapter,
-            shell_manifest,
-        }),
+        Cmd::Wasm(Wasm::Pack(args)) => {
+            let WasmPackCliArgs {
+                entry_js,
+                wasm,
+                out_dir,
+                assets_subdir,
+                dev: is_dev,
+                brotli_budget,
+                strict_budget,
+                strict_tools,
+                cache_dir,
+                dict_history_dir,
+                dict_history_limit,
+                adapter,
+                shell_manifest,
+                asset_dirs,
+                publish_to,
+            } = *args;
+            dev::wasm_pack::pack(&dev::wasm_pack::WasmPackArgs {
+                entry_js,
+                wasm,
+                out_dir,
+                assets_subdir,
+                dev: is_dev,
+                brotli_budget,
+                strict_budget,
+                strict_tools,
+                cache_dir,
+                dict_history_dir,
+                dict_history_limit,
+                adapter,
+                shell_manifest,
+                asset_dirs,
+                publish_to,
+            })
+        }
         Cmd::Wasip2E2e { component } => dev::wasip2_e2e::run(&component),
         Cmd::SpecCrates { all_sdk } => {
             let root = nativeview_repo_tools::util::repo_root()?;

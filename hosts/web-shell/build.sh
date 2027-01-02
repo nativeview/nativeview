@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Build nativeview-web-shell browser bundles into hosts/web-shell/pkg/<bundle>/ from apps.json.
 #
-# Each bundle is packed via `nativeview-web-pack` (`nv-repo --features web-pack` -> `wasm pack`)
-# into pkg/<bundle>/dist/ (flattened & minified single-file JS glue with zero snippets/,
-# xxh64-hashed wasm/js, pure-Rust precompressed .br/.gz) plus pkg/<bundle>/assets.manifest.json
-# and pkg/<bundle>/manifest.json naming the entry files. Everything under dist/ is immutable;
-# only index.html, apps.json, and manifests change between builds (see README.md "Caching").
+# Each bundle is packed via `nativeview-web-pack` (`nv-repo --features web-pack` -> `wasm pack
+# --publish-to`) into a private staging directory (dist/, assets.manifest.json, and bundle-local
+# assets/), moved into pkg/<bundle>/<hash>/, and published by atomically replacing
+# pkg/<bundle>/manifest.json (the same mechanism `nv dev` uses). Everything under <hash>/ is
+# immutable; only index.html, apps.json, and manifest.json change between builds.
 #
 # Usage: build.sh [--release | --dev] [<bundle> ...]
 # Bundles, Cargo features, asset directories, and brotli budgets are declared in apps.json
@@ -144,60 +144,24 @@ new_work_dir() {
   trap 'rm -rf "${WORK_DIR}"' EXIT
 }
 
-# Puts `$1` in the place of the directory `$2`. A rename onto a directory with files fails, so when
-# another run was faster, this one takes its turn after it.
-publish_dir() {
-  node -e '
-    const fs = require("node:fs");
-    const [from, to] = process.argv.slice(1);
-    for (let left = 100; ; left--) {
-      fs.rmSync(to, { recursive: true, force: true });
-      try { fs.renameSync(from, to); break; } catch (e) {
-        if (!["ENOTEMPTY", "EEXIST", "EPERM"].includes(e.code) || left === 0) throw e;
-      }
-    }
-  ' "$1" "$2"
-}
-
-copy_regular_tree() {
-  local src_dir="$1" dst_dir="$2" rel parent
-  while IFS= read -r -d '' rel; do
-    rel="${rel#./}"
-    parent="${dst_dir}/$(dirname "${rel}")"
-    mkdir -p "${parent}"
-    cp -p "${src_dir}/${rel}" "${dst_dir}/${rel}"
-  done < <(cd "${src_dir}" && find . -type f -print0)
-}
-
-stage_bundle_assets() {
-  local bundle="$1" out_dir="$2" src_dir any_assets=0
-  local bundle_assets="${out_dir}/assets"
-  local shell_assets="${SCRIPT_DIR}/assets"
-  rm -rf "${bundle_assets}"
-  while IFS= read -r src_dir; do
-    [[ -n "${src_dir}" && -d "${src_dir}" ]] || continue
-    any_assets=1
-    copy_regular_tree "${src_dir}" "${bundle_assets}"
-    copy_regular_tree "${src_dir}" "${shell_assets}"
-  done < <(bundle_asset_dirs "${bundle}")
-  if (( any_assets )); then
-    echo "==> [${bundle}] staged app assets -> ${bundle_assets} and ${shell_assets}"
-  fi
-}
-
+# Packs JS, WASM, and the bundle's own assets into a fresh staging directory and atomically swaps
+# `<out_dir>/<hash>/` + `<out_dir>/manifest.json` as the last step via `nativeview_web_pack::publish`
+# (the same mechanism `nv dev` uses). Readers always observe either the complete old bundle or the
+# complete new bundle, and bundles never write into shared shell asset paths.
 pack_and_publish_bundle() {
-  local bundle="$1" stage_dir="$2" out_dir="$3" mode="$4" budget="${5:-}"
-  local tmp_out="${WORK_DIR}/${bundle}.packed"
-  mkdir "${tmp_out}"
-
+  local bundle="$1" stage_dir="$2" out_dir="$3" mode="$4" budget="${5:-}" src_dir
   local -a pack_args=(
     pack
     --entry-js "${stage_dir}/nativeview_web_shell.js"
     --wasm "${stage_dir}/nativeview_web_shell_bg.wasm"
-    --out-dir "${tmp_out}"
+    --out-dir "${out_dir}"
+    --publish-to "${out_dir}"
     --assets-subdir dist
-    --shell-manifest "${tmp_out}/manifest.json"
   )
+  while IFS= read -r src_dir; do
+    [[ -n "${src_dir}" && -d "${src_dir}" ]] || continue
+    pack_args+=(--asset-dir "${src_dir}")
+  done < <(bundle_asset_dirs "${bundle}")
   if [[ "${mode}" == "dev" ]]; then
     pack_args+=(--dev)
   else
@@ -215,8 +179,6 @@ pack_and_publish_bundle() {
 
   repo_web_tool "${pack_args[@]}"
   rm -rf "${stage_dir}"
-  publish_dir "${tmp_out}" "${out_dir}"
-  stage_bundle_assets "${bundle}" "${out_dir}"
 }
 
 # Materialize gitignored `*.generated.js` policy modules before `wasm32` compilation.

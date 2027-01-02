@@ -53,23 +53,24 @@ never rewritten.
 
 ## Caching
 
-`build.sh` packs every bundle (release and `--dev`) via `nativeview-web-pack` into `pkg/<bundle>/dist/` with independent per-file 12-hex `xxh64` content hashes and zero `snippets/` directory:
+`build.sh` and `nv dev` both publish every bundle (release and `--dev`) atomically via `nativeview_web_pack::publish`: each build stages JS glue, WASM binary, `assets.manifest.json`, and bundle-local `assets/` inside its own staging directory, moves it to `pkg/<bundle>/<bundle-hash>/`, swaps `pkg/<bundle>/manifest.json` as the final step, and prunes stale directories afterwards:
 
 ```text
-pkg/<bundle>/manifest.json                          {"js":"dist/nativeview_web_shell.<hash>.js","wasm":"dist/nativeview_web_shell.<hash>.wasm","hash":"<hash>"}
-pkg/<bundle>/assets.manifest.json                   canonical nativeview-web-pack schema v1 manifest (sizes, SRI hashes)
-pkg/<bundle>/dist/nativeview_web_shell.<hash>.js    single-file flattened JS glue (minified + .br/.gz in release builds, zero snippets/)
-pkg/<bundle>/dist/nativeview_web_shell.<hash>.wasm  WASM binary (wasm-opt + .br/.gz in release builds)
+pkg/<bundle>/manifest.json                                         {"js":"<bundle-hash>/dist/nativeview_web_shell.<h>.js","wasm":"<bundle-hash>/dist/nativeview_web_shell.<h>.wasm","hash":"<bundle-hash>","assets":"<bundle-hash>/assets"}
+pkg/<bundle>/<bundle-hash>/assets.manifest.json                    canonical nativeview-web-pack schema v1 manifest (sizes, SRI hashes)
+pkg/<bundle>/<bundle-hash>/dist/nativeview_web_shell.<h>.js        single-file flattened JS glue (minified + .br/.gz in release builds, zero snippets/)
+pkg/<bundle>/<bundle-hash>/dist/nativeview_web_shell.<h>.wasm      WASM binary (wasm-opt + .br/.gz in release builds)
+pkg/<bundle>/<bundle-hash>/assets/**                               bundle-local static assets (present when the bundle declares `assetDirs`)
 ```
 
-Each JS and WASM file carries its own `xxh64` content hash in its filename, so a JS glue edit does not invalidate the cached `.wasm` binary (and vice versa). `index.html` fetches `pkg/<bundle>/manifest.json` with `cache: "no-cache"` (always revalidated), then starts the wasm download in parallel with the glue import and compiles it while streaming. There is no `?v=` cache-buster.
+Each JS and WASM file carries its own `xxh64` content hash in its filename, and each published snapshot lives under its own `<bundle-hash>/` directory so readers always see either the complete previous bundle or the complete new bundle. `index.html` fetches `pkg/<bundle>/manifest.json` with `cache: "no-cache"` (always revalidated), then starts the wasm download in parallel with the glue import and compiles it while streaming. There is no `?v=` cache-buster.
 
 Serve it like this in production:
 
 | Path | `Cache-Control` |
 | --- | --- |
-| `pkg/<bundle>/dist/**` | `public, max-age=31536000, immutable` |
-| `index.html`, `pair_client.mjs`, `pkg/<bundle>/manifest.json`, `pkg/<bundle>/assets.manifest.json` | `public, max-age=0, must-revalidate` (revalidate with `ETag`) |
+| `pkg/<bundle>/<bundle-hash>/**` | `public, max-age=31536000, immutable` |
+| `index.html`, `pair_client.mjs`, `pkg/<bundle>/manifest.json` | `public, max-age=0, must-revalidate` (revalidate with `ETag`) |
 
 `pair_client.mjs` is loaded lazily by `index.html` when `?pair=` is set for live `nv pair` clients (keep `e2e/` out of production deploys; `e2e/ssr_demo.mjs` is E2E-only).
 

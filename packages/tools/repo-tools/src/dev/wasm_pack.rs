@@ -7,6 +7,9 @@ use std::path::PathBuf;
 
 use nativeview_web_pack::dictionary::DEFAULT_DICTIONARY_HISTORY_LIMIT;
 use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
+use nativeview_web_pack::publish::{
+    ShellBundleEntries, StageDirGuard, StagedWebBundle, copy_regular_tree, publish_staged_bundle,
+};
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
 use serde_json::json;
 
@@ -28,6 +31,11 @@ pub struct WasmPackArgs {
     pub dict_history_limit: usize,
     pub adapter: Option<String>,
     pub shell_manifest: Option<PathBuf>,
+    /// Optional bundle-local static asset directories copied into `<out>/assets/` before publish.
+    pub asset_dirs: Vec<PathBuf>,
+    /// When set, packs and stages assets into a fresh temp directory and atomically publishes
+    /// `<publish_to>/<hash>/` + `<publish_to>/manifest.json` via `nativeview_web_pack::publish`.
+    pub publish_to: Option<PathBuf>,
 }
 
 /// Runs `nativeview-web-pack` for repository web bundles (e.g. `hosts/web-shell/build.sh`).
@@ -37,10 +45,21 @@ pub fn pack(args: &WasmPackArgs) -> Res<()> {
         None => BundleInput::js_only(args.entry_js.clone()),
     };
 
+    let stage_guard = match &args.publish_to {
+        Some(publish_dir) => {
+            Some(StageDirGuard::create_in(publish_dir, "pack.staging").or_else(fail)?)
+        }
+        None => None,
+    };
+    let effective_out_dir = stage_guard
+        .as_ref()
+        .map(|g| g.path().to_path_buf())
+        .unwrap_or_else(|| args.out_dir.clone());
+
     let mut opts = if args.dev {
-        PackOptions::dev(args.out_dir.clone())
+        PackOptions::dev(effective_out_dir.clone())
     } else {
-        PackOptions::release(args.out_dir.clone())
+        PackOptions::release(effective_out_dir.clone())
     };
     opts.assets_subdir = args.assets_subdir.clone();
     opts.brotli_budget_bytes = args.brotli_budget;
@@ -74,6 +93,35 @@ pub fn pack(args: &WasmPackArgs) -> Res<()> {
         eprintln!("info: {note}");
     }
     print!("{}", packed.format_size_table(args.brotli_budget));
+
+    let mut copied_assets = 0usize;
+    for src_dir in &args.asset_dirs {
+        copied_assets += copy_regular_tree(src_dir, &effective_out_dir.join("assets")).or_else(fail)?;
+    }
+
+    if let (Some(publish_dir), Some(guard)) = (&args.publish_to, stage_guard) {
+        let wasm_rel = packed
+            .manifest
+            .wasm
+            .as_ref()
+            .map(|w| w.path.as_str())
+            .unwrap_or("");
+        let staged = StagedWebBundle::from_guard(guard).or_else(fail)?;
+        let published = publish_staged_bundle(
+            staged,
+            publish_dir,
+            ShellBundleEntries {
+                js_rel: &packed.manifest.entry.path,
+                wasm_rel,
+                assets_rel: (copied_assets > 0).then_some("assets"),
+            },
+        )
+        .or_else(fail)?;
+        if copied_assets > 0 {
+            println!("==> staged {copied_assets} app asset(s) -> {}/assets", published.display());
+        }
+        return Ok(());
+    }
 
     if let Some(ref shell_manifest_path) = args.shell_manifest {
         let wasm_path = packed
@@ -160,6 +208,8 @@ export default async function init(u) {
             dict_history_limit: DEFAULT_DICTIONARY_HISTORY_LIMIT,
             adapter: None,
             shell_manifest: Some(shell_manifest.clone()),
+            asset_dirs: Vec::new(),
+            publish_to: None,
         };
 
         pack(&args).expect("pack succeeds");
@@ -183,5 +233,62 @@ export default async function init(u) {
         let js_code = fs::read_to_string(out.join(js_rel)).expect("read packed js");
         assert!(!js_code.contains("./snippets/"));
         assert!(js_code.contains("hello"));
+    }
+
+    #[test]
+    fn pack_with_publish_to_stages_assets_inside_hash_dir_before_manifest_swap() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let stage = tmp.path().join("stage");
+        let assets_src = tmp.path().join("app-assets");
+        let publish_dir = tmp.path().join("pkg/kitchen-sink");
+        fs::create_dir_all(&stage).expect("stage");
+        fs::create_dir_all(assets_src.join("icons")).expect("assets");
+        fs::write(assets_src.join("icons/house.svg"), "<svg>home</svg>").expect("icon");
+
+        let entry_js = stage.join("nativeview_web_shell.js");
+        fs::write(
+            &entry_js,
+            "export default async function init(u){if(!u)u=new URL(\"nativeview_web_shell_bg.wasm\",import.meta.url);return u;}\n",
+        )
+        .expect("entry");
+        let wasm = stage.join("nativeview_web_shell_bg.wasm");
+        fs::write(&wasm, MINIMAL_WASM).expect("wasm");
+
+        pack(&WasmPackArgs {
+            entry_js,
+            wasm: Some(wasm),
+            out_dir: publish_dir.clone(),
+            assets_subdir: "dist".to_owned(),
+            dev: true,
+            brotli_budget: None,
+            strict_budget: false,
+            strict_tools: false,
+            cache_dir: None,
+            dict_history_dir: None,
+            dict_history_limit: DEFAULT_DICTIONARY_HISTORY_LIMIT,
+            adapter: None,
+            shell_manifest: None,
+            asset_dirs: vec![assets_src],
+            publish_to: Some(publish_dir.clone()),
+        })
+        .expect("atomic publish pack succeeds");
+
+        let m: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(publish_dir.join("manifest.json")).unwrap())
+                .unwrap();
+        let hash = m["hash"].as_str().expect("hash");
+        let js_rel = m["js"].as_str().expect("js");
+        let wasm_rel = m["wasm"].as_str().expect("wasm");
+        let assets_rel = m["assets"].as_str().expect("assets");
+        assert!(js_rel.starts_with(&format!("{hash}/dist/")));
+        assert!(wasm_rel.starts_with(&format!("{hash}/dist/")));
+        assert_eq!(assets_rel, format!("{hash}/assets"));
+        assert!(publish_dir.join(js_rel).is_file());
+        assert!(publish_dir.join(wasm_rel).is_file());
+        assert!(publish_dir.join(hash).join("assets.manifest.json").is_file());
+        assert_eq!(
+            fs::read_to_string(publish_dir.join(assets_rel).join("icons/house.svg")).unwrap(),
+            "<svg>home</svg>"
+        );
     }
 }

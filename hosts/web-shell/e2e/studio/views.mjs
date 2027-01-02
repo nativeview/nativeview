@@ -56,14 +56,19 @@ export async function runKitchenSinkAndStudioViewSuites({ cdp, baseUrl }) {
     }
   );
 
-  // Verify hosts/web-shell/build.sh staged Kitchen Sink's app assets/ at document-base-relative /assets/.
+  // Verify hosts/web-shell/build.sh staged Kitchen Sink's app assets/ inside its own atomic bundle directory.
   const assetCheck = await evalJs(
     cdp,
-    `fetch("assets/icons/house.svg").then(async (r) => ({ ok: r.ok, status: r.status, body: await r.text() }))`
+    `(() => {
+      const base = window.__nvBundleAssetsUrl;
+      if (!base) return { ok: false, status: 0, url: "(missing window.__nvBundleAssetsUrl)", body: "" };
+      const url = new URL("icons/house.svg", base).href;
+      return fetch(url).then(async (r) => ({ ok: r.ok, status: r.status, url, body: await r.text() }));
+    })()`
   );
   if (!assetCheck?.ok || !assetCheck.body?.includes("<svg")) {
     throw new Error(
-      `Expected staged Kitchen Sink asset at assets/icons/house.svg (got status=${assetCheck?.status})`
+      `Expected staged Kitchen Sink asset at ${assetCheck?.url || "pkg/kitchen-sink/<hash>/assets/icons/house.svg"} (got status=${assetCheck?.status})`
     );
   }
 

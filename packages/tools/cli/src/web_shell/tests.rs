@@ -30,7 +30,7 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
 
     // Dropping an unpublished StagedWebShellBundle must clean up its staging directory.
     {
-        let unpublished = StagedWebShellBundle::from_existing_stage_dir(stage_dropped.clone())
+        let unpublished = StagedWebShellBundle::from_stage_dir(stage_dropped.clone())
             .expect("stage dropped");
         assert_eq!(unpublished.hash(), h1);
         assert!(stage_dropped.is_dir());
@@ -42,7 +42,7 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
 
     // Publish first bundle.
     let out_dir = root.join("pkg/dev");
-    let staged1 = StagedWebShellBundle::from_existing_stage_dir(stage1.clone()).unwrap();
+    let staged1 = StagedWebShellBundle::from_stage_dir(stage1.clone()).unwrap();
     let published1 = publish_staged_bundle(staged1, &out_dir).unwrap();
     assert_eq!(published1, out_dir.join(&h1));
     assert!(!stage1.exists(), "staging dir moved into out_dir/<hash>");
@@ -56,7 +56,7 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
     );
 
     // Re-publishing an identical hash is idempotent and removes the duplicate stage dir.
-    let staged_dup = StagedWebShellBundle::from_existing_stage_dir(stage2.clone()).unwrap();
+    let staged_dup = StagedWebShellBundle::from_stage_dir(stage2.clone()).unwrap();
     let published_dup = publish_staged_bundle(staged_dup, &out_dir).unwrap();
     assert_eq!(published_dup, out_dir.join(&h1));
     assert!(!stage2.exists(), "duplicate stage dir cleaned up");
@@ -67,7 +67,7 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
     fs::write(stage3.join("nativeview_web_shell.js"), "export default 2;\n").unwrap();
     fs::write(stage3.join("nativeview_web_shell_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
     fs::write(stage3.join("snippets/s1/a.js"), "export const x = 3;\n").unwrap();
-    let staged3 = StagedWebShellBundle::from_existing_stage_dir(stage3.clone()).unwrap();
+    let staged3 = StagedWebShellBundle::from_stage_dir(stage3.clone()).unwrap();
     let h3 = staged3.hash().to_owned();
     assert_ne!(h1, h3);
 
