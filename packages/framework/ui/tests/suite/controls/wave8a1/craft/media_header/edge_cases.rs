@@ -85,12 +85,7 @@ fn media_header_auto_extracts_from_encoded_bytes_and_rejects_corrupt_bytes() {
             "{label}: corrupt EncodedBytes must never mount a broken Image node"
         );
         assert!(
-            find_slot(&h, artwork, "media-header-artwork-border").is_some_and(|id| {
-                h.surface
-                    .store()
-                    .try_row::<super::Visual>(id)
-                    .is_some_and(|v| v.border_width() >= 1.0)
-            }),
+            super::artwork_border_active(&h, artwork),
             "{label}: corrupt EncodedBytes must activate 1px placeholder border"
         );
     }

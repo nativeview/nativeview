@@ -379,7 +379,7 @@ pub fn MediaHeader(
                 .height_pct(100.0)
                 .pointer_events(PointerEvents::None)
                 .border(
-                    if active { 1.0 } else { 0.0 },
+                    1.0,
                     if active {
                         c.border
                     } else {

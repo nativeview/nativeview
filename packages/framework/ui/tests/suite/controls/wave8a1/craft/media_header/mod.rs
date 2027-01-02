@@ -223,14 +223,6 @@ fn media_header_wcag_aa_wash_polarity_forced_colors_inset_ring_and_fallback() {
             .and_then(|v| store.resource::<BoxShadows>(v.box_shadows()))
             .is_some_and(|s| !s.is_empty())
     };
-    let artwork_border_active = |h: &UiHarness, artwork_id: nativeview_abi::NodeId| {
-        find_slot(h, artwork_id, "media-header-artwork-border").is_some_and(|id| {
-            h.surface
-                .store()
-                .try_row::<Visual>(id)
-                .is_some_and(|v| v.border_width() >= 1.0)
-        })
-    };
     assert!(ring_has_shadow(&h, ring_id), "cover Image inset ring active in normal Dark mode");
     assert!(!artwork_border_active(&h, artwork), "artwork border inactive in normal Dark mode");
 
@@ -274,6 +266,15 @@ fn media_header_wcag_aa_wash_polarity_forced_colors_inset_ring_and_fallback() {
     });
     h.render();
     assert!(!has_plus_lighter(&h));
+}
+
+/// Whether the border over the cover is to be seen. It keeps its width while it is not, so that nothing moves.
+fn artwork_border_active(h: &UiHarness, artwork: nativeview_abi::NodeId) -> bool {
+    let id = find_slot(h, artwork, "media-header-artwork-border").expect("artwork border");
+    let store = h.surface.store();
+    let vis = store.try_row::<Visual>(id).expect("artwork border vis");
+    assert_eq!(vis.border_width(), 1.0, "the border keeps its width");
+    ColorRgba::from(vis.border_color()).a > 0
 }
 
 /// Rendered Skia pixels visibly transition in chroma from `wash_start` to `wash_end` (zero flat
