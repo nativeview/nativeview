@@ -95,7 +95,7 @@ pub(super) const fn syntax_hue(p: Polarity, hue: f32) -> ColorRgba {
     Oklch::new(l, c, hue).to_srgb()
 }
 
-#[cfg(any(feature = "charts", feature = "icons"))]
+#[cfg(feature = "charts")]
 #[inline]
 pub(crate) const fn to_rgba(c: ColorRgba) -> Rgba {
     Rgba::new(c.r, c.g, c.b, c.a)

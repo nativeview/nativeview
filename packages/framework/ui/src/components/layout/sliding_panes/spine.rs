@@ -13,10 +13,10 @@ use nativeview_tables::tables::{
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
-    AnyView, AriaProps, ModifierList, Node, OptTextProp, Prop, Show, Text,
+    AnyView, AriaProps, ModifierList, Node, OptTextProp, Show, Text,
 };
 #[cfg(feature = "linking")]
-use nativeview_view::table_effect;
+use nativeview_view::{Prop, table_effect};
 
 use crate::components::interactive::{InteractionProps, hover_bg};
 use crate::theme::{Theme, use_theme};
