@@ -382,3 +382,40 @@ runs:
     assert_eq!(errs.len(), 1, "another composite action must not install Rust: {errs:?}");
     assert!(validate_rust_toolchain_steps(SETUP_RUST_ACTION_FILE, &composite).is_empty());
 }
+
+/// `NV_E2E_ONLY` runs one suite of the web shell, CI runs all of them in one go. A suite that only has a name never runs there.
+#[test]
+fn every_named_web_suite_is_part_of_the_full_run() {
+    fn sources(dir: &Path, out: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).expect("e2e directory") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "mjs")
+                && !path.ends_with("only_suites.mjs")
+            {
+                out.push(fs::read_to_string(&path).expect("suite"));
+            }
+        }
+    }
+    let e2e = repo_root().join("hosts/web-shell/e2e");
+    let named = fs::read_to_string(e2e.join("only_suites.mjs")).expect("only_suites.mjs");
+    let mut others = Vec::new();
+    sources(&e2e, &mut others);
+
+    let suites: std::collections::BTreeSet<&str> = named
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| word.starts_with("run") && word[3..].starts_with(|c: char| c.is_ascii_uppercase()))
+        .collect();
+    assert!(suites.len() > 20, "the suites were found: {suites:?}");
+    let is_called = |suite: &str| {
+        others.iter().flat_map(|source| source.lines()).any(|line| {
+            let line = line.trim_start();
+            !line.starts_with(['*', '/'])
+                && line.contains(&format!("{suite}("))
+                && !line.contains(&format!("function {suite}("))
+        })
+    };
+    let forgotten: Vec<_> = suites.into_iter().filter(|suite| !is_called(suite)).collect();
+    assert!(forgotten.is_empty(), "call these in `run.mjs` or in a suite that it calls: {forgotten:?}");
+}

@@ -88,7 +88,7 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     assert.equal(setup.dialTag, "nv-test-dial", "registered component must realize as Custom Element");
     assert.equal(setup.dialComponent, "TestDial");
     assert.equal(setup.dialUnregistered, false);
-    assert.doesNotMatch(setup.dialStyle, /border:1px dashed/, "registered component must not carry placeholder CSS");
+    assert.doesNotMatch(setup.dialStyle, /1px dashed/, "registered component must not carry placeholder CSS");
     assert.equal(setup.dialPropsLog.length, 1, "initial nvProps must be delivered once");
     assert.deepEqual(
       decodeJsValue(Uint8Array.from(setup.dialPropsLog[0])),
@@ -100,7 +100,7 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     assert.equal(setup.missingComponent, "MissingWidget");
     assert.equal(setup.missingUnregistered, true);
     assert.equal(setup.missingText, "Unregistered native component: MissingWidget");
-    assert.match(setup.missingStyle, /border:1px dashed rgba\(/, "placeholder must carry inline dashed border CSS");
+    assert.match(setup.missingStyle, /border: 1px dashed rgb/, "placeholder must carry inline dashed border CSS");
 
     // Prop update delta reuses the same Custom Element instance and re-runs the nvProps setter.
     const updated = await evalJs(
@@ -247,12 +247,12 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     assert.equal(renamed.mid.component, "UnknownNow");
     assert.equal(renamed.mid.unregistered, true);
     assert.equal(renamed.mid.text, "Unregistered native component: UnknownNow");
-    assert.match(renamed.mid.style, /border:1px dashed rgba\(/, "placeholder rename must apply placeholder CSS");
+    assert.match(renamed.mid.style, /border: 1px dashed rgb/, "placeholder rename must apply placeholder CSS");
     assert.equal(renamed.mid.disconnected, 1, "replacing Custom Element with placeholder must fire disconnectedCallback");
     assert.equal(renamed.restored.tag, "nv-test-dial");
     assert.equal(renamed.restored.component, "TestDial");
     assert.equal(renamed.restored.unregistered, false);
-    assert.doesNotMatch(renamed.restored.style, /border:1px dashed/, "renaming back must clear placeholder CSS");
+    assert.doesNotMatch(renamed.restored.style, /1px dashed/, "renaming back must clear placeholder CSS");
     assert.equal(renamed.restored.recreated, true);
     assert.equal(renamed.restored.propsLog.length, 1);
     assert.deepEqual(

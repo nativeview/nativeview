@@ -8,6 +8,7 @@ import { runBoardSuite } from "./board.mjs";
 import { runGallerySuite } from "./gallery.mjs";
 import { ALT, MOD, SHIFT, expect, key, textOf } from "./collection_helpers.mjs";
 import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
+import { runStyleCostCheck } from "./style_cost.mjs";
 
 export async function runCollectionSuite(ctx) {
   const { cdp, evalJs, waitForCondition, clickElement } = ctx;
@@ -36,6 +37,7 @@ export async function runCollectionSuite(ctx) {
   await setViewport(cdp, 1280, 840, false);
   await clickElement(cdp, findByTestId("ks-vl-demo-sheet"), "Switch to the sheet");
   await scrollSheet({ cdp, evalJs, waitForCondition, clickElement });
+  await runStyleCostCheck(ctx);
 }
 
 async function editInTable({ cdp, evalJs, waitForCondition, clickElement, qaDir }) {

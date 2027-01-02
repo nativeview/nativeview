@@ -6,6 +6,8 @@
  * `process.env.NV_KS_QA_DIR` (e.g. `/tmp/ks-qa`) for visual inspection.
  */
 
+import { runCloseRequestFallbackSuite } from "./close_request.mjs";
+import { runCollectionSuite } from "./collection.mjs";
 import { runDockSuite } from "./dock.mjs";
 import { runDynamicTypeBehavioralSuite } from "./dynamic_type.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors.mjs";
@@ -39,6 +41,8 @@ export async function runKitchenSinkBehavioralSuite({
   await runLayoutAndDndSection(ctx);
   await runDockSuite(ctx);
   await setViewport(cdp, 1280, 840, false);
+  await runCollectionSuite(ctx);
+  await setViewport(cdp, 1280, 840, false);
   await runMotionAndMobileSection(ctx);
 
   await runDynamicTypeBehavioralSuite({
@@ -61,8 +65,10 @@ export async function runKitchenSinkBehavioralSuite({
     qaDir,
   });
 
-  // Reloads with touch emulation; the Inspector step below navigates afresh.
+  // These two reload the page; the Inspector step below navigates afresh.
   await runSoftKeyboardSuite(ctx);
+
+  if (baseUrl) await runCloseRequestFallbackSuite({ ...ctx, baseUrl, url: "?app=kitchen-sink&ws=off&reset=1" });
 
   // Inspector is opt-in (`inspector` feature, included in `dev`, omitted from production bundles).
   if (baseUrl) {

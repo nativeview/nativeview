@@ -29,6 +29,7 @@ import { runSoftKeyboardSuite } from "./kitchen_sink/soft_keyboard.mjs";
 import { runStudioStoragePersistenceSuite } from "./studio/views.mjs";
 import { runTvGamepadE2eSuite } from "./platform/tv_gamepad.mjs";
 import { runTvLiveProbesSuite } from "./platform/tv_probes.mjs";
+import { runStyleCostCheck } from "./kitchen_sink/style_cost.mjs";
 import { runVectorSectionSuite } from "./graphics/vector_section.mjs";
 
 const KITCHEN_SINK_READY = () => window.__nvController?.app_name === "KitchenSinkApp";
@@ -116,6 +117,17 @@ const ONLY_SUITES = {
       await setViewport(ctx.cdp, 1280, 840, false);
       await navigate(ctx, "ks-nav-layout", "Navigate to Layout");
       await runCollectionSuite({ ...ctx, qaDir: process.env.NV_KS_QA_DIR || ctx.qaDir });
+    },
+  },
+  "style-cost": {
+    ...KITCHEN_SINK,
+    async run(ctx) {
+      await setViewport(ctx.cdp, 1280, 840, false);
+      await navigate(ctx, "ks-nav-layout", "Navigate to Layout");
+      await ctx.waitForCondition(ctx.cdp, "The demos of the lists", () => Boolean(document.querySelector('[data-testid="ks-vl-demo-sheet"]')));
+      await ctx.clickElement(ctx.cdp, `document.querySelector('[data-testid="ks-vl-demo-sheet"]')`, "Switch to the sheet");
+      await ctx.waitForCondition(ctx.cdp, "The sheet", () => Boolean(document.querySelector('[data-testid="ks-sheet-cell-3-1"]')));
+      await runStyleCostCheck(ctx);
     },
   },
   "grid-scroll": {
