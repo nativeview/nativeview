@@ -112,11 +112,8 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      # A reusable workflow checks out the caller, so keep the resolver here.
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
+      # A reusable workflow checks out the caller, so keep the resolver here. It runs in the bash 3.2
+      # of macOS. Tests: packages/tools/repo-tools/tests/suite/ios_release.rs
       - name: Resolve Cargo workspace and NativeView SDK
         id: resolve
         shell: bash
@@ -128,88 +125,88 @@ jobs:
           INPUT_INIT_SUBMODULE: ${{ inputs.init-submodule }}
         run: |
           set -euo pipefail
-          python3 -I - <<'PY'
-          import os
-          from pathlib import Path
-          import re
-          import subprocess
-          import tomllib
+          export LC_ALL=C
+          fail() { echo "::error::$1" >&2; exit 1; }
 
-          def fail(message):
-              raise SystemExit(f"::error::{message}")
+          # Prints the normalized checkout-relative path $1, called $2 in errors and relative to $3.
+          relative_path() {
+            local base="$3" out="" part
+            case "$1" in
+              "" | /* | *[!a-zA-Z0-9_./\ -]*) fail "$2 must be a safe checkout-relative path without traversal" ;;
+            esac
+            local parts
+            IFS=/ read -r -a parts <<< "$1"
+            for part in ${parts[@]+"${parts[@]}"}; do
+              case "$part" in
+                "" | .) continue ;;
+                .. | .[gG][iI][tT] | " "* | *" ") fail "$2 must be a safe checkout-relative path without traversal" ;;
+              esac
+              # Check each component before descending, so a loop is never followed.
+              base="$base/$part"
+              if [ -L "$base" ]; then fail "$2 must not contain symlinks"; fi
+              out="${out:+$out/}$part"
+            done
+            case "$out" in -*) fail "$2 must be a safe checkout-relative path without traversal" ;; esac
+            printf '%s\n' "${out:-.}"
+          }
 
-          def relative_path(raw, name, base=Path(".")):
-              path = Path(raw)
-              if (not re.fullmatch(r"[a-zA-Z0-9_./ -]+", raw)
-                      or path.is_absolute() or str(path).startswith("-")
-                      or any(p != p.strip() or p.lower() in ("..", ".git") for p in path.parts)):
-                  fail(f"{name} must be a safe checkout-relative path without traversal")
-              # Check each component before descending. resolve() can leave loops unresolved.
-              for part in path.parts:
-                  base = base / part
-                  if base.is_symlink():
-                      fail(f"{name} must not contain symlinks")
-              return path
+          # Prints the commit of nativeview/nativeview that the Cargo.lock of the workspace $1 resolved.
+          locked_ref() {
+            local lock="$1/Cargo.lock" refs
+            if [ -L "$lock" ] || [ ! -f "$lock" ]; then
+              fail "No NativeView SDK checkout or workspace Cargo.lock found. Set sdk-ref."
+            fi
+            # Cargo records the *resolved* commit after '#', even for ?rev= or ?branch=.
+            refs="$(awk -F'"' '
+              /^\[/ { ours = 0 }
+              /^name *= *"/ { ours = ($2 ~ /^nativeview(-.*)?$/) }
+              /^source *= *"/ && ours { print tolower($2) }
+            ' "$lock" | sed -nE \
+              's,^git\+(https://|ssh://git@)github\.com/nativeview/nativeview(\.git)?/?(\?[^#]*)?#([0-9a-f]{40})$,\4,p' |
+              sort -u)"
+            case "$refs" in
+              "" | *[!0-9a-f]*) fail "Expected one nativeview/nativeview commit in workspace Cargo.lock. Set sdk-ref." ;;
+            esac
+            printf '%s\n' "$refs"
+          }
 
-          def locked_ref(workspace):
-              lock = workspace / "Cargo.lock"
-              if lock.is_symlink() or not lock.is_file():
-                  fail("No NativeView SDK checkout or workspace Cargo.lock found. Set sdk-ref.")
-              try:
-                  with lock.open("rb") as f:
-                      packages = tomllib.load(f).get("package", [])
-              except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-                  fail("Workspace Cargo.lock is not valid TOML")
-              # Cargo records the *resolved* commit after '#', even for ?rev= or ?branch=.
-              source = re.compile(
-                  r"git\+(?:https://|ssh://git@)github\.com/nativeview/nativeview(?:\.git)?/?"
-                  r"(?:\?[^#]*)?#([0-9a-f]{40})", re.I)
-              if not isinstance(packages, list):
-                  fail("Workspace Cargo.lock package must be an array of tables")
-              refs = set()
-              for package in packages:
-                  if (not isinstance(package, dict) or not isinstance(package.get("name"), str)
-                          or not isinstance(package.get("source", ""), str)):
-                      fail("Invalid package name or source in workspace Cargo.lock")
-                  if re.fullmatch(r"nativeview(?:-.*)?", package["name"]):
-                      if match := source.fullmatch(package.get("source", "")):
-                          refs.add(match[1].lower())
-              if len(refs) != 1:
-                  fail("Expected one nativeview/nativeview commit in workspace Cargo.lock. Set sdk-ref.")
-              return refs.pop()
-
-          workspace = relative_path(os.environ["INPUT_WORKSPACE_DIR"], "workspace-dir")
-          if not workspace.is_dir():
-              fail("workspace-dir does not exist")
-          if app := os.environ["INPUT_APP_DIR"]:
-              relative_path(app, "app-dir", workspace)
-          sdk = relative_path(os.environ["INPUT_SDK_ROOT"], "sdk-root")
-          ref = os.environ["INPUT_SDK_REF"]
-          if ref:
-              if (not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", ref)
-                      or subprocess.run(["git", "check-ref-format", "--allow-onelevel", ref]).returncode):
-                  fail("sdk-ref must be a commit SHA, tag or branch name")
-          else:
-              # A .gitmodules file may describe unrelated dependencies. Check the exact gitlink.
-              entry = subprocess.check_output(["git", "ls-files", "--stage", "--", str(sdk)]) if sdk.parts else b""
-              gitlink = entry.startswith(b"160000 ") and entry.endswith(b"\t" + bytes(sdk) + b"\n")
-              if gitlink and os.environ["INPUT_INIT_SUBMODULE"] == "true":
-                  subprocess.run(["git", "submodule", "update", "--init", "--depth", "1", "--", str(sdk)], check=True)
-              elif not (sdk / "Cargo.toml").is_file():
-                  if gitlink:
-                      fail("SDK submodule not initialized. Enable init-submodule or set sdk-ref.")
-                  ref = locked_ref(workspace)
+          workspace="$(relative_path "$INPUT_WORKSPACE_DIR" workspace-dir .)"
+          [ -d "$workspace" ] || fail "workspace-dir does not exist"
+          if [ -n "$INPUT_APP_DIR" ]; then relative_path "$INPUT_APP_DIR" app-dir "$workspace" > /dev/null; fi
+          sdk="$(relative_path "$INPUT_SDK_ROOT" sdk-root .)"
+          ref="$INPUT_SDK_REF"
+          if [ -n "$ref" ]; then
+            case "$ref" in
+              [!A-Za-z0-9_]* | *[!A-Za-z0-9_./-]*) fail "sdk-ref must be a commit SHA, tag or branch name" ;;
+            esac
+            git check-ref-format --allow-onelevel "$ref" || fail "sdk-ref must be a commit SHA, tag or branch name"
+          else
+            # A .gitmodules file may describe unrelated dependencies. Check the exact gitlink.
+            gitlink=false
+            if [ "$sdk" != . ]; then
+              entry="$(git ls-files --stage -- "$sdk")"
+              case "$entry" in "160000 "*$'\t'"$sdk") gitlink=true ;; esac
+            fi
+            if [ "$gitlink" = true ] && [ "$INPUT_INIT_SUBMODULE" = true ]; then
+              git submodule update --init --depth 1 -- "$sdk"
+            elif [ ! -f "$sdk/Cargo.toml" ]; then
+              if [ "$gitlink" = true ]; then
+                fail "SDK submodule not initialized. Enable init-submodule or set sdk-ref."
+              fi
+              ref="$(locked_ref "$workspace")"
+            fi
+          fi
 
           # actions/checkout may clean its destination. Never give it populated caller paths.
-          if ref and sdk.exists() and (not sdk.is_dir() or any(sdk.iterdir())):
-              sdk = relative_path(".nv-ios-sdk", "SDK checkout")
-              if sdk.exists():
-                  fail("Reserved SDK checkout path .nv-ios-sdk is occupied")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print(f"workspace={workspace}", file=out)
-              print(f"sdk-root={sdk}", file=out)
-              print(f"sdk-ref={ref}", file=out)
-          PY
+          if [ -n "$ref" ] && [ -e "$sdk" ] && { [ ! -d "$sdk" ] || [ -n "$(ls -A "$sdk")" ]; }; then
+            sdk="$(relative_path .nv-ios-sdk "SDK checkout" .)"
+            [ ! -e "$sdk" ] || fail "Reserved SDK checkout path .nv-ios-sdk is occupied"
+          fi
+          {
+            echo "workspace=$workspace"
+            echo "sdk-root=$sdk"
+            echo "sdk-ref=$ref"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check out pinned NativeView SDK
         if: steps.resolve.outputs.sdk-ref != ''

@@ -11,6 +11,8 @@ mod cmake_configure;
 mod companion_release_workflow;
 #[cfg(unix)]
 mod host_runtimes;
+#[cfg(unix)]
+mod ios_release;
 mod npm_pub;
 #[cfg(unix)]
 mod publish_scripts;
