@@ -117,11 +117,14 @@ fn percent_decode_utf8(input: &str) -> Result<String, ServiceError> {
             PercentDecodeError::TruncatedEscape(_) => {
                 ServiceError::Codec("truncated percent-escape in file URI".to_owned())
             }
-            PercentDecodeError::InvalidHex(_) => {
+            PercentDecodeError::InvalidHex { .. } => {
                 ServiceError::Codec("invalid hex digit in file URI percent-escape".to_owned())
             }
-            PercentDecodeError::NulByte(_) => {
+            PercentDecodeError::NulByte { escaped: true, .. } => {
                 ServiceError::Codec("decoded file URI path contains NUL byte".to_owned())
+            }
+            PercentDecodeError::NulByte { escaped: false, .. } => {
+                ServiceError::Codec("file URI contains embedded NUL byte".to_owned())
             }
             PercentDecodeError::InvalidUtf8 => {
                 ServiceError::Codec("decoded file URI path is not valid UTF-8".to_owned())
@@ -165,16 +168,36 @@ mod tests {
 
     #[test]
     fn uri_list_rejects_malformed_escapes_and_nul() {
-        for bad in [
-            b"file:///tmp/bad%2\r\n".as_slice(),
-            b"file:///tmp/bad%ZZ.txt\r\n".as_slice(),
-            b"file:///tmp/bad%00.txt\r\n".as_slice(),
-            b"file:///tmp/bad\0.txt\r\n".as_slice(),
-            b"file:///tmp/bad%FF.txt\r\n".as_slice(),
+        for (bad, expected) in [
+            (
+                b"file:///tmp/bad%2\r\n".as_slice(),
+                "truncated percent-escape in file URI",
+            ),
+            (
+                b"file:///tmp/bad%ZZ.txt\r\n".as_slice(),
+                "invalid hex digit in file URI percent-escape",
+            ),
+            (
+                b"file:///tmp/bad%00.txt\r\n".as_slice(),
+                "decoded file URI path contains NUL byte",
+            ),
+            (
+                b"file:///tmp/bad\0.txt\r\n".as_slice(),
+                "file URI contains embedded NUL byte",
+            ),
+            (
+                b"file:///tmp/a%20b\0.txt\r\n".as_slice(),
+                "file URI contains embedded NUL byte",
+            ),
+            (
+                b"file:///tmp/bad%FF.txt\r\n".as_slice(),
+                "decoded file URI path is not valid UTF-8",
+            ),
         ] {
-            assert!(
-                matches!(decode_uri_list(bad), Err(ServiceError::Codec(_))),
-                "expected Codec error for {bad:?}"
+            assert_eq!(
+                decode_uri_list(bad),
+                Err(ServiceError::Codec(expected.to_owned())),
+                "expected exact Codec error for {bad:?}"
             );
         }
         assert_eq!(

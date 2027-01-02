@@ -445,7 +445,7 @@ fn percent_decode_fast_paths_and_stack_buffer_allocate_zero_bytes() {
             ));
             assert_eq!(
                 decode_utf8_no_nul(std::hint::black_box("bad\0path")),
-                Err(PercentDecodeError::NulByte(3))
+                Err(PercentDecodeError::NulByte { offset: 3, escaped: false })
             );
             assert!(matches!(
                 decode_form_utf8(std::hint::black_box("plain_key")),

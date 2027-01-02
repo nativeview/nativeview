@@ -19,19 +19,25 @@ fn strict_rfc3986_borrows_plain_decodes_utf8_and_reports_typed_errors() {
     assert_eq!(decode_utf8("a\0b"), Ok(Cow::Borrowed("a\0b")));
     assert_eq!(decode_utf8("%"), Err(PercentDecodeError::TruncatedEscape(0)));
     assert_eq!(decode_utf8("bad%2"), Err(PercentDecodeError::TruncatedEscape(3)));
-    assert_eq!(decode_utf8("bad%G2"), Err(PercentDecodeError::InvalidHex(4)));
-    assert_eq!(decode_utf8("bad%2G"), Err(PercentDecodeError::InvalidHex(5)));
+    assert_eq!(
+        decode_utf8("bad%G2"),
+        Err(PercentDecodeError::InvalidHex { offset: 4, is_low: false })
+    );
+    assert_eq!(
+        decode_utf8("bad%2G"),
+        Err(PercentDecodeError::InvalidHex { offset: 5, is_low: true })
+    );
     assert_eq!(decode_utf8("%FF%FE"), Err(PercentDecodeError::InvalidUtf8));
     assert_eq!(
         PercentDecodeError::TruncatedEscape(3).to_string(),
         "truncated percent-escape at byte offset 3"
     );
     assert_eq!(
-        PercentDecodeError::InvalidHex(5).to_string(),
+        PercentDecodeError::InvalidHex { offset: 5, is_low: true }.to_string(),
         "invalid hex digit in percent-escape at byte 5"
     );
     assert_eq!(
-        PercentDecodeError::NulByte(2).to_string(),
+        PercentDecodeError::NulByte { offset: 2, escaped: true }.to_string(),
         "percent-decoded input contains NUL byte at byte offset 2"
     );
     assert_eq!(
@@ -47,11 +53,26 @@ fn strict_no_nul_rejects_raw_and_escaped_nul_with_left_to_right_precedence() {
         Ok(Cow::Borrowed("icons/logo.png"))
     ));
     assert_eq!(decode_utf8_no_nul("a%20b%2Fc").as_deref(), Ok("a b/c"));
-    assert_eq!(decode_utf8_no_nul("nul%00"), Err(PercentDecodeError::NulByte(3)));
-    assert_eq!(decode_utf8_no_nul("nul\0raw"), Err(PercentDecodeError::NulByte(3)));
-    assert_eq!(decode_utf8_no_nul("%00%ZZ"), Err(PercentDecodeError::NulByte(0)));
-    assert_eq!(decode_utf8_no_nul("%ZZ%00"), Err(PercentDecodeError::InvalidHex(1)));
-    assert_eq!(decode_utf8_no_nul("%FF%00"), Err(PercentDecodeError::NulByte(3)));
+    assert_eq!(
+        decode_utf8_no_nul("nul%00"),
+        Err(PercentDecodeError::NulByte { offset: 3, escaped: true })
+    );
+    assert_eq!(
+        decode_utf8_no_nul("nul\0raw"),
+        Err(PercentDecodeError::NulByte { offset: 3, escaped: false })
+    );
+    assert_eq!(
+        decode_utf8_no_nul("%00%ZZ"),
+        Err(PercentDecodeError::NulByte { offset: 0, escaped: true })
+    );
+    assert_eq!(
+        decode_utf8_no_nul("%ZZ%00"),
+        Err(PercentDecodeError::InvalidHex { offset: 1, is_low: false })
+    );
+    assert_eq!(
+        decode_utf8_no_nul("%FF%00"),
+        Err(PercentDecodeError::NulByte { offset: 3, escaped: true })
+    );
     assert_eq!(decode_utf8_no_nul("bad%FF"), Err(PercentDecodeError::InvalidUtf8));
 }
 
@@ -61,7 +82,10 @@ fn form_strict_and_lossy_match_urlencoded_rules() {
     assert_eq!(decode_form_utf8("hello+world").as_deref(), Ok("hello world"));
     assert_eq!(decode_form_utf8("a%2Bb+c").as_deref(), Ok("a+b c"));
     assert_eq!(decode_form_utf8("a%00b").as_deref(), Ok("a\0b"));
-    assert_eq!(decode_form_utf8("%+1"), Err(PercentDecodeError::InvalidHex(1)));
+    assert_eq!(
+        decode_form_utf8("%+1"),
+        Err(PercentDecodeError::InvalidHex { offset: 1, is_low: false })
+    );
     assert_eq!(decode_form_utf8("100%"), Err(PercentDecodeError::TruncatedEscape(3)));
     assert_eq!(decode_form_utf8("%FF"), Err(PercentDecodeError::InvalidUtf8));
 
@@ -115,22 +139,52 @@ fn decode_into_and_visit_strict_bytes_cover_stack_buffers_and_escaped_flags() {
         }
     });
     assert_eq!(stopped, Ok(ControlFlow::Break("encoded-slash")));
-    assert_eq!(decode_utf8_with("a+b%00", PercentDecodeOptions { plus_as_space: true, reject_nul: true }), Err(PercentDecodeError::NulByte(3)));
+    assert_eq!(
+        decode_utf8_with(
+            "a+b%00",
+            PercentDecodeOptions { plus_as_space: true, reject_nul: true }
+        ),
+        Err(PercentDecodeError::NulByte { offset: 3, escaped: true })
+    );
 }
 
 #[test]
 fn multibyte_utf8_offsets_and_overlong_or_surrogate_sequences_are_handled_strictly() {
     assert_eq!(decode_utf8("caf\u{e9}%20\u{1f680}").as_deref(), Ok("caf\u{e9} \u{1f680}"));
     // "café" is 5 UTF-8 bytes; `%` is at 5, `2` at 6, `G` at 7.
-    assert_eq!(decode_utf8("caf\u{e9}%2G"), Err(PercentDecodeError::InvalidHex(7)));
+    assert_eq!(
+        decode_utf8("caf\u{e9}%2G"),
+        Err(PercentDecodeError::InvalidHex { offset: 7, is_low: true })
+    );
     // Non-ASCII bytes immediately following `%` report InvalidHex without panicking on boundaries.
-    assert_eq!(decode_utf8("%\u{e9}"), Err(PercentDecodeError::InvalidHex(1)));
-    assert_eq!(decode_utf8("%2\u{e9}"), Err(PercentDecodeError::InvalidHex(2)));
+    assert_eq!(
+        decode_utf8("%\u{e9}"),
+        Err(PercentDecodeError::InvalidHex { offset: 1, is_low: false })
+    );
+    assert_eq!(
+        decode_utf8("%2\u{e9}"),
+        Err(PercentDecodeError::InvalidHex { offset: 2, is_low: true })
+    );
     assert!(matches!(decode_utf8_lossy("a%2\u{e9}"), Cow::Borrowed("a%2\u{e9}")));
     // Overlong UTF-8 and UTF-16 surrogate code points are rejected as InvalidUtf8.
     assert_eq!(decode_utf8("%C0%AF"), Err(PercentDecodeError::InvalidUtf8));
     assert_eq!(decode_utf8("%ED%A0%80"), Err(PercentDecodeError::InvalidUtf8));
     // Byte offsets remain relative to the full input after an earlier `+` or `%XX`.
     assert_eq!(decode_form_utf8("a+b%2"), Err(PercentDecodeError::TruncatedEscape(3)));
-    assert_eq!(decode_utf8_no_nul("%20\0"), Err(PercentDecodeError::NulByte(3)));
+    assert_eq!(
+        decode_utf8_no_nul("%20\0"),
+        Err(PercentDecodeError::NulByte { offset: 3, escaped: false })
+    );
+    assert_eq!(
+        decode_utf8_no_nul("a%20b%00"),
+        Err(PercentDecodeError::NulByte { offset: 5, escaped: true })
+    );
+    assert_eq!(
+        decode_utf8("a%20%G2"),
+        Err(PercentDecodeError::InvalidHex { offset: 5, is_low: false })
+    );
+    assert_eq!(
+        decode_utf8("a%20%2G"),
+        Err(PercentDecodeError::InvalidHex { offset: 6, is_low: true })
+    );
 }

@@ -111,10 +111,10 @@ pub fn file_uri_for_path(path: &str, windows: bool) -> String {
 
 fn map_percent_err(input: &str, err: PercentDecodeError) -> AssetError {
     match err {
-        PercentDecodeError::TruncatedEscape(_) | PercentDecodeError::InvalidHex(_) => {
+        PercentDecodeError::TruncatedEscape(_) | PercentDecodeError::InvalidHex { .. } => {
             AssetError::InvalidUri(format!("malformed percent escape in '{input}'"))
         }
-        PercentDecodeError::NulByte(_) => AssetError::PathTraversal,
+        PercentDecodeError::NulByte { .. } => AssetError::PathTraversal,
         PercentDecodeError::InvalidUtf8 => AssetError::InvalidEncoding,
     }
 }

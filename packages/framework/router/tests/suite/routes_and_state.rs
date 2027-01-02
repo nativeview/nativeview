@@ -122,8 +122,14 @@ fn query_params_zero_alloc_fast_paths_and_strict_decoding() {
     assert_eq!(percent_decode("a+b").unwrap(), "a+b");
     assert_eq!(percent_decode("a%00b").unwrap(), "a\0b");
     assert_eq!(percent_decode("bad%2"), Err(PercentDecodeError::TruncatedEscape(3)));
-    assert_eq!(percent_decode("bad%G2"), Err(PercentDecodeError::InvalidHex(4)));
-    assert_eq!(percent_decode("bad%2G"), Err(PercentDecodeError::InvalidHex(5)));
+    assert_eq!(
+        percent_decode("bad%G2"),
+        Err(PercentDecodeError::InvalidHex { offset: 4, is_low: false })
+    );
+    assert_eq!(
+        percent_decode("bad%2G"),
+        Err(PercentDecodeError::InvalidHex { offset: 5, is_low: true })
+    );
     assert_eq!(percent_decode("%FF%FE"), Err(PercentDecodeError::InvalidUtf8));
 
     let (path, qp) = QueryParams::from_uri("/x?tag=a&tag=b&count=7#sec%201").unwrap();

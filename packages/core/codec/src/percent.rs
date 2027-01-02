@@ -13,10 +13,20 @@ use crate::hex_nibble;
 pub enum PercentDecodeError {
     /// A `%` escape did not have two following hex characters at byte offset `usize`.
     TruncatedEscape(usize),
-    /// A `%` escape contained a non-hex character at byte offset `usize`.
-    InvalidHex(usize),
-    /// The input contained a literal NUL byte or `%00` escape at byte offset `usize`.
-    NulByte(usize),
+    /// A `%` escape contained a non-hex character.
+    InvalidHex {
+        /// Byte offset of the invalid character in the input.
+        offset: usize,
+        /// `false` for the high nibble immediately after `%`, `true` for the low nibble.
+        is_low: bool,
+    },
+    /// The input contained a forbidden NUL byte (`0x00` or `%00`).
+    NulByte {
+        /// Byte offset of the literal NUL byte (or the `%` of `%00`) in the input.
+        offset: usize,
+        /// `true` when produced by a `%00` escape, `false` for a literal `0x00` byte.
+        escaped: bool,
+    },
     /// Decoded byte sequence was not valid UTF-8.
     InvalidUtf8,
 }
@@ -27,9 +37,11 @@ impl fmt::Display for PercentDecodeError {
             Self::TruncatedEscape(idx) => {
                 write!(f, "truncated percent-escape at byte offset {idx}")
             }
-            Self::InvalidHex(idx) => write!(f, "invalid hex digit in percent-escape at byte {idx}"),
-            Self::NulByte(idx) => {
-                write!(f, "percent-decoded input contains NUL byte at byte offset {idx}")
+            Self::InvalidHex { offset, .. } => {
+                write!(f, "invalid hex digit in percent-escape at byte {offset}")
+            }
+            Self::NulByte { offset, .. } => {
+                write!(f, "percent-decoded input contains NUL byte at byte offset {offset}")
             }
             Self::InvalidUtf8 => f.write_str("percent-decoded bytes are not valid UTF-8"),
         }
@@ -70,8 +82,14 @@ fn decode_escape_strict(bytes: &[u8], i: usize) -> Result<u8, PercentDecodeError
     if i + 2 >= bytes.len() {
         return Err(PercentDecodeError::TruncatedEscape(i));
     }
-    let hi = hex_nibble(bytes[i + 1]).ok_or(PercentDecodeError::InvalidHex(i + 1))?;
-    let lo = hex_nibble(bytes[i + 2]).ok_or(PercentDecodeError::InvalidHex(i + 2))?;
+    let hi = hex_nibble(bytes[i + 1]).ok_or(PercentDecodeError::InvalidHex {
+        offset: i + 1,
+        is_low: false,
+    })?;
+    let lo = hex_nibble(bytes[i + 2]).ok_or(PercentDecodeError::InvalidHex {
+        offset: i + 2,
+        is_low: true,
+    })?;
     Ok((hi << 4) | lo)
 }
 
@@ -83,11 +101,17 @@ fn decode_escape_lossy(bytes: &[u8], i: usize) -> Option<u8> {
 }
 
 #[inline]
-const fn shift_error(err: PercentDecodeError, offset: usize) -> PercentDecodeError {
+const fn shift_error(err: PercentDecodeError, delta: usize) -> PercentDecodeError {
     match err {
-        PercentDecodeError::TruncatedEscape(i) => PercentDecodeError::TruncatedEscape(i + offset),
-        PercentDecodeError::InvalidHex(i) => PercentDecodeError::InvalidHex(i + offset),
-        PercentDecodeError::NulByte(i) => PercentDecodeError::NulByte(i + offset),
+        PercentDecodeError::TruncatedEscape(i) => PercentDecodeError::TruncatedEscape(i + delta),
+        PercentDecodeError::InvalidHex { offset, is_low } => PercentDecodeError::InvalidHex {
+            offset: offset + delta,
+            is_low,
+        },
+        PercentDecodeError::NulByte { offset, escaped } => PercentDecodeError::NulByte {
+            offset: offset + delta,
+            escaped,
+        },
         PercentDecodeError::InvalidUtf8 => PercentDecodeError::InvalidUtf8,
     }
 }
@@ -120,7 +144,10 @@ pub fn visit_strict_bytes<B>(
             (b, false)
         };
         if opts.reject_nul && byte == 0 {
-            return Err(PercentDecodeError::NulByte(start));
+            return Err(PercentDecodeError::NulByte {
+                offset: start,
+                escaped,
+            });
         }
         if let ControlFlow::Break(stop) = visit(start, byte, escaped) {
             return Ok(ControlFlow::Break(stop));
@@ -141,7 +168,10 @@ pub fn decode_utf8_with(
     let mut first_special = None;
     for (i, &b) in bytes.iter().enumerate() {
         if opts.reject_nul && b == 0 {
-            return Err(PercentDecodeError::NulByte(i));
+            return Err(PercentDecodeError::NulByte {
+                offset: i,
+                escaped: false,
+            });
         }
         if b == b'%' || (opts.plus_as_space && b == b'+') {
             first_special = Some(i);

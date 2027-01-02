@@ -187,7 +187,15 @@ pub fn format_open_route_deep_link(route: &str) -> String {
 }
 
 fn map_percent_err(err: PercentDecodeError) -> UriError {
-    UriError::InvalidPercentEncoding(err.to_string())
+    let msg = match err {
+        PercentDecodeError::TruncatedEscape(_) => "truncated `%` escape sequence",
+        PercentDecodeError::InvalidHex { is_low: false, .. } => "non-hex high nibble in `%XX`",
+        PercentDecodeError::InvalidHex { is_low: true, .. } => "non-hex low nibble in `%XX`",
+        PercentDecodeError::InvalidUtf8 | PercentDecodeError::NulByte { .. } => {
+            "decoded bytes are not valid UTF-8"
+        }
+    };
+    UriError::InvalidPercentEncoding(msg.to_owned())
 }
 
 /// Strict RFC 3986 percent-decoding into a validated UTF-8 `String`.
