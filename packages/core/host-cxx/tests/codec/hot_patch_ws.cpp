@@ -5,12 +5,10 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <limits>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -22,11 +20,15 @@
 
 #include "../check.h"
 #include "nv/host/hot_reload_session.hpp"
+#include "nv/host/testing/loopback_ws_server.hpp"
 #include "nv/host/shell_session.hpp"
 
 namespace {
 
 using namespace nv::host;
+using nv::host::testing::LoopbackWsServer;
+using nv::host::testing::ServerScript;
+using nv::host::testing::wait_until;
 
 void test_ws_crypto_and_url() {
   // RFC 6455 Section 1.3 canonical test vector.
@@ -44,157 +46,11 @@ void test_ws_crypto_and_url() {
   }
 }
 
-// --- Minimal loopback RFC-6455 test server ----------------------------------------------------
-
-class LoopbackWsServer {
- public:
-  struct ClientFrame {
-    uint8_t opcode = 0u;
-    std::vector<uint8_t> payload;
-  };
-
-  explicit LoopbackWsServer(uint16_t port = 0u) {
-#if defined(_WIN32)
-    WSADATA wsa{};
-    wsa_ = (::WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
-#endif
-    listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    CHECK(listen_fd_ != ws_detail::kInvalidSocket);
-    const int one = 1;
-    (void)::setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof(one));
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(port);
-    CHECK(::bind(listen_fd_, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0);
-    CHECK(::listen(listen_fd_, 4) == 0);
-    socklen_t len = static_cast<socklen_t>(sizeof(addr));
-    CHECK(::getsockname(listen_fd_, reinterpret_cast<sockaddr*>(&addr), &len) == 0);
-    port_ = ntohs(addr.sin_port);
-  }
-
-  ~LoopbackWsServer() {
-    close_peer();
-    ws_detail::close_socket(listen_fd_);
-#if defined(_WIN32)
-    if (wsa_) ::WSACleanup();
-#endif
-  }
-
-  uint16_t port() const noexcept { return port_; }
-  std::string url() const { return "ws://127.0.0.1:" + std::to_string(port_) + "/ws"; }
-
-  bool accept_and_handshake() {
-    close_peer();
-    peer_fd_ = ::accept(listen_fd_, nullptr, nullptr);
-    if (peer_fd_ == ws_detail::kInvalidSocket) return false;
-    ws_detail::suppress_sigpipe(peer_fd_);
-    std::string req;
-    char buf[1024];
-    while (req.find("\r\n\r\n") == std::string::npos) {
-      const auto n = ::recv(peer_fd_, buf, sizeof(buf), 0);
-      if (n <= 0) return false;
-      req.append(buf, static_cast<size_t>(n));
-    }
-    const size_t kpos = req.find("Sec-WebSocket-Key:");
-    if (kpos == std::string::npos) return false;
-    const size_t keol = req.find("\r\n", kpos);
-    const std::string_view key = ascii_trim_spaces(std::string_view(req).substr(kpos + 18u, keol - kpos - 18u));
-    const std::string accept = ws_detail::compute_ws_accept(key);
-    const std::string resp =
-        "HTTP/1.1 101 Switching Protocols\r\n"
-        "Upgrade: websocket\r\n"
-        "Connection: Upgrade\r\n"
-        "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
-    return send_all(reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
-  }
-
-  bool send_frame(bool fin, uint8_t opcode, std::span<const uint8_t> payload) {
-    std::vector<uint8_t> frame;
-    frame.push_back(static_cast<uint8_t>((fin ? 0x80u : 0x00u) | (opcode & 0x0Fu)));
-    if (payload.size() <= 125u) {
-      frame.push_back(static_cast<uint8_t>(payload.size()));
-    } else if (payload.size() <= 65535u) {
-      frame.push_back(126u);
-      frame.push_back(static_cast<uint8_t>((payload.size() >> 8u) & 0xFFu));
-      frame.push_back(static_cast<uint8_t>(payload.size() & 0xFFu));
-    } else {
-      frame.push_back(127u);
-      const uint64_t l = static_cast<uint64_t>(payload.size());
-      for (int s = 56; s >= 0; s -= 8) {
-        frame.push_back(static_cast<uint8_t>((l >> static_cast<unsigned>(s)) & 0xFFu));
-      }
-    }
-    frame.insert(frame.end(), payload.begin(), payload.end());
-    return send_all(frame.data(), frame.size());
-  }
-
-  bool send_raw(std::span<const uint8_t> raw) { return send_all(raw.data(), raw.size()); }
-
-  bool recv_frame(ClientFrame& out) {
-    uint8_t h[2]{};
-    if (!recv_exact(h, 2u)) return false;
-    out.opcode = h[0] & 0x0Fu;
-    const bool masked = (h[1] & 0x80u) != 0u;
-    if (!masked) return false;
-    uint64_t len = h[1] & 0x7Fu;
-    if (len == 126u) {
-      uint8_t ext[2]{};
-      if (!recv_exact(ext, 2u)) return false;
-      len = (static_cast<uint64_t>(ext[0]) << 8u) | ext[1];
-    } else if (len == 127u) {
-      uint8_t ext[8]{};
-      if (!recv_exact(ext, 8u)) return false;
-      len = 0u;
-      for (uint8_t b : ext) len = (len << 8u) | b;
-    }
-    uint8_t mask[4]{};
-    if (!recv_exact(mask, 4u)) return false;
-    out.payload.resize(static_cast<size_t>(len));
-    if (len > 0u && !recv_exact(out.payload.data(), static_cast<size_t>(len))) return false;
-    for (size_t i = 0u; i < out.payload.size(); ++i) out.payload[i] ^= mask[i & 3u];
-    return true;
-  }
-
-  void close_peer() {
-    if (peer_fd_ != ws_detail::kInvalidSocket) {
-      ws_detail::close_socket(peer_fd_);
-      peer_fd_ = ws_detail::kInvalidSocket;
-    }
-  }
-
- private:
-  bool send_all(const uint8_t* p, size_t n) { return ws_detail::send_all(peer_fd_, p, n); }
-
-  bool recv_exact(uint8_t* p, size_t n) {
-    size_t off = 0u;
-    while (off < n) {
-#if defined(_WIN32)
-      const auto r = ::recv(peer_fd_, reinterpret_cast<char*>(p + off), static_cast<int>(n - off), 0);
-#else
-      const auto r = ::recv(peer_fd_, p + off, n - off, 0);
-#endif
-      if (r <= 0) return false;
-      off += static_cast<size_t>(r);
-    }
-    return true;
-  }
-
-  ws_detail::SocketHandle listen_fd_ = ws_detail::kInvalidSocket;
-  ws_detail::SocketHandle peer_fd_ = ws_detail::kInvalidSocket;
-  uint16_t port_ = 0u;
-#if defined(_WIN32)
-  bool wsa_ = false;
-#endif
-};
-
 void test_loopback_hot_reload_session() {
   LoopbackWsServer server;
   const std::string url = server.url();
 
-  std::mutex wake_mu;
-  std::condition_variable wake_cv;
-  bool wake_flag = false;
+  std::atomic<bool> woken{false};
 
   std::vector<uint8_t> captured_tier1_raw;
   std::string captured_dylib;
@@ -203,13 +59,7 @@ void test_loopback_hot_reload_session() {
   uint64_t captured_status_ms = 0u;
 
   HotReloadCallbacks cbs;
-  cbs.on_wake = [&]() {
-    {
-      std::lock_guard<std::mutex> lk(wake_mu);
-      wake_flag = true;
-    }
-    wake_cv.notify_one();
-  };
+  cbs.on_wake = [&]() { woken.store(true, std::memory_order_release); };
   cbs.apply_tier1 = [&](uint64_t gen, std::span<const uint8_t> raw) {
     CHECK(gen == 11u);
     captured_tier1_raw.assign(raw.begin(), raw.end());
@@ -241,7 +91,7 @@ void test_loopback_hot_reload_session() {
   const std::vector<uint8_t> st_bin = encode_dev_status("Hot reload: connected", 5u);
 
   std::atomic<bool> server_ok{false};
-  std::thread srv([&]() {
+  ServerScript srv([&]() {
     // Session 1: verify ClientHello, send fragmented SourceEdits with interleaved Ping,
     // verify Pong + ReloadAck, send DylibReload + DevStatus, verify ReloadAck, then drop peer.
     if (!server.accept_and_handshake()) return;
@@ -320,17 +170,9 @@ void test_loopback_hot_reload_session() {
   HotReloadClient client(url, "test-host", std::move(cbs));
   CHECK(client.valid_url());
 
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!server_ok.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
-    {
-      std::unique_lock<std::mutex> lk(wake_mu);
-      wake_cv.wait_for(lk, std::chrono::milliseconds(10), [&]() { return wake_flag; });
-      wake_flag = false;
-    }
-    (void)client.drain_on_main_thread();
-  }
-
-  srv.join();
+  srv.finish([&]() {
+    if (woken.exchange(false, std::memory_order_acq_rel)) (void)client.drain_on_main_thread();
+  });
   CHECK(server_ok.load(std::memory_order_acquire));
   CHECK(captured_tier1_raw == se_bin);
   CHECK(captured_dylib == "/tmp/fake_app.dylib" && captured_build_ms == 175u);
@@ -399,11 +241,7 @@ void test_bounded_recv_flood_and_overflow_guard() {
     cfg.url = server.url();
     cfg.max_frame_bytes = 8192u;
     BinaryWsClient client(std::move(cfg));
-    const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (!connected.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < dl) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    CHECK(connected.load(std::memory_order_acquire));
+    CHECK(wait_until([&]() { return connected.load(std::memory_order_acquire); }));
     const auto t0 = std::chrono::steady_clock::now();
     client.stop();
     const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -429,12 +267,11 @@ void test_bounded_recv_flood_and_overflow_guard() {
     cfg.url = server.url();
     cfg.max_frame_bytes = std::numeric_limits<size_t>::max();
     BinaryWsClient client(std::move(cfg));
-    const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     size_t got = 0u;
-    while (got == 0u && std::chrono::steady_clock::now() < dl) {
+    CHECK(wait_until([&]() {
       for (const auto& f : client.try_drain()) got += f.size();
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+      return got != 0u;
+    }));
     client.stop();
     server.close_peer();
     srv.join();
@@ -456,14 +293,10 @@ void test_bounded_recv_flood_and_overflow_guard() {
     cfg.min_backoff_ms = 20u;
     cfg.max_backoff_ms = 50u;
     BinaryWsClient client(std::move(cfg));
-    const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (!reconnected.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < dl) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    CHECK(wait_until([&]() { return reconnected.load(std::memory_order_acquire); }));
     client.stop();
     server.close_peer();
     srv.join();
-    CHECK(reconnected.load(std::memory_order_acquire));
   }
 }
 
@@ -496,14 +329,12 @@ void test_posix_eintr_resilience() {
   BinaryWsConfig cfg;
   cfg.url = server.url();
   BinaryWsClient client(std::move(cfg));
-  const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(3);
   size_t received = 0u;
-  while (received < 2u && std::chrono::steady_clock::now() < dl) {
+  CHECK(wait_until([&]() {
     (void)::kill(::getpid(), SIGUSR1);
-    const auto batch = client.try_drain();
-    received += batch.size();
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
+    received += client.try_drain().size();
+    return received >= 2u;
+  }));
   CHECK(received == 2u);
   CHECK(client.is_connected());
   CHECK(client.send_binary({0xAAu, 0xBBu}));

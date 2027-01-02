@@ -382,6 +382,8 @@ nv_set_desktop_warnings(nv_windows_hot_reload_test)
 nv_use_app_module_fixtures(nv_windows_hot_reload_test nv_win_fixture)
 target_link_libraries(nv_windows_hot_reload_test PRIVATE nv::backend_windows nv::host_test_support)
 add_test(NAME windows_hot_reload_test COMMAND nv_windows_hot_reload_test)
+# An answer that never comes ends the test server after 120 s. This limit is for a host that hangs itself.
+set_tests_properties(windows_hot_reload_test PROPERTIES TIMEOUT 300)
 
 nv_host_sanitize(nv_backend_windows nv_windows_shell_test nv_windows_backend_consumer_check nv_gpu_canvas_host nv_gpu_canvas_windows nv_windows_gpu_surface_test nv_glass_windows nv_windows_glass_test nv_windows_hot_reload_test)
 if(TARGET nv_windows_shell)

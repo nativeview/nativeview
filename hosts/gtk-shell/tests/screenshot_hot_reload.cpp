@@ -11,7 +11,6 @@
 #include <cairo.h>
 
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -19,7 +18,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <thread>
 #include <variant>
 
 namespace {
@@ -31,6 +29,7 @@ using nv::host::HotPatchMsg;
 using nv::host::ReloadAckMsg;
 using nv::host::demo::CounterApp;
 using nv::host::testing::LoopbackWsServer;
+using nv::host::testing::ServerScript;
 
 void test_offscreen_png_capture_2x() {
   ScriptedApp app;
@@ -93,7 +92,7 @@ void test_loopback_ws_hot_reload() {
   NV_CHECK(label_text(host->widget_for_node_id(CounterApp::kCount)) == "Count: 1");
 
   std::atomic<bool> server_ok{false};
-  std::thread srv([&]() {
+  ServerScript srv([&]() {
     if (!server.accept_and_handshake()) return;
     LoopbackWsServer::ClientFrame hello_f;
     if (!server.recv_frame(hello_f) || hello_f.opcode != 0x2u) return;
@@ -160,12 +159,7 @@ void test_loopback_ws_hot_reload() {
       [](uint32_t) {});
   hr = std::make_unique<nv::host::HotReloadClient>(server.url(), "gtk", std::move(cbs));
 
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!server_ok.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
-    g_main_context_iteration(nullptr, FALSE);
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
-  srv.join();
+  srv.finish([]() { g_main_context_iteration(nullptr, FALSE); });
   NV_CHECK(server_ok.load(std::memory_order_acquire));
   NV_CHECK(label_text(host->widget_for_node_id(CounterApp::kCount)) == "Count: 1");
   NV_CHECK(host->simulate_press(CounterApp::kIncrement));

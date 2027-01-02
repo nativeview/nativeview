@@ -196,6 +196,8 @@ if(TARGET nv::backend_qt_quick)
   target_link_libraries(nv_qt_screenshot_hot_reload_test PRIVATE nv::backend_qt_quick)
 endif()
 add_test(NAME qt_screenshot_hot_reload_test COMMAND nv_qt_screenshot_hot_reload_test)
+# An answer that never comes ends the test server after 120 s. This limit is for a host that hangs itself.
+set_tests_properties(qt_screenshot_hot_reload_test PROPERTIES TIMEOUT 300)
 set_tests_properties(qt_screenshot_hot_reload_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 nv_host_sanitize(nv_backend_qt nv_qt_shell nv_qt_shell_test nv_qt_dpr_reparent_test nv_qt_backend_consumer_check nv_qt_pack_conformance_test nv_qt_reconcile_alloc_test nv_qt_screenshot_hot_reload_test)

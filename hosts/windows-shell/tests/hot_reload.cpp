@@ -14,7 +14,6 @@
 #endif
 
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -23,7 +22,6 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
 #include <variant>
 
 namespace {
@@ -34,6 +32,7 @@ using nv::host::HotPatchMsg;
 using nv::host::ReloadAckMsg;
 using nv::host::demo::CounterApp;
 using nv::host::testing::LoopbackWsServer;
+using nv::host::testing::ServerScript;
 using nv::host::testing::ScratchDir;
 
 const WinNodeVisual& node(const NvWinHost& h, uint32_t id) {
@@ -64,7 +63,7 @@ void test_loopback_ws_hot_reload() {
 
   std::atomic<bool> wake_flag{false};
   std::atomic<bool> server_ok{false};
-  std::thread srv([&]() {
+  ServerScript srv([&]() {
     if (!server.accept_and_handshake()) return;
     LoopbackWsServer::ClientFrame hello_f;
     if (!server.recv_frame(hello_f) || hello_f.opcode != 0x2u) return;
@@ -111,15 +110,9 @@ void test_loopback_ws_hot_reload() {
       [](uint32_t) {});
   nv::host::HotReloadClient hr(server.url(), "windows", std::move(cbs));
 
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!server_ok.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
-    if (wake_flag.exchange(false, std::memory_order_acq_rel)) {
-      (void)hr.drain_on_main_thread();
-    } else {
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-  }
-  srv.join();
+  srv.finish([&]() {
+    if (wake_flag.exchange(false, std::memory_order_acq_rel)) (void)hr.drain_on_main_thread();
+  });
   NV_CHECK(server_ok.load(std::memory_order_acquire));
   NV_CHECK(node(*host, CounterApp::kCount).text == "Count: 1");
   NV_CHECK(host->simulate_press(CounterApp::kIncrement));

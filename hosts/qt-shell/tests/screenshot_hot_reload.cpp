@@ -21,14 +21,12 @@
 #include <QMetaObject>
 
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
-#include <thread>
 #include <variant>
 
 namespace {
@@ -40,6 +38,7 @@ using nv::host::HotPatchMsg;
 using nv::host::ReloadAckMsg;
 using nv::host::demo::CounterApp;
 using nv::host::testing::LoopbackWsServer;
+using nv::host::testing::ServerScript;
 using nv::host::testing::ScratchDir;
 
 void build_sentinel_scene(ScriptedApp& app) {
@@ -126,7 +125,7 @@ void test_loopback_ws_hot_reload(QApplication& qapp) {
   NV_CHECK(w->accessibilityInfoForNodeId(CounterApp::kCount)->label == "Count: 1");
 
   std::atomic<bool> server_ok{false};
-  std::thread srv([&]() {
+  ServerScript srv([&]() {
     if (!server.accept_and_handshake()) return;
     LoopbackWsServer::ClientFrame hello_f;
     if (!server.recv_frame(hello_f) || hello_f.opcode != 0x2u) return;
@@ -182,12 +181,7 @@ void test_loopback_ws_hot_reload(QApplication& qapp) {
       [](uint32_t) {});
   hr = std::make_unique<nv::host::HotReloadClient>(server.url(), "qt", std::move(cbs));
 
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!server_ok.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
-    QCoreApplication::processEvents();
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
-  srv.join();
+  srv.finish([]() { QCoreApplication::processEvents(); });
   NV_CHECK(server_ok.load(std::memory_order_acquire));
   NV_CHECK(w->accessibilityInfoForNodeId(CounterApp::kCount)->label == "Count: 1");
   NV_CHECK(w->host().simulate_press(CounterApp::kIncrement));
