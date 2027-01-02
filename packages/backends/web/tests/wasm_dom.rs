@@ -364,3 +364,6 @@ mod press_modifiers;
 
 #[path = "wasm_dom/surface_overlay.rs"]
 mod surface_overlay;
+
+#[path = "wasm_dom/moved_scroll.rs"]
+mod moved_scroll;

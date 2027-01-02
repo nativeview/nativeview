@@ -315,8 +315,8 @@ fn before_nodes_go(scope: ScopeId, f: impl FnOnce(&mut MountCx<'_>) + 'static) {
 /// While a page is hidden and suspended, in a [`crate::KeepAliveSwitch`] or a router, its places and its contents do not count
 /// for the rest of the app.
 ///
-/// A browser forgets where the elements that move were scrolled to, and which of them had the focus, and loads embedded
-/// documents again.
+/// What moves keeps its scroll positions, also while it waits without a place. In a browser, an element in it loses the focus,
+/// and embedded documents load again.
 pub struct PortalTarget {
     key: PortalKey,
     show: PortalShow,

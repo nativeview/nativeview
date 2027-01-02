@@ -195,6 +195,9 @@ impl WebBackend {
         // 0b. Frame hooks observe the previous frame's DOM (e.g. FLIP "first" measurements).
         self.renderer.registry().for_each_frame_hook(|sys| sys.before_live_commit(store, changes, &self.live_elements));
 
+        // 0c. What moves leaves the document for a moment, and a browser forgets then how far it was scrolled.
+        self.held_scrolls.kept.keep(store, &changes.moved, &self.live_elements);
+
         // 1. Prune removed/invalidated pointer capture & hover state, notify plugins BEFORE
         //    removing destroyed DOM elements so `remove_node` sees `live_element: Some(el)`.
         if let Some(ref mut delegator) = self.delegated_events {
@@ -509,38 +512,9 @@ impl WebBackend {
             sheet.flush_to_dom(&doc);
         }
 
-        // 7b. Restore `maintainVisibleContentPosition` scroll anchors AFTER styles flush and
-        //     strictly BEFORE focus/autofocus recovery so focus-into-view scrolls are never undone.
-        let mut scroll_synced = if let Some(mut ms) = self.maintain_scroll.take() {
-            let live = &self.live_elements;
-            let seqs = &self.last_requested_scroll_seq;
-            let event_state = &self.event_state;
-            let scroll_guard = &self.programmatic_scroll_guard;
-            let snap_guard = &self.programmatic_snap_guard;
-            let res = ms.restore_anchors(store, live, seqs, &mut |id, el, nx, ny| {
-                let before = crate::wasm::scroll_dom::read_scroll_xy_f64(el);
-                if (nx - before.0).abs() <= 1e-4 && (ny - before.1).abs() <= 1e-4 {
-                    return false;
-                }
-                el.scroll_to_with_x_and_y(nx, ny);
-                let after = crate::wasm::scroll_dom::read_scroll_xy_f64(el);
-                if (after.0 - before.0).abs() > 1e-4 || (after.1 - before.1).abs() > 1e-4 {
-                    let st = event_state.borrow();
-                    if st.listens::<Scroll>(id, nativeview_abi::ScrollEvent::Scroll) {
-                        scroll_guard.borrow_mut().record(id, after.0, after.1);
-                    }
-                    if st.listens::<Scroll>(id, nativeview_abi::ScrollEvent::Snap) {
-                        snap_guard.borrow_mut().record(id, after.0, after.1);
-                    }
-                    return true;
-                }
-                false
-            });
-            self.maintain_scroll = Some(ms);
-            res
-        } else {
-            false
-        };
+        // 7b. What moved, and `maintainVisibleContentPosition`, AFTER styles flush and strictly BEFORE
+        //     focus/autofocus recovery so focus-into-view scrolls are never undone.
+        let mut scroll_synced = self.restore_scrolls(store);
 
         // 8. Imperative state needing connected styled elements (`showModal()`, popovers,
         //    deferred `autofocus` focus(), and `requested_scroll_seq` sync BEFORE gated overlay

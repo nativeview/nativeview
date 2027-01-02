@@ -105,6 +105,7 @@ impl Transaction<'_> {
         }
         s.created.clear();
         changes.removed.append(&mut s.removed);
+        changes.moved.append(&mut s.moved);
 
         for &index in s.reparented.as_slice() {
             let row = &mut s.nodes[index];

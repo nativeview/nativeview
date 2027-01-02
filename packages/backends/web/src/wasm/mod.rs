@@ -11,6 +11,7 @@ pub(crate) mod focus_recovery;
 pub(crate) mod held_scroll;
 pub(crate) mod hooks;
 pub(crate) mod inline;
+pub(crate) mod kept_scroll;
 pub(crate) mod layout_observer;
 pub(crate) mod list_markers;
 pub mod microtask;

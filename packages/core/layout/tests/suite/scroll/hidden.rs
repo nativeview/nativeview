@@ -98,6 +98,24 @@ fn a_list_is_where_it_was_after_its_page_was_hidden() {
 }
 
 #[test]
+fn a_list_is_where_it_was_after_it_moved_and_after_it_was_nowhere() {
+    let mut page = Page::new(false);
+    let place = (120.0, 340.0);
+    page.scene.set_scroll_offset_clamped(&page.store, page.list, place.0, place.1);
+    page.change(|tx, nodes| {
+        let other = tx.create();
+        tx.edit::<Layout>(other).width(Length::points(200.0)).height(Length::points(100.0));
+        tx.set_children(other, &[nodes.list]);
+        tx.set_children(NodeId::ROOT, &[other, nodes.page]);
+    });
+    assert_eq!((page.at(), page.scrolled), (place, 0), "in another parent");
+    page.change(|tx, nodes| tx.detach_child(nodes.list));
+    assert_eq!((page.at(), page.scrolled), (place, 0), "nowhere");
+    page.change(|tx, nodes| tx.set_children(nodes.page, &[nodes.list]));
+    assert_eq!((page.at(), page.scrolled), (place, 0), "back again");
+}
+
+#[test]
 fn a_list_that_got_shorter_meanwhile_goes_to_its_end() {
     let mut page = Page::new(false);
     page.scene.set_scroll_offset_clamped(&page.store, page.list, 120.0, 700.0);

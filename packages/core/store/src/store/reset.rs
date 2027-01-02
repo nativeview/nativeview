@@ -87,6 +87,7 @@ impl NodeStore {
         clear_vec_bounded(&mut self.created, MAX_KEEP_REPLICA_SCRATCH);
         clear_vec_bounded(&mut self.removed, MAX_KEEP_REPLICA_SCRATCH);
         self.reparented.clear_bounded(MAX_KEEP_REPLICA_SCRATCH);
+        self.moved.clear();
         clear_vec_bounded(&mut self.scratch_stack, MAX_KEEP_REPLICA_SCRATCH);
         clear_vec_bounded(&mut self.inline_stack, MAX_KEEP_REPLICA_SCRATCH);
         clear_vec_bounded(&mut self.connected_stack, MAX_KEEP_REPLICA_SCRATCH);

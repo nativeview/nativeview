@@ -348,3 +348,31 @@ fn root_cannot_be_reparented_via_set_children_or_insert_child() {
     assert!(!store.is_connected(child));
     assert_eq!(store.children(NodeId::ROOT), &[connected_parent]);
 }
+
+/// A host may have to look after a view that it shows somewhere else next.
+#[test]
+fn a_node_that_was_shown_and_leaves_its_parent_is_named() {
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let mut tx = store.tx();
+    let [left, right, view, inner, hidden] = [(); 5].map(|()| tx.create());
+    tx.set_children(view, &[inner]);
+    tx.set_children(left, &[view]);
+    tx.set_children(NodeId::ROOT, &[left, right]);
+    tx.commit_into(&mut changes);
+    assert_eq!(changes.moved, [], "all of it is new");
+    let mut step = |f: &dyn Fn(&mut nativeview_store::Transaction<'_>)| {
+        let mut tx = store.tx();
+        f(&mut tx);
+        tx.commit_into(&mut changes);
+        changes.moved.clone()
+    };
+    assert_eq!(step(&|tx| tx.set_children(right, &[view])), [view], "by the list of another parent");
+    assert_eq!(step(&|tx| tx.append_child(left, view)), [view], "one by one");
+    assert_eq!(step(&|tx| tx.set_children(NodeId::ROOT, &[right, left])), [], "another order is no other parent");
+    assert_eq!(step(&|tx| tx.insert_child(NodeId::ROOT, 0, left)), []);
+    assert_eq!(step(&|tx| tx.set_children(left, &[])), [view], "nowhere");
+    assert_eq!(step(&|tx| tx.append_child(right, view)), [], "it was not shown");
+    assert_eq!(step(&|tx| tx.detach_child(view)), [view]);
+    assert_eq!(step(&|tx| tx.append_child(hidden, view)), [], "from nowhere to nowhere");
+    assert_eq!(step(&|_| {}), []);
+}

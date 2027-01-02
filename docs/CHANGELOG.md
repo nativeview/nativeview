@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A View That Moves Keeps Its Scroll Position in Browsers
+
+- **A scroll container in a view that gets another parent** (`nativeview-backend-web`) stays where it was scrolled to. Browsers forget it when an element leaves the page for a moment, so a list in a portal or in a moved pane began at the top again. The same holds for a view that is shown nowhere for a while, and for one that moves into a hidden parent.
+- **`ChangeSet::moved`** (`nativeview-store`) tells a backend which nodes have left their parent in a commit.
+
 ## A Scroll Animation Can Follow Any Scroll Container
 
 - **`.scroll_name(key)` and `ScrollTimelineSource::named(key, 0.0..900.0)`** (`nativeview-motion`): a node moves with a scroll container that stands anywhere on the surface, such as the text beside it. Before, only a container around the node could drive it. Container and name can change while the app runs.
@@ -23,7 +28,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **`PortalTarget` and `Portal`** (`nativeview-view`): a part of an app offers a place under a `PortalKey`, and whatever is declared with the same key anywhere on the surface appears there. The view keeps the contexts, the theme and the lifetime of where it is declared. Focus, reading order and events follow the place where it is shown. The page from the server already has it there.
   - **Several contents** stand in the order of `Portal::order`. With `PortalShow::Newest` only the last one is shown, and the one before it returns with its state.
   - **Without a place** the view waits with its state, and `Portal::otherwise` stands where it is declared. `PortalTarget::otherwise` is what the place shows while it has no content.
-  - **A view that moves** between places keeps its nodes and its state: use `PortalKey::unique` and a `PortalTarget` in each place. In a browser, scroll positions and the focus inside of it are lost by the move.
+  - **A view that moves** between places keeps its nodes and its state: use `PortalKey::unique` and a `PortalTarget` in each place. In a browser, the focus inside of it is lost by the move.
   - **A page that is kept alive while it is hidden**, in a `KeepAliveSwitch` or a router, neither shows its contents elsewhere nor keeps what moves with the page. With `RetentionPolicy::Keep`, a hidden page goes on running and still counts.
   - **`provide_portal_scope`** keeps the keys below it apart from the same keys elsewhere.
 - **`Tooltip` and `HoverCard`** (`nativeview-ui`): `portal=KEY` shows the content at such a place, for example in a status bar or an inspector, with the same hover, focus, delay and `Escape`. While there is no such place, it floats as usual.

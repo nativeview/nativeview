@@ -61,6 +61,8 @@ pub struct ChangeSet {
     pub removed: Vec<NodeId>,
     /// Parents whose child list changed.
     pub children: Vec<NodeId>,
+    /// Nodes that were shown and have left their parent this frame, for another one or for none. They may be removed by now.
+    pub moved: Vec<NodeId>,
     /// Nodes with any effect this frame, with their effect bits.
     pub touched: Vec<NodeId>,
     /// Per-node effect bitmask parallel to [`Self::touched`].
@@ -183,6 +185,7 @@ impl ChangeSet {
                 }
             }
             self.children.retain(|id| !other.removed.contains(id));
+            self.moved.retain(|id| !other.removed.contains(id));
             self.token_bindings_dirty
                 .retain(|id| !other.removed.contains(id));
             self.visibility_observer_dirty
@@ -213,6 +216,7 @@ impl ChangeSet {
         }
         self.created.extend_from_slice(&other.created);
         self.children.extend_from_slice(&other.children);
+        self.moved.extend_from_slice(&other.moved);
         self.touched.extend_from_slice(&other.touched);
         self.effects.extend_from_slice(&other.effects);
         for src in other.tables() {
@@ -246,6 +250,7 @@ impl ChangeSet {
         self.created.clear();
         self.removed.clear();
         self.children.clear();
+        self.moved.clear();
         self.touched.clear();
         self.effects.clear();
         self.table_len = TableCount(0);

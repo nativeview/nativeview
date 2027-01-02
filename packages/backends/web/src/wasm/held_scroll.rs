@@ -198,6 +198,7 @@ impl Drop for GrowthObserver {
 /// The held requests and initial-scroll-seed tracking of one surface.
 #[derive(Default)]
 pub(crate) struct HeldScrolls {
+    pub(crate) kept: super::kept_scroll::KeptScrolls,
     pub(crate) shared: Rc<SharedScrolls>,
     growth: Option<GrowthObserver>,
     seeded_gen: Vec<u32>,
@@ -248,6 +249,7 @@ impl HeldScrolls {
     }
 
     pub(crate) fn clear(&mut self) {
+        self.kept.clear();
         self.shared.held.borrow_mut().clear();
         *self.shared.told.borrow_mut() = ToldScrolls::default();
         self.growth = None;

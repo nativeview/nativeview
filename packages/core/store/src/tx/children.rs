@@ -1,7 +1,7 @@
 //! Parent/child tree operations of [`Transaction`].
 
 use crate::id::{NodeId, NodeIndex};
-use crate::store::{ANCESTOR_MARK, CHILD_SEEN, CHILDREN_DIRTY, CONNECTED, LIVE, NodeStore};
+use crate::store::{ANCESTOR_MARK, CHILD_SEEN, CHILDREN_DIRTY, CONNECTED, CREATED, LIVE, NodeStore};
 use crate::tx::{touch, TxCore};
 use nativeview_abi::table::effect;
 
@@ -27,6 +27,13 @@ impl TxCore<'_> {
             child,
             effect::LAYOUT | effect::MEASURE | effect::PAINT,
         );
+    }
+
+    /// Notes that `child` leaves its parent, if anybody has seen it there.
+    fn mark_moved(&mut self, child: NodeId) {
+        if self.store.nodes[child.node_index()].flags & (CONNECTED | CREATED) == CONNECTED {
+            self.store.moved.push(child);
+        }
     }
 
     /// A still-live child that left its parent without joining another: its row (`parent`)
@@ -65,6 +72,7 @@ impl TxCore<'_> {
                     r.flags &= !CHILD_SEEN;
                 }
                 if should_disconnect {
+                    self.mark_moved(c);
                     self.store.propagate_connected(idx, false);
                 }
             }
@@ -161,6 +169,7 @@ impl TxCore<'_> {
             let idx = c.node_index();
             if self.store.nodes[idx].flags & CHILD_SEEN == 0 {
                 if self.store.parent(c).is_some() {
+                    self.mark_moved(c);
                     self.detach_child_inner(c, false);
                 }
                 self.mark_reparented(idx);
@@ -200,6 +209,9 @@ impl TxCore<'_> {
         let child_idx = child.node_index();
         let parent_connected = (self.store.nodes[parent_idx].flags & CONNECTED) != 0;
         let moved_in = self.store.parent(child) != Some(parent);
+        if moved_in {
+            self.mark_moved(child);
+        }
         self.detach_child_inner(child, false);
         let s = &mut *self.store;
         let old_span = s.nodes[parent_idx].children;
@@ -224,6 +236,7 @@ impl TxCore<'_> {
 
     /// Detaches `child` from its parent (the child stays alive).
     pub fn detach_child(&mut self, child: NodeId) {
+        self.mark_moved(child);
         self.detach_child_inner(child, true);
     }
 
