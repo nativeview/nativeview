@@ -25,7 +25,8 @@ use crate::view::engine::types::{
     advance_scroll_seq, resolve_key_index, step_clock,
 };
 use crate::view::recycled::SlotSignals;
-use crate::view::slot::{SETTLE_MS, SlotSet};
+use crate::view::scroller::hear::{RestTimer, SETTLE_MS};
+use crate::view::slot::SlotSet;
 
 /// Core mutable state of a [`super::controller::VirtualListController`].
 pub(crate) struct ControllerEngine {
@@ -62,6 +63,8 @@ pub(crate) struct ControllerEngine {
     pub last_window: VisibleWindow,
     pub pending_measurement: Option<PendingMeasurement>,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
+    /// Runs while there is a prepared window or a scroll.
+    pub rest: RestTimer,
     pub prepared_window: PreparedWindow,
     pub reconcile_count: u64,
 }
@@ -127,6 +130,7 @@ impl ControllerEngine {
             last_window: VisibleWindow::default(),
             pending_measurement: None,
             post_dispatch_hook: None,
+            rest: RestTimer::default(),
             prepared_window: PreparedWindow::default(),
             reconcile_count: 0,
         }

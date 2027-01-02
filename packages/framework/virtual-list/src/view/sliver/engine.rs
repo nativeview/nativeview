@@ -18,6 +18,7 @@ use crate::view::engine::types::{
     CallbackCatalog, CallbackSpanProvider, EmittedScrollGuard, PreparedWindow, ScrollCommand,
     advance_scroll_seq, resolve_key_index, sanitize_nonneg_f64, step_clock,
 };
+use crate::view::scroller::hear::RestTimer;
 use crate::view::sliver::controller::SliverControllerConfig;
 use crate::view::sliver::descriptors::SliverRenderSpec;
 use crate::view::slot::{Slot, SlotBinding, SlotSet, set_if_changed};
@@ -136,6 +137,8 @@ pub(crate) struct SliverEngine {
     pub pending_measurement: bool,
     pub pending_mvcp_snap: Option<Option<SliverAnchorSnapshot>>,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
+    /// Runs while there is a prepared window or a scroll.
+    pub rest: RestTimer,
     pub prepared_window: PreparedWindow,
     pub synthetic_ms: u64,
     pub pending_raw_now_ms: u64,
@@ -173,6 +176,7 @@ impl SliverEngine {
             pending_measurement: false,
             pending_mvcp_snap: None,
             post_dispatch_hook: None,
+            rest: RestTimer::default(),
             prepared_window: PreparedWindow::default(),
             synthetic_ms: 0,
             pending_raw_now_ms: 0,
@@ -427,6 +431,7 @@ impl SliverEngine {
     }
 
     pub(crate) fn on_host_scroll(&mut self, signals: SliverSignals, offset_px: f64, now_ms: u64) {
+        self.rest.start();
         // `sliver/mod.rs` already negates horizontal RTL host `ev.x()` into positive logical space.
         let signed = if offset_px.is_finite() { offset_px } else { 0.0 };
         if self.user_state == UserScrollState::Idle {
@@ -466,7 +471,7 @@ impl SliverEngine {
             self.config.axis, self.config.direction, x, y, width, height,
         )
         .map(|(s, e)| (Px16Sum::from_f64(s), Px16Sum::from_f64(e)));
-        if self.prepared_window.set(next, now) && self.viewport_main_px16.raw() > 0 {
+        if self.prepared_window.set(next, now, &self.rest) && self.viewport_main_px16.raw() > 0 {
             self.sync(signals, false, false);
         }
     }

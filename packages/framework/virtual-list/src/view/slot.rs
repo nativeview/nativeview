@@ -7,8 +7,7 @@ use std::rc::Rc;
 
 use nativeview_reactive::{LocalSignal, StoredValue, batch, create_effect, untrack};
 use nativeview_view::{
-    AnyView, FrameJob, FrameRank, FrameShare, FrameStep, IntoAnyView, Match, MountCx,
-    create_deferred_effect, register_frame_job,
+    AnyView, FrameRank, FrameShare, IntoAnyView, Match, create_deferred_effect,
 };
 
 use crate::estimator::ItemType;
@@ -343,32 +342,5 @@ impl<K: Copy + PartialEq + 'static> SlotBinding<K> {
     pub(crate) fn settled(self) -> Option<K> {
         let shown = self.shown.get();
         shown.filter(|_| self.assigned.get() == shown)
-    }
-}
-
-/// How long a scroll container has to rest before its scroll counts as over. Not every browser
-/// reports the end of a scroll that snaps to nothing.
-pub(crate) const SETTLE_MS: u32 = 150;
-
-struct Settle(Box<dyn Fn()>);
-
-impl FrameJob for Settle {
-    fn share(&self) -> FrameShare {
-        FrameShare { budget_us: nativeview_abi::DurationUs(u64::MAX), max_steps: 1 }
-    }
-
-    fn step(&self, _cx: &mut MountCx<'_>) -> FrameStep {
-        (self.0)();
-        FrameStep::Done
-    }
-}
-
-/// Returns the function to call on every scroll event; `settled` runs once they stop.
-pub(crate) fn on_scroll_settled(settled: impl Fn() + 'static) -> impl Fn() {
-    let job = register_frame_job(Settle(Box::new(settled)));
-    move || {
-        if let Some(job) = &job {
-            job.request_after(SETTLE_MS);
-        }
     }
 }

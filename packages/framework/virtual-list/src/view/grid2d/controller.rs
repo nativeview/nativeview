@@ -16,6 +16,7 @@ use crate::view::hold::PlacedSpan;
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64, step_clock};
 use crate::view::grid2d::engine::{CellBand, CellSignals, Grid2DEngine, Grid2DSignals};
 use crate::view::rendering::{RowContent, ScrollEdge};
+use crate::view::scroller::hear::RestTimer;
 
 /// Configuration for [`VirtualGrid2DController::new`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,13 +105,6 @@ pub struct VirtualGrid2DController {
     pub(super) engine: StoredValue<Grid2DEngine>,
     signals: Grid2DSignals,
     row_content: RowContent,
-}
-
-impl crate::view::PrepareRectEngine<Grid2DSignals> for Grid2DEngine {
-    #[inline]
-    fn prepare_rect(&mut self, signals: Grid2DSignals, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
-        self.on_prepare_rect(signals, x, y, width, height, now_ms);
-    }
 }
 
 impl VirtualGrid2DController {
@@ -549,7 +543,11 @@ impl VirtualGrid2DController {
 
     /// Expands speculative row/column overscan for `ScrollEvent::Prepare` without moving scroll.
     pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
-        crate::view::dispatch_prepare_rect(self.engine, self.signals, [x, y, width, height], now_ms);
+        self.engine.with_mut(|eng| eng.on_prepare_rect(self.signals, x, y, width, height, now_ms));
+    }
+
+    pub(crate) fn rest_by(self, timer: RestTimer) {
+        self.engine.with_mut(|eng| eng.rest = timer);
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {

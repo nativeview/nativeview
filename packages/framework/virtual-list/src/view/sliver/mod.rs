@@ -35,8 +35,8 @@ use crate::view::hold::{HoldAxis, hold};
 use crate::view::measure::LayoutMark;
 use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::{below_pinned, pos_finite, sized};
+use crate::view::scroller::hear::hears_scroll;
 use crate::view::scroller::port::{Scrollport, size_along};
-use crate::view::slot::on_scroll_settled;
 use crate::view::scroller::touch::held_by_touch;
 use crate::view::sliver::render::{
     build_sliver_boxes, build_sliver_items, pinned_headers,
@@ -143,13 +143,6 @@ pub fn SliverScrollView(
     let mark = LayoutMark::new(Some(signals.viewport_cross.read_only()));
     let items_view = build_sliver_items(ctrl, eff_axis, mark, base_id.clone());
 
-    let scrolled = on_scroll_settled(move || {
-        // A finger resting on the content has not let go.
-        if ctrl.user_scroll_state() != UserScrollState::Dragging {
-            ctrl.set_user_scroll_state(UserScrollState::Idle);
-        }
-    });
-
     let rows = (boxes_view, items_view).into_any_view();
     let rows = if let Some(placed) = signals.placed {
         hold(
@@ -236,30 +229,15 @@ pub fn SliverScrollView(
         .with(on_dispatch_batch_end(
             move |id| ctrl.set_post_dispatch_hook(id),
             move || ctrl.flush_pending_measurements(),
-        ))
-        .on_scroll(move |cx| {
-            let ev = cx.event();
-            let now_ms = ev.timestamp().0 / 1_000;
-            let offset = match eff_axis {
-                Axis::Vertical => f64::from(ev.y()),
-                Axis::Horizontal => match eff_dir {
-                    InlineDirection::Ltr => f64::from(ev.x()),
-                    InlineDirection::Rtl => -f64::from(ev.x()),
-                },
-            };
-            ctrl.on_host_scroll(offset, now_ms);
-            scrolled();
-        })
-        .on_scroll_snap(move |cx| {
-            let now_ms = cx.event().timestamp().0 / 1_000;
-            ctrl.set_user_scroll_state(UserScrollState::Idle);
-            ctrl.tick(now_ms);
-        })
-        .on_scroll_prepare(move |cx| {
-            let ev = cx.event();
-            let now_ms = ev.timestamp().0 / 1_000;
-            ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
-        });
+        ));
+    let scroll_node = hears_scroll(scroll_node, ctrl, move |x, y, now_ms| {
+        let offset = match (eff_axis, eff_dir) {
+            (Axis::Vertical, _) => y,
+            (Axis::Horizontal, InlineDirection::Ltr) => x,
+            (Axis::Horizontal, InlineDirection::Rtl) => -x,
+        };
+        ctrl.on_host_scroll(offset, now_ms);
+    });
     held_by_touch(port.of(scroll_node), move |is_down| {
         ctrl.set_user_scroll_state(if is_down { UserScrollState::Dragging } else { UserScrollState::Idle });
     })

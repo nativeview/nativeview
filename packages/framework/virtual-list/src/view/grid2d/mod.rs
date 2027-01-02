@@ -35,8 +35,8 @@ use crate::view::recycled::RecycledCell;
 use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::{pos_finite, sized};
 use crate::view::rows::key_to_nav_direction;
+use crate::view::scroller::hear::hears_scroll;
 use crate::view::scroller::port::Scrollport;
-use crate::view::slot::on_scroll_settled;
 use crate::view::scroller::touch::held_by_touch;
 
 /// Headless dual-axis X×Y virtualized 2D grid component backed by [`crate::Grid2DLayout`].
@@ -306,13 +306,6 @@ pub fn VirtualGrid2D(
         })
         .child(bands);
 
-    let scrolled = on_scroll_settled(move || {
-        // A finger resting on the content has not let go.
-        if ctrl.user_scroll_state() != UserScrollState::Dragging {
-            ctrl.set_user_scroll_state(UserScrollState::Idle);
-        }
-    });
-
     let mut scroll_node = Node::new();
     if let Some(ref id) = base_id {
         scroll_node = scroll_node.debug_id(id.to_string()).test_id(id.to_string());
@@ -375,31 +368,15 @@ pub fn VirtualGrid2D(
         .with(on_dispatch_batch_end(
             move |id| ctrl.set_post_dispatch_hook(id),
             move || ctrl.flush_pending_measurements(),
-        ))
-        .on_scroll(move |cx| {
-            let ev = cx.event();
-            let now_ms = ev.timestamp().0 / 1_000;
-            let x = match eff_dir {
-                InlineDirection::Ltr => f64::from(ev.x()),
-                InlineDirection::Rtl => -f64::from(ev.x()),
-            };
-            if let Some(offset) = ctrl.on_host_scroll(x, f64::from(ev.y()), now_ms)
-                && let Some(cb) = on_scroll
-            {
-                let _ = cb.try_call(offset);
-            }
-            scrolled();
-        })
-        .on_scroll_snap(move |cx| {
-            let now_ms = cx.event().timestamp().0 / 1_000;
-            ctrl.set_user_scroll_state(UserScrollState::Idle);
-            ctrl.tick(now_ms);
-        })
-        .on_scroll_prepare(move |cx| {
-            let ev = cx.event();
-            let now_ms = ev.timestamp().0 / 1_000;
-            ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
-        });
+        ));
+    scroll_node = hears_scroll(scroll_node, ctrl, move |x, y, now_ms| {
+        let x = if eff_dir == InlineDirection::Rtl { -x } else { x };
+        if let Some(offset) = ctrl.on_host_scroll(x, y, now_ms)
+            && let Some(cb) = on_scroll
+        {
+            let _ = cb.try_call(offset);
+        }
+    });
     scroll_node = held_by_touch(port.of(scroll_node), move |is_down| {
         ctrl.set_user_scroll_state(if is_down { UserScrollState::Dragging } else { UserScrollState::Idle });
     });

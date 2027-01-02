@@ -13,6 +13,7 @@ use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
 use crate::view::hold::PlacedSpan;
 use crate::view::rendering::RowContent;
+use crate::view::scroller::hear::RestTimer;
 use crate::scroll_helpers::{EdgeEvents, ViewabilityEvent};
 use crate::size_model::ItemLoadState;
 use crate::sticky::StickyHeaderPlacement;
@@ -65,7 +66,10 @@ impl PreparedWindow {
     }
 
     #[inline]
-    pub(crate) fn set(&mut self, next: Option<(Px16Sum, Px16Sum)>, now_ms: u64) -> bool {
+    pub(crate) fn set(&mut self, next: Option<(Px16Sum, Px16Sum)>, now_ms: u64, rest: &RestTimer) -> bool {
+        if next.is_some() {
+            rest.start();
+        }
         let changed = self.range != next;
         self.range = next;
         self.updated_ms = if next.is_some() { now_ms } else { 0 };
@@ -537,7 +541,7 @@ mod tests {
     #[test]
     fn prepared_window_idle_ttl_expires_only_when_idle() {
         let mut pw = PreparedWindow::default();
-        assert!(pw.set(Some((Px16Sum::ZERO, Px16Sum::from_px_u64(800))), 100));
+        assert!(pw.set(Some((Px16Sum::ZERO, Px16Sum::from_px_u64(800))), 100, &RestTimer::default()));
         assert!(!pw.expire_if_idle(false, 10_000), "active scroll must not expire TTL");
         assert!(!pw.expire_if_idle(true, 100 + PREPARED_WINDOW_IDLE_TTL_MS - 1));
         assert!(pw.expire_if_idle(true, 100 + PREPARED_WINDOW_IDLE_TTL_MS));

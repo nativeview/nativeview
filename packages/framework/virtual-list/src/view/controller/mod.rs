@@ -441,6 +441,9 @@ impl VirtualListController {
         let Ok(deferred) = self.engine.try_write(|eng| {
             let prev = eng.anchor.session().user_state;
             eng.anchor.set_user_state(state);
+            if state == UserScrollState::Flinging {
+                eng.rest.start();
+            }
             if state == UserScrollState::Idle
                 && (prev != UserScrollState::Idle || eng.prepared_window.is_some())
             {

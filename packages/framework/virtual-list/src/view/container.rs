@@ -15,7 +15,7 @@ use nativeview_view::{
     on_dispatch_batch_end, scroll_to, table_effect,
 };
 
-use crate::anchor::{RevealPhase, UserScrollState};
+use crate::anchor::RevealPhase;
 use crate::layout::{Axis, InlineDirection, NavDirection, PositioningMode, ScrollAlign};
 use crate::sticky::{StickyHeaderPlacement, StickySpec};
 use crate::view::aria::{AriaConfig, build_container_aria};
@@ -28,8 +28,8 @@ use crate::view::rows::{
     RowsConfig, build_flow_spacers_body, build_items_box, build_positioned_canvas_body, build_rows,
     key_to_nav_direction,
 };
-use crate::view::slot::on_scroll_settled;
 use crate::view::sticky::pinned_headers;
+use crate::view::scroller::hear::hears_scroll;
 use crate::view::scroller::port::{Scrollport, size_along};
 use crate::view::{pos_finite, sized};
 use crate::view::scroller::touch::held_by_touch;
@@ -210,13 +210,6 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         ));
     }
 
-    let scrolled = on_scroll_settled(move || {
-        // A prepare or a tick can already have settled this fling. A late frame job
-        // must not clear a newer idle window or end an active drag or scrub.
-        if ctrl.user_scroll_state() == UserScrollState::Flinging {
-            ctrl.set_user_scroll_state(UserScrollState::Idle);
-        }
-    });
     let on_select = args.on_select;
     let on_navigate = args.on_navigate;
 
@@ -281,29 +274,10 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         .with(on_dispatch_batch_end(
             move |id| ctrl.set_post_dispatch_hook(id),
             move || ctrl.flush_pending_measurements(),
-        ))
-        .on_scroll(move |cx| {
-            let ev = cx.event();
-            let now_ms = ev.timestamp().0 / 1_000;
-            let offset = match eff_axis {
-                Axis::Vertical => f64::from(ev.y()),
-                Axis::Horizontal => f64::from(ev.x()),
-            };
-            ctrl.on_host_scroll(offset, now_ms);
-            scrolled();
-        })
-        .on_scroll_snap(move |cx| {
-            let now_ms = cx.event().timestamp().0 / 1_000;
-            if ctrl.user_scroll_state() != UserScrollState::Scrubbing {
-                ctrl.set_user_scroll_state(UserScrollState::Idle);
-            }
-            ctrl.tick(now_ms);
-        })
-        .on_scroll_prepare(move |cx| {
-            let ev = cx.event();
-            let now_ms = ev.timestamp().0 / 1_000;
-            ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
-        });
+        ));
+    scroll_node = hears_scroll(scroll_node, ctrl, move |x, y, now_ms| {
+        ctrl.on_host_scroll(if eff_axis == Axis::Vertical { y } else { x }, now_ms);
+    });
     scroll_node = held_by_touch(port.of(scroll_node), move |is_down| {
         if is_down {
             ctrl.on_pointer_down();

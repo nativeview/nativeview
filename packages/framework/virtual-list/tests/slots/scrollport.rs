@@ -19,13 +19,13 @@ use crate::support::Host;
 const LAST: usize = 99;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
+pub enum Kind {
     List(Axis),
     Grid(InlineDirection),
     Sliver,
 }
 
-const KINDS: [Kind; 5] = [
+pub const KINDS: [Kind; 5] = [
     Kind::List(Axis::Vertical),
     Kind::List(Axis::Horizontal),
     Kind::Grid(InlineDirection::Ltr),
@@ -34,7 +34,7 @@ const KINDS: [Kind; 5] = [
 ];
 
 #[derive(Clone, Copy)]
-enum Ctrl {
+pub enum Ctrl {
     List(VirtualListController),
     Grid(VirtualGrid2DController),
     Sliver(SliverController),
@@ -107,14 +107,14 @@ fn scroller(kind: Kind, said: Option<f32>, style: impl Fn() -> TypedStyle + Copy
     }
 }
 
-struct Fx {
-    host: Host,
-    ctrl: Ctrl,
-    kind: Kind,
+pub struct Fx {
+    pub host: Host,
+    pub ctrl: Ctrl,
+    pub kind: Kind,
 }
 
 impl Fx {
-    fn new(kind: Kind, said: Option<f32>, style: impl Fn() -> TypedStyle + Copy + 'static) -> Self {
+    pub fn new(kind: Kind, said: Option<f32>, style: impl Fn() -> TypedStyle + Copy + 'static) -> Self {
         let slot = Rc::new(Cell::new(None));
         let out = Rc::clone(&slot);
         let host = Host::new(move || {

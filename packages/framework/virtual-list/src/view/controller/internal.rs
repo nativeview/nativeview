@@ -15,6 +15,7 @@ use crate::view::engine::types::{
     ControllerCallbacks, ControllerSignals, MountedItemInit, PendingMeasurement,
 };
 use crate::view::recycled::SlotSignals;
+use crate::view::scroller::hear::RestTimer;
 
 impl VirtualListController {
     pub(crate) fn config(self) -> VirtualListControllerConfig {
@@ -118,6 +119,7 @@ impl VirtualListController {
             eng.drag_moved_since_down = false;
             if moved {
                 eng.anchor.set_user_state(UserScrollState::Flinging);
+                eng.rest.start();
                 Default::default()
             } else {
                 let now = eng.now_or_step(0);
@@ -132,6 +134,7 @@ impl VirtualListController {
 
     pub(crate) fn on_host_scroll(self, visual_offset_px: f64, now_ms: u64) {
         let deferred = self.engine.with_mut(|eng| {
+            eng.rest.start();
             let raw_px = if visual_offset_px.is_finite() {
                 visual_offset_px
             } else {
@@ -237,10 +240,14 @@ impl VirtualListController {
             });
             // Even clearing an invalid rect must refresh the old fling's overscan.
             let settled = eng.settle_expired_fling(now);
-            if eng.prepared_window.set(next, now) || settled {
+            if eng.prepared_window.set(next, now, &eng.rest) || settled {
                 eng.sync_for_prepared_window(self.signals);
             }
         });
+    }
+
+    pub(crate) fn rest_by(self, timer: RestTimer) {
+        self.engine.with_mut(|eng| eng.rest = timer);
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {

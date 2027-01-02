@@ -18,6 +18,7 @@ use crate::sticky::StickyMode;
 use crate::view::hold::PlacedSpan;
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
 use crate::view::rendering::{RowContent, ScrollEdge};
+use crate::view::scroller::hear::RestTimer;
 use crate::view::scroller::place::SliverPlace;
 use crate::view::sliver::descriptors::{Sliver, SliverRenderSpec};
 use crate::view::sliver::engine::{
@@ -73,13 +74,6 @@ type ItemRenderer = Callback<usize, AnyView>;
 pub struct SliverController {
     engine: StoredValue<SliverEngine>,
     signals: SliverSignals,
-}
-
-impl crate::view::PrepareRectEngine<SliverSignals> for SliverEngine {
-    #[inline]
-    fn prepare_rect(&mut self, signals: SliverSignals, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
-        self.on_prepare_rect(signals, x, y, width, height, now_ms);
-    }
 }
 
 impl SliverController {
@@ -345,7 +339,11 @@ impl SliverController {
 
     /// Expands speculative overscan for `ScrollEvent::Prepare` without mutating scroll offset.
     pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
-        crate::view::dispatch_prepare_rect(self.engine, self.signals, [x, y, width, height], now_ms);
+        self.engine.with_mut(|eng| eng.on_prepare_rect(self.signals, x, y, width, height, now_ms));
+    }
+
+    pub(crate) fn rest_by(self, timer: RestTimer) {
+        self.engine.with_mut(|eng| eng.rest = timer);
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {

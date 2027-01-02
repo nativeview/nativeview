@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use nativeview_abi::{EventBatchBuf, FrameId, NodeId, ScrollEventInput, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, ScrollEventInput, ScrollPrepareEventInput, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::ext::frame::{TickDemand, set_work_clock};
 use nativeview_engine::{StoreBackend, Viewport};
@@ -110,6 +110,25 @@ impl Host {
         });
         let _ = self.surface.dispatch_events(self.buf.as_validated());
         self.commit();
+    }
+
+    /// One frame in which the host says that `node` is about to show `[x, y, width, height]`.
+    pub fn announce(&mut self, node: NodeId, [x, y, width, height]: [f32; 4]) {
+        spend(16_000);
+        let timestamp = TimestampUs((self.frame + 1) * 16_000);
+        self.buf.clear();
+        self.buf.push_scroll_prepare(ScrollPrepareEventInput { surface: SurfaceId::ROOT, node, timestamp, x, y, width, height });
+        let _ = self.surface.dispatch_events(self.buf.as_validated());
+        self.commit();
+    }
+
+    /// Ticks for `us`, whether the surface asks for it or not.
+    pub fn tick_for(&mut self, us: u64) {
+        for _ in 0..us.div_ceil(16_000) {
+            spend(16_000);
+            self.surface.tick(0);
+            self.commit();
+        }
     }
 
     /// Ticks until the surface asks for no next frame; returns how many it took.

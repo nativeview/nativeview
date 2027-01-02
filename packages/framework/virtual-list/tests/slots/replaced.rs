@@ -155,13 +155,16 @@ fn pinned_headers_do_not_cover_what_people_go_to() {
 #[test]
 fn delayed_fling_settle_job_cannot_cancel_a_new_idle_prepare() {
     let (mut host, ctrl, _) = list(false, StickyMode::Push, &[]);
-    host.scroll(host.find("list"), 0.0, 400.0);
-    host.surface.in_root_scope(|| {
-        // The controller can reconcile before the pending frame job gets CPU time.
-        ctrl.tick(1_000);
-        ctrl.on_prepare_rect(0.0, 800.0, 400.0, 400.0, 1_001);
-        assert_eq!(ctrl.visible_range().get(), 10..30);
-    });
+    let node = host.find("list");
+    host.scroll(node, 0.0, 400.0);
+    host.tick_for(120_000);
+    // The controller can reconcile before the pending frame job gets CPU time.
+    host.surface.in_root_scope(|| ctrl.tick(1_000));
+    host.announce(node, [0.0, 800.0, 400.0, 400.0]);
+    let shown = |host: &Host| host.surface.in_root_scope(|| ctrl.visible_range().get());
+    assert_eq!(shown(&host), 10..30);
+    host.tick_for(120_000);
+    assert_eq!(shown(&host), 10..30, "the time of the scroll is over, that of the new window is not");
     host.rest();
-    assert_eq!(host.surface.in_root_scope(|| ctrl.visible_range().get()), 10..30);
+    assert_eq!(shown(&host), 10..20);
 }

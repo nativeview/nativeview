@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Cells Drawn Ahead Always Go Once Nothing Scrolls
+
+- **Lists, grids and slivers** (`nativeview-virtual-list`): rows and cells that are drawn ahead of a fast scroll are removed 150 ms after the scroll. On a busy thread they could stay until somebody scrolled again, about 560 extra nodes in a table of 10,000 x 50.
+
 ## Underlines Have a Color, a Thickness and an Offset
 
 - **`text_decoration_color`, `text_decoration_thickness` and `text_underline_offset`** (`nativeview-style`), and the classes `decoration-red-500/50`, `decoration-current`, `decoration-2`, `decoration-[3px]`, `decoration-auto`, `underline-offset-4`, `-underline-offset-2` and `underline-offset-auto`. They apply to whole texts and to words in a paragraph, also in rules for states, media and containers. A line without a color has the color of its text, so it follows hover and dark mode.

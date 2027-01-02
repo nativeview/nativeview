@@ -19,6 +19,7 @@ use crate::view::engine::types::{
 use crate::view::grid2d::controller::Grid2DControllerConfig;
 use crate::view::grid2d::rows::Rows;
 use crate::view::rendering::RowContent;
+use crate::view::scroller::hear::RestTimer;
 use crate::view::slot::{Slot, SlotBinding, SlotSet, set_if_changed};
 use crate::view::hold::PlacedSpan;
 use crate::view::sync_signal_vec;
@@ -137,6 +138,8 @@ pub(crate) struct Grid2DEngine {
     pub last_window: VisibleWindow2D,
     pub pending_measurement: bool,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
+    /// Runs while there is a prepared window or a scroll.
+    pub rest: RestTimer,
     pub prepared_window_x: PreparedWindow,
     pub prepared_window_y: PreparedWindow,
     pub sync_count: u64,
@@ -177,6 +180,7 @@ impl Grid2DEngine {
             last_window: VisibleWindow2D::default(),
             pending_measurement: false,
             post_dispatch_hook: None,
+            rest: RestTimer::default(),
             prepared_window_x: PreparedWindow::default(),
             prepared_window_y: PreparedWindow::default(),
             sync_count: 0,
@@ -268,6 +272,7 @@ impl Grid2DEngine {
         y: f64,
         now_ms: u64,
     ) -> Option<(f64, f64)> {
+        self.rest.start();
         // `grid2d/mod.rs` already negates RTL host `ev.x()` into positive logical coordinates.
         let sx = if x.is_finite() { x } else { 0.0 };
         let sy = if y.is_finite() { y } else { 0.0 };
@@ -343,8 +348,8 @@ impl Grid2DEngine {
             height,
         )
         .map(|(s, e)| (Px16Sum::from_f64(s), Px16Sum::from_f64(e)));
-        let changed_x = self.prepared_window_x.set(next_x, now);
-        let changed_y = self.prepared_window_y.set(next_y, now);
+        let changed_x = self.prepared_window_x.set(next_x, now, &self.rest);
+        let changed_y = self.prepared_window_y.set(next_y, now, &self.rest);
         if (changed_x || changed_y)
             && self.viewport_width_px16.raw() > 0
             && self.viewport_height_px16.raw() > 0

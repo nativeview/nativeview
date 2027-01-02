@@ -1,4 +1,0 @@
-flint: compiling with LLVM: --llvm
-error: no bin target named `ssr` in default-run packages
-
-help: a target with a similar name exists: `nv`
