@@ -198,6 +198,20 @@ fn box_borders_dash_pattern_wire_merge_palette_and_uniform_width() {
 }
 
 #[test]
+fn every_dash_cap_and_alignment_comes_back_from_the_wire() {
+    for cap in [StrokeCap::Butt, StrokeCap::Round, StrokeCap::Square] {
+        for align in [DashAlign::Raw, DashAlign::Even] {
+            let pattern = DashPattern { on: 6.0, off: 4.0, cap, align };
+            let mut borders = BoxBorders::EMPTY;
+            borders.set_dash(pattern);
+            let (words, len) = borders.to_words_buf();
+            let words = ValidatedWords::try_new(&words[..len]).expect("valid dash");
+            assert_eq!(BoxBorders::view(words).dash(), Some(pattern));
+        }
+    }
+}
+
+#[test]
 fn corner_radius_mode_roundtrips_via_row_patch_and_visual_table() {
     register_core_tables();
     let mut store = NodeStore::new();

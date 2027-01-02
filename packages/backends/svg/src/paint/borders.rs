@@ -28,11 +28,7 @@ pub(super) fn write_styled_stroke(
     let Some(resolved) = resolve_dash_pattern(style, width, perimeter_px, dash) else {
         return;
     };
-    let cap_str = match resolved.cap {
-        StrokeCap::Butt => "butt",
-        StrokeCap::Round => "round",
-        StrokeCap::Square => "square",
-    };
+    let cap_str = resolved.cap.as_svg_attr();
     let (on, off) = if resolved.on < 1e-3 && resolved.cap != StrokeCap::Butt {
         let eps = 0.01f32.min(resolved.off * 0.5);
         (eps, (resolved.on + resolved.off - eps).max(0.01))

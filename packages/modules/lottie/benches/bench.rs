@@ -3,7 +3,7 @@ use std::hint::black_box;
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_lottie::{
     BezierPath, BezierVertex, Easing, LottieAsset, LottieBuilder, LottieEvalScratch,
-    LottieFillRule, LottieStrokeCap, LottieStrokeJoin, LottieTrimMode, TransformTracks,
+    LottieFillRule, LottieStrokeJoin, LottieTrimMode, StrokeCap, TransformTracks,
 };
 use nativeview_store::Rgba;
 
@@ -98,7 +98,7 @@ fn build_multi_layer_asset() -> LottieAsset {
                     stroke_c,
                     op100,
                     sw,
-                    LottieStrokeCap::Round,
+                    StrokeCap::Round,
                     LottieStrokeJoin::Round,
                     4.0,
                 );

@@ -1,10 +1,43 @@
 //! Core geometric and color value types shared across NV crates (`ColorRgba`, `Dimension`,
-//! `EdgeInsets`, `FlexDirection`, `FlexJustify`, `FlexAlign`).
+//! `EdgeInsets`, `FlexDirection`, `FlexJustify`, `FlexAlign`, `StrokeCap`).
 
 use crate::table::ValueSetDesc;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+
+/// How an open stroke and the dashes of a dashed stroke end.
+///
+/// Borders, vector pictures and Lottie animations share it. The values are `NV_STROKE_CAP_*`.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi_macros::ReprEnum)]
+pub enum StrokeCap {
+    /// Ends flat at the end point (`butt`).
+    Butt = 0,
+    /// Adds a half circle of half the stroke width (`round`).
+    Round = 1,
+    /// Adds half a square of half the stroke width (`square`).
+    Square = 2,
+}
+
+const _: () = {
+    assert!(StrokeCap::Butt as u32 == crate::NV_STROKE_CAP_BUTT);
+    assert!(StrokeCap::Round as u32 == crate::NV_STROKE_CAP_ROUND);
+    assert!(StrokeCap::Square as u32 == crate::NV_STROKE_CAP_SQUARE);
+};
+
+impl StrokeCap {
+    /// The name SVG (`stroke-linecap`) and Canvas 2D (`lineCap`) use.
+    #[inline]
+    #[must_use]
+    pub const fn as_svg_attr(self) -> &'static str {
+        match self {
+            Self::Butt => "butt",
+            Self::Round => "round",
+            Self::Square => "square",
+        }
+    }
+}
 
 /// CSS dimension value used in layout specs and cross-crate style bridges.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

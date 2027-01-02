@@ -3,7 +3,7 @@
 use nativeview_codec::json::{JsonScanner, JsonValueKind};
 
 use crate::builder::{
-    BezierPath, BezierVertex, Easing, LottieFillRule, LottieGradientKind, LottieStrokeCap,
+    BezierPath, BezierVertex, Easing, LottieFillRule, LottieGradientKind, StrokeCap,
     LottieStrokeJoin, LottieTrimMode,
 };
 use crate::format::MAX_LOTTIE_WORDS;
@@ -71,7 +71,7 @@ pub(crate) enum ParsedShape {
         color: ParsedProp,
         opacity: ParsedProp,
         width: ParsedProp,
-        cap: LottieStrokeCap,
+        cap: StrokeCap,
         join: LottieStrokeJoin,
         miter_limit: f32,
         dashes: ParsedDashList,
@@ -94,7 +94,7 @@ pub(crate) enum ParsedShape {
         end: ParsedProp,
         opacity: ParsedProp,
         width: ParsedProp,
-        cap: LottieStrokeCap,
+        cap: StrokeCap,
         join: LottieStrokeJoin,
         miter_limit: f32,
         dashes: ParsedDashList,
@@ -252,9 +252,9 @@ fn parse_shape_item(
     }
 
     let cap = match line_cap {
-        1 => LottieStrokeCap::Butt,
-        3 => LottieStrokeCap::Square,
-        _ => LottieStrokeCap::Round,
+        1 => StrokeCap::Butt,
+        3 => StrokeCap::Square,
+        _ => StrokeCap::Round,
     };
     let join = match line_join {
         1 => LottieStrokeJoin::Miter,

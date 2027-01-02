@@ -8,30 +8,7 @@ use nativeview_abi::ColorRgba;
 
 use crate::gradient::{Gradient, GradientStop, LayerEffect, StrokeDash};
 
-/// Stroke line-cap style matching SVG `stroke-linecap` (`round` / `butt` / `square`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
-pub enum StrokeCap {
-    /// Semicircular cap extending half the stroke width beyond path endpoints (`"round"`).
-    #[default]
-    Round = 0,
-    /// Flat cap ending flush with path endpoints (`"butt"`).
-    Butt = 1,
-    /// Square cap extending half the stroke width beyond path endpoints (`"square"`).
-    Square = 2,
-}
-
-impl StrokeCap {
-    /// Canonical SVG `stroke-linecap` attribute value.
-    #[inline]
-    pub const fn as_svg_attr(self) -> &'static str {
-        match self {
-            Self::Round => "round",
-            Self::Butt => "butt",
-            Self::Square => "square",
-        }
-    }
-}
+pub use nativeview_abi::StrokeCap;
 
 /// Stroke line-join style matching SVG `stroke-linejoin` (`round` / `miter` / `bevel`).
 #[repr(u8)]

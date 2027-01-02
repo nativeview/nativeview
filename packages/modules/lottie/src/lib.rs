@@ -35,7 +35,7 @@ use nativeview_store::{NodeStore, NvTable, Res, Rgba};
 pub use builder::{
     pack_stroke_style, unpack_stroke_style, BezierPath, BezierVertex, Easing, FlatAssetWriter,
     GradientStopInput, LottieBuilder, LottieDashItem, LottieDashKind, LottieFillRule,
-    LottieGradientKind, LottieMatteMode, LottieStrokeCap, LottieStrokeJoin, LottieTrimMode,
+    LottieGradientKind, LottieMatteMode, LottieStrokeJoin, LottieTrimMode, StrokeCap,
     ShapeListBuilder, TransformTracks,
 };
 pub use direct::DirectLottieEngine;

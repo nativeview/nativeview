@@ -9,7 +9,7 @@ pub mod trim;
 use nativeview_abi::ColorRgba;
 
 use crate::builder::{
-    LottieFillRule, LottieGradientKind, LottieStrokeCap, LottieStrokeJoin, LottieTrimMode,
+    LottieFillRule, LottieGradientKind, LottieStrokeJoin, LottieTrimMode, StrokeCap,
 };
 use crate::format::{LottieAssetView, LottieSectionOffsets, LottieSlotOverridesView};
 use crate::policy::{
@@ -65,7 +65,7 @@ pub enum DrawPaint {
         /// Stroke width in composition units (already scaled by active affine scale).
         width: f32,
         /// Line cap style.
-        cap: LottieStrokeCap,
+        cap: StrokeCap,
         /// Line join style.
         join: LottieStrokeJoin,
         /// Miter limit (`>= 1.0`).
@@ -111,7 +111,7 @@ pub enum DrawPaint {
         /// Scaled stroke width.
         width: f32,
         /// Line cap style.
-        cap: LottieStrokeCap,
+        cap: StrokeCap,
         /// Line join style.
         join: LottieStrokeJoin,
         /// Miter limit (`>= 1.0`).

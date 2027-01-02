@@ -9,12 +9,12 @@ use crate::desc::{
     OP_SET_LAYER_MORPHOLOGY, OP_STROKE_DASH_OFFSET, OP_STROKE_DASH_PAIR, PAINT_EVEN_ODD,
     PAINT_FILL_GRADIENT, PAINT_STROKE_GRADIENT,
 };
-use crate::flat::{PaintSlot, SvgPictureView, VectorPathCmdsIter, HEADER_WORDS};
+use crate::flat::{PaintSlot, SvgPictureView, VectorPathCmdsIter, HEADER_WORDS, decode_stroke_ends};
 use crate::gradient::{
     Affine2D, DropShadow, GradientStop, LayerEffect, MorphologyEffect, MorphologyOperator,
     SpreadMethod,
 };
-use crate::shape::{FillRule, StrokeCap, StrokeJoin};
+use crate::shape::FillRule;
 
 use super::{
     PaintEmitMode, resolve_mode, write_clip_def, write_filter_def, write_full_path_into,
@@ -295,10 +295,7 @@ pub(crate) fn write_ops_svg_body_into(
                         resolve_mode(PaintSlot::STROKE.decode(flags, words[p + 2]), mode)
                     };
                     let stroke_width = f(3);
-                    let cap = StrokeCap::try_from_u8(((flags >> 5) & 0b11) as u8)
-                        .unwrap_or(StrokeCap::Round);
-                    let join = StrokeJoin::try_from_u8(((flags >> 7) & 0b11) as u8)
-                        .unwrap_or(StrokeJoin::Round);
+                    let (cap, join) = decode_stroke_ends(flags);
                     let rule = if (flags & PAINT_EVEN_ODD) != 0 {
                         FillRule::EvenOdd
                     } else {

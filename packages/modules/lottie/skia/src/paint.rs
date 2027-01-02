@@ -4,7 +4,7 @@
 
 use nativeview_lottie::{
     compute_fit_transform, DrawPaint, GradientStop, LottieEvalScratch, LottieFillRule, LottieFit,
-    LottieGradientKind, LottieStrokeCap, LottieStrokeJoin, PathCmd,
+    LottieGradientKind, LottieStrokeJoin, PathCmd, StrokeCap,
 };
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::gradient::{
@@ -85,7 +85,7 @@ fn build_gradient_shader(
 fn configure_stroke(
     paint: &mut Paint,
     width: f32,
-    cap: LottieStrokeCap,
+    cap: StrokeCap,
     join: LottieStrokeJoin,
     miter_limit: f32,
     dashes: &[f32],
@@ -94,9 +94,9 @@ fn configure_stroke(
     paint.set_style(PaintStyle::Stroke);
     paint.set_stroke_width(width);
     paint.set_stroke_cap(match cap {
-        LottieStrokeCap::Butt => Cap::Butt,
-        LottieStrokeCap::Round => Cap::Round,
-        LottieStrokeCap::Square => Cap::Square,
+        StrokeCap::Butt => Cap::Butt,
+        StrokeCap::Round => Cap::Round,
+        StrokeCap::Square => Cap::Square,
     });
     paint.set_stroke_join(match join {
         LottieStrokeJoin::Miter => Join::Miter,

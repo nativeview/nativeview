@@ -457,7 +457,7 @@ pub use sink::{
 };
 pub use style_types::{
     wcag_contrast_ratio, wcag_relative_luminance, ColorRgba, Dimension, EdgeInsets, FlexAlign,
-    FlexDirection, FlexJustify, HexCss, HexRgb,
+    FlexDirection, FlexJustify, HexCss, HexRgb, StrokeCap,
 };
 #[cfg(feature = "wire")]
 pub use value::{

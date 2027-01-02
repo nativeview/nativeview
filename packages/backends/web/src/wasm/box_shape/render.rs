@@ -149,15 +149,6 @@ fn measure_emitted_length(shape: &BoxShape, w: f32, h: f32, inset_px: f32) -> f3
     total
 }
 
-#[inline]
-const fn stroke_cap_attr(cap: StrokeCap) -> &'static str {
-    match cap {
-        StrokeCap::Butt => "butt",
-        StrokeCap::Round => "round",
-        StrokeCap::Square => "square",
-    }
-}
-
 /// Renders all active overlay layers (clip-path, cutout mask, SVG background chrome, SVG inset
 /// shadows, SVG border stroke / even-odd rings) for `entry` at `(w, h)`.
 #[allow(clippy::too_many_arguments)]
@@ -499,7 +490,7 @@ fn render_border_paths(
                     buf.push(' ');
                     write_f32(buf, off);
                     let _ = p.set_attribute("stroke-dasharray", buf);
-                    let _ = p.set_attribute("stroke-linecap", stroke_cap_attr(dash.cap));
+                    let _ = p.set_attribute("stroke-linecap", dash.cap.as_svg_attr());
                 } else {
                     let _ = p.remove_attribute("stroke-dasharray");
                     let _ = p.remove_attribute("stroke-linecap");

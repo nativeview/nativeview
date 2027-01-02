@@ -16,9 +16,6 @@ use crate::shape::{FillRule, StrokeCap, StrokeJoin, SvgItem, VectorPathCmd, Vect
 use super::PaintSlot;
 
 const _: () = {
-    assert!((StrokeCap::Round as u32) << 5 == 0);
-    assert!((StrokeCap::Butt as u32) << 5 == PAINT_STROKE_CAP_BUTT);
-    assert!((StrokeCap::Square as u32) << 5 == PAINT_STROKE_CAP_SQUARE);
     assert!((StrokeJoin::Round as u32) << 7 == 0);
     assert!((StrokeJoin::Miter as u32) << 7 == PAINT_STROKE_JOIN_MITER);
     assert!((StrokeJoin::Bevel as u32) << 7 == PAINT_STROKE_JOIN_BEVEL);
@@ -26,12 +23,28 @@ const _: () = {
 
 #[inline]
 const fn encode_stroke_cap(cap: StrokeCap) -> u32 {
-    (cap as u32) << 5
+    match cap {
+        StrokeCap::Round => 0,
+        StrokeCap::Butt => PAINT_STROKE_CAP_BUTT,
+        StrokeCap::Square => PAINT_STROKE_CAP_SQUARE,
+    }
 }
 
 #[inline]
 const fn encode_stroke_join(join: StrokeJoin) -> u32 {
     (join as u32) << 7
+}
+
+/// The cap and join of a paint op, the inverse of what [`emit_body_words`] writes.
+#[inline]
+pub(crate) fn decode_stroke_ends(flags: u32) -> (StrokeCap, StrokeJoin) {
+    let cap = match flags & (PAINT_STROKE_CAP_BUTT | PAINT_STROKE_CAP_SQUARE) {
+        PAINT_STROKE_CAP_BUTT => StrokeCap::Butt,
+        PAINT_STROKE_CAP_SQUARE => StrokeCap::Square,
+        _ => StrokeCap::Round,
+    };
+    let join = StrokeJoin::try_from_u8(((flags >> 7) & 0b11) as u8).unwrap_or(StrokeJoin::Round);
+    (cap, join)
 }
 
 fn emit_path_cmds(cmds: &[VectorPathCmd], sink: &mut impl FnMut(u32)) {
@@ -300,4 +313,21 @@ pub fn compute_svg_items_content_hash(view_box: (f32, f32, f32, f32), items: &[S
     let mut h = Xxh64Hasher::new(0);
     emit_items_body_words(view_box, items, &mut |w| h.update_u32(w));
     h.digest()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StrokeCap, StrokeJoin, decode_stroke_ends, encode_stroke_cap, encode_stroke_join};
+
+    #[test]
+    fn every_cap_and_join_survives_the_paint_flags() {
+        for cap in [StrokeCap::Butt, StrokeCap::Round, StrokeCap::Square] {
+            for join in [StrokeJoin::Round, StrokeJoin::Miter, StrokeJoin::Bevel] {
+                let flags = encode_stroke_cap(cap) | encode_stroke_join(join);
+                assert_eq!(decode_stroke_ends(flags | !(0b1111 << 5)), (cap, join));
+            }
+        }
+        // The platforms read no cap and no join as round.
+        assert_eq!(decode_stroke_ends(0), (StrokeCap::Round, StrokeJoin::Round));
+    }
 }

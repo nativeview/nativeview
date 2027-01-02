@@ -5,7 +5,7 @@
 use nativeview_lottie::{
     validate_lottie_words, BezierPath, BezierVertex, DrawPaint, Easing, LottieAsset, LottieBuilder,
     LottieConfig, LottieEvalScratch, LottieFillRule, LottieFit, LottieLoopMode,
-    LottiePlaybackState, LottieStrokeCap, LottieStrokeJoin, LottieTrimMode, PathCmd, TickDemand,
+    LottiePlaybackState, LottieStrokeJoin, LottieTrimMode, PathCmd, StrokeCap, TickDemand,
     TransformTracks, LOTTIE_REDUCED_MOTION_BIT,
 };
 use nativeview_store::Rgba;
@@ -393,7 +393,7 @@ fn procedural_builder_trim_wrap_and_validation_rejects_corrupt_words() {
                 stroke_c,
                 stroke_o,
                 stroke_w,
-                LottieStrokeCap::Round,
+                StrokeCap::Round,
                 LottieStrokeJoin::Round,
                 4.0,
             );

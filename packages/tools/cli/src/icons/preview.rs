@@ -12,7 +12,7 @@ use nativeview_animated_icons::AnimatedIconPack;
 use nativeview_lottie::policy::LOTTIE_MAX_MATTE_DEPTH;
 use nativeview_lottie::{
     compute_fit_transform, DrawPaint, LottieAsset, LottieEvalOptions, LottieEvalScratch,
-    LottieFillRule, LottieFit, LottieGradientKind, LottieStrokeCap, LottieStrokeJoin, PathCmd,
+    LottieFillRule, LottieFit, LottieGradientKind, LottieStrokeJoin, PathCmd, StrokeCap,
 };
 use tiny_skia::{
     BlendMode, Color, FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient,
@@ -399,7 +399,7 @@ fn to_color(c: ColorRgba) -> Color {
 
 fn to_stroke(
     width: f32,
-    cap: LottieStrokeCap,
+    cap: StrokeCap,
     join: LottieStrokeJoin,
     miter_limit: f32,
     dashes: &[f32],
@@ -409,9 +409,9 @@ fn to_stroke(
         width: width.max(0.0),
         miter_limit: miter_limit.max(1.0),
         line_cap: match cap {
-            LottieStrokeCap::Butt => LineCap::Butt,
-            LottieStrokeCap::Round => LineCap::Round,
-            LottieStrokeCap::Square => LineCap::Square,
+            StrokeCap::Butt => LineCap::Butt,
+            StrokeCap::Round => LineCap::Round,
+            StrokeCap::Square => LineCap::Square,
         },
         line_join: match join {
             LottieStrokeJoin::Miter => LineJoin::Miter,

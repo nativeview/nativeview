@@ -18,7 +18,7 @@ use crate::gradient::{
 };
 use crate::shape::{FillRule, Paint, StrokeCap, StrokeJoin, SvgItem, VectorPathCmd, VectorShape};
 
-use super::PaintSlot;
+use super::{PaintSlot, decode_stroke_ends};
 
 /// One decoded flat operation yielded by [`SvgOpIter`] / [`SvgOpVisitor`] with zero heap allocation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -165,6 +165,7 @@ impl Iterator for SvgOpIter<'_> {
                 let flags = a[0];
                 let fill_gradient = (flags & PAINT_FILL_GRADIENT) != 0;
                 let stroke_gradient = (flags & PAINT_STROKE_GRADIENT) != 0;
+                let (stroke_cap, stroke_join) = decode_stroke_ends(flags);
                 SvgStreamOp::PaintPath {
                     flags,
                     fill: if fill_gradient {
@@ -178,10 +179,8 @@ impl Iterator for SvgOpIter<'_> {
                         PaintSlot::STROKE.decode(flags, a[2])
                     },
                     stroke_width: f(3),
-                    stroke_cap: StrokeCap::try_from_u8(((flags >> 5) & 0b11) as u8)
-                        .unwrap_or(StrokeCap::Round),
-                    stroke_join: StrokeJoin::try_from_u8(((flags >> 7) & 0b11) as u8)
-                        .unwrap_or(StrokeJoin::Round),
+                    stroke_cap,
+                    stroke_join,
                     fill_rule: if (flags & PAINT_EVEN_ODD) != 0 {
                         FillRule::EvenOdd
                     } else {

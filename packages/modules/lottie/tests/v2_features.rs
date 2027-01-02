@@ -12,7 +12,7 @@ use nativeview_lottie::{
     DrawPaint, GradientStopInput, LottieAsset, LottieBuilder, LottieConfig, LottieDashItem,
     LottieDashKind, LottieEvalOptions, LottieEvalScratch, LottieFillRule, LottieFit,
     LottieGradientKind, LottieLoopMode, LottieMatteMode, LottiePlaybackState, LottieSlotOverrides,
-    LottieSpec, LottieStrokeCap, LottieStrokeJoin, PathCmd, TransformTracks,
+    LottieSpec, LottieStrokeJoin, PathCmd, StrokeCap, TransformTracks,
     LOTTIE_REDUCED_MOTION_BIT,
 };
 use nativeview_store::Rgba;
@@ -323,7 +323,7 @@ fn procedural_builder_v2_and_strict_validator_rejects_corrupt_v2_slabs() {
                 c,
                 op,
                 w,
-                LottieStrokeCap::Round,
+                StrokeCap::Round,
                 LottieStrokeJoin::Round,
                 4.0,
                 &[LottieDashItem {

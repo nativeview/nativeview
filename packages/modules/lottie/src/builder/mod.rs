@@ -19,7 +19,7 @@ use crate::policy::{
 pub use self::types::{
     pack_stroke_style, unpack_stroke_style, BezierPath, BezierVertex, Easing, GradientStopInput,
     LottieDashItem, LottieDashKind, LottieFillRule, LottieGradientKind, LottieMatteMode,
-    LottieStrokeCap, LottieStrokeJoin, LottieTrimMode, TransformTracks,
+    LottieStrokeJoin, LottieTrimMode, StrokeCap, TransformTracks,
 };
 pub use self::writer::FlatAssetWriter;
 
@@ -524,7 +524,7 @@ impl<'a> ShapeListBuilder<'a> {
         color: u32,
         opacity: u32,
         width: u32,
-        cap: LottieStrokeCap,
+        cap: StrokeCap,
         join: LottieStrokeJoin,
         miter_limit: f32,
     ) {
@@ -538,7 +538,7 @@ impl<'a> ShapeListBuilder<'a> {
         color: u32,
         opacity: u32,
         width: u32,
-        cap: LottieStrokeCap,
+        cap: StrokeCap,
         join: LottieStrokeJoin,
         miter_limit: f32,
         dashes: &[LottieDashItem],
@@ -599,7 +599,7 @@ impl<'a> ShapeListBuilder<'a> {
         end: u32,
         opacity: u32,
         width: u32,
-        cap: LottieStrokeCap,
+        cap: StrokeCap,
         join: LottieStrokeJoin,
         miter_limit: f32,
         dashes: &[LottieDashItem],

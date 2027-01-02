@@ -6,7 +6,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_lottie::policy::LOTTIE_MAX_MATTE_DEPTH;
 use nativeview_lottie::{
     compute_fit_transform, Affine2D, DrawPaint, GradientStop, LottieEvalScratch, LottieFillRule,
-    LottieFit, LottieGradientKind, LottieStrokeCap, LottieStrokeJoin, PathCmd,
+    LottieFit, LottieGradientKind, LottieStrokeJoin, PathCmd, StrokeCap,
 };
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasGradient, CanvasRenderingContext2d, CanvasWindingRule, HtmlCanvasElement};
@@ -145,7 +145,7 @@ fn build_canvas_gradient(
 fn apply_stroke_style(
     ctx: &CanvasRenderingContext2d,
     width: f32,
-    cap: LottieStrokeCap,
+    cap: StrokeCap,
     join: LottieStrokeJoin,
     miter_limit: f32,
     dashes: &[f32],
@@ -153,11 +153,7 @@ fn apply_stroke_style(
     last_had_dash: &mut bool,
 ) {
     ctx.set_line_width(f64::from(width));
-    ctx.set_line_cap(match cap {
-        LottieStrokeCap::Butt => "butt",
-        LottieStrokeCap::Round => "round",
-        LottieStrokeCap::Square => "square",
-    });
+    ctx.set_line_cap(cap.as_svg_attr());
     ctx.set_line_join(match join {
         LottieStrokeJoin::Miter => "miter",
         LottieStrokeJoin::Round => "round",

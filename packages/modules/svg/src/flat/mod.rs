@@ -35,7 +35,7 @@ use crate::{MAX_SVG_CMDS, MAX_SVG_OPS, MAX_SVG_SHAPES};
 
 pub use encode::{compute_svg_content_hash, compute_svg_items_content_hash};
 pub(crate) use encode::{
-    count_items_ops, count_shapes_ops, emit_body_words, emit_items_body_words,
+    count_items_ops, count_shapes_ops, decode_stroke_ends, emit_body_words, emit_items_body_words,
 };
 pub use stream::{SvgOpIter, SvgOpVisitor, SvgStreamOp};
 pub(crate) use stream::{collect_shapes_from_items, decode_items_from_ops};
@@ -376,6 +376,7 @@ impl<'a> Iterator for VectorShapesIter<'a> {
                     let flags = paint[0];
                     let fill_gradient = (flags & PAINT_FILL_GRADIENT) != 0;
                     let stroke_gradient = (flags & PAINT_STROKE_GRADIENT) != 0;
+                    let (stroke_cap, stroke_join) = decode_stroke_ends(flags);
                     return Some(VectorShapeView {
                         fill: if fill_gradient {
                             None
@@ -390,10 +391,8 @@ impl<'a> Iterator for VectorShapesIter<'a> {
                         fill_gradient,
                         stroke_gradient,
                         stroke_width: f32::from_bits(paint[3]),
-                        stroke_cap: StrokeCap::try_from_u8(((flags >> 5) & 0b11) as u8)
-                            .unwrap_or(StrokeCap::Round),
-                        stroke_join: StrokeJoin::try_from_u8(((flags >> 7) & 0b11) as u8)
-                            .unwrap_or(StrokeJoin::Round),
+                        stroke_cap,
+                        stroke_join,
                         fill_rule: if (flags & PAINT_EVEN_ODD) != 0 {
                             FillRule::EvenOdd
                         } else {

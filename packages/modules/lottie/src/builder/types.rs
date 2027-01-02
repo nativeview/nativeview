@@ -1,6 +1,8 @@
 //! Shared builder vocabulary types: easing curves, bezier paths, stroke/fill/trim/gradient/matte
 //! enums, dash items, and transform track bundles.
 
+pub use nativeview_abi::StrokeCap;
+
 use crate::builder::FlatAssetWriter;
 use crate::policy::{
     LOTTIE_DASH_GAP, LOTTIE_DASH_LENGTH, LOTTIE_GRADIENT_LINEAR, LOTTIE_GRADIENT_RADIAL,
@@ -123,18 +125,6 @@ pub struct BezierPath {
     pub vertices: Vec<BezierVertex>,
     /// Whether the final vertex connects back to the first vertex.
     pub closed: bool,
-}
-
-/// Stroke line-cap style matching Lottie `lc` (`1 = Butt, 2 = Round, 3 = Square`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LottieStrokeCap {
-    /// Flat cap ending at the endpoint (`lc = 1`).
-    Butt = 0,
-    /// Semicircular cap (`lc = 2`).
-    #[default]
-    Round = 1,
-    /// Projecting square cap (`lc = 3`).
-    Square = 2,
 }
 
 /// Stroke line-join style matching Lottie `lj` (`1 = Miter, 2 = Round, 3 = Bevel`).
@@ -260,7 +250,7 @@ impl GradientStopInput {
 /// Packs stroke cap, join, and miter limit (scaled ×10) into shape `aux2`.
 #[inline]
 #[must_use]
-pub fn pack_stroke_style(cap: LottieStrokeCap, join: LottieStrokeJoin, miter_limit: f32) -> u32 {
+pub fn pack_stroke_style(cap: StrokeCap, join: LottieStrokeJoin, miter_limit: f32) -> u32 {
     let ml = (miter_limit.clamp(1.0, 200.0) * 10.0).round() as u32;
     (cap as u32 & 0xF) | (((join as u32) & 0xF) << 4) | (ml << 8)
 }
@@ -268,12 +258,8 @@ pub fn pack_stroke_style(cap: LottieStrokeCap, join: LottieStrokeJoin, miter_lim
 /// Unpacks `(cap, join, miter_limit)` from shape `aux2`.
 #[inline]
 #[must_use]
-pub fn unpack_stroke_style(aux2: u32) -> (LottieStrokeCap, LottieStrokeJoin, f32) {
-    let cap = match aux2 & 0xF {
-        0 => LottieStrokeCap::Butt,
-        2 => LottieStrokeCap::Square,
-        _ => LottieStrokeCap::Round,
-    };
+pub fn unpack_stroke_style(aux2: u32) -> (StrokeCap, LottieStrokeJoin, f32) {
+    let cap = StrokeCap::try_from_u8((aux2 & 0xF) as u8).unwrap_or(StrokeCap::Round);
     let join = match (aux2 >> 4) & 0xF {
         0 => LottieStrokeJoin::Miter,
         2 => LottieStrokeJoin::Bevel,
