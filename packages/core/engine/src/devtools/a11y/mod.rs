@@ -42,6 +42,14 @@ pub fn is_interactive_target(store: &NodeStore, id: NodeId) -> bool {
     role.is_some_and(AriaRole::is_control)
 }
 
+fn is_shown_node(store: &NodeStore, styles: &dyn SemanticStyleOracle, id: NodeId) -> bool {
+    store.is_live(id)
+        && !styles.is_display_none(store, id)
+        && !crate::semantics::resolve_effective_visibility_hidden(store, styles, id)
+        && styles.opacity(store, id) > 0.0
+        && !store.try_row::<Accessibility>(id).is_some_and(|a| a.until_found())
+}
+
 /// WCAG 2.2 SC 2.5.8 inline exception: a link constrained by the line-height of non-target text
 /// inside a block/sentence container is exempt from the minimum target box size.
 pub fn is_inline_prose_link(
@@ -58,6 +66,7 @@ pub fn is_inline_prose_link(
     };
     let has_sibling_text = store.children(parent).iter().any(|&sib| {
         sib != id
+            && is_shown_node(store, styles, sib)
             && store
                 .try_row::<TextContent>(sib)
                 .is_some_and(|t| !t.text().trim().is_empty())
@@ -247,7 +256,7 @@ fn walk_a11y(
             .filter(|s| !s.is_empty());
         let name = explicit_label
             .clone()
-            .unwrap_or_else(|| collect_subtree_text(store, id, 0));
+            .unwrap_or_else(|| collect_subtree_text(store, ctx.styles, id, 0, vis_hidden));
 
         let interactive = is_interactive_target(store, id);
         let requires_name = interactive
@@ -444,11 +453,33 @@ fn walk_a11y(
     }
 }
 
-fn collect_subtree_text(store: &NodeStore, id: NodeId, depth: usize) -> String {
+fn collect_subtree_text(
+    store: &NodeStore,
+    styles: &dyn SemanticStyleOracle,
+    id: NodeId,
+    depth: usize,
+    ancestor_vis_hidden: bool,
+) -> String {
     if depth > 8 || !store.is_live(id) {
         return String::new();
     }
-    if let Some(txt) = store.try_row::<TextContent>(id) {
+    if depth > 0
+        && (styles.is_display_none(store, id)
+            || store.try_row::<Interaction>(id).is_some_and(|i| i.inert())
+            || store
+                .try_row::<Accessibility>(id)
+                .is_some_and(|a| a.hidden() || a.until_found()))
+    {
+        return String::new();
+    }
+    let vis_hidden = if depth == 0 {
+        ancestor_vis_hidden
+    } else {
+        styles.visibility(store, id).resolve(ancestor_vis_hidden)
+    };
+    if !vis_hidden
+        && let Some(txt) = store.try_row::<TextContent>(id)
+    {
         let s = txt.text().trim();
         if !s.is_empty() {
             return s.to_owned();
@@ -456,13 +487,7 @@ fn collect_subtree_text(store: &NodeStore, id: NodeId, depth: usize) -> String {
     }
     let mut parts = Vec::new();
     for &child in store.children(id) {
-        if store
-            .try_row::<Accessibility>(child)
-            .is_some_and(|a| a.hidden())
-        {
-            continue;
-        }
-        let piece = collect_subtree_text(store, child, depth + 1);
+        let piece = collect_subtree_text(store, styles, child, depth + 1, vis_hidden);
         if !piece.is_empty() {
             parts.push(piece);
         }

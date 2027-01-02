@@ -287,3 +287,187 @@ fn the_audit_judges_what_the_cascade_shows() {
     assert_eq!(unnamed(&StaticSemanticOracle), [gone, clear, unseen, plain]);
     assert_eq!(unnamed(&Rules { gone, clear, unseen, shown }), [shown, plain]);
 }
+
+#[test]
+fn small_inline_link_is_not_exempt_when_sibling_prose_is_hidden_by_rule() {
+    use nativeview_tables::tables::{Display, Layout};
+
+    struct SiblingRule {
+        hidden_display: Option<NodeId>,
+        hidden_vis: Option<NodeId>,
+        visible_vis: Option<NodeId>,
+        zero_opacity: Option<NodeId>,
+        revealed_display: Option<NodeId>,
+    }
+    impl SemanticStyleOracle for SiblingRule {
+        fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
+            if Some(id) == self.hidden_display {
+                return true;
+            }
+            if Some(id) == self.revealed_display {
+                return false;
+            }
+            StaticSemanticOracle.is_display_none(store, id)
+        }
+        fn visibility(&self, store: &NodeStore, id: NodeId) -> Visibility {
+            if Some(id) == self.hidden_vis {
+                Visibility::Hidden
+            } else if Some(id) == self.visible_vis {
+                Visibility::Visible
+            } else {
+                StaticSemanticOracle.visibility(store, id)
+            }
+        }
+        fn opacity(&self, store: &NodeStore, id: NodeId) -> f32 {
+            if Some(id) == self.zero_opacity {
+                0.0
+            } else {
+                StaticSemanticOracle.opacity(store, id)
+            }
+        }
+    }
+
+    nativeview_tables::tables::register_core_tables();
+    let mut store = NodeStore::new();
+    let (parent, prose, link) = {
+        let mut tx = store.tx();
+        let parent = tx.create();
+        let prose = tx.create();
+        let link = tx.create();
+        tx.append_child(NodeId::ROOT, parent);
+        tx.append_child(parent, prose);
+        tx.append_child(parent, link);
+        tx.edit::<TextContent>(prose).text("Read more in ");
+        tx.edit::<Layout>(link).display(Display::Inline);
+        tx.edit::<Accessibility>(link)
+            .role(Some(AriaRole::Link))
+            .label("docs");
+        tx.edit::<Interaction>(link).focusable(true);
+        tx.commit_into(&mut nativeview_store::ChangeSet::default());
+        (parent, prose, link)
+    };
+
+    let has_small_warning = |store: &NodeStore, styles: &dyn SemanticStyleOracle| {
+        let ctx = DevToolsContext {
+            styles,
+            layout_of: &move |id| {
+                (id == link).then_some(LayoutRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 16.0,
+                    height: 16.0,
+                })
+            },
+            ..DevToolsContext::noop(Viewport::default())
+        };
+        compute_a11y_audit(store, &ctx)
+            .issues
+            .iter()
+            .any(|i| i.node_id == link && i.code == "SMALL_TOUCH_TARGET")
+    };
+
+    // Visible sibling prose exempts the inline link.
+    assert!(is_inline_prose_link(&store, &StaticSemanticOracle, link, Some(AriaRole::Link)));
+    assert!(!has_small_warning(&store, &StaticSemanticOracle));
+
+    // Sibling prose hidden via display: none, visibility: hidden, inherited visibility: hidden, or
+    // opacity: 0.0 leaves the link standing alone and must trigger SMALL_TOUCH_TARGET.
+    let cases = [
+        SiblingRule { hidden_display: Some(prose), hidden_vis: None, visible_vis: None, zero_opacity: None, revealed_display: None },
+        SiblingRule { hidden_display: None, hidden_vis: Some(prose), visible_vis: None, zero_opacity: None, revealed_display: None },
+        SiblingRule { hidden_display: None, hidden_vis: Some(parent), visible_vis: Some(link), zero_opacity: None, revealed_display: None },
+        SiblingRule { hidden_display: None, hidden_vis: None, visible_vis: None, zero_opacity: Some(prose), revealed_display: None },
+    ];
+    for rule in &cases {
+        assert!(!is_inline_prose_link(&store, rule, link, Some(AriaRole::Link)));
+        assert!(has_small_warning(&store, rule));
+    }
+
+    // Base display: none on prose revealed by an active rule counts as shown again.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(prose).display(Display::None);
+        tx.commit_into(&mut nativeview_store::ChangeSet::default());
+    }
+    assert!(!is_inline_prose_link(&store, &StaticSemanticOracle, link, Some(AriaRole::Link)));
+    assert!(has_small_warning(&store, &StaticSemanticOracle));
+    let revealed = SiblingRule {
+        hidden_display: None,
+        hidden_vis: None,
+        visible_vis: None,
+        zero_opacity: None,
+        revealed_display: Some(prose),
+    };
+    assert!(is_inline_prose_link(&store, &revealed, link, Some(AriaRole::Link)));
+    assert!(!has_small_warning(&store, &revealed));
+}
+
+#[test]
+fn missing_name_ignores_descendant_text_hidden_by_rule() {
+    use nativeview_tables::tables::{Display, Layout};
+
+    struct NameRule {
+        hidden_display: Option<NodeId>,
+        hidden_vis: Option<NodeId>,
+        visible_vis: Option<NodeId>,
+        revealed_display: Option<NodeId>,
+    }
+    impl SemanticStyleOracle for NameRule {
+        fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
+            if Some(id) == self.hidden_display {
+                return true;
+            }
+            if Some(id) == self.revealed_display {
+                return false;
+            }
+            StaticSemanticOracle.is_display_none(store, id)
+        }
+        fn visibility(&self, store: &NodeStore, id: NodeId) -> Visibility {
+            if Some(id) == self.hidden_vis {
+                Visibility::Hidden
+            } else if Some(id) == self.visible_vis {
+                Visibility::Visible
+            } else {
+                StaticSemanticOracle.visibility(store, id)
+            }
+        }
+    }
+
+    nativeview_tables::tables::register_core_tables();
+    let mut store = NodeStore::new();
+    let (btn, wrap, text) = {
+        let mut tx = store.tx();
+        let btn = tx.create();
+        let wrap = tx.create();
+        let text = tx.create();
+        tx.append_child(NodeId::ROOT, btn);
+        tx.append_child(btn, wrap);
+        tx.append_child(wrap, text);
+        tx.edit::<Accessibility>(btn).role(Some(AriaRole::Button));
+        tx.edit::<TextContent>(text).text("Save");
+        tx.commit_into(&mut nativeview_store::ChangeSet::default());
+        (btn, wrap, text)
+    };
+
+    let missing_name = |store: &NodeStore, styles: &dyn SemanticStyleOracle| {
+        let ctx = DevToolsContext { styles, ..DevToolsContext::noop(Viewport::default()) };
+        compute_a11y_audit(store, &ctx)
+            .issues
+            .iter()
+            .any(|i| i.node_id == btn && i.code == "MISSING_NAME")
+    };
+
+    assert!(!missing_name(&store, &StaticSemanticOracle));
+    assert!(missing_name(&store, &NameRule { hidden_display: Some(text), hidden_vis: None, visible_vis: None, revealed_display: None }));
+    assert!(missing_name(&store, &NameRule { hidden_display: Some(wrap), hidden_vis: None, visible_vis: None, revealed_display: None }));
+    assert!(missing_name(&store, &NameRule { hidden_display: None, hidden_vis: Some(wrap), visible_vis: None, revealed_display: None }));
+    assert!(!missing_name(&store, &NameRule { hidden_display: None, hidden_vis: Some(wrap), visible_vis: Some(text), revealed_display: None }));
+
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(wrap).display(Display::None);
+        tx.commit_into(&mut nativeview_store::ChangeSet::default());
+    }
+    assert!(missing_name(&store, &StaticSemanticOracle));
+    assert!(!missing_name(&store, &NameRule { hidden_display: None, hidden_vis: None, visible_vis: None, revealed_display: Some(wrap) }));
+}
