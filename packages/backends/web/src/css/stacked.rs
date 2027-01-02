@@ -183,6 +183,33 @@ mod tests {
         css
     }
 
+    /// Notes of one passage have the same style, and what holds them can look like any other node.
+    #[test]
+    fn nodes_of_the_same_style_keep_their_own_names() {
+        register_core_tables();
+        let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+        let mut tx = store.tx();
+        let [plain, holder, other, first, second] = [(); 5].map(|()| tx.create());
+        for node in [plain, holder, other] {
+            tx.edit::<Layout>(node).width(Length::percent(100.0));
+        }
+        for note in [first, second] {
+            tx.edit::<Layout>(note).position(Position::Absolute).width(Length::points(100.0));
+            tx.edit::<Responsive>(note).anchor_target("w").anchor_placement(AnchorPlacement::Stack);
+        }
+        tx.set_children(holder, &[first, second]);
+        tx.set_children(NodeId::ROOT, &[plain, holder, other]);
+        tx.commit_into(&mut changes);
+        let mut web = crate::WebBackend::new();
+        nativeview_engine::StoreBackend::commit(&mut web, &store, &changes).expect("committed");
+        let ssr = web.render_ssr(&store);
+        for node in [holder, first, second] {
+            let name = format!("anchor-name:--nv-stack-{};", node.raw());
+            assert_eq!(ssr.style_css.matches(&name).count(), 1, "{name} in {}", ssr.style_css);
+        }
+        assert_eq!(ssr.style_css.matches("anchor-name:--nv-stack-").count(), 3, "and nobody else");
+    }
+
     #[test]
     fn a_stacked_node_is_level_with_its_anchor_and_below_the_one_before() {
         let (mut store, mut stacks, notes) = stack(2);

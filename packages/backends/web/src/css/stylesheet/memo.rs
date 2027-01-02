@@ -17,6 +17,7 @@ use nativeview_tables::tables::{
 
 use super::{CssClassNaming, ResolvedNodeStyle, StyleSheetCache, WebTableRegistry};
 use crate::css::class_tokens::inline_flags;
+use crate::css::stacked;
 
 const MAX_ENTRIES: usize = 256;
 const MAX_BYTES: usize = 256 * 1024;
@@ -93,6 +94,10 @@ impl Key {
         let Some(node) = store.get(id) else {
             return false;
         };
+        // Each of them has a name of its own in its rules.
+        if nativeview_tables::usage::anchor_used() && (stacked::is_stacked(store, id) || stacked::holds_stack(store, id)) {
+            return false;
+        }
         let Some(providers) = systems.style_rows(active, layered) else {
             return false;
         };
