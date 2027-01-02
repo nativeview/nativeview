@@ -23,7 +23,7 @@ use crate::hosting::{
     HostingAdapter, HostingConfigOptions, HostingConfigOutcome, emit_hosting_config,
 };
 use crate::image_pipeline::{ImagePipelineConfig, ImageSourceInput, pack_image_assets};
-use crate::js_bundle::{JsBundleOptions, bundle_esm_entry};
+use crate::js_bundle::{BundledJs, JsBundleOptions, bundle_with_links};
 use crate::wasm_opt::{WasmOptOptions, WasmOptReport};
 use crate::wasm_split::SplitOptions;
 use wasm::pack_wasm_asset;
@@ -330,9 +330,10 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_split_chunk_deps,
         wasm_trap_guard: opts.wasm_trap_guard && input.wasm.is_some(),
     };
+    let mut assets_map = wasm_source_maps;
     let mut inlined_snippets = 0usize;
     let (entry_record, primary_inlined) =
-        emit_js_asset(primary_entry, &entry_js_opts, input.wasm.is_some(), &mut writer)?;
+        emit_js_asset(primary_entry, &entry_js_opts, input.wasm.is_some(), &mut writer, &mut assets_map)?;
     inlined_snippets += primary_inlined;
 
     let chunk_js_opts = JsBundleOptions {
@@ -345,13 +346,12 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
     };
     let mut chunk_records = Vec::new();
     for extra_js in input.entries.iter().skip(1).chain(input.chunks.iter()) {
-        let (rec, n) = emit_js_asset(extra_js, &chunk_js_opts, false, &mut writer)?;
+        let (rec, n) = emit_js_asset(extra_js, &chunk_js_opts, false, &mut writer, &mut assets_map)?;
         inlined_snippets += n;
         chunk_records.push(rec);
     }
 
     // 3. Content-hash extra static assets and web fonts (preserving emitted `.wasm.map` records).
-    let mut assets_map = wasm_source_maps;
     for extra in &input.extra_assets {
         let bytes = fs::read(&extra.source_path).map_err(|e| {
             PackError::Message(format!(
@@ -447,13 +447,47 @@ fn untracked_warning(opts: &PackOptions, err: &std::io::Error) -> String {
     )
 }
 
+/// Keep linked modules out of the static import graph. The hashed entry and
+/// these opaque files share a directory even when served under a nested URL.
+pub(crate) fn bundle_with_assets(
+    js_src: &Path,
+    js_opts: &JsBundleOptions,
+    writer: &mut AssetWriter<'_>,
+    assets: &mut BTreeMap<String, AssetRecord>,
+) -> Result<BundledJs, String> {
+    let mut resolved = BTreeMap::<String, String>::new();
+    bundle_with_links(js_src, js_opts, &mut |name| {
+        if let Some(sibling) = resolved.get(name) {
+            return Ok(sibling.clone());
+        }
+        let base = js_src.parent().unwrap_or_else(|| Path::new("."));
+        let path = base.join(name);
+        let canonical = path.canonicalize().map_err(|e| format!("linked module {name}: {e}"))?;
+        let root = base.join("snippets").canonicalize().map_err(|e| e.to_string())?;
+        if !canonical.starts_with(root) || name.split('/').any(|p| matches!(p, "." | ".." | "")) {
+            return Err(format!("invalid linked module path {name}"));
+        }
+        let bytes = fs::read(&canonical).map_err(|e| format!("linked module {name}: {e}"))?;
+        let record = writer.emit("linked", "js", &bytes).map_err(|e| e.to_string())?;
+        let sibling = record.path.rsplit('/').next().unwrap_or(&record.path).to_owned();
+        if let Some(existing) = assets.insert(name.to_owned(), record.clone())
+            && existing.hash != record.hash
+        {
+            return Err(format!("conflicting linked module paths for {name}"));
+        }
+        resolved.insert(name.to_owned(), sibling.clone());
+        Ok(sibling)
+    })
+}
+
 fn emit_js_asset(
     js_src: &Path,
     js_opts: &JsBundleOptions,
     loads_wasm: bool,
     writer: &mut AssetWriter<'_>,
+    assets: &mut BTreeMap<String, AssetRecord>,
 ) -> Result<(AssetRecord, usize), PackError> {
-    let bundled = bundle_esm_entry(js_src, js_opts)?;
+    let bundled = bundle_with_assets(js_src, js_opts, writer, assets)?;
     // The hashed `.wasm` is reachable only through the rewritten default URL: an entry without
     // one (e.g. `wasm_bindgen_cli_support::Bindgen::new()`, whose default omits it) would ship a
     // bare `init()` that fetches nothing.

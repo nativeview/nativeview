@@ -54,6 +54,9 @@ pub fn bindgen_web(wasm: &Path, out_dir: &Path, opts: &BindgenOptions) -> Result
         .out_name(&out_name)
         .typescript(opts.typescript)
         .remove_producers_section(opts.remove_producers_section)
+        // Keep link_to! payloads out of startup glue. The packer resolves
+        // their import.meta.url references alongside the main WASM URL.
+        .split_linked_modules(true)
         .omit_default_module_path(false);
     bindgen
         .web(true)

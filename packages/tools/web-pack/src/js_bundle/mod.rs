@@ -93,7 +93,22 @@ pub struct BundledJs {
 /// Parses `entry_path` and every statically imported relative ES module with `oxc_parser`,
 /// flattens them into one self-contained ES module with collision-free alpha-renaming, rewrites
 /// any configured WASM URL reference, and optionally minifies with `oxc_minifier`.
+/// Writes content-hashed siblings for lazy `link_to!` references under `snippets/`.
 pub fn bundle_esm_entry(entry_path: &Path, opts: &JsBundleOptions) -> Result<BundledJs, String> {
+    // Standalone flattening (including nv dev) removes the snippets directory
+    // afterwards. Leave lazy resources beside the stable entry in this case.
+    let mut stats = crate::cache::CacheStats::default();
+    let dir = entry_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut writer = crate::AssetWriter::new(dir, "", false, false, None, &mut stats);
+    crate::pack::bundle_with_assets(entry_path, opts, &mut writer, &mut BTreeMap::new())
+}
+
+/// The packer supplies a content-addressed sibling for each linked module.
+pub(crate) fn bundle_with_links(
+    entry_path: &Path,
+    opts: &JsBundleOptions,
+    link: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Result<BundledJs, String> {
     let mut graph = discover_module_graph(entry_path)?;
     let total = graph.modules.len();
     if total == 0 {
@@ -139,7 +154,7 @@ pub fn bundle_esm_entry(entry_path: &Path, opts: &JsBundleOptions) -> Result<Bun
         }
     }
 
-    let (code, wasm_urls_rewritten) = finalize_combined_esm(&combined, opts)?;
+    let (code, wasm_urls_rewritten) = finalize_combined_esm(&combined, opts, link)?;
     Ok(BundledJs {
         code,
         inlined_modules: total.saturating_sub(1),
@@ -150,6 +165,7 @@ pub fn bundle_esm_entry(entry_path: &Path, opts: &JsBundleOptions) -> Result<Bun
 fn finalize_combined_esm(
     combined: &str,
     opts: &JsBundleOptions,
+    link: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> Result<(String, usize), String> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, combined, SourceType::mjs()).parse();
@@ -166,17 +182,18 @@ fn finalize_combined_esm(
     }
     let mut program = parsed.program;
 
-    let mut rewrites = 0usize;
-    if let Some(ref rw) = opts.wasm_rewrite {
-        let mut visitor = WasmUrlRewriter {
-            allocator: &allocator,
-            from_filename: &rw.from_filename,
-            to_url: &rw.to_url,
-            rewrites: 0,
-        };
-        visitor.visit_program(&mut program);
-        rewrites = visitor.rewrites;
+    let mut visitor = AssetUrlRewriter {
+        allocator: &allocator,
+        wasm: opts.wasm_rewrite.as_ref(),
+        link,
+        rewrites: 0,
+        error: None,
+    };
+    visitor.visit_program(&mut program);
+    if let Some(error) = visitor.error {
+        return Err(error);
     }
+    let rewrites = visitor.rewrites;
 
     if !opts.wasm_split_chunks.is_empty() {
         wrap_entry_exports(&allocator, &mut program, "__nv_wrap_split_init", "__nv_split_wrap", false);
@@ -295,31 +312,37 @@ fn wrap_entry_exports<'a>(
     }
 }
 
-struct WasmUrlRewriter<'a, 'b> {
+struct AssetUrlRewriter<'a, 'b> {
     allocator: &'a Allocator,
-    from_filename: &'b str,
-    to_url: &'b str,
+    wasm: Option<&'b WasmUrlRewrite>,
+    link: &'b mut dyn FnMut(&str) -> Result<String, String>,
     rewrites: usize,
+    error: Option<String>,
 }
 
-impl<'a> WasmUrlRewriter<'a, '_> {
-    fn matches_wasm_literal(&self, raw: &str) -> bool {
-        let stripped = raw.strip_prefix("./").unwrap_or(raw);
-        stripped == self.from_filename
-    }
-
+impl<'a> AssetUrlRewriter<'a, '_> {
     fn rewrite_literal(&mut self, lit: &mut StringLiteral<'a>) {
-        if let Some(raw) = lit.value.as_str()
-            && self.matches_wasm_literal(raw)
-        {
-            lit.value = self.allocator.alloc_str(self.to_url).into();
-            lit.raw = None;
+        let Some(raw) = lit.value.as_str() else { return };
+        let name = raw.strip_prefix("./").unwrap_or(raw);
+        if let Some(rw) = self.wasm.filter(|rw| name == rw.from_filename) {
+            lit.value = self.allocator.alloc_str(&rw.to_url).into();
             self.rewrites += 1;
+        } else if name.starts_with("snippets/") && self.error.is_none() {
+            match (self.link)(name) {
+                Ok(url) => lit.value = self.allocator.alloc_str(&url).into(),
+                Err(error) => {
+                    self.error = Some(error);
+                    return;
+                }
+            }
+        } else {
+            return;
         }
+        lit.raw = None;
     }
 }
 
-impl<'a> VisitMut<'a> for WasmUrlRewriter<'a, '_> {
+impl<'a> VisitMut<'a> for AssetUrlRewriter<'a, '_> {
     fn visit_new_expression(&mut self, expr: &mut NewExpression<'a>) {
         if is_url_ctor(&expr.callee)
             && expr.arguments.len() == 2

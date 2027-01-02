@@ -26,14 +26,19 @@ fn main() {
     let license = member("LICENSE.txt");
     let css = member("dist/maplibre-gl.css");
     let js = member("dist/maplibre-gl.js");
-    let script = format!(
-        "/*{license}*/\n{js}\nglobalThis.maplibregl.nvStyle={css:?};\n/*{notices}*/\n{reader}\nglobalThis.maplibregl.addProtocol(\"pmtiles\",new pmtiles.Protocol().tile);"
-    );
-    fs::write(
-        out.join("asset.rs"),
-        format!("wasm_bindgen::link_to!(inline_js={script:?})"),
-    )
-    .unwrap();
+    for (name, script) in [
+        (
+            "renderer",
+            format!("/*{license}*/\n{js}\nglobalThis.maplibregl.nvStyle={css:?};"),
+        ),
+        ("reader", format!("/*{notices}*/\n{reader}")),
+    ] {
+        fs::write(
+            out.join(format!("{name}.rs")),
+            format!("wasm_bindgen::link_to!(inline_js={script:?})"),
+        )
+        .unwrap();
+    }
 }
 
 fn archive(url: &str, digest_hex: &str, variable: &str) -> impl Fn(&str) -> String {

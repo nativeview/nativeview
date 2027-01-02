@@ -6,7 +6,7 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     fn publish(data: &str) -> u32;
     fn revoke(id: u32);
-    fn install(script: &str, decode: JsValue, encode: JsValue);
+    fn install(script: &str, reader: &str, decode: JsValue, encode: JsValue);
 }
 
 pub(super) fn setup() {
@@ -44,8 +44,14 @@ pub(super) fn setup() {
                 });
                 writer.finish().unwrap_or_default()
             }) as Box<dyn Fn(Vec<f64>) -> Vec<u8>>);
-            let script = include!(concat!(env!("OUT_DIR"), "/asset.rs"));
-            install(&script, decode.into_js_value(), encode.into_js_value());
+            let script = include!(concat!(env!("OUT_DIR"), "/renderer.rs"));
+            let reader = include!(concat!(env!("OUT_DIR"), "/reader.rs"));
+            install(
+                &script,
+                &reader,
+                decode.into_js_value(),
+                encode.into_js_value(),
+            );
         });
     });
 }

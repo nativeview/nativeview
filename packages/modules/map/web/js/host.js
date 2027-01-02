@@ -11,16 +11,40 @@ export function publish(text) {
 }
 export function revoke(id) { sources.delete(id); }
 
-// The renderer lives in shadow DOM. Marker children stay in the application tree.
-export function install(scriptUrl, decode, encode) {
-  if (customElements.get("nv-map")) return;
-  let loading;
-  const load = () => loading ??= new Promise((resolve, reject) => {
+// Each library shares one in-flight request across all maps. A failed
+// download can be retried on the next mount or tile request.
+function lazyScript(url, initialize) {
+  let pending;
+  return () => pending ??= new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = scriptUrl;
-    script.onload = () => resolve(globalThis.maplibregl);
-    script.onerror = () => { loading = undefined; reject(Error("Map renderer unavailable")); };
+    script.src = url;
+    script.onload = () => {
+      script.remove();
+      try { resolve(initialize()); } catch (error) { reject(error); }
+    };
+    script.onerror = () => {
+      script.remove();
+      reject(Error("Map asset unavailable"));
+    };
     document.head.append(script);
+  }).catch(error => {
+    pending = undefined;
+    throw error;
+  });
+}
+
+// The renderer lives in shadow DOM. Marker children stay in the application tree.
+export function install(scriptUrl, readerUrl, decode, encode) {
+  if (customElements.get("nv-map")) return;
+  const reader = lazyScript(readerUrl, () => new globalThis.pmtiles.Protocol());
+  const load = lazyScript(scriptUrl, () => {
+    const sdk = globalThis.maplibregl;
+    sdk.addProtocol("pmtiles", async (params, controller) => {
+      const protocol = await reader();
+      controller.signal.throwIfAborted();
+      return protocol.tile(params, controller);
+    });
+    return sdk;
   });
 
   class Marker extends HTMLElement {
