@@ -9,6 +9,7 @@ import android.widget.OverScroller;
 import io.github.nativeview.android.internal.NvBoxViews;
 import io.github.nativeview.android.internal.NvViewNode;
 import io.github.nativeview.android.internal.NvViewStyle;
+import io.github.nativeview.android.internal.InteractiveImeDrag;
 import io.github.nativeview.android.internal.NvWindowInsetsBridge;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.SceneReader;
@@ -201,7 +202,7 @@ final class NvScrollSync {
             target.setOnFling(vel -> onUserFling(r, node, across, down, surface, vertical, vel));
             target.setFlingSnapTarget(vel -> resolveFlingSnapPx(r, node, scroller, across, down, surface, vertical, vel));
             target.setOnNativeScrollIntercepted(r::markNativeScrollClaimed);
-            final NvWindowInsetsBridge.InteractiveImeDrag imeDrag = new NvWindowInsetsBridge.InteractiveImeDrag(scroller);
+            final InteractiveImeDrag imeDrag = new InteractiveImeDrag(scroller);
             target.setDragCallbacks(new NvBoxViews.DragCallbacks() {
                 @Override public void onDragBegin() {
                     if (r.reconciling() || r.node(node.id) != node || r.isSubtreeDisabled(node.view)) return;

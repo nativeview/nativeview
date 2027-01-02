@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import io.github.nativeview.android.internal.InteractiveImeDrag
 import io.github.nativeview.android.internal.NvWindowInsetsBridge
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.ScrollSnap
@@ -93,7 +94,7 @@ internal fun NvScrollContainer(
     val latestContainX by rememberUpdatedState(containX)
     val latestContainY by rememberUpdatedState(containY)
     val hostView = LocalView.current
-    val interactiveIme = remember(hostView) { NvWindowInsetsBridge.InteractiveImeDrag(hostView) }
+    val interactiveIme = remember(hostView) { InteractiveImeDrag(hostView) }
     DisposableEffect(interactiveIme) {
         onDispose { interactiveIme.cancel() }
     }

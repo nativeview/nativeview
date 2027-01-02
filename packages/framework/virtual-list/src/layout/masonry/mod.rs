@@ -2,6 +2,7 @@
 //! O(C log(N/C)) zero-allocation visibility slicing, multi-column span items,
 //! checkpointed incremental dirty recomputation, and 2D spatial keyboard navigation.
 
+mod column;
 mod query;
 pub mod types;
 
