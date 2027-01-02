@@ -150,7 +150,7 @@ inline void mark_children_dirty(QuickNodeView& v) noexcept {
                                                                const host::SceneTables& tables, uint32_t idx) noexcept {
   const int64_t next_rank = sr != nullptr ? host::classify_stacking_node(*sr, tables, idx).paint_rank() : int64_t{0};
   const int32_t next_order = sr != nullptr ? host::node_layout_order(*sr, tables, idx) : 0;
-  const bool next_ordered = sr != nullptr && host::is_ordered_layout_container(*sr, tables, idx);
+  const bool next_ordered = sr != nullptr && host::is_ordered_layout_container(*sr, idx);
   const bool p_dirty = v.synced && (v.paint_rank != next_rank || v.layout_order != next_order);
   const bool s_dirty = v.synced && v.ordered_container != next_ordered;
   v.paint_rank = next_rank; v.layout_order = next_order; v.ordered_container = next_ordered;

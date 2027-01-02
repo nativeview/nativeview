@@ -8,7 +8,7 @@
 //!   layout, overflow, `Scroll`, `Layout::{display,direction}`, `Overlay`, or cascade epochs move.
 //! - **Zero steady-state heap allocations** once warm.
 
-use nativeview_abi::{NodeId, NvScrollContainer, NV_BOX_KIND_BOX};
+use nativeview_abi::{NodeId, NvScrollContainer, box_kind_has_box};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene};
 use nativeview_store::{ChangeSet, NodeSlotTable, NodeStore, NvTable, RowPatchView};
 use nativeview_tables::interaction::conditional_patches;
@@ -218,7 +218,7 @@ impl ScrollContainerIndex {
             if !store.is_live(id) || store.is_inline(id) {
                 continue;
             }
-            if box_kinds.get(idx).copied() != Some(NV_BOX_KIND_BOX) {
+            if !box_kinds.get(idx).copied().is_some_and(box_kind_has_box) {
                 continue;
             }
             if let Some(sc) = scene.scroll_container_state(store, id) {

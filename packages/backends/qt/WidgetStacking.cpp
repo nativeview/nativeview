@@ -99,7 +99,7 @@ void NvQtWidget::Impl::sync_ordered_container(uint32_t idx, bool& flag, bool& kn
   if (guard == nullptr) return;
   const host::SceneReader& sr = guard->reader();
   const bool flipped = host::sync_ordered_container_in(
-      sr, scene_tables(), idx, flag, known, any_stacking_dirty_in_sync_, [&](uint32_t child_id) {
+      sr, idx, flag, known, any_stacking_dirty_in_sync_, [&](uint32_t child_id) {
         if (QtNodeView* cv = find(child_id)) sync_stacking_rank(*cv, host::node_index(child_id));
       });
   if (!flipped) return;

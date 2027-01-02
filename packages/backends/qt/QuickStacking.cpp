@@ -78,7 +78,7 @@ void NvQtQuickItem::Impl::sync_ordered_container(QuickNodeView& v, uint32_t idx)
   const host::RuntimeSceneGuard* guard = active_scene();
   if (guard == nullptr) return;
   const bool flipped = host::sync_ordered_container_in(
-      guard->reader(), scene_tables(), idx, v.ordered_container, v.ordered_container_known,
+      guard->reader(), idx, v.ordered_container, v.ordered_container_known,
       any_stacking_dirty_in_sync_, [&](uint32_t child_id) {
         if (QuickNodeView* cv = find(child_id); cv != nullptr && cv != &root_) {
           sync_stacking(*cv, host::node_index(child_id));

@@ -39,7 +39,7 @@ class NvStackingParityTest : RendererTestBase() {
         // Isolated SC Container(2) -> [A(3, z=5, static), B(4)], plus
         // Non-SC Wrapper(5) -> C(6, z=5, static) + RootSib(7).
         // Flipping display Block <-> Flex (only containers 2 & 5 dirty!) must re-classify children A & C.
-        fun build(frameId: Long, display: Int, dirty: IntArray? = null): TestScene {
+        fun build(frameId: Long, kind: Int, dirty: IntArray? = null): TestScene {
             val s = TestScene(capacity = 10, frameId = frameId, epoch = 1)
                 .node(2, 1, 0f, 0f, 200f, 100f)
                 .node(3, 2, 0f, 0f, 80f, 80f)
@@ -48,9 +48,7 @@ class NvStackingParityTest : RendererTestBase() {
                 .node(6, 5, 10f, 120f, 60f, 30f)
                 .node(7, 1, 0f, 110f, 200f, 60f)
             if (dirty != null) s.dirty = dirty
-            val lt = s.table(Layout.KEY, Layout.WORDS)
-            s.set(lt, 2, Layout.DISPLAY, display)
-            s.set(lt, 5, Layout.DISPLAY, display)
+            s.boxKind(2, kind).boxKind(5, kind)
             val vt = s.table(Visual.KEY, Visual.WORDS)
             s.set(vt, 2, Visual.OPACITY, 1f).set(vt, 2, Visual.ISOLATION, NvTables.Values.Isolation.ISOLATE)
             s.set(vt, 3, Visual.OPACITY, 1f).set(vt, 3, Visual.Z_INDEX, 5)
@@ -59,7 +57,7 @@ class NvStackingParityTest : RendererTestBase() {
             return s
         }
 
-        val f1 = build(1L, NvTables.Values.Display.BLOCK)
+        val f1 = build(1L, NvRuntimeAbi.BOX_KIND_FLOW)
         apply(f1)
         val box = view(f1, 2) as ViewGroup
         val a = view(f1, 3)
@@ -69,7 +67,7 @@ class NvStackingParityTest : RendererTestBase() {
         assertTrue("under display:block, static z-index is ignored so B paints above A", box.indexOfChild(b) > box.indexOfChild(a))
         assertSame("under display:block, C stays inside Wrapper", wrap, c.parent)
 
-        val f2 = build(2L, NvTables.Values.Display.FLEX, dirty = intArrayOf(2, 5))
+        val f2 = build(2L, NvRuntimeAbi.BOX_KIND_BOX, dirty = intArrayOf(2, 5))
         apply(f2)
         assertTrue("after isolated parent flips to flex (only parent dirty), A(z=5) moves above B", box.indexOfChild(a) > box.indexOfChild(b))
         assertSame("after non-SC wrapper flips to flex (only wrapper dirty), C(z=5) promotes to contentRoot", renderer.contentRoot(), c.parent)

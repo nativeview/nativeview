@@ -86,6 +86,18 @@ pub enum Display {
     Contents = 7,
 }
 
+impl Display {
+    /// The `NV_BOX_KIND_*` that hosts read for a node with this effective `display`.
+    pub const fn box_kind(self) -> u8 {
+        match self {
+            Self::None => nativeview_abi::NV_BOX_KIND_NONE,
+            Self::Contents => nativeview_abi::NV_BOX_KIND_CONTENTS,
+            Self::Flex | Self::Grid | Self::InlineFlex => nativeview_abi::NV_BOX_KIND_BOX,
+            Self::Block | Self::Inline | Self::InlineBlock => nativeview_abi::NV_BOX_KIND_FLOW,
+        }
+    }
+}
+
 /// Positioning scheme (CSS `position`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]

@@ -52,13 +52,9 @@ public final class SceneStacking {
     }
 
     /** Returns {@code true} when {@code index} is a Flex/InlineFlex/Grid container (whose items obey {@code order} and {@code z-index}). */
-    public static boolean isOrderedLayoutContainer(SceneReader s, SceneSemantics.Tables t, int index) {
-        if (s == null || index <= 0 || !s.isLive(index)) return false;
-        final int lr = t != null && t.layout != null ? s.rowOf(t.layout, index) : -1;
-        final int d = lr >= 0 ? t.layout.u32(lr, NvTables.Layout.DISPLAY) : NvTables.Values.Display.FLEX;
-        return d == NvTables.Values.Display.FLEX
-                || d == NvTables.Values.Display.INLINE_FLEX
-                || d == NvTables.Values.Display.GRID;
+    public static boolean isOrderedLayoutContainer(SceneReader s, int index) {
+        return s != null && index > 0 && s.isLive(index)
+                && s.facts().boxKindsAt(index) == NvRuntimeAbi.BOX_KIND_BOX;
     }
 
     public static final int ANCESTOR_PASS_THROUGH = 0;
@@ -119,15 +115,7 @@ public final class SceneStacking {
         final int pos = lr >= 0 ? t.layout.u32(lr, NvTables.Layout.POSITION) : NvTables.Values.Position.STATIC;
         if (pos != NvTables.Values.Position.STATIC) return t.visual.i32(vr, NvTables.Visual.Z_INDEX);
         if (isRoot || isTopLayer) return 0;
-        final int pIdx = SceneSemantics.boxParentIndex(s, index);
-        if (pIdx <= 0) return 0;
-        final int plr = t.layout != null ? s.rowOf(t.layout, pIdx) : -1;
-        final int parentDisplay = plr >= 0
-                ? t.layout.u32(plr, NvTables.Layout.DISPLAY)
-                : NvTables.Values.Display.FLEX;
-        final boolean parentFlexOrGrid = parentDisplay == NvTables.Values.Display.FLEX
-                || parentDisplay == NvTables.Values.Display.INLINE_FLEX
-                || parentDisplay == NvTables.Values.Display.GRID;
+        final boolean parentFlexOrGrid = isOrderedLayoutContainer(s, SceneSemantics.boxParentIndex(s, index));
         return parentFlexOrGrid ? t.visual.i32(vr, NvTables.Visual.Z_INDEX) : 0;
     }
 
@@ -158,22 +146,10 @@ public final class SceneStacking {
         final int sr = t != null && t.scroll != null ? s.rowOf(t.scroll, index) : -1;
 
         final int pos = lr >= 0 ? t.layout.u32(lr, NvTables.Layout.POSITION) : NvTables.Values.Position.STATIC;
-        int parentDisplay = NvTables.Values.Display.BLOCK;
-        if (!isRoot && !isTopLayer) {
-            final int pIdx = SceneSemantics.boxParentIndex(s, index);
-            if (pIdx > 0) {
-                final int plr = t != null && t.layout != null ? s.rowOf(t.layout, pIdx) : -1;
-                parentDisplay = plr >= 0
-                        ? t.layout.u32(plr, NvTables.Layout.DISPLAY)
-                        : NvTables.Values.Display.FLEX;
-            }
-        }
-
         final boolean isPositioned = pos != NvTables.Values.Position.STATIC;
         out.isPositioned = isPositioned;
-        final boolean parentFlexOrGrid = parentDisplay == NvTables.Values.Display.FLEX
-                || parentDisplay == NvTables.Values.Display.INLINE_FLEX
-                || parentDisplay == NvTables.Values.Display.GRID;
+        final boolean parentFlexOrGrid = !isRoot && !isTopLayer
+                && isOrderedLayoutContainer(s, SceneSemantics.boxParentIndex(s, index));
         final boolean zApplies = isPositioned || parentFlexOrGrid;
         if (zApplies && vr >= 0 && t.visual.isPresent(vr, NvTables.Visual.Z_INDEX)) {
             out.hasExplicitZ = true;
@@ -305,7 +281,7 @@ public final class SceneStacking {
             final int lcaIdx = s.resolve(pa[ia]);
             final int childA = pa[ia - 1], childB = pb[ib - 1];
             if (lcaIdx > 0) {
-                if (isOrderedLayoutContainer(s, t, lcaIdx)) {
+                if (isOrderedLayoutContainer(s, lcaIdx)) {
                     final int oa = layoutOrder(s, t, s.resolve(childA));
                     final int ob = layoutOrder(s, t, s.resolve(childB));
                     if (oa != ob) return Integer.compare(oa, ob);

@@ -58,6 +58,18 @@ struct DenseTableBuf {
   }
 };
 
+/// The `NV_BOX_KIND_*` the runtime publishes for a node with this effective `display`.
+[[nodiscard]] inline uint8_t box_kind_of_display(uint32_t display) noexcept {
+  switch (display) {
+    case NV_DISPLAY_NONE: return NV_BOX_KIND_NONE;
+    case NV_DISPLAY_CONTENTS: return NV_BOX_KIND_CONTENTS;
+    case NV_DISPLAY_BLOCK:
+    case NV_DISPLAY_INLINE:
+    case NV_DISPLAY_INLINE_BLOCK: return NV_BOX_KIND_FLOW;
+    default: return NV_BOX_KIND_BOX;
+  }
+}
+
 /// Shared typed scene builder with Layout / Visual / Scroll tables, facts, and scroll offsets.
 struct StickySceneFixture {
   uint32_t cap;
@@ -104,7 +116,12 @@ struct StickySceneFixture {
   }
 
   void mark_table(uint32_t idx, uint32_t slot) { rows[idx].table_set[slot >> 5u] |= (uint32_t{1} << (slot & 31u)); }
-  void set_layout(uint32_t idx, NvFieldSpec f, uint32_t val) { layout.set(idx, f, val); mark_table(idx, layout.slot); }
+  void set_layout(uint32_t idx, NvFieldSpec f, uint32_t val) {
+    layout.set(idx, f, val);
+    mark_table(idx, layout.slot);
+    if (f.word == NV_TABLE_LAYOUT_DISPLAY.word && f.shift == NV_TABLE_LAYOUT_DISPLAY.shift)
+      facts.box_kinds[idx] = box_kind_of_display(val);
+  }
   void set_visual(uint32_t idx, NvFieldSpec f, uint32_t val) { visual.set(idx, f, val); mark_table(idx, visual.slot); }
   void set_scroll(uint32_t idx, NvFieldSpec f, uint32_t val) { scroll.set(idx, f, val); mark_table(idx, scroll.slot); }
   void set_scroll_f32(uint32_t idx, NvFieldSpec f, float val) { scroll.set_f32(idx, f, val); mark_table(idx, scroll.slot); }

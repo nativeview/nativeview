@@ -27,7 +27,7 @@ void NvWinVisualTree::schedule_resort(uint32_t host_id) {
 void NvWinVisualTree::sync_container_ordered(uint32_t node_id, uint32_t index, bool& known, bool& ordered) {
   if (scene_ == nullptr) return;
   const bool flipped = host::sync_ordered_container_in(
-      scene_->reader(), tables_, index, ordered, known, any_stacking_dirty_in_sync_, [&](uint32_t child_id) {
+      scene_->reader(), index, ordered, known, any_stacking_dirty_in_sync_, [&](uint32_t child_id) {
         if (WinNodeVisual* cv = find_mut(child_id)) {
           sync_node_stacking(*cv, host::node_index(child_id), cv->parent);
         }

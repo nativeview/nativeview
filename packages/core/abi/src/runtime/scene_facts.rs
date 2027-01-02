@@ -26,13 +26,17 @@ nativeview_abi_macros::abi_consts! {
     /// `top_layer_states` scene fact: closed overlay root; its subtree stays alive but hidden.
     pub const NV_TOP_LAYER_STATE_HIDDEN: u8 = 2;
     /// `box_kinds` scene fact: the node generates a box (also every inline run of a rendered
-    /// paragraph, which the paragraph root lays out).
+    /// paragraph, which the paragraph root lays out). Its children are flex or grid items: `order`
+    /// sorts them, and `z-index` applies to them without a `position`.
     pub const NV_BOX_KIND_BOX: u8 = 0;
     /// `box_kinds` scene fact: effective `display: contents` (no box, no native view; its
     /// children attach to the nearest box-generating ancestor).
     pub const NV_BOX_KIND_CONTENTS: u8 = 1;
     /// `box_kinds` scene fact: effectively `display: none` (its native view hides its subtree).
     pub const NV_BOX_KIND_NONE: u8 = 2;
+    /// `box_kinds` scene fact: the node generates a box whose children are in normal flow
+    /// (`display: block`, `inline`, `inline-block`).
+    pub const NV_BOX_KIND_FLOW: u8 = 3;
     /// `layout_direction` scene fact: resolved left-to-right layout direction (`Direction::Ltr`).
     pub const NV_LAYOUT_DIR_LTR: u8 = 0;
     /// `layout_direction` scene fact: resolved right-to-left layout direction (`Direction::Rtl`).
@@ -182,13 +186,14 @@ scene_facts! {
     /// Per node: `NV_BOX_KIND_*`, the node's own effective `display` under the runtime's full
     /// style cascade (`show_on`, `@media`, `@container`, state rules, closed overlay, hidden
     /// input), like CSS's computed value (not inherited: a hidden root's native view hides its
-    /// subtree): `BOX`, `CONTENTS` (no box, children attach to the nearest box ancestor) or `NONE`.
+    /// subtree): `BOX` (its children are flex or grid items), `FLOW` (a box whose children are in
+    /// normal flow), `CONTENTS` (no box, children attach to the nearest box ancestor) or `NONE`.
     /// Hosts hide on it; the raw `nv.layout.display` column is only the base row.
     BoxKinds {
         name: "box_kinds",
         shape: PerNode,
-        elem: U8 { max: NV_BOX_KIND_NONE },
-        doc: "NV_BOX_KIND_* of node slot `index`: its own effective display under the full cascade (show_on, @media, @container, state rules): BOX, CONTENTS (no box, children attach to the nearest box ancestor) or NONE (display:none; its native view hides the subtree).",
+        elem: U8 { max: NV_BOX_KIND_FLOW },
+        doc: "NV_BOX_KIND_* of node slot `index`: its own effective display under the full cascade (show_on, @media, @container, state rules): BOX (a box with flex or grid items), FLOW (a box with children in normal flow), CONTENTS (no box, children attach to the nearest box ancestor) or NONE (display:none; its native view hides the subtree).",
     },
     /// Per node: `NV_FOCUSABLE_*`. Not `NONE` when the node can hold focus
     /// (`nativeview_engine::is_focusable_node`: live, shown — no `display: none` ancestor-or-self
@@ -362,4 +367,10 @@ pub const CLOSE_KEY_GO_BACK: &str = crate::key_names::GO_BACK;
 #[inline]
 pub fn is_close_request_key(key: &str) -> bool {
     CLOSE_REQUEST_KEYS.contains(&key)
+}
+
+/// Whether a node of this `NV_BOX_KIND_*` generates a box.
+#[inline]
+pub const fn box_kind_has_box(kind: u8) -> bool {
+    matches!(kind, NV_BOX_KIND_BOX | NV_BOX_KIND_FLOW)
 }

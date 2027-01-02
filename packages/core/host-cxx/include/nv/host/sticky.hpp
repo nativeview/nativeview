@@ -121,7 +121,9 @@ struct StickyConstraint {
 
 [[nodiscard]] inline bool is_sticky_node(const SceneReader& scene, const BoundTable& layout, uint32_t index) noexcept {
   const NvNodeRow* row = scene.row(index);
-  if (row == nullptr || !scene.is_live(index) || scene.box_kind(index) != NV_BOX_KIND_BOX) return false;
+  if (row == nullptr || !scene.is_live(index) || scene.box_kind(index) == NV_BOX_KIND_NONE ||
+      scene.box_kind(index) == NV_BOX_KIND_CONTENTS)
+    return false;
   if (scene.top_layer_state(scene.node_id(index)) == NV_TOP_LAYER_STATE_HOISTED) return false;
   const RowRef l = layout.at(index, *row);
   return l.present() && l.bits(NV_TABLE_LAYOUT_POSITION) == NV_POSITION_STICKY;

@@ -111,7 +111,7 @@ template <class Adapter>
 void sync_ordered_container(Adapter &a, uint32_t idx, bool &ordered_flag, bool &ordered_known) {
   if (a.scene == nullptr || a.tables == nullptr || a.tree == nullptr) return;
   const bool flipped = nv::host::sync_ordered_container_in(
-      *a.scene, *a.tables, idx, ordered_flag, ordered_known, a.any_stacking_dirty_in_sync, [&](uint32_t child_id) {
+      *a.scene, idx, ordered_flag, ordered_known, a.any_stacking_dirty_in_sync, [&](uint32_t child_id) {
         if (auto *ch = a.tree->find(child_id); ch != nullptr && !ch->culled && ch->view != nil) {
           sync_node_stacking_rank(a, *ch, nv::host::node_index(child_id));
         }

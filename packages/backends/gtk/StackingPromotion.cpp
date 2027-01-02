@@ -52,7 +52,7 @@ void NvGtkHost::sync_ordered_container(uint32_t idx, bool& flag, bool& known) {
   if (scene_ == nullptr) return;
   const host::SceneReader& sr = scene_->reader();
   const bool flipped = host::sync_ordered_container_in(
-      sr, tables_, idx, flag, known, any_stacking_dirty_in_sync_, [&](uint32_t child_id) {
+      sr, idx, flag, known, any_stacking_dirty_in_sync_, [&](uint32_t child_id) {
         if (auto* cf = tree_.find(child_id); cf != nullptr && *cf != nullptr) {
           sync_stacking_rank(**cf, host::node_index(child_id));
         }

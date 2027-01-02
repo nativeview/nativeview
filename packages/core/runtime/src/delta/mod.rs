@@ -30,7 +30,7 @@ mod carry;
 mod inherited;
 pub(crate) use carry::Pass0DeltaCarry;
 
-use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NvLayoutRect};
+use nativeview_abi::{box_kind_has_box, NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NvLayoutRect};
 use nativeview_layout::{DynLayoutEngine, EffectiveBox, LaidOutScene};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, Responsive};
@@ -413,7 +413,7 @@ impl SceneDelta {
 
     /// Re-resolves live `id`'s published kind, dirtying it when it flips. Inline nodes publish
     /// `BOX` (their runs render through the paragraph root, whose hidden runs carry
-    /// `NV_TEXT_RUN_FLAG_HIDDEN`), and so does the root (the viewport box).
+    /// `NV_TEXT_RUN_FLAG_HIDDEN`), and the root (the viewport box) always has a box.
     #[inline]
     fn refresh_box_kind(&mut self, store: &NodeStore, id: NodeId, effective_box: impl Fn(NodeId) -> EffectiveBox) {
         let idx = id.index();
@@ -421,10 +421,10 @@ impl SceneDelta {
             return;
         }
         let boxed = !store.is_inline(id);
-        let kind = if boxed && id != NodeId::ROOT {
-            box_kind(effective_box(id))
-        } else {
-            NV_BOX_KIND_BOX
+        let kind = match effective_box(id).display.box_kind() {
+            _ if !boxed => NV_BOX_KIND_BOX,
+            kind if id == NodeId::ROOT && !box_kind_has_box(kind) => NV_BOX_KIND_BOX,
+            kind => kind,
         };
         if self.box_kinds[idx] != kind {
             self.box_kinds[idx] = kind;
@@ -560,12 +560,6 @@ impl SceneDelta {
 
 #[cfg(test)]
 mod tests;
-
-/// The `NV_BOX_KIND_*` of an effective box.
-#[inline]
-fn box_kind(b: EffectiveBox) -> u8 {
-    if b.is_none() { NV_BOX_KIND_NONE } else if b.is_contents() { NV_BOX_KIND_CONTENTS } else { NV_BOX_KIND_BOX }
-}
 
 /// Bit equality: total and reflexive (a NaN box equals itself; `-0.0` differs from `0.0`), so a
 /// non-finite rect can neither re-list a node every frame nor hide a real change.

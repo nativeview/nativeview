@@ -12,7 +12,7 @@
 //!   rect did not move, a `StateRules` pseudo-state flips it, and freed / reused slots reset.
 
 use nativeview_abi::{
-    InteractionEvent, NvLayoutRect, SceneFact, NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE,
+    InteractionEvent, NvLayoutRect, SceneFact, NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_FLOW, NV_BOX_KIND_NONE,
 };
 use nativeview_engine::Viewport;
 use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
@@ -305,4 +305,49 @@ fn top_layer_transitions_dirty_the_node_and_its_parent() {
     });
     let (_, dirty) = read(&s.rt);
     assert!(listed(&dirty, dialog) && listed(&dirty, parent), "closing un-hoists: {dirty:?}");
+}
+
+/// Whether `z-index` and `order` apply to the children is part of the kind, so it follows the cascade
+/// like `display: none` does: a host that reads the base row of a `md:flex` block would not know it.
+#[test]
+fn a_block_that_becomes_a_flex_container_says_so() {
+    for (display, kind) in [
+        (Display::Flex, NV_BOX_KIND_BOX),
+        (Display::InlineFlex, NV_BOX_KIND_BOX),
+        (Display::Grid, NV_BOX_KIND_BOX),
+        (Display::Block, NV_BOX_KIND_FLOW),
+        (Display::Inline, NV_BOX_KIND_FLOW),
+        (Display::InlineBlock, NV_BOX_KIND_FLOW),
+        (Display::Contents, NV_BOX_KIND_CONTENTS),
+        (Display::None, NV_BOX_KIND_NONE),
+    ] {
+        assert_eq!(display.box_kind(), kind, "{display:?}");
+    }
+
+    let mut s = Session::new(1280.0);
+    let block = s.commit(|tx| {
+        let block = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT).display(Display::Block);
+        tx.edit::<Layout>(block).display(Display::Block);
+        tx.edit::<Responsive>(block).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::max_width(899)),
+            RowPatch::new().display(Display::Flex),
+        )])));
+        tx.set_children(NodeId::ROOT, &[block]);
+        block
+    });
+    let (kinds, _) = read(&s.rt);
+    assert_eq!(kinds[NodeId::ROOT.index()], NV_BOX_KIND_FLOW);
+    assert_eq!(kinds[block.index()], NV_BOX_KIND_FLOW);
+
+    s.resize(600.0);
+    let (kinds, dirty) = read(&s.rt);
+    assert_eq!(kinds[block.index()], NV_BOX_KIND_BOX, "the rule makes its children flex items");
+    assert!(dirty.contains(&(block.index() as u32)), "{dirty:?}");
+
+    s.commit(|tx| {
+        tx.edit::<Layout>(NodeId::ROOT).display(Display::None);
+    });
+    let (kinds, _) = read(&s.rt);
+    assert_eq!(kinds[NodeId::ROOT.index()], NV_BOX_KIND_BOX, "the viewport always is a box");
 }

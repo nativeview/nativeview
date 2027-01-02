@@ -4,7 +4,7 @@
 use nativeview_abi::table::{NvTableView, TableKey};
 use nativeview_abi::{
     slab_ptr, ByteLen, NvLayoutRect, NvNodeRow, NvSceneFact, NvSceneView, SceneFact,
-    NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL,
+    NV_BOX_KIND_BOX, NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL,
     NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_adaptive_paint::{AdaptivePaint, SystemColor};
@@ -143,11 +143,8 @@ impl WidgetScenePublisher {
                 continue;
             }
             let id = NodeId::new(idx as u32, row.generation);
-            self.box_kinds[idx] = match store.try_row::<Layout>(id).map(|l| l.display()) {
-                Some(Display::None) => NV_BOX_KIND_NONE,
-                Some(Display::Contents) => NV_BOX_KIND_CONTENTS,
-                _ => NV_BOX_KIND_BOX,
-            };
+            let display = store.try_row::<Layout>(id).map_or(Display::default(), |l| l.display());
+            self.box_kinds[idx] = display.box_kind();
             let mut cur = Some(id);
             let mut dir = NV_LAYOUT_DIR_LTR;
             for _ in 0..=MAX_WIDGET_DEPTH + 1 {

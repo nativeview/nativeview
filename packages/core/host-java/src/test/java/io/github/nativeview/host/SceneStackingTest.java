@@ -23,7 +23,7 @@ final class SceneStackingTest {
 
         // 1: Root (block)
         b.rect(1, 0f, 0f, 400f, 400f);
-        layout.set(1, NvTables.Layout.DISPLAY, NvTables.Values.Display.BLOCK);
+        b.boxKind(1, NvRuntimeAbi.BOX_KIND_FLOW);
 
         // 2: border_shape != 0 with overflow: visible -> 3 (relative, z=5) MUST promote to Root!
         b.node(2, 1, 0f, 0f, 100f, 50f);
@@ -49,7 +49,6 @@ final class SceneStackingTest {
 
         // 9: Flex container with negative order, equal order under display: contents, ancestor vs descendant.
         b.node(9, 1, 0f, 180f, 200f, 60f);
-        layout.set(9, NvTables.Layout.DISPLAY, NvTables.Values.Display.FLEX);
         b.node(10, 9, 0f, 0f, 0f, 0f).boxKind(10, NvRuntimeAbi.BOX_KIND_CONTENTS);
         b.node(11, 10, 0f, 180f, 40f, 40f);
         layout.set(11, NvTables.Layout.ORDER, -1);
@@ -62,7 +61,7 @@ final class SceneStackingTest {
 
         // 16: Static wrapper -> 17 (opacity anim), 18 (translateX anim), 19 (background anim).
         b.node(16, 1, 0f, 250f, 200f, 50f);
-        layout.set(16, NvTables.Layout.DISPLAY, NvTables.Values.Display.BLOCK);
+        b.boxKind(16, NvRuntimeAbi.BOX_KIND_FLOW);
         b.node(17, 16, 0f, 250f, 40f, 40f);
         b.node(18, 16, 40f, 250f, 40f, 40f);
         b.node(19, 16, 80f, 250f, 40f, 40f);

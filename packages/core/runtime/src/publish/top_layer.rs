@@ -17,7 +17,7 @@
 //!   top-layer box moved joins `moved`.
 
 use nativeview_abi::{
-    NodeId, NvOverlayFlags, NvOverlayItem, NvOverlayLayer, NV_BOX_KIND_BOX, NV_BOX_KIND_NONE,
+    NodeId, NvOverlayFlags, NvOverlayItem, NvOverlayLayer, box_kind_has_box, NV_BOX_KIND_NONE,
     NV_TOP_LAYER_STATE_HOISTED,
 };
 use nativeview_engine::{LayoutRect, ScenePublishOverrides};
@@ -47,10 +47,10 @@ pub(crate) struct TopLayerShadow {
     ids: Vec<NodeId>,
 }
 
-/// `true` when `id` paints a box this frame: its own kind is `BOX`, it was laid out, and no
+/// `true` when `id` paints a box this frame: its own kind has a box, it was laid out, and no
 /// ancestor is `display: none` or a closed overlay (O(depth), zero allocations).
 fn paints_box(store: &NodeStore, scene: &LaidOutScene<DynLayoutEngine>, kinds: &[u8], id: NodeId) -> bool {
-    if kinds.get(id.index()).copied() != Some(NV_BOX_KIND_BOX) || scene.layout_of(id).is_none() {
+    if !kinds.get(id.index()).copied().is_some_and(box_kind_has_box) || scene.layout_of(id).is_none() {
         return false;
     }
     let mut cur = store.parent(id);

@@ -2,12 +2,10 @@
 //! (`nativeview_layout::scene::scroll_snap_conformance`, [INV:scroll-snap-conformance]) into the plain data
 //! `nativeview-codegen` renders for the host suites. Nothing here decides where scrolling comes to rest.
 
-use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE};
 use nativeview_codegen::abi::top_layer_vectors::F;
 use nativeview_codegen::{SnapVector, SnapVectorFling, SnapVectorNode};
 use nativeview_layout::ScrollAxis;
 use nativeview_layout::scene::scroll_snap_conformance::{CONTAINER, SnapCase, SnapNode, snap_cases};
-use nativeview_tables::tables::Display;
 
 pub(crate) fn scroll_snap_vectors() -> Vec<SnapVector> {
     snap_cases().iter().map(vector).collect()
@@ -44,11 +42,7 @@ fn node(node: &SnapNode) -> SnapVectorNode {
         y: F(node.rect.y),
         width: F(node.rect.width),
         height: F(node.rect.height),
-        box_kind: match node.display {
-            Display::None => NV_BOX_KIND_NONE,
-            Display::Contents => NV_BOX_KIND_CONTENTS,
-            _ => NV_BOX_KIND_BOX,
-        },
+        box_kind: node.display.box_kind(),
         is_top_layer: node.is_top_layer,
         position: node.position as u8,
         align: node.align as u8,

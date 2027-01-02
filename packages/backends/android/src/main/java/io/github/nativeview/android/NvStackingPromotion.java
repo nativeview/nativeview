@@ -77,7 +77,7 @@ final class NvStackingPromotion {
     }
 
     void syncRootOrderedContainer(NvSceneRenderer r, SceneReader s, int rootIdx) {
-        final boolean nextOrdered = SceneStacking.isOrderedLayoutContainer(s, r.tables(), rootIdx);
+        final boolean nextOrdered = SceneStacking.isOrderedLayoutContainer(s, rootIdx);
         if (!rootOrderedKnown) {
             rootOrderedKnown = true;
             rootOrdered = nextOrdered;
@@ -91,7 +91,7 @@ final class NvStackingPromotion {
     }
 
     void syncOrderedContainer(NvSceneRenderer r, SceneReader s, int parentIdx, NvViewNode parentNode) {
-        final boolean nextOrdered = SceneStacking.isOrderedLayoutContainer(s, r.tables(), parentIdx);
+        final boolean nextOrdered = SceneStacking.isOrderedLayoutContainer(s, parentIdx);
         if (!parentNode.orderedContainerKnown) {
             parentNode.orderedContainerKnown = true;
             parentNode.orderedContainer = nextOrdered;

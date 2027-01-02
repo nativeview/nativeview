@@ -110,7 +110,7 @@ public final class StickyPosition {
     /** True when node slot {@code index} is a non-hoisted box with {@code Position::Sticky}. */
     public static boolean isSticky(SceneReader s, TableReader layout, int index) {
         if (layout == null || !s.isLive(index)) return false;
-        if (s.facts().boxKindsAt(index) != NvRuntimeAbi.BOX_KIND_BOX) return false;
+        if (SceneSemantics.displayNone(s, index) || SceneSemantics.displayContents(s, index)) return false;
         if (s.facts().topLayerStatesAt(index) == NvRuntimeAbi.TOP_LAYER_STATE_HOISTED) return false;
         final int r = s.rowOf(layout, index);
         return r >= 0 && layout.u32(r, NvTables.Layout.POSITION) == NvTables.Values.Position.STICKY;

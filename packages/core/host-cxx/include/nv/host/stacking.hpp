@@ -72,14 +72,9 @@ struct StackingNodeInfo {
 };
 
 /// Returns `true` when `index` is a CSS Flex/InlineFlex/Grid container (whose items obey `order`).
-[[nodiscard]] inline bool is_ordered_layout_container(const SceneReader& scene,
-                                                      const SceneTables& tables,
-                                                      uint32_t index) noexcept {
-  const NvNodeRow* row = scene.row(index);
-  if (row == nullptr || !scene.is_live(index)) return false;
-  const RowRef lr = tables.layout.at(index, *row);
-  const uint32_t d = lr.present() ? lr.bits(NV_TABLE_LAYOUT_DISPLAY) : NV_DISPLAY_FLEX;
-  return d == NV_DISPLAY_FLEX || d == NV_DISPLAY_INLINE_FLEX || d == NV_DISPLAY_GRID;
+[[nodiscard]] inline bool is_ordered_layout_container(const SceneReader& scene, uint32_t index) noexcept {
+  if (scene.row(index) == nullptr || !scene.is_live(index)) return false;
+  return scene.box_kind(index) == NV_BOX_KIND_BOX;
 }
 
 /// Returns the CSS Flexbox/Grid `order` of `index` (defaults to `0`).
@@ -126,22 +121,11 @@ struct StackingNodeInfo {
   const RowRef tr = tables.transform.at(index, *row);
 
   const uint32_t pos = lr.present() ? lr.bits(NV_TABLE_LAYOUT_POSITION) : NV_POSITION_STATIC;
-  uint32_t parent_display = NV_DISPLAY_BLOCK;
-  if (!is_root && !is_top_layer) {
-    const uint32_t p_idx = stacking_box_parent_index(scene, index);
-    if (p_idx != 0u) {
-      if (const NvNodeRow* prow = scene.row(p_idx)) {
-        const RowRef plr = tables.layout.at(p_idx, *prow);
-        parent_display = plr.present() ? plr.bits(NV_TABLE_LAYOUT_DISPLAY) : NV_DISPLAY_FLEX;
-      }
-    }
-  }
+  const bool parent_is_flex_or_grid =
+      !is_root && !is_top_layer && is_ordered_layout_container(scene, stacking_box_parent_index(scene, index));
 
   const bool is_positioned = (pos != NV_POSITION_STATIC);
   out.is_positioned = is_positioned;
-  const bool parent_is_flex_or_grid = (parent_display == NV_DISPLAY_FLEX ||
-                                       parent_display == NV_DISPLAY_INLINE_FLEX ||
-                                       parent_display == NV_DISPLAY_GRID);
   const bool z_applies = is_positioned || parent_is_flex_or_grid;
   const std::optional<int32_t> explicit_z =
       (z_applies && vr.present()) ? vr.opt_i32(NV_TABLE_VISUAL_Z_INDEX) : std::nullopt;
@@ -310,7 +294,7 @@ template <class PolicyFn>
   if (ia < la && ib < lb && pa[ia] == pb[ib]) {
     const uint32_t lca_idx = node_index(pa[ia]);
     const uint32_t child_a = pa[ia - 1u], child_b = pb[ib - 1u];
-    if (is_ordered_layout_container(scene, tables, lca_idx)) {
+    if (is_ordered_layout_container(scene, lca_idx)) {
       const int32_t oa = node_layout_order(scene, tables, node_index(child_a));
       const int32_t ob = node_layout_order(scene, tables, node_index(child_b));
       if (oa != ob) return oa < ob ? -1 : 1;
@@ -504,9 +488,9 @@ inline bool classify_and_track_stacking(const SceneReader* scene, const SceneTab
 /// Tracks `is_ordered_layout_container` flips for container `idx`, calling `on_child(child_id)`
 /// across direct box children (flattening `display: contents`). Returns `true` when flipped.
 template <class OnChild>
-inline bool sync_ordered_container_in(const SceneReader& scene, const SceneTables& tables, uint32_t idx, bool& ordered,
+inline bool sync_ordered_container_in(const SceneReader& scene, uint32_t idx, bool& ordered,
                                       bool& known, bool& any_dirty, OnChild&& on_child) {
-  const bool next_ordered = is_ordered_layout_container(scene, tables, idx);
+  const bool next_ordered = is_ordered_layout_container(scene, idx);
   if (!known) {
     known = true;
     ordered = next_ordered;

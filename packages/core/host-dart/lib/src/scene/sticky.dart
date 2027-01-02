@@ -67,7 +67,8 @@ double nvClampStickyAxis(
 /// True when slot [index] is a non-hoisted box with `Position::Sticky`.
 bool nvIsStickyNode(SceneReader s, TableReader? layout, int index) {
   if (layout == null || !s.isLive(index)) return false;
-  if (s.facts.boxKindsAt(index) != nvBoxKindBox) return false;
+  final kind = s.facts.boxKindsAt(index);
+  if (kind == nvBoxKindNone || kind == nvBoxKindContents) return false;
   if (s.facts.topLayerStatesAt(index) == nvTopLayerStateHoisted) return false;
   final r = s.rowOf(layout, index);
   return r >= 0 && layout.enumValue(r, LayoutTable.position) == NvPosition.sticky;
