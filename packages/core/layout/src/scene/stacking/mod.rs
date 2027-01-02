@@ -26,6 +26,7 @@ pub use style::{
     SceneStackingStyleSource, StackingNodeRole, StackingOverrides, StackingStyleSource,
     bucket_for_sc_z, classify_node_sc_with_parent_display, resolve_node_sc_state,
 };
+pub(crate) use style::box_parent_display;
 pub(crate) use types::ScopeSortFlags;
 pub use types::{
     CS_CLIPS, CS_HAS_BORDER_SHAPE, CS_HAS_CLIP_PATH, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER,

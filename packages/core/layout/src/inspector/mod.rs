@@ -287,23 +287,7 @@ pub fn compute_stacking_reasons<S: StackingStyleSource>(
     id: NodeId,
     is_top_layer_root: bool,
 ) -> (bool, Option<ZOrder>, StackingReasonFlags) {
-    let box_parent_display = if id == NodeId::ROOT || is_top_layer_root {
-        Display::Block
-    } else {
-        let mut cur = store.parent(id);
-        let mut parent_display = Display::Block;
-        for _ in 0..MAX_TREE_DEPTH {
-            let Some(p) = cur else {
-                break;
-            };
-            if !style.is_display_contents(store, p) {
-                parent_display = style.display_of(store, p);
-                break;
-            }
-            cur = store.parent(p).filter(|&gp| gp != p);
-        }
-        parent_display
-    };
+    let box_parent_display = crate::scene::stacking::box_parent_display(store, style, id, is_top_layer_root);
 
     let pos = style.position_of(store, id);
     let parent_is_flex_or_grid = matches!(

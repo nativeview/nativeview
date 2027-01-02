@@ -8,6 +8,7 @@ mod inert_hit_walk;
 mod overflow_clip_and_clip_path;
 mod overlay_fit;
 mod overlay_zero_alloc;
+mod paragraph_items;
 mod spatial_hit_test;
 mod stacking_cache;
 mod top_layer_index;

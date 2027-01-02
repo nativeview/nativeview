@@ -30,7 +30,7 @@ mod carry;
 mod inherited;
 pub(crate) use carry::Pass0DeltaCarry;
 
-use nativeview_abi::{box_kind_has_box, NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NvLayoutRect};
+use nativeview_abi::{box_kind_has_box, NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_FLOW, NV_BOX_KIND_NONE, NvLayoutRect};
 use nativeview_layout::{DynLayoutEngine, EffectiveBox, LaidOutScene};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, Responsive};
@@ -421,10 +421,14 @@ impl SceneDelta {
             return;
         }
         let boxed = !store.is_inline(id);
-        let kind = match effective_box(id).display.box_kind() {
-            _ if !boxed => NV_BOX_KIND_BOX,
-            kind if id == NodeId::ROOT && !box_kind_has_box(kind) => NV_BOX_KIND_BOX,
-            kind => kind,
+        let kind = if boxed {
+            match effective_box(id).display.box_kind() {
+                kind if id == NodeId::ROOT && !box_kind_has_box(kind) => NV_BOX_KIND_BOX,
+                NV_BOX_KIND_BOX if store.is_inline_context_root(id) => NV_BOX_KIND_FLOW,
+                kind => kind,
+            }
+        } else {
+            NV_BOX_KIND_BOX
         };
         if self.box_kinds[idx] != kind {
             self.box_kinds[idx] = kind;

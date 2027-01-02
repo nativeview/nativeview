@@ -23,7 +23,7 @@ use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Display, Interaction, Layout, Overlay, OverlayFlags, Responsive,
+    Display, Interaction, Layout, Overlay, OverlayFlags, Responsive, TextContent,
 };
 
 fn viewport(width: f32) -> Viewport {
@@ -350,4 +350,27 @@ fn a_block_that_becomes_a_flex_container_says_so() {
     });
     let (kinds, _) = read(&s.rt);
     assert_eq!(kinds[NodeId::ROOT.index()], NV_BOX_KIND_BOX, "the viewport always is a box");
+}
+
+/// A paragraph lays its boxes out in lines. That its `display` is `flex` when nobody set one must not make flex items
+/// of them.
+#[test]
+fn a_paragraph_is_in_normal_flow_with_any_display() {
+    let mut s = Session::new(1280.0);
+    let (plain, flex, hidden) = s.commit(|tx| {
+        let ids = (tx.create(), tx.create(), tx.create());
+        for id in [ids.0, ids.1, ids.2] {
+            tx.edit::<TextContent>(id).text("Words");
+        }
+        tx.edit::<Layout>(ids.1).display(Display::Flex);
+        tx.edit::<Layout>(ids.2).display(Display::None);
+        tx.set_children(NodeId::ROOT, &[ids.0, ids.1, ids.2]);
+        ids
+    });
+    let (kinds, _) = read(&s.rt);
+    assert_eq!([plain, flex, hidden].map(|id| kinds[id.index()]), [NV_BOX_KIND_FLOW, NV_BOX_KIND_FLOW, NV_BOX_KIND_NONE]);
+
+    s.commit(|tx| tx.detach::<TextContent>(plain));
+    let (kinds, _) = read(&s.rt);
+    assert_eq!(kinds[plain.index()], NV_BOX_KIND_BOX, "without words it is a flex container");
 }

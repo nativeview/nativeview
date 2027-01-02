@@ -14,7 +14,7 @@ use super::{
     StackingItem, StackingPlan, StackingScope, TopLayerScope, ZOrder,
 };
 use super::style::{
-    StackingStyleSource, bucket_for_sc_z, classify_node_sc_with_parent_display,
+    StackingStyleSource, bucket_for_sc_z, classify_node_sc_with_parent_display, inner_display,
 };
 
 #[inline(always)]
@@ -546,11 +546,12 @@ impl StackingPlan {
                 }
             };
 
+            let inner_display = inner_display(store, id, display);
             if !children.is_empty() {
-                let ordered_container = matches!(display, Display::Flex | Display::InlineFlex | Display::Grid);
+                let ordered_container = matches!(inner_display, Display::Flex | Display::InlineFlex | Display::Grid);
                 let mk_frame = |cid: NodeId, inh_hidden: bool, clip_ord: u32, d: u16| DfsFrame {
                     id: cid, cur_sc: next_sc, cur_inflow_owner: next_inflow,
-                    box_parent_display: display, box_clip: next_box_clip,
+                    box_parent_display: inner_display, box_clip: next_box_clip,
                     abs_clip: next_abs_clip, fixed_clip: next_fixed_clip,
                     inherited_hidden: inh_hidden, depth: d,
                     parent_clip_order: clip_ord, is_root_of_pass: false, is_top_layer_root: false,
@@ -608,7 +609,7 @@ impl StackingPlan {
                 store.for_each_box_child_rev(id, |cid| {
                     self.dfs_stack.push(DfsFrame {
                         id: cid, cur_sc: next_sc, cur_inflow_owner: next_inflow,
-                        box_parent_display: display, box_clip: next_box_clip,
+                        box_parent_display: inner_display, box_clip: next_box_clip,
                         abs_clip: next_abs_clip, fixed_clip: next_fixed_clip,
                         inherited_hidden: effective_hidden, depth: frame.depth + 1,
                         parent_clip_order: my_ord, is_root_of_pass: false, is_top_layer_root: false,

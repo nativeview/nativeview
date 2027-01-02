@@ -348,6 +348,35 @@ pub fn classify_node_sc_with_parent_display<S: StackingStyleSource>(
     (creates_sc, eff_z.unwrap_or(0), has_transform, pos, display)
 }
 
+/// The `display` by which a box places its children: a paragraph and its runs put them in lines, whatever `display`
+/// they have, so nothing in them is a flex or grid item.
+#[inline]
+pub(crate) fn inner_display(store: &NodeStore, id: NodeId, display: Display) -> Display {
+    let in_lines = store.is_inline(id) || store.is_inline_context_root(id);
+    if in_lines && !matches!(display, Display::None | Display::Contents) { Display::Block } else { display }
+}
+
+/// The [`inner_display`] of the nearest ancestor of `id` with a box of its own.
+pub(crate) fn box_parent_display<S: StackingStyleSource>(
+    store: &NodeStore,
+    style: &S,
+    id: NodeId,
+    is_top_layer_root: bool,
+) -> Display {
+    if id == NodeId::ROOT || is_top_layer_root {
+        return Display::Block;
+    }
+    let mut cur = store.parent(id);
+    for _ in 0..MAX_TREE_DEPTH {
+        let Some(p) = cur else { break };
+        if !style.is_display_contents(store, p) {
+            return inner_display(store, p, style.display_of(store, p));
+        }
+        cur = store.parent(p).filter(|&gp| gp != p);
+    }
+    Display::Block
+}
+
 /// Resolves `(creates_sc, sc_z, has_transform)` for `id` by walking past any `display: contents`
 /// ancestors to obtain `box_parent_display`.
 pub fn resolve_node_sc_state<S: StackingStyleSource>(
@@ -356,23 +385,7 @@ pub fn resolve_node_sc_state<S: StackingStyleSource>(
     id: NodeId,
     is_top_layer_root: bool,
 ) -> (bool, i32, bool) {
-    let box_parent_display = if id == NodeId::ROOT || is_top_layer_root {
-        Display::Block
-    } else {
-        let mut cur = store.parent(id);
-        let mut parent_display = Display::Block;
-        for _ in 0..MAX_TREE_DEPTH {
-            let Some(p) = cur else {
-                break;
-            };
-            if !style.is_display_contents(store, p) {
-                parent_display = style.display_of(store, p);
-                break;
-            }
-            cur = store.parent(p).filter(|&gp| gp != p);
-        }
-        parent_display
-    };
+    let box_parent_display = box_parent_display(store, style, id, is_top_layer_root);
     let (creates_sc, sc_z, has_transform, _, _) = classify_node_sc_with_parent_display(
         store,
         style,
