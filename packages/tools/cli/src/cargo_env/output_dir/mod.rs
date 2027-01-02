@@ -5,8 +5,8 @@
 //! different `RUSTFLAGS`, can replace each other's file between the end of one build and the moment
 //! its file is read. Here every distinct build configuration gets a `--target-dir` of its own
 //! under `<target_dir>/nv-artifacts/<key>`, which Cargo fills while holding its lock. Compiled
-//! intermediates stay in Cargo's shared `CARGO_BUILD_BUILD_DIR`, so nothing is compiled twice, and
-//! stale output directories are pruned once old and beyond the retention cap.
+//! intermediates stay in Cargo's shared `CARGO_BUILD_BUILD_DIR`, so nothing is compiled twice.
+//! Output directories are never pruned automatically; cleanup is explicit (e.g. `cargo clean`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -14,14 +14,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
 
 use nativeview_hash::xxh64;
 
 const ARTIFACTS_SUBDIR: &str = "nv-artifacts";
-const LAST_USED_MARKER: &str = ".last-used";
-const MAX_KEPT_OUTPUT_DIRS: usize = 16;
-const MIN_PRUNE_AGE: Duration = Duration::from_secs(30 * 60);
 
 /// Has `cmd` leave its finished files in `<target_dir>/nv-artifacts/<key>` while keeping compiled
 /// intermediates in Cargo's shared `CARGO_BUILD_BUILD_DIR`.
@@ -100,7 +96,6 @@ fn give_own_output_dir_with_env(
     );
     let artifacts_root = resolved_target_dir.join(ARTIFACTS_SUBDIR);
     let own_dir = artifacts_root.join(&key);
-    record_use_and_prune(&artifacts_root, &key);
 
     cmd.env("CARGO_BUILD_BUILD_DIR", build_dir)
         .arg("--target-dir")
@@ -505,66 +500,9 @@ fn canonicalize_best_effort(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+#[cfg(test)]
 fn is_output_key_dir(name: &str) -> bool {
     name.len() == 16 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn record_use_and_prune(artifacts_root: &Path, keep_key: &str) {
-    let active = artifacts_root.join(keep_key);
-    if fs::create_dir_all(&active).is_ok() {
-        let _ = fs::write(active.join(LAST_USED_MARKER), b"");
-    }
-    prune_stale_output_dirs(
-        artifacts_root,
-        keep_key,
-        MAX_KEPT_OUTPUT_DIRS,
-        MIN_PRUNE_AGE,
-        SystemTime::now(),
-    );
-}
-
-/// Removes stale `<artifacts_root>/<16-hex>` output directories beyond `max_kept`, skipping
-/// `keep_key`, non-key entries, and any directory touched within `min_age` so active or concurrent
-/// builds never lose their output directory.
-fn prune_stale_output_dirs(
-    artifacts_root: &Path,
-    keep_key: &str,
-    max_kept: usize,
-    min_age: Duration,
-    now: SystemTime,
-) {
-    let Ok(read_dir) = fs::read_dir(artifacts_root) else {
-        return;
-    };
-    let mut others: Vec<(SystemTime, PathBuf)> = Vec::new();
-    for entry in read_dir.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            continue;
-        };
-        if name_str == keep_key || !is_output_key_dir(name_str) {
-            continue;
-        }
-        let mtime = fs::metadata(path.join(LAST_USED_MARKER))
-            .and_then(|m| m.modified())
-            .or_else(|_| fs::metadata(&path).and_then(|m| m.modified()))
-            .unwrap_or(now);
-        others.push((mtime, path));
-    }
-    let keep_others = max_kept.saturating_sub(1);
-    if others.len() <= keep_others {
-        return;
-    }
-    others.sort_by_key(|a| std::cmp::Reverse(a.0));
-    for (mtime, path) in others.into_iter().skip(keep_others) {
-        if now.duration_since(mtime).unwrap_or(Duration::ZERO) >= min_age {
-            let _ = fs::remove_dir_all(path);
-        }
-    }
 }
 
 #[cfg(test)]

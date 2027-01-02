@@ -120,8 +120,9 @@ fn inherited_relative_cargo_target_dir_resolves_against_process_cwd_without_touc
 #[test]
 fn explicit_manifest_path_outside_working_dir_resolves_output_dir() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let empty_dir = dir.path().join("empty");
-    let app_dir = canonicalize_best_effort(&dir.path().join("app"));
+    let root = canonicalize_best_effort(dir.path());
+    let empty_dir = root.join("empty");
+    let app_dir = root.join("app");
     fs::create_dir_all(&empty_dir).expect("empty");
     write_tiny_crate(&app_dir);
     let manifest = app_dir.join("Cargo.toml");
@@ -132,8 +133,8 @@ fn explicit_manifest_path_outside_working_dir_resolves_output_dir() {
         .arg(&manifest);
     give_own_output_dir(&mut cmd, &empty_dir, None, &[]);
 
-    let out = canonicalize_best_effort(&target_dir_arg(&cmd).expect("--target-dir via --manifest-path"));
-    let expected = canonicalize_best_effort(&app_dir).join("target").join(ARTIFACTS_SUBDIR);
+    let out = target_dir_arg(&cmd).expect("--target-dir via --manifest-path");
+    let expected = app_dir.join("target").join(ARTIFACTS_SUBDIR);
     assert!(out.starts_with(&expected), "expected {}, got {}", expected.display(), out.display());
 }
 
@@ -239,34 +240,52 @@ fn inherited_and_explicit_build_affecting_env_vars_produce_distinct_output_dirs(
 }
 
 #[test]
-fn stale_output_dirs_are_pruned_beyond_cap_while_recent_and_active_stay() {
+fn give_own_output_dir_never_prunes_old_unmarked_or_active_directories() {
+    use std::time::{Duration, SystemTime};
+
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path().join(ARTIFACTS_SUBDIR);
+    let app_dir = canonicalize_best_effort(&dir.path().join("app"));
+    let td = canonicalize_best_effort(dir.path()).join("target");
+    write_tiny_crate(&app_dir);
+
+    let root = td.join(ARTIFACTS_SUBDIR);
+    fs::create_dir_all(&root).unwrap();
     let now = SystemTime::now();
-    let make = |name: &str, age: Duration| {
-        let d = root.join(name);
-        fs::create_dir_all(&d).unwrap();
-        let marker = d.join(LAST_USED_MARKER);
-        let f = fs::File::create(&marker).unwrap();
-        f.set_modified(now - age).unwrap();
-        d
-    };
+    for i in 0u64..18 {
+        let path = root.join(format!("{i:016x}"));
+        fs::create_dir(&path).unwrap();
+        if i == 0 {
+            // Unmarked 16-hex directory holding an unrelated user file, aged past 30 min.
+            fs::write(path.join("personal"), "user").unwrap();
+            fs::File::open(&path)
+                .unwrap()
+                .set_modified(now - Duration::from_secs(5000))
+                .unwrap();
+        } else {
+            let age = if i == 1 { 4000 } else { 10 };
+            fs::File::create(path.join(".last-used"))
+                .unwrap()
+                .set_modified(now - Duration::from_secs(age))
+                .unwrap();
+        }
+    }
+    let unmarked = root.join("0000000000000000");
+    let active = root.join("0000000000000001");
+    let _active_writer = fs::File::create(active.join("building")).unwrap();
 
-    let keep = make("0000000000000000", Duration::from_secs(7200));
-    let old_drop = make("0000000000000001", Duration::from_secs(7200));
-    let old_keep = make("0000000000000002", Duration::from_secs(3600));
-    let recent_keep = make("0000000000000003", Duration::from_secs(60));
-    let recent_over_cap = make("0000000000000004", Duration::from_secs(120));
-    let unrelated = root.join("not-a-hash-dir");
-    fs::create_dir_all(&unrelated).unwrap();
+    let mut cmd = ProcessCommand::new("cargo");
+    cmd.current_dir(&app_dir).args(["build"]);
+    give_own_output_dir(&mut cmd, &app_dir, Some(&td), &[]);
 
-    prune_stale_output_dirs(&root, "0000000000000000", 3, Duration::from_secs(1800), now);
-
-    assert!(keep.is_dir(), "active keep_key must never be pruned");
-    assert!(recent_keep.is_dir() && recent_over_cap.is_dir(), "recent dirs stay within min_age");
-    assert!(!old_drop.is_dir(), "oldest dir past cap and min_age must be pruned");
-    assert!(!old_keep.is_dir(), "second old dir past cap and min_age must be pruned");
-    assert!(unrelated.is_dir(), "unrelated directories must be left alone");
+    assert_eq!(
+        fs::read_to_string(unmarked.join("personal")).ok().as_deref(),
+        Some("user"),
+        "unmarked hex-shaped directory must never be deleted automatically"
+    );
+    assert!(
+        active.join("building").is_file(),
+        "old active build directory with open writer must never be deleted automatically"
+    );
 }
 
 /// The same library with two features or two `RUSTFLAGS` builds side by side without overwriting.
