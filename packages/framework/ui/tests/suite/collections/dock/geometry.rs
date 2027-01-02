@@ -133,10 +133,10 @@ fn a_header_or_a_spine_takes_a_tab_and_the_edges_of_a_panel_split_it() {
     let right = |x, y| geometry.hit_test(x, y);
     assert_eq!(right(20.0, 5.0), Some((DockGroupId(1), DockZone::Center)));
     assert_eq!(right(500.0, 4.0), Some((DockGroupId(2), DockZone::Center)), "header");
-    assert_eq!(right(500.0, 40.0), Some((DockGroupId(2), DockZone::Top)));
-    assert_eq!(right(500.0, 600.0), Some((DockGroupId(2), DockZone::Bottom)));
-    assert_eq!(right(60.0, 300.0), Some((DockGroupId(2), DockZone::Left)));
-    assert_eq!(right(1000.0, 300.0), Some((DockGroupId(2), DockZone::Right)));
+    assert_eq!(right(500.0, 40.0), Some((DockGroupId(2), DockZone::Beside(Side::Top))));
+    assert_eq!(right(500.0, 600.0), Some((DockGroupId(2), DockZone::Beside(Side::Bottom))));
+    assert_eq!(right(60.0, 300.0), Some((DockGroupId(2), DockZone::Beside(Side::Left))));
+    assert_eq!(right(1000.0, 300.0), Some((DockGroupId(2), DockZone::Beside(Side::Right))));
     assert_eq!(right(500.0, 300.0), Some((DockGroupId(2), DockZone::Center)));
     assert_eq!(right(47.0, 300.0), None, "divider");
     for outside in [(-1.0, 5.0), (5.0, 700.0), (f32::NAN, 5.0), (5.0, f32::INFINITY)] {

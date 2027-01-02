@@ -24,27 +24,24 @@ pub struct DockSplitId(pub u32);
 
 /// Drop target zone relative to an existing [`DockGroupId`].
 ///
-/// [`Self::Left`] is the leading side and [`Self::Right`] the trailing one. Where people read from right to left, the
+/// [`Side::Left`] is the leading side and [`Side::Right`] the trailing one. Where people read from right to left, the
 /// leading side is on the right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DockZone {
     /// Merge into the target group's tab bar.
     Center,
-    /// Split the target group horizontally, placing the docked panel on the left.
-    Left,
-    /// Split the target group horizontally, placing the docked panel on the right.
-    Right,
-    /// Split the target group vertically, placing the docked panel on the top.
-    Top,
-    /// Split the target group vertically, placing the docked panel on the bottom.
-    Bottom,
+    /// Split the target group, and put the docked panel at that side of it.
+    Beside(Side),
 }
 
 impl DockZone {
     /// The side of the group that the zone is at, where [`Side::Left`] is the leading one. `None` for the middle.
     #[must_use]
-    pub fn edge(self) -> Option<Side> {
-        Side::ALL.iter().copied().find(|&edge| Self::from(edge) == self)
+    pub const fn side(self) -> Option<Side> {
+        match self {
+            Self::Center => None,
+            Self::Beside(side) => Some(side),
+        }
     }
 }
 
@@ -58,17 +55,6 @@ pub(super) const fn split_side(edge: Side) -> SplitSide {
     match edge {
         Side::Left | Side::Top => SplitSide::First,
         Side::Right | Side::Bottom => SplitSide::Second,
-    }
-}
-
-impl From<Side> for DockZone {
-    fn from(edge: Side) -> Self {
-        match edge {
-            Side::Left => Self::Left,
-            Side::Right => Self::Right,
-            Side::Top => Self::Top,
-            Side::Bottom => Self::Bottom,
-        }
     }
 }
 
@@ -290,13 +276,13 @@ pub fn hit_test_drop_zone(local_x: f32, local_y: f32, width: f32, height: f32) -
         return DockZone::Center;
     }
     if (min_edge - d_left).abs() <= f32::EPSILON {
-        DockZone::Left
+        DockZone::Beside(Side::Left)
     } else if (min_edge - d_right).abs() <= f32::EPSILON {
-        DockZone::Right
+        DockZone::Beside(Side::Right)
     } else if (min_edge - d_top).abs() <= f32::EPSILON {
-        DockZone::Top
+        DockZone::Beside(Side::Top)
     } else {
-        DockZone::Bottom
+        DockZone::Beside(Side::Bottom)
     }
 }
 

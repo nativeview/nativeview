@@ -21,10 +21,10 @@ fn group_head(w: &mut ByteWriter, count: u32) {
 
 #[test]
 fn split_merge_move_reorder_close_maximize_and_the_depth_cap() {
-    assert_eq!(hit_test_drop_zone(10.0, 100.0, 200.0, 200.0), DockZone::Left);
-    assert_eq!(hit_test_drop_zone(190.0, 100.0, 200.0, 200.0), DockZone::Right);
-    assert_eq!(hit_test_drop_zone(100.0, 10.0, 200.0, 200.0), DockZone::Top);
-    assert_eq!(hit_test_drop_zone(100.0, 190.0, 200.0, 200.0), DockZone::Bottom);
+    assert_eq!(hit_test_drop_zone(10.0, 100.0, 200.0, 200.0), DockZone::Beside(Side::Left));
+    assert_eq!(hit_test_drop_zone(190.0, 100.0, 200.0, 200.0), DockZone::Beside(Side::Right));
+    assert_eq!(hit_test_drop_zone(100.0, 10.0, 200.0, 200.0), DockZone::Beside(Side::Top));
+    assert_eq!(hit_test_drop_zone(100.0, 190.0, 200.0, 200.0), DockZone::Beside(Side::Bottom));
     assert_eq!(hit_test_drop_zone(100.0, 100.0, 200.0, 200.0), DockZone::Center);
     assert_eq!(hit_test_drop_zone(f32::NAN, 10.0, 200.0, 200.0), DockZone::Center);
     assert_eq!(hit_test_drop_zone(10.0, 10.0, 0.0, 200.0), DockZone::Center);
@@ -59,8 +59,8 @@ fn split_merge_move_reorder_close_maximize_and_the_depth_cap() {
     assert!(tree
         .add_panel(right_gid, DockPanel::new("editor".to_owned(), "Dup"), DockZone::Center)
         .is_none());
-    assert!(!tree.move_panel(&"explorer".to_owned(), left_gid, DockZone::Bottom));
-    assert!(tree.move_panel(&"terminal".to_owned(), right_gid, DockZone::Bottom));
+    assert!(!tree.move_panel(&"explorer".to_owned(), left_gid, DockZone::Beside(Side::Bottom)));
+    assert!(tree.move_panel(&"terminal".to_owned(), right_gid, DockZone::Beside(Side::Bottom)));
     assert_eq!(tree.group_count(), 3);
     let (term_gid, _) = tree.find_panel(&"terminal".to_owned()).unwrap();
     assert_ne!(term_gid, right_gid);
@@ -90,13 +90,13 @@ fn split_merge_move_reorder_close_maximize_and_the_depth_cap() {
             .add_panel(
                 deepest_gid,
                 DockPanel::new(format!("p{i}"), format!("P{i}")),
-                DockZone::Right,
+                DockZone::Beside(Side::Right),
             )
             .expect("within MAX_DOCK_DEPTH");
     }
     assert_eq!(deep.depth(), MAX_DOCK_DEPTH);
     assert!(deep
-        .add_panel(deepest_gid, DockPanel::new("overflow".to_owned(), "X"), DockZone::Right)
+        .add_panel(deepest_gid, DockPanel::new("overflow".to_owned(), "X"), DockZone::Beside(Side::Right))
         .is_none());
     // Center merge at MAX_DOCK_DEPTH still succeeds.
     assert_eq!(
@@ -105,7 +105,7 @@ fn split_merge_move_reorder_close_maximize_and_the_depth_cap() {
     );
     // move_panel splitting at MAX_DOCK_DEPTH must reject WITHOUT losing panel.
     let count_before = deep.panel_count();
-    assert!(!deep.move_panel(&"merged".to_owned(), deepest_gid, DockZone::Bottom));
+    assert!(!deep.move_panel(&"merged".to_owned(), deepest_gid, DockZone::Beside(Side::Bottom)));
     assert_eq!(deep.panel_count(), count_before);
     assert!(deep.find_panel(&"merged".to_owned()).is_some());
     // DockTreeState::split clamps child depth so encode_binary always succeeds.
@@ -281,7 +281,7 @@ fn what_people_add_or_move_can_be_seen() {
     assert!(tree.move_panel(&id("c"), DockGroupId(1), DockZone::Center));
     assert!(!tree.is_group_collapsed(DockGroupId(1)));
     assert!(tree.toggle_maximize(DockGroupId(1)));
-    let beside = tree.add_panel(DockGroupId(1), panel("e"), DockZone::Bottom).expect("a new group");
+    let beside = tree.add_panel(DockGroupId(1), panel("e"), DockZone::Beside(Side::Bottom)).expect("a new group");
     assert_eq!(tree.maximized_group(), None);
     assert_eq!(tree.active_panel(beside), Some(&id("e")));
     assert!(tree.toggle_maximize(DockGroupId(1)));

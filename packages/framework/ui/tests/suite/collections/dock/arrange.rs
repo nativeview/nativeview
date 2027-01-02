@@ -39,10 +39,10 @@ impl Dock {
 fn the_preview_is_the_place_that_the_panel_then_has_for_every_zone() {
     let places = [
         ((250.0, 300.0), DockZone::Center),
-        ((20.0, 300.0), DockZone::Left),
-        ((480.0, 300.0), DockZone::Right),
-        ((250.0, 60.0), DockZone::Top),
-        ((250.0, 590.0), DockZone::Bottom),
+        ((20.0, 300.0), DockZone::Beside(Side::Left)),
+        ((480.0, 300.0), DockZone::Beside(Side::Right)),
+        ((250.0, 60.0), DockZone::Beside(Side::Top)),
+        ((250.0, 590.0), DockZone::Beside(Side::Bottom)),
     ];
     // `c` leaves another tab behind. `solo` leaves a group that goes, so the rest of the dock moves too.
     let solo = || split(LEFT, 0.5, group(&["a"]), split(LEFT, 0.5, group(&["b"]), group(&["solo"])));
@@ -79,7 +79,7 @@ fn a_drag_can_turn_round_and_ends_without_a_change_where_it_began() {
     d.lift("d-tab-1-0", &[(20.0, 300.0)]);
     assert_eq!(d.target(), None);
     d.pointer("d-tab-1-0", PointerMove, 980.0, 300.0, NONE);
-    assert_eq!(d.target(), Some((2, DockZone::Right)));
+    assert_eq!(d.target(), Some((2, DockZone::Beside(Side::Right))));
     d.pointer("d-tab-1-0", PointerUp, 2000.0, 300.0, NONE);
     assert_eq!(d.run(|dock| dock.snapshot()), before, "let go outside of the dock");
 }
@@ -135,7 +135,7 @@ fn from_right_to_left_the_pointer_and_the_labels_mean_what_people_see() {
     let mut d = Dock::with(two(), Options { rtl: true, ..Options::default() });
     // Group 1 is on the right. Its left edge is where it ends.
     d.lift("d-tab-2-1", &[(515.0, 300.0)]);
-    assert_eq!(d.target(), Some((1, DockZone::Right)));
+    assert_eq!(d.target(), Some((1, DockZone::Beside(Side::Right))));
     assert!(d.visible_text().contains("Dock left"), "{}", d.visible_text());
     d.assert_rect("d-drop-preview", [506.0, 0.0, 247.0, HEIGHT]);
     d.pointer("d-tab-2-1", PointerUp, 515.0, 300.0, NONE);
@@ -154,15 +154,15 @@ fn space_lifts_arrows_and_tab_choose_enter_drops_and_the_focus_follows() {
     assert!(d.key_with("d-tab-2-1", " ", EventFlags::from_modifiers(false, false, false, false, true)), "a key that is held down drops nothing");
     assert!(d.preview().is_some());
     assert!(d.key("d-tab-2-1", "ArrowUp"));
-    assert_eq!(d.target(), Some((1, DockZone::Top)));
+    assert_eq!(d.target(), Some((1, DockZone::Beside(Side::Top))));
     assert!(d.key("d-tab-2-1", "ArrowDown"));
     assert_eq!(d.target(), Some((1, DockZone::Center)));
     assert!(d.key("d-tab-2-1", "ArrowRight"));
-    assert_eq!(d.target(), Some((1, DockZone::Right)));
+    assert_eq!(d.target(), Some((1, DockZone::Beside(Side::Right))));
     assert!(d.key("d-tab-2-1", "ArrowRight"));
-    assert_eq!(d.target(), Some((2, DockZone::Left)));
+    assert_eq!(d.target(), Some((2, DockZone::Beside(Side::Left))));
     assert!(d.key("d-tab-2-1", "ArrowRight"));
-    assert_eq!(d.target(), Some((2, DockZone::Right)), "the middle of its own group is no place");
+    assert_eq!(d.target(), Some((2, DockZone::Beside(Side::Right))), "the middle of its own group is no place");
     assert!(d.key("d-tab-2-1", "ArrowRight"));
     assert_eq!(d.aim(), Some(DockDropTarget::Edge(Side::Right)));
     assert!(d.key("d-tab-2-1", "ArrowRight"));
@@ -176,7 +176,7 @@ fn space_lifts_arrows_and_tab_choose_enter_drops_and_the_focus_follows() {
     assert!(d.wants_focus("d-tab-3-0"));
     assert_eq!(
         d.take_actions(),
-        [DockAction::Moved { panel: id("c"), target_group: DockGroupId(1), zone: DockZone::Left }]
+        [DockAction::Moved { panel: id("c"), target_group: DockGroupId(1), zone: DockZone::Beside(Side::Left) }]
     );
     assert!(d.mounts.borrow().values().all(|&mounts| mounts == 1));
 }

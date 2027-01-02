@@ -76,7 +76,7 @@ impl DockDropTarget {
         let mirrored = |edge: Side| if edge.is_vertical() { edge } else { edge.opposite() };
         match self {
             Self::Zone { group, zone } => {
-                Self::Zone { group, zone: zone.edge().map_or(zone, |edge| mirrored(edge).into()) }
+                Self::Zone { group, zone: zone.side().map_or(zone, |side| DockZone::Beside(mirrored(side))) }
             }
             Self::Swap { .. } => self,
             Self::Edge(edge) => Self::Edge(mirrored(edge)),
@@ -86,7 +86,7 @@ impl DockDropTarget {
     /// What a drop at `place` of `group` is for.
     fn at(group: DockGroupId, place: Place, center: DockCenterDrop) -> Self {
         match (place, center) {
-            (Place::Side(edge), _) => Self::Zone { group, zone: edge.into() },
+            (Place::Side(edge), _) => Self::Zone { group, zone: DockZone::Beside(edge) },
             (Place::Middle, DockCenterDrop::Tab | DockCenterDrop::TabAndSwap)
             | (Place::BelowMiddle, DockCenterDrop::Tab) => Self::Zone { group, zone: DockZone::Center },
             (Place::Middle, DockCenterDrop::Swap)
@@ -99,7 +99,7 @@ impl DockDropTarget {
         match self {
             Self::Swap { group } if center == DockCenterDrop::TabAndSwap => Some((group, Place::BelowMiddle)),
             Self::Swap { group } => Some((group, Place::Middle)),
-            Self::Zone { group, zone } => Some((group, zone.edge().map_or(Place::Middle, Place::Side))),
+            Self::Zone { group, zone } => Some((group, zone.side().map_or(Place::Middle, Place::Side))),
             Self::Edge(_) => None,
         }
     }
@@ -232,7 +232,7 @@ impl Hit {
     pub(super) fn at(geometry: &DockLayoutGeometry, (x, y): (f32, f32), center: DockCenterDrop) -> Self {
         let target = geometry.hit_test(x, y).map(|(group, zone)| {
             let is_below = || geometry.group(group).is_some_and(|group| group.center_rects()[1].contains(x, y));
-            let place = match zone.edge() {
+            let place = match zone.side() {
                 Some(edge) => Place::Side(edge),
                 None if is_below() => Place::BelowMiddle,
                 None => Place::Middle,

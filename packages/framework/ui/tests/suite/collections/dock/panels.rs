@@ -29,9 +29,9 @@ fn a_panel_keeps_its_node_its_scroll_position_and_its_state_through_every_change
 
     type Step = (&'static str, fn(DockHandle<String>) -> bool);
     let steps: [Step; 16] = [
-        ("split", |dock| dock.add_panel(DockGroupId(2), panel("e"), DockZone::Right).is_some()),
+        ("split", |dock| dock.add_panel(DockGroupId(2), panel("e"), DockZone::Beside(Side::Right)).is_some()),
         ("add a tab", |dock| dock.add_panel(DockGroupId(1), panel("f"), DockZone::Center).is_some()),
-        ("move beside", |dock| dock.move_panel(&id("b"), DockGroupId(1), DockZone::Bottom)),
+        ("move beside", |dock| dock.move_panel(&id("b"), DockGroupId(1), DockZone::Beside(Side::Bottom))),
         ("move into tabs", |dock| dock.move_panel(&id("b"), DockGroupId(2), DockZone::Center)),
         ("switch", |dock| dock.activate_panel(&id("c"))),
         ("switch back", |dock| dock.activate_panel(&id("b"))),

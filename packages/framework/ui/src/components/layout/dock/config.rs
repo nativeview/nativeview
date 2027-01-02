@@ -249,10 +249,10 @@ impl DockLabels {
             DockDropTarget::Edge(Side::Top) => &self.drop_top_edge_label,
             DockDropTarget::Edge(Side::Bottom) => &self.drop_bottom_edge_label,
             DockDropTarget::Zone { zone, .. } => match zone {
-                DockZone::Left => &self.drop_left_label,
-                DockZone::Right => &self.drop_right_label,
-                DockZone::Top => &self.drop_top_label,
-                DockZone::Bottom => &self.drop_bottom_label,
+                DockZone::Beside(Side::Left) => &self.drop_left_label,
+                DockZone::Beside(Side::Right) => &self.drop_right_label,
+                DockZone::Beside(Side::Top) => &self.drop_top_label,
+                DockZone::Beside(Side::Bottom) => &self.drop_bottom_label,
                 DockZone::Center => &self.drop_center_label,
             },
         }

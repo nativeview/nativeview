@@ -369,7 +369,7 @@ impl<K: Clone + Eq + 'static> DockTreeState<K> {
             self.root = Some(DockNode::Group(DockGroup::new(id, vec![panel])));
             return Some(id);
         }
-        let Some(edge) = zone.edge() else {
+        let Some(edge) = zone.side() else {
             let group = self.group_mut(target_group)?;
             group.panels.push(panel);
             group.active = group.panels.len() - 1;

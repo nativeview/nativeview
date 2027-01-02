@@ -125,7 +125,7 @@ fn with_tabs_alone_the_whole_middle_takes_a_tab() {
     }
     assert!(d.key("d-tab-2-1", " "));
     assert!(d.key("d-tab-2-1", "ArrowDown"));
-    assert_eq!(d.aim(), Some(beside(1, DockZone::Bottom)), "there is no place between");
+    assert_eq!(d.aim(), Some(beside(1, DockZone::Beside(Side::Bottom))), "there is no place between");
     assert!(d.key("d-tab-2-1", "ArrowUp"));
     assert_eq!(d.aim(), Some(tab_in(1)));
 }
@@ -158,11 +158,11 @@ fn with_swaps_alone_arrows_go_through_one_middle() {
     let mut d = only(DockCenterDrop::Swap, two());
     assert!(d.key("d-tab-2-1", " "));
     for (key, target) in [
-        ("ArrowUp", beside(1, DockZone::Top)),
+        ("ArrowUp", beside(1, DockZone::Beside(Side::Top))),
         ("ArrowDown", swap_in(1)),
-        ("ArrowDown", beside(1, DockZone::Bottom)),
+        ("ArrowDown", beside(1, DockZone::Beside(Side::Bottom))),
         ("ArrowUp", swap_in(1)),
-        ("ArrowLeft", beside(1, DockZone::Left)),
+        ("ArrowLeft", beside(1, DockZone::Beside(Side::Left))),
         ("Tab", swap_in(1)),
     ] {
         assert!(d.key("d-tab-2-1", key));
@@ -220,7 +220,7 @@ fn tabs_that_a_layout_already_has_stay_until_people_take_them_away() {
     d.pointer("d-tab-1-0", PointerUp, 750.0, 300.0, NONE);
     assert_eq!((place_of(&mut d, "a"), place_of(&mut d, "c"), place_of(&mut d, "b")), ((2, 0), (1, 0), (2, 1)));
     d.lift("d-tab-2-1", &[(980.0, 300.0)]);
-    assert_eq!(d.aim(), Some(beside(2, DockZone::Right)));
+    assert_eq!(d.aim(), Some(beside(2, DockZone::Beside(Side::Right))));
     d.pointer("d-tab-2-1", PointerUp, 980.0, 300.0, NONE);
     assert_eq!(d.run(|dock| dock.group_count()), 3);
 }
@@ -355,7 +355,7 @@ fn where_the_edge_of_the_dock_is_no_place_the_group_there_is() {
     let mut d = Dock::new(two());
     d.pointer("d-tab-1-0", PointerDown, 20.0, 10.0, NONE);
     d.pointer("d-tab-1-0", PointerMove, WIDTH - 5.0, 300.0, NONE);
-    assert_eq!(d.aim(), Some(beside(2, DockZone::Right)));
+    assert_eq!(d.aim(), Some(beside(2, DockZone::Beside(Side::Right))));
     d.pointer("d-tab-1-0", PointerMove, 5.0, 300.0, NONE);
     assert_eq!(d.aim(), None, "it is there already");
     d.pointer("d-tab-1-0", PointerMove, WIDTH + 30.0, 300.0, NONE);
@@ -391,7 +391,7 @@ fn the_tree_refuses_an_edge_that_changes_nothing_or_is_too_deep() {
     let mut deep = group(&["p0", "q"]);
     let mut last = DockGroupId(1);
     for at in 1..=MAX_DOCK_DEPTH {
-        last = deep.add_panel(last, panel(&format!("p{at}")), DockZone::Right).expect("not too deep");
+        last = deep.add_panel(last, panel(&format!("p{at}")), DockZone::Beside(Side::Right)).expect("not too deep");
     }
     let before = deep.clone();
     assert!(!deep.move_panel_to_edge(&id("q"), Side::Left));
@@ -481,22 +481,22 @@ fn arrows_go_through_the_middle_and_on_to_the_edge_of_the_dock() {
     };
     walk(&mut d, &[
         ("ArrowDown", swap_in(1)),
-        ("ArrowDown", beside(1, DockZone::Bottom)),
+        ("ArrowDown", beside(1, DockZone::Beside(Side::Bottom))),
         ("ArrowDown", DockDropTarget::Edge(Side::Bottom)),
         ("ArrowDown", DockDropTarget::Edge(Side::Bottom)),
-        ("ArrowUp", beside(1, DockZone::Bottom)),
+        ("ArrowUp", beside(1, DockZone::Beside(Side::Bottom))),
         ("ArrowUp", swap_in(1)),
         ("ArrowUp", tab_in(1)),
-        ("ArrowUp", beside(1, DockZone::Top)),
+        ("ArrowUp", beside(1, DockZone::Beside(Side::Top))),
         ("ArrowUp", DockDropTarget::Edge(Side::Top)),
         ("ArrowLeft", DockDropTarget::Edge(Side::Left)),
-        ("ArrowRight", beside(1, DockZone::Left)),
-        ("ArrowDown", beside(1, DockZone::Bottom)),
-        ("ArrowLeft", beside(1, DockZone::Left)),
+        ("ArrowRight", beside(1, DockZone::Beside(Side::Left))),
+        ("ArrowDown", beside(1, DockZone::Beside(Side::Bottom))),
+        ("ArrowLeft", beside(1, DockZone::Beside(Side::Left))),
         ("ArrowLeft", DockDropTarget::Edge(Side::Left)),
         ("Tab", tab_in(1)),
         ("ArrowDown", swap_in(1)),
-        ("ArrowRight", beside(1, DockZone::Right)),
+        ("ArrowRight", beside(1, DockZone::Beside(Side::Right))),
     ]);
     assert!(d.key(tab, "ArrowLeft") && d.key(tab, "ArrowDown"));
     assert!(d.key(tab, "Enter"));
@@ -517,7 +517,7 @@ fn arrows_go_through_the_middle_and_on_to_the_edge_of_the_dock() {
 fn a_lifted_panel_keeps_a_target_that_the_layout_still_has() {
     for (keys, lost) in [(&["ArrowDown"][..], "a"), (&["ArrowLeft", "ArrowLeft"][..], "e")] {
         let mut d = Dock::new(two());
-        d.run(|dock| dock.add_panel(DockGroupId(2), panel("e"), DockZone::Bottom));
+        d.run(|dock| dock.add_panel(DockGroupId(2), panel("e"), DockZone::Beside(Side::Bottom)));
         assert!(d.key("d-tab-2-1", " "));
         for key in keys {
             assert!(d.key("d-tab-2-1", key));
