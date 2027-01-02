@@ -8,10 +8,14 @@ use nativeview_reactive::{LocalSignal, on_cleanup, provide_context, try_use_cont
 use nativeview_store::NodeId;
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::DebugId;
+use nativeview_test_support::growth::assert_linear;
+use nativeview_test_support::measure_allocs;
 use nativeview_view::{
-    AnyView, Node, Portal, PortalKey, PortalShow, PortalTarget, ReactiveSurface, Show, View,
-    provide_portal_scope,
+    AnyView, For, KeepAliveSwitch, Node, Portal, PortalKey, PortalShow, PortalTarget,
+    ReactiveSurface, Show, View, provide_portal_scope,
 };
+
+nativeview_test_support::install_counting_allocator!();
 
 const PLACE: PortalKey = PortalKey::new("place");
 
@@ -284,4 +288,220 @@ fn a_place_inside_of_its_own_content_shows_nothing_and_breaks_nothing() {
     });
     page.act(|_| {});
     assert_eq!(page.inside("root"), ["after"]);
+}
+
+/// Pages that stay alive while they are hidden.
+fn pages(page: LocalSignal<u32>, view: impl Fn(u32) -> Node + 'static) -> Node {
+    Node::new().child(KeepAliveSwitch::new(
+        move || page.get(),
+        move |&number: &u32| view(number),
+    ))
+}
+
+#[test]
+fn a_place_in_a_hidden_page_gives_its_contents_to_the_page_that_is_seen() {
+    let made = Rc::new(Cell::new(0));
+    let count = Rc::clone(&made);
+    let mut page = Page::new(
+        || LocalSignal::new(0_u32),
+        move |shown| {
+            let places = pages(shown, |number| {
+                let other = named(&format!("empty-{number}"));
+                named(&format!("bar-{number}")).child(PortalTarget::new(PLACE).otherwise(other))
+            });
+            count.set(count.get() + 1);
+            Node::new()
+                .child(places)
+                .child(Portal::new(PLACE, named("content")))
+        },
+    );
+    let id = page.id("content");
+    assert_eq!(page.inside("bar-0"), ["content"]);
+    for (number, other) in [(1, 0), (0, 1), (1, 0), (0, 1)] {
+        page.act(|shown| shown.set(number));
+        assert_eq!(
+            page.inside(&format!("bar-{number}")),
+            ["content"],
+            "the page that is seen"
+        );
+        assert_eq!(
+            page.inside(&format!("bar-{other}")),
+            [format!("empty-{other}")],
+            "the hidden one"
+        );
+        assert_eq!(page.id("content"), id, "the same nodes");
+    }
+    assert_eq!(made.get(), 1);
+}
+
+#[test]
+fn what_a_hidden_page_declares_is_not_shown_outside_of_it() {
+    for show in [PortalShow::All, PortalShow::Newest] {
+        let mut page = Page::new(
+            || LocalSignal::new(0_u32),
+            move |shown| {
+                let contents = pages(shown, |number| {
+                    Node::new().child(Portal::new(PLACE, named(&format!("status-{number}"))))
+                });
+                let bar = named("bar").child(PortalTarget::new(PLACE).show(show));
+                Node::new().child(contents).child(bar)
+            },
+        );
+        assert_eq!(page.inside("bar"), ["status-0"]);
+        for number in [1, 0, 2, 1, 0] {
+            page.act(|shown| shown.set(number));
+            assert_eq!(page.inside("bar"), [format!("status-{number}")], "{show:?}");
+        }
+    }
+}
+
+#[test]
+fn what_a_hidden_page_shows_in_itself_stays_in_it() {
+    let mut page = Page::new(
+        || LocalSignal::new(0_u32),
+        |shown| {
+            pages(shown, |number| {
+                named(&format!("page-{number}"))
+                    .child(named(&format!("bar-{number}")).child(PortalTarget::new(PLACE)))
+                    .child(Portal::new(PLACE, named(&format!("status-{number}"))))
+            })
+        },
+    );
+    assert_eq!(page.inside("bar-0"), ["status-0"]);
+    page.act(|shown| shown.set(1));
+    assert_eq!(page.inside("bar-1"), ["status-1"]);
+    assert_eq!(page.inside("bar-0"), ["status-0"], "nothing takes it out");
+    page.act(|shown| shown.set(0));
+    assert_eq!(
+        (page.inside("bar-0"), page.inside("bar-1")),
+        (vec!["status-0".to_owned()], vec!["status-1".to_owned()])
+    );
+}
+
+#[test]
+fn a_hidden_page_can_end_and_something_else_stands_where_it_declares() {
+    let mut page = Page::new(
+        || (LocalSignal::new(0_u32), LocalSignal::new(true)),
+        |(shown, is_there)| {
+            let places = pages(shown, move |number| {
+                named(&format!("bar-{number}"))
+                    .child(when(is_there, || AnyView::new(PortalTarget::new(PLACE))))
+            });
+            let content = Portal::new(PLACE, named("content")).otherwise(|| named("here"));
+            named("all").child(places).child(content)
+        },
+    );
+    page.act(|(shown, _)| shown.set(1));
+    assert_eq!(page.inside("bar-1"), ["content"]);
+    assert_eq!(page.id("here"), None);
+    // Only the hidden page still has its place: its condition is not looked at while it is suspended.
+    page.act(|(_, is_there)| is_there.set(false));
+    assert!(
+        page.id("here").is_some(),
+        "no page that is seen has a place"
+    );
+    assert_eq!(page.inside("bar-0"), Vec::<String>::new());
+    page.act(|(shown, _)| shown.set(0));
+    assert_eq!(page.inside("bar-0"), Vec::<String>::new(), "now it knows");
+    page.act(|(_, is_there)| is_there.set(true));
+    assert_eq!(page.inside("bar-0"), ["content"]);
+    assert_eq!(page.id("here"), None);
+}
+
+#[test]
+fn a_portal_in_the_content_of_another_one_is_the_newer_one() {
+    let inner = || AnyView::new(Portal::new(PLACE, named("inner")));
+    let mut page = Page::new(
+        || LocalSignal::new(true),
+        move |inside| {
+            let bar = named("bar").child(PortalTarget::new(PLACE).show(PortalShow::Newest));
+            let outer = named("outer").child(when(inside, inner));
+            Node::new().child(bar).child(Portal::new(PLACE, outer))
+        },
+    );
+    assert_eq!(page.inside("bar"), ["inner"], "declared at once");
+    page.act(|inside| inside.set(false));
+    assert_eq!(page.inside("bar"), ["outer"]);
+    page.act(|inside| inside.set(true));
+    assert_eq!(page.inside("bar"), ["inner"], "declared later");
+}
+
+#[test]
+fn a_place_inside_of_a_content_leaves_it_where_it_was() {
+    for at_once in [true, false] {
+        let mut page = Page::new(
+            move || LocalSignal::new(at_once),
+            |on| {
+                let own = named("own").child(when(on, || AnyView::new(PortalTarget::new(PLACE))));
+                Node::new()
+                    .child(named("bar").child(PortalTarget::new(PLACE)))
+                    .child(Portal::new(PLACE, named("content").child(own)))
+                    .child(Portal::new(PLACE, named("other")))
+            },
+        );
+        page.act(|on| on.set(true));
+        assert_eq!(
+            page.inside("bar"),
+            ["content"],
+            "the last place that is not inside of it"
+        );
+        assert_eq!(
+            page.inside("own"),
+            ["other"],
+            "for others it is the last one"
+        );
+        page.act(|on| on.set(false));
+        assert_eq!(page.inside("bar"), ["content", "other"]);
+    }
+}
+
+#[test]
+fn a_key_that_nobody_uses_any_more_leaves_nothing_behind() {
+    let mut page = Page::new(
+        || LocalSignal::new(false),
+        |on| {
+            Node::new().child(when(on, || {
+                let key = PortalKey::unique();
+                let portal = Portal::new(key, named("content")).otherwise(|| named("here"));
+                AnyView::new(named("both").child(PortalTarget::new(key)).child(portal))
+            }))
+        },
+    );
+    let mut cycles = |count: usize| {
+        for _ in 0..count {
+            page.act(|on| on.set(true));
+            page.act(|on| on.set(false));
+        }
+    };
+    cycles(100);
+    let ((), stats) = measure_allocs(|| cycles(1_000));
+    assert!(stats.allocs > 1_000, "it is measured");
+    assert!(
+        stats.live_bytes < 20_000,
+        "{} bytes stay after 1,000 keys",
+        stats.live_bytes
+    );
+}
+
+#[test]
+fn many_contents_cost_as_much_as_their_number() {
+    assert_linear("contents of one place", 200, |count| {
+        let mut page = Page::new(
+            move || LocalSignal::new((0..count).collect::<Vec<_>>()),
+            |numbers| {
+                let contents = For::new(
+                    move || numbers.get(),
+                    |number: &usize| *number,
+                    |_| Portal::new(PLACE, named("content")),
+                );
+                let bar = named("bar").child(PortalTarget::new(PLACE));
+                Node::new().child(contents).child(bar)
+            },
+        );
+        assert_eq!(page.inside("bar").len(), count);
+        page.act(move |numbers| numbers.set((1..count).collect()));
+        assert_eq!(page.inside("bar").len(), count - 1);
+        page.act(|numbers| numbers.set(Vec::new()));
+        assert!(page.inside("bar").is_empty());
+    });
 }

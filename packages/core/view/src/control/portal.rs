@@ -1,21 +1,23 @@
 //! [`Portal`] and [`PortalTarget`]: what one part of an app declares and another one shows. A content is a [`MountedView`], and
 //! this decides where it is shown.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_abi::xxh64;
 use nativeview_reactive::{
-    LocalSignal, ScopeId, create_child_scope, current_scope_id, on_node_cleanup_in_scope,
-    provide_context, provide_context_in_scope, try_use_context,
+    LocalSignal, ScopeId, Trigger, create_child_scope, create_effect_with_payload_in_scope,
+    current_scope_id, dispose_scope, is_scope_active, on_activate_in_scope, on_deactivate_in_scope,
+    on_node_cleanup_in_scope, parent_scope_of, provide_context, provide_context_in_scope,
+    try_use_context, untrack,
 };
 
 use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::control::Show;
 use crate::control::mounted::MountedView;
-use crate::region::RegionId;
+use crate::region::{RegionChild, RegionId};
 use crate::view::{AnyView, View};
 
 /// Names a place. The same key goes to the [`PortalTarget`] and to every [`Portal`] that is shown there.
@@ -41,7 +43,8 @@ impl PortalKey {
 /// Keeps the keys below the current scope to themselves, for example in each half of a window that shows the same page twice.
 /// Without it, a key counts for the whole surface.
 pub fn provide_portal_scope() {
-    provide_context(Places::default());
+    let shown = Places::current().shown;
+    provide_context(Places::new(current_scope_id(), shown));
 }
 
 /// How a place shows several contents.
@@ -56,6 +59,7 @@ pub enum PortalShow {
 
 struct Target {
     number: u32,
+    scope: ScopeId,
     contents: RegionId,
     /// Shows its first branch, what stands here while there is nothing else, or nothing.
     rest: RegionId,
@@ -64,15 +68,22 @@ struct Target {
 
 struct Content {
     number: u32,
+    scope: ScopeId,
     order: i32,
     view: MountedView,
+    /// The number of the target that shows it.
+    shown_in: Option<u32>,
 }
 
+/// What belongs to one key, from the first target or content to the last one.
 struct Place {
-    /// The last one has the contents.
+    /// Has the signals and the effect that arranges.
+    scope: ScopeId,
     targets: Vec<Target>,
     contents: Vec<Content>,
     is_there: LocalSignal<bool>,
+    /// Asks the effect to arrange, once for everything that changes in a wave.
+    changed: Trigger,
     last: u32,
 }
 
@@ -82,85 +93,227 @@ impl Place {
         self.last
     }
 
-    /// Puts every content where it belongs now.
-    fn arrange(&mut self, cx: &mut MountCx<'_>) {
+    /// The number of the target that `content` belongs in now, before [`PortalShow::Newest`] chooses. `around` has the contents
+    /// that are around each target.
+    ///
+    /// What a hidden page offers or declares does not count while its scope is suspended. What it shows within itself stays
+    /// there, so that nothing moves when the page returns.
+    fn target_of(&self, content: &Content, around: &[Vec<ScopeId>]) -> Option<u32> {
+        if is_scope_active(content.scope) {
+            let mut targets = self.targets.iter().zip(around).rev();
+            let fits = targets.find(|(target, around)| {
+                is_scope_active(target.scope) && !around.contains(&content.scope)
+            });
+            return fits.map(|(target, _)| target.number);
+        }
+        content.shown_in.filter(|&shown| {
+            let mut targets = self.targets.iter();
+            targets.any(|target| target.number == shown && !is_scope_active(target.scope))
+        })
+    }
+
+    /// Puts every content where it belongs now. What already stands right is not touched.
+    fn arrange(&mut self, cx: &mut MountCx<'_>, shown: &mut Shown) {
         self.contents
             .sort_by_key(|content| (content.order, content.number));
-        let newest = self.contents.iter().map(|content| content.number).max();
-        let target = self.targets.last();
-        let mut count = 0;
-        for content in &self.contents {
-            let place = target
-                .filter(|target| target.show == PortalShow::All || newest == Some(content.number));
-            if let Some(place) = place {
-                // A place inside of a content cannot show that content.
-                count += usize::from(content.view.show_in(cx, place.contents, Some(count)));
-            } else {
-                content.view.take_out(cx);
+        let around: Vec<_> = self
+            .targets
+            .iter()
+            .map(|target| shown.around(target.scope))
+            .collect();
+        let mut places: Vec<Option<u32>> = self
+            .contents
+            .iter()
+            .map(|content| self.target_of(content, &around))
+            .collect();
+        for target in self
+            .targets
+            .iter()
+            .filter(|target| target.show == PortalShow::Newest)
+        {
+            let here = Some(target.number);
+            let numbers = self.contents.iter().map(|content| content.number);
+            let newest = numbers
+                .zip(&places)
+                .filter(|(_, place)| **place == here)
+                .map(|(number, _)| number)
+                .max();
+            for (content, place) in self.contents.iter().zip(&mut places) {
+                if *place == here && Some(content.number) != newest {
+                    *place = None;
+                }
             }
         }
-        for (index, target) in self.targets.iter().enumerate() {
-            let has_contents = index + 1 == self.targets.len() && count > 0;
-            cx.regions
-                .set_switch_active(target.rest, u8::from(has_contents));
+        // From the end: whoever leaves is looked for among the others.
+        for (content, place) in self.contents.iter_mut().zip(&places).rev() {
+            if content.shown_in != *place {
+                shown.0.insert(content.scope, None);
+                match (content.shown_in.take(), place) {
+                    (None, _) => {}
+                    (Some(_), Some(_)) => content.view.leave(cx),
+                    (Some(_), None) => content.view.take_out(cx),
+                }
+            }
         }
+        let mut order: Vec<RegionChild> = Vec::with_capacity(self.contents.len());
+        for target in &self.targets {
+            order.clear();
+            let around = shown.around(target.scope);
+            for (content, place) in self.contents.iter_mut().zip(&places) {
+                // Two contents that each have the place of the other one cannot both be shown.
+                if *place == Some(target.number) && !around.contains(&content.scope) {
+                    content.shown_in = *place;
+                    shown.0.insert(content.scope, Some(target.scope));
+                    order.push(content.view.child());
+                }
+            }
+            cx.regions.replace_group_children(target.contents, &order);
+            cx.regions
+                .set_switch_active(target.rest, u8::from(!order.is_empty()));
+        }
+    }
+
+    fn is_there(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|target| is_scope_active(target.scope))
+    }
+}
+
+/// The scope of every content on the surface, and that of the target that shows it.
+#[derive(Default)]
+struct Shown(HashMap<ScopeId, Option<ScopeId>>);
+
+impl Shown {
+    /// The contents around a target, from the inside out, through the places where they are shown themselves.
+    fn around(&self, target: ScopeId) -> Vec<ScopeId> {
+        let mut around = Vec::new();
+        let mut scope = Some(target);
+        while let Some(here) = scope {
+            scope = match self.0.get(&here) {
+                // It cannot be around itself.
+                Some(_) if around.contains(&here) => break,
+                Some(place) => {
+                    around.push(here);
+                    *place
+                }
+                None => parent_scope_of(here),
+            };
+        }
+        around
     }
 }
 
 /// The places of one scope, and what belongs to them.
-#[derive(Clone, Default)]
-struct Places(Rc<RefCell<HashMap<PortalKey, Place>>>);
+#[derive(Clone)]
+struct Places {
+    scope: ScopeId,
+    /// For the whole surface.
+    shown: Rc<RefCell<Shown>>,
+    places: Rc<RefCell<HashMap<PortalKey, Place>>>,
+}
 
 impl Places {
+    fn new(scope: ScopeId, shown: Rc<RefCell<Shown>>) -> Self {
+        Self {
+            scope,
+            shown,
+            places: Rc::default(),
+        }
+    }
+
     fn current() -> Self {
         try_use_context().unwrap_or_else(|| {
-            let places = Self::default();
+            let places = Self::new(ScopeId::ROOT, Rc::default());
             provide_context_in_scope(ScopeId::ROOT, places.clone());
             places
         })
     }
 
-    fn with<R>(&self, key: PortalKey, f: impl FnOnce(&mut Place) -> R) -> R {
-        let mut places = self.0.borrow_mut();
-        f(places.entry(key).or_insert_with(|| Place {
+    /// Takes the next number of `key`, and begins its place with the first one. `None` when everything here has ended.
+    fn join(&self, key: PortalKey) -> Option<u32> {
+        if let Some(place) = self.places.borrow_mut().get_mut(&key) {
+            return Some(place.next());
+        }
+        let scope = create_child_scope(self.scope)?;
+        let changed = Trigger::new_in_scope(scope);
+        let mut place = Place {
+            scope,
             targets: Vec::new(),
             contents: Vec::new(),
-            is_there: LocalSignal::new_in_scope(ScopeId::ROOT, false),
+            is_there: LocalSignal::new_in_scope(scope, false),
+            changed,
             last: 0,
-        }))
+        };
+        let number = place.next();
+        self.places.borrow_mut().insert(key, place);
+        let places = Rc::downgrade(&self.places);
+        let shown = Rc::clone(&self.shown);
+        create_effect_with_payload_in_scope(scope, move |payload| {
+            changed.track();
+            let Some(places) = places.upgrade() else {
+                return;
+            };
+            let is_there = untrack(|| {
+                with_mount_cx(payload, |cx| {
+                    let mut places = places.borrow_mut();
+                    let place = places.get_mut(&key)?;
+                    place.arrange(cx, &mut shown.borrow_mut());
+                    Some((place.is_there, place.is_there()))
+                })
+            });
+            if let Some((signal, is_there)) = is_there.flatten() {
+                signal.set_if_changed(is_there);
+            }
+        });
+        Some(number)
     }
 
-    /// Changes what belongs to `key`, and then arranges it anew.
-    fn change(
-        &self,
-        cx: &mut MountCx<'_>,
-        key: PortalKey,
-        f: impl FnOnce(&mut MountCx<'_>, &mut Place),
-    ) {
-        let (is_there, signal) = self.with(key, |place| {
-            f(cx, place);
-            place.arrange(cx);
-            (!place.targets.is_empty(), place.is_there)
-        });
+    /// Changes what belongs to `key`, and has it arranged in the same wave.
+    fn change(&self, key: PortalKey, f: impl FnOnce(&mut Place)) {
+        let mut places = self.places.borrow_mut();
+        let Some(place) = places.get_mut(&key) else {
+            return;
+        };
+        f(place);
+        if place.targets.is_empty() && place.contents.is_empty() {
+            let scope = place.scope;
+            places.remove(&key);
+            drop(places);
+            dispose_scope(scope);
+            return;
+        }
+        let (signal, is_there, changed) = (place.is_there, place.is_there(), place.changed);
+        drop(places);
         signal.set_if_changed(is_there);
+        changed.notify();
+    }
+
+    /// Arranges `key` anew whenever `scope` is suspended or active again.
+    fn follow_activity(&self, key: PortalKey, scope: ScopeId) {
+        let Some(changed) = self.places.borrow().get(&key).map(|place| place.changed) else {
+            return;
+        };
+        on_activate_in_scope(scope, move || changed.notify());
+        on_deactivate_in_scope(scope, move || changed.notify());
     }
 }
 
-/// Runs `f` when the current scope ends, before any node goes that the scope has made.
-fn before_nodes_go(f: impl FnOnce(&mut MountCx<'_>) + 'static) {
-    // The scopes below another one end first.
-    if let Some(scope) = create_child_scope(current_scope_id()) {
-        on_node_cleanup_in_scope(scope, scope, move |payload, _| {
-            let _ = with_mount_cx(payload, f);
-        });
-    }
+/// Runs `f` when `scope` ends. In a scope below that of the nodes, this is before any of them goes.
+fn before_nodes_go(scope: ScopeId, f: impl FnOnce(&mut MountCx<'_>) + 'static) {
+    on_node_cleanup_in_scope(scope, scope, move |payload, _| {
+        let _ = with_mount_cx(payload, f);
+    });
 }
 
 /// A place that shows what is declared with the same key in a [`Portal`], anywhere on the surface.
 ///
-/// With several places for one key, the one that was mounted last has the contents. When it goes, they move to the one before.
-/// They move as they are, with their nodes and their state. So a view that can stand in several places is a [`Portal`] with a
-/// [`PortalKey::unique`] and a target in each of them.
+/// With several places for one key, the one that was mounted last has the contents. When it goes, they move to the one before,
+/// as they are, with their nodes and their state. So a view that can stand in several places is a [`Portal`] with a
+/// [`PortalKey::unique`] and a target in each of them. A place inside of a content does not count for this content.
+///
+/// While a page is hidden and suspended, in a [`crate::KeepAliveSwitch`] or a router, its places and its contents do not count
+/// for the rest of the app.
 ///
 /// A browser forgets where the elements that move were scrolled to, and which of them had the focus, and loads embedded
 /// documents again.
@@ -206,23 +359,32 @@ impl View for PortalTarget {
             .mount(cx, &mut ChildTarget::region(without, palette));
 
         let (places, key) = (Places::current(), self.key);
-        let number = Rc::new(Cell::new(0));
-        let own = Rc::clone(&number);
-        places.change(cx, key, |_, place| {
-            own.set(place.next());
+        let Some(scope) = create_child_scope(current_scope_id()) else {
+            return;
+        };
+        let Some(number) = places.join(key) else {
+            return;
+        };
+        places.change(key, |place| {
             place.targets.push(Target {
-                number: own.get(),
+                number,
+                scope,
                 contents,
                 rest,
                 show: self.show,
             });
         });
-        before_nodes_go(move |cx| {
-            places.change(cx, key, |cx, place| {
-                place.targets.retain(|target| target.number != number.get());
+        places.follow_activity(key, scope);
+        before_nodes_go(scope, move |cx| {
+            places.change(key, |place| {
+                place.targets.retain(|target| target.number != number);
                 // The nodes around this place go next, and would take along whatever the store still has in them.
-                for content in &place.contents {
-                    content.view.take_out(cx);
+                for content in place.contents.iter_mut().rev() {
+                    if content.shown_in == Some(number) {
+                        places.shown.borrow_mut().0.insert(content.scope, None);
+                        content.shown_in = None;
+                        content.view.take_out(cx);
+                    }
                 }
             });
         });
@@ -273,32 +435,37 @@ impl View for Portal {
         let palette = target.token_palette();
         let here = target.push_group(cx);
         let (places, key) = (Places::current(), self.key);
-        let Some(scope) = create_child_scope(current_scope_id()) else {
+        // The number comes first: the view may have portals of its own, which are newer.
+        let Some(number) = places.join(key) else {
             return;
         };
-        // Before it joins the others: it may have portals of its own.
+        let parent = current_scope_id();
+        let (Some(scope), Some(ending)) = (create_child_scope(parent), create_child_scope(parent))
+        else {
+            return;
+        };
         let view = MountedView::new(cx, scope, here, palette, self.view);
-
-        let number = Rc::new(Cell::new(0));
-        let own = Rc::clone(&number);
-        places.change(cx, key, |_, place| {
-            own.set(place.next());
+        view.take_out(cx);
+        places.shown.borrow_mut().0.insert(scope, None);
+        places.change(key, |place| {
             place.contents.push(Content {
-                number: own.get(),
+                number,
+                scope,
                 order: self.order,
                 view,
+                shown_in: None,
             });
         });
-        if let Some(otherwise) = self.otherwise {
-            let is_there = places.with(key, |place| place.is_there);
+        places.follow_activity(key, scope);
+        let is_there = places.places.borrow().get(&key).map(|place| place.is_there);
+        if let Some((is_there, otherwise)) = is_there.zip(self.otherwise) {
             Show::new(move || !is_there.get(), otherwise)
                 .mount(cx, &mut ChildTarget::region(here, palette));
         }
-        before_nodes_go(move |cx| {
-            places.change(cx, key, |cx, place| {
-                place
-                    .contents
-                    .retain(|content| content.number != number.get());
+        before_nodes_go(ending, move |cx| {
+            places.shown.borrow_mut().0.remove(&scope);
+            places.change(key, |place| {
+                place.contents.retain(|content| content.number != number);
                 view.end(cx);
             });
         });

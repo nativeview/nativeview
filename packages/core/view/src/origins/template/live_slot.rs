@@ -267,7 +267,7 @@ impl LiveViewSlot {
                     if was_suspended {
                         set_scope_activity(slot_scope, ScopeActivity::Active);
                     }
-                    view.show_in(cx, target_region, None);
+                    view.show_in(cx, target_region);
                     let mut guard = inner.borrow_mut();
                     guard.suspended = false;
                     guard.reattached = true;
@@ -325,7 +325,7 @@ impl LiveViewSlot {
         if let Some((slot_scope, view)) = guard.mounted
             && !guard.reattached
         {
-            view.show_in(cx, parking_region, None);
+            view.show_in(cx, parking_region);
             if !guard.suspended {
                 set_scope_activity(slot_scope, ScopeActivity::Suspended);
                 guard.suspended = true;

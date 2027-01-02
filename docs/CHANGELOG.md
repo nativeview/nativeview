@@ -19,6 +19,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - **Several contents** stand in the order of `Portal::order`. With `PortalShow::Newest` only the last one is shown, and the one before it returns with its state.
   - **Without a place** the view waits with its state, and `Portal::otherwise` stands where it is declared. `PortalTarget::otherwise` is what the place shows while it has no content.
   - **A view that moves** between places keeps its nodes and its state: use `PortalKey::unique` and a `PortalTarget` in each place. In a browser, scroll positions and the focus inside of it are lost by the move.
+  - **A page that is kept alive while it is hidden**, in a `KeepAliveSwitch` or a router, neither shows its contents elsewhere nor keeps what moves with the page. With `RetentionPolicy::Keep`, a hidden page goes on running and still counts.
   - **`provide_portal_scope`** keeps the keys below it apart from the same keys elsewhere.
 
 ## A Context Menu of Your Own for a Finger Only

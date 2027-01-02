@@ -8,9 +8,9 @@ use std::rc::Rc;
 use nativeview_abi::{EventBatchBuf, FrameId, ScrollEventInput, SurfaceId, TimestampUs};
 use nativeview_router::{use_router, Navigator, QueryParams, RetentionPolicy, Routable, RouterProvider};
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Accessibility, Display, Layout, Scroll, ScrollAxes};
+use nativeview_tables::tables::{Accessibility, DebugId, Display, Layout, Scroll, ScrollAxes};
 use nativeview_tables::TestIdExt;
-use nativeview_view::{KeepAlive, Node, ReactiveSurface, RetainPolicy, ScrollProps, Text};
+use nativeview_view::{KeepAlive, Node, Portal, PortalKey, PortalTarget, ReactiveSurface, RetainPolicy, ScrollProps, Text};
 
 fn find_scroll_nodes(store: &NodeStore) -> Vec<NodeId> {
     let mut out = Vec::new();
@@ -258,5 +258,47 @@ fn hidden_tabs_pause_or_keep_effects_and_evict_in_recency_order() {
         assert!(surface.store().find_by_test_id("tab-2").is_some());
         drop(surface);
         assert_eq!(*drops.borrow(), [1, 0, 2]);
+    }
+}
+
+/// Every route tells a bar outside of the outlet its status, and offers a place to a player that outlives it.
+#[test]
+fn a_hidden_route_neither_tells_its_status_nor_keeps_what_moves_with_the_route() {
+    const STATUS: PortalKey = PortalKey::new("status");
+    const PLAYER: PortalKey = PortalKey::new("player");
+    let nav: Rc<RefCell<Option<Navigator<DemoRoute>>>> = Rc::new(RefCell::new(None));
+    let kept = Rc::clone(&nav);
+    let mut surface = ReactiveSurface::new(SurfaceId::new(77, 0), move || {
+        let outlet = RouterProvider::new(DemoRoute::Normal(1), move |route| {
+            *kept.borrow_mut() = Some(use_router::<DemoRoute>());
+            let path = route.to_path();
+            Node::new()
+                .child(Node::new().test_id(format!("place{path}")).child(PortalTarget::new(PLAYER)))
+                .child(Portal::new(STATUS, Node::new().test_id(path)))
+        })
+        .retention(RetentionPolicy::KeepAlive(RetainPolicy::new(3)));
+        Node::new()
+            .child(outlet)
+            .child(Node::new().test_id("bar").child(PortalTarget::new(STATUS)))
+            .child(Portal::new(PLAYER, Node::new().test_id("player")))
+    });
+    surface.reconcile(FrameId(1));
+    let check = |surface: &ReactiveSurface, path: &str| {
+        let store = surface.store();
+        let bar = store.find_by_test_id("bar").expect("bar");
+        let shown: Vec<_> = store.children(bar).iter().map(|&id| store.row::<DebugId>(id).test_id().to_owned()).collect();
+        assert_eq!(shown, [path]);
+        let player = store.find_by_test_id("player").expect("player");
+        assert_eq!(store.parent(player), store.find_by_test_id(&format!("place{path}")), "at {path}");
+    };
+    check(&surface, "/normal/1");
+    let nav = nav.borrow().expect("router");
+    for (frame, number) in [(2, Some(2)), (4, Some(3)), (6, None), (8, None), (10, Some(4))] {
+        surface.run_in_runtime(|| match number {
+            Some(number) => nav.push(DemoRoute::Normal(number)).map(drop).unwrap(),
+            None => nav.pop().map(drop).unwrap(),
+        });
+        surface.reconcile(FrameId(frame));
+        check(&surface, ["/normal/2", "/normal/3", "/normal/2", "/normal/1", "/normal/4"][frame as usize / 2 - 1]);
     }
 }
