@@ -21,7 +21,7 @@ use super::super::{
     tty::DevLogSink,
     ws::{DevWsHub, WsHubEvent},
 };
-use crate::source::SharedSources;
+use crate::source::{SharedSources, Show};
 
 const PAGE: &str = r#"fn page() -> impl View {
     view! {
@@ -504,7 +504,17 @@ impl Daemon {
             let ok = built.send(why.unwrap_or_default().to_owned()).is_ok();
             BuildOutcome::ok(ok, None)
         };
-        let watch_loop = std::thread::spawn(move || run_watch_loop(state, build, || {}, || None));
+        let prepared = state.prepare();
+        let watch_loop = std::thread::spawn(move || run_watch_loop(prepared, build, || {}, || None));
+        // Wait until the watcher is armed and the select loop is draining triggers.
+        let (ready_tx, ready_rx) = bounded(1);
+        triggers
+            .send(WatchTrigger::Show(Show::EndPreview { reply: ready_tx }))
+            .unwrap();
+        let _ = ready_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("watch loop ready")
+            .unwrap();
         Self {
             app,
             coord,

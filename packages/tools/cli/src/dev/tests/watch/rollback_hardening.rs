@@ -99,7 +99,8 @@ fn h1_editor_save_during_build_is_preserved_while_variant_rolls_back() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
 
     let (in_build_tx, in_build_rx) = bounded::<()>(1);
     let (release_tx, release_rx) = bounded::<()>(1);
@@ -222,7 +223,8 @@ fn h2_rollback_preserves_live_tier1_edits_in_same_file() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
 
     let handle = std::thread::spawn(move || {
         run_watch_loop(
@@ -367,7 +369,8 @@ fn m5_preexisting_web_failure_does_not_block_desktop_variant() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
 
     let handle = std::thread::spawn(move || {
         run_watch_loop(
@@ -443,7 +446,8 @@ fn low_queued_force_rebuild_with_web_failure_still_rolls_back_variant() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
 
     let (built0_tx, built0_rx) = bounded::<()>(1);
     let src_cb = src.clone();
@@ -566,7 +570,8 @@ fn footer() -> impl View {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
 
     let (in_build_tx, in_build_rx) = bounded::<()>(1);
     let (release_tx, release_rx) = bounded::<()>(1);

@@ -86,7 +86,8 @@ fn c1_new_edit_during_build_keeps_newer_edit_when_variant_rolls_back() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
 
     let (in_build_tx, in_build_rx) = bounded::<()>(1);
     let (release_tx, release_rx) = bounded::<()>(1);
@@ -215,14 +216,19 @@ fn c1_user_undo_during_build_does_not_undo_earlier_unrelated_step() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
 
     let (in_build_tx, in_build_rx) = bounded::<()>(1);
     let (release_tx, release_rx) = bounded::<()>(1);
     let handle = std::thread::spawn(move || {
         run_watch_loop(
             state,
-            move |_gen, _files, _tier, _why, _remap: &BuildRemap| {
+            move |_gen, files, _tier, _why, _remap: &BuildRemap| {
+                // The system can report the earlier edit first. That build is not about the variant.
+                if !files.iter().any(|file| file.ends_with("card.rs")) {
+                    return BuildOutcome::ok(true, None);
+                }
                 let _ = in_build_tx.send(());
                 let _ = release_rx.recv_timeout(Duration::from_secs(5));
                 BuildOutcome::failed("E0412: broken variant")
@@ -241,7 +247,9 @@ fn c1_user_undo_during_build_does_not_undo_earlier_unrelated_step() {
         .unwrap()
         .unwrap();
 
-    // Apply an earlier valid edit to `other.rs` BEFORE the variant step.
+    // Apply an earlier valid edit to `other.rs` BEFORE the variant step, and flush its build
+    // before `AddVariant` writes `card.rs` so the OS watcher event for `other.rs` cannot run
+    // concurrently and adopt `card.rs` into `Live`'s snapshot.
     let other_p = src.join("other.rs").canonicalize().unwrap();
     let other_v2 = "fn helper() -> &'static str {\n    \"v2\"\n}\n";
     let patch = nativeview_edit::Patch::between(OTHER_SRC, other_v2);
@@ -252,6 +260,18 @@ fn c1_user_undo_during_build_does_not_undo_earlier_unrelated_step() {
             path: other_p.clone(),
             patch,
         }])
+        .unwrap();
+    let (settle_tx, settle_rx) = bounded(1);
+    triggers
+        .send(WatchTrigger::Show(Show::Saved {
+            paths: vec![other_p.clone()],
+            reply: settle_tx,
+            verify: VerifyMode::None,
+        }))
+        .unwrap();
+    let _ = settle_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("other.rs settled")
         .unwrap();
 
     // Start `AddVariant` (pushes step 2 on top of step 1).
@@ -330,7 +350,8 @@ fn c1_two_coalesced_variants_in_one_failed_build_both_roll_back() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
 
     let (in_b0_tx, in_b0_rx) = bounded::<()>(1);
     let (release_b0_tx, release_b0_rx) = bounded::<()>(1);
@@ -485,7 +506,8 @@ fn h1_valid_save_before_failed_variant_still_triggers_follow_up_build() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
 
     let (build_tx, build_rx) = unbounded::<(usize, String)>();
     let builds = Arc::new(AtomicUsize::new(0));
@@ -592,7 +614,8 @@ fn h8_web_build_failure_rolls_back_variant_even_when_native_succeeds() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
 
     let builds = Arc::new(AtomicUsize::new(0));
     let builds_cb = Arc::clone(&builds);

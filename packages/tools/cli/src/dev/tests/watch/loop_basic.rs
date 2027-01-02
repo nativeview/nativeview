@@ -132,7 +132,8 @@ fn force_scan_and_force_rebuild_in_same_window_both_complete() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
     let (built_tx, built_rx) = unbounded();
     let coord_b = Arc::clone(&coord);
     let handle = std::thread::spawn(move || {
@@ -209,7 +210,8 @@ fn saved_followed_by_preview_in_same_window_preserves_order() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop(
             state,
@@ -293,7 +295,8 @@ fn failed_initial_web_build_and_tier1_web_sync_track_web_base_independently() {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
     let (build_tx, build_rx) = unbounded::<(u64, u64, Vec<u8>, HashMap<String, Vec<u8>>)>();
     let (web_sync_tx, web_sync_rx) = unbounded::<()>();
     let handle = std::thread::spawn(move || {
@@ -446,7 +449,8 @@ fn open_and_refreshed_web_tabs_both_receive_and_accept_exact_remap_across_tier1_
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
     let hub_build = Arc::clone(&hub);
     let (web_sync_tx, web_sync_rx) = unbounded::<()>();
     let handle = std::thread::spawn(move || {
@@ -619,7 +623,8 @@ fn page() -> impl View {
         trigger_rx,
         skia_ready_tx: bounded(1).0,
         dev_log: DevLogSink::console(),
-    };
+    }
+    .prepare();
     let build_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let build_count_cb = Arc::clone(&build_count);
     let handle = std::thread::spawn(move || {

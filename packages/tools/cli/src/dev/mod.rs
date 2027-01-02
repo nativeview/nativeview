@@ -445,10 +445,6 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     if initial_ok {
         start_pair_server();
     }
-    {
-        let info = session_info.lock().unwrap_or_else(|e| e.into_inner());
-        session_files.append_event(&info.ready_event());
-    }
 
     let force_tier2_for_web =
         web::should_force_tier2_for_web(&web_topology, desktop_enabled, suppress_auto_web);
@@ -484,7 +480,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         }
     };
 
-    let watch_state = WatchLoopState {
+    let verify_ws_hub = Arc::clone(&ws_hub);
+    let prepared_watch = WatchLoopState {
         workspace_root: app.workspace_root.clone(),
         watch_roots,
         web_asset_paths,
@@ -499,7 +496,12 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         trigger_rx,
         skia_ready_tx,
         dev_log: Arc::clone(&dev_log),
-    };
+    }
+    .prepare();
+    {
+        let info = session_info.lock().unwrap_or_else(|e| e.into_inner());
+        session_files.append_event(&info.ready_event());
+    }
 
     let launch_ctx = launch::DevLaunchContext {
         app: app.clone(),
@@ -533,7 +535,6 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         );
     }
 
-    let verify_ws_hub = Arc::clone(&watch_state.ws_hub);
     let bg_verifier =
         verify::BgVerifier::cargo_check(app.clone(), sdk_root.clone(), web_topology.clone())
             .with_on_start(move || {
@@ -548,7 +549,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             .as_ref()
             .expect("validated sdk_root for desktop preview");
         let mut watch_slot = Some((
-            watch_state,
+            prepared_watch,
             build_once,
             start_pair_server,
             sync_standalone_web,
@@ -591,7 +592,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     } else {
         let _tty_guard = tty::spawn_tty_shortcuts(launch_ctx, trigger_tx, Arc::clone(&shutdown));
         run_watch_loop_with_verifier(
-            watch_state,
+            prepared_watch,
             build_once,
             start_pair_server,
             sync_standalone_web,

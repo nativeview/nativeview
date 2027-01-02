@@ -111,11 +111,38 @@ impl BuildOutcome {
     }
 }
 
+/// Watch-loop state whose initial build snapshot has already been adopted into [`Live`] and
+/// `coord.sources()`, preventing DevTools `SourceRequest` races before the loop thread starts.
+pub(crate) struct PreparedWatchLoop {
+    state: WatchLoopState,
+    live: Live,
+    last_tier2_fingerprint: Option<u64>,
+}
+
+impl WatchLoopState {
+    /// Synchronously adopts `initial_snapshot` into [`Live`] and `coord.sources()` before the
+    /// watch loop runs or is spawned on a background thread.
+    pub(crate) fn prepare(mut self) -> PreparedWatchLoop {
+        let initial_snapshot = std::mem::take(&mut self.initial_snapshot);
+        let mut live = Live::new(&self.workspace_root, self.coord.sources());
+        if let Some(ref hash) = self.initial_outcome.web_hash {
+            live.adopt_web_snapshot(hash, &initial_snapshot);
+        }
+        if self.initial_outcome.native_ok {
+            live.adopt_native_snapshot(1, initial_snapshot);
+        } else {
+            live.record_failed(initial_snapshot);
+        }
+        let last_tier2_fingerprint = Some(self.coord.sources().lock().content_fingerprint());
+        PreparedWatchLoop { state: self, live, last_tier2_fingerprint }
+    }
+}
+
 /// Runs the blocking `notify` + `ForceScan` watch loop for `nv dev`, dispatching Tier-1 `view!`
 /// hot-patches or Tier-2 incremental rebuilds.
 #[cfg(test)]
 pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
-    state: WatchLoopState,
+    state: PreparedWatchLoop,
     build_once: FBuild,
     start_pair_server: FPair,
     sync_standalone_web: FWebSync,
@@ -136,7 +163,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
 /// Like [`run_watch_loop`], wiring an explicit debounced [`BgVerifier`] for Tier-1 structural
 /// edits (real verify-only `cargo check` in `nv dev`, injectable mocks in unit tests).
 pub(crate) fn run_watch_loop_with_verifier<FBuild, FPair, FWebSync>(
-    state: WatchLoopState,
+    state: PreparedWatchLoop,
     build_once: FBuild,
     start_pair_server: FPair,
     sync_standalone_web: FWebSync,
@@ -146,15 +173,20 @@ pub(crate) fn run_watch_loop_with_verifier<FBuild, FPair, FWebSync>(
     FPair: Fn(),
     FWebSync: Fn() -> Option<String>,
 {
+    let PreparedWatchLoop {
+        state,
+        mut live,
+        mut last_tier2_fingerprint,
+    } = state;
     let WatchLoopState {
-        workspace_root,
+        workspace_root: _,
         watch_roots,
         web_asset_paths,
         excluded_dirs,
         force_tier2_for_web,
         sync_standalone_web_on_tier1,
         initial_outcome,
-        initial_snapshot,
+        initial_snapshot: _,
         ws_hub,
         pair_tx_slot,
         coord,
@@ -167,23 +199,12 @@ pub(crate) fn run_watch_loop_with_verifier<FBuild, FPair, FWebSync>(
     let mut web_was_failing = initial_outcome.web_error.is_some();
     let mut last_build_outcome = initial_outcome.clone();
     let mut last_build_prev_web_failed = initial_outcome.web_error.is_some();
-    let mut live = Live::new(&workspace_root, coord.sources());
     let tier1 = Tier1 {
         ws_hub,
         pair_tx_slot: Arc::clone(&pair_tx_slot),
         coord: Arc::clone(&coord),
         dev_log: Arc::clone(&dev_log),
     };
-    if let Some(ref hash) = initial_outcome.web_hash {
-        live.adopt_web_snapshot(hash, &initial_snapshot);
-    }
-    if initial_outcome.native_ok {
-        live.adopt_native_snapshot(1, initial_snapshot);
-    } else {
-        live.record_failed(initial_snapshot);
-    }
-    let mut last_tier2_fingerprint: Option<u64> =
-        Some(coord.sources().lock().content_fingerprint());
 
     let sync_web_after_tier1 = |live: &mut Live, changed: &[PathBuf]| {
         if sync_standalone_web_on_tier1 {

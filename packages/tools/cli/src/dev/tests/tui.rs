@@ -500,7 +500,8 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
         trigger_rx,
         skia_ready_tx,
         dev_log: Arc::clone(&dev_log),
-    };
+    }
+    .prepare();
 
     assert!(
         !shot_path.exists(),

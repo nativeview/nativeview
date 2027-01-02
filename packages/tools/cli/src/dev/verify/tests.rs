@@ -208,9 +208,10 @@ fn tier1_structural_edit_replies_fast_and_bg_verify_pass_avoids_swap() {
         });
     });
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             move |_, _, _, _, _: &BuildRemap| {
                 tier2_cb.fetch_add(1, Ordering::SeqCst);
                 BuildOutcome::ok(true, None)
@@ -295,9 +296,10 @@ fn tier1_structural_edit_bg_verify_failure_rolls_back_and_rebroadcasts() {
         Err("app/src/app.rs:8:13: E0425: cannot find value `Ghost`".to_owned())
     });
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             |_, _, _, _, _| BuildOutcome::ok(true, None),
             || {},
             || None,
@@ -372,9 +374,10 @@ fn stale_inflight_verify_failure_is_ignored_when_newer_fix_lands() {
         }
     });
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             |_, _, _, _, _| BuildOutcome::ok(true, None),
             || {},
             || None,
@@ -448,9 +451,10 @@ fn host_needs_build_fallback_tier2_failure_rolls_back_pending_step() {
     let verifier = BgVerifier::with_fn(Duration::from_secs(60), |_ctx| Ok(()));
     let (fallback_ran_tx, fallback_ran_rx) = bounded::<()>(1);
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             move |_, _, _, _, _: &BuildRemap| {
                 let _ = fallback_ran_tx.send(());
                 BuildOutcome::failed("E0412: fallback Tier-2 rejected structural edit")
@@ -525,9 +529,10 @@ fn tier1_bg_fallback_to_tier2_replies_immediately_and_rolls_back_on_build_failur
     let (release_build_tx, release_build_rx) = bounded::<()>(1);
     let verifier = BgVerifier::with_fn(Duration::from_secs(60), |_| Ok(()));
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             move |_, _, _, _, _: &BuildRemap| {
                 let _ = build_started_tx.try_send(());
                 let _ = release_build_rx.recv_timeout(Duration::from_secs(5));
@@ -609,9 +614,10 @@ fn force_rebuild_drains_pending_bg_steps_and_rolls_back_on_failure() {
     let mut h = WatchHarness::new("crit2a-force-rebuild", false);
     let verifier = BgVerifier::with_fn(Duration::from_secs(60), |_| Ok(()));
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             |_, _, _, _, _| BuildOutcome::failed("E0425: broken structural edit"),
             || {},
             || None,
@@ -677,9 +683,10 @@ fn failed_external_tier2_rebuild_rearms_pending_bg_steps() {
         Err("E0425: rearmed bg check caught broken edit".to_owned())
     });
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             move |_, _, _, _, _| {
                 let _ = ext_build_tx.try_send(());
                 BuildOutcome::failed("E0308: external edit in other.rs failed")
@@ -847,9 +854,10 @@ fn rollback_clears_active_preview_and_syncs_standalone_web() {
         Err("E0425: broken insert".to_owned())
     });
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             |_, _, _, _, _| BuildOutcome::ok(true, Some("web-v2".into())),
             || {},
             move || {
@@ -1090,9 +1098,10 @@ fn undo_then_redo_of_structural_edit_re_verifies_and_rolls_back() {
         Err("E0425: redone broken structural edit".to_owned())
     });
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             |_, _, _, _, _| BuildOutcome::ok(true, None),
             || {},
             || None,
@@ -1154,9 +1163,10 @@ fn non_structural_followup_edit_joins_pending_batch_for_atomic_rollback() {
         Err("E0425: follow-up broke build".to_owned())
     });
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             |_, _, _, _, _| BuildOutcome::ok(true, None),
             || {},
             || None,
@@ -1226,9 +1236,10 @@ fn stale_tier2_failure_does_not_falsely_roll_back_later_fsevents_tier1_edit() {
         Ok(())
     });
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             |_, _, _, _, _| BuildOutcome::failed("E0425: extract failed"),
             || {},
             || None,
@@ -1414,9 +1425,10 @@ fn standalone_non_structural_tier2_fallback_is_not_rolled_back() {
     let (build_ran_tx, build_ran_rx) = bounded::<()>(1);
     let verifier = BgVerifier::with_fn(Duration::from_secs(60), |_| Ok(()));
 
+    let state = h.state.prepare();
     let handle = std::thread::spawn(move || {
         run_watch_loop_with_verifier(
-            h.state,
+            state,
             move |_, _, _, _, _| {
                 let _ = build_ran_tx.try_send(());
                 BuildOutcome::failed("E0425: unknown expr")
