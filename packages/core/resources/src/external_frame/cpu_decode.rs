@@ -2,6 +2,7 @@
 //! `NV12`, 10-bit MSB-aligned bi-planar `P010` with HLG/PQ soft tone-mapping, and tri-planar
 //! `YUV420_888` across Rec.601 / Rec.709 / BT.2020 full and video quantization ranges).
 
+use nativeview_abi::num::linear_to_srgb_f32;
 use nativeview_abi::codec::ByteReader;
 
 use super::{
@@ -83,16 +84,6 @@ fn clamp_u8(v: f32) -> u8 {
     v.round().clamp(0.0, 255.0) as u8
 }
 
-#[inline]
-fn linear_to_srgb(v: f32) -> f32 {
-    let x = v.clamp(0.0, 1.0);
-    if x <= 0.003_130_8 {
-        12.92 * x
-    } else {
-        1.055 * x.powf(1.0 / 2.4) - 0.055
-    }
-}
-
 /// ITU-R BT.2100 ST 2084 PQ EOTF normalized to SDR diffuse white (`203` nits, peak `10_000 / 203`).
 #[inline]
 fn pq_eotf_sdr_units(v: f32) -> f32 {
@@ -139,9 +130,9 @@ fn tonemap_linear_hdr_to_srgb_bgra8(r: f32, g: f32, b: f32, peak_white: f32) -> 
     let mapped_peak = (peak * (1.0 + peak * inv_wp2)) / (1.0 + peak);
     let scale = mapped_peak / peak;
     [
-        clamp_u8(linear_to_srgb(b * scale) * 255.0),
-        clamp_u8(linear_to_srgb(g * scale) * 255.0),
-        clamp_u8(linear_to_srgb(r * scale) * 255.0),
+        clamp_u8(linear_to_srgb_f32(b * scale) * 255.0),
+        clamp_u8(linear_to_srgb_f32(g * scale) * 255.0),
+        clamp_u8(linear_to_srgb_f32(r * scale) * 255.0),
         255,
     ]
 }
@@ -213,7 +204,7 @@ fn decode_p010(frame: &ExternalFrame, guard: &super::CpuPlanesGuard<'_>, w: usiz
             tonemap_linear_hdr_to_srgb_bgra8(hlg_inv_oetf_sdr_units(r), hlg_inv_oetf_sdr_units(g), hlg_inv_oetf_sdr_units(b), 1000.0 / 203.0)
         }),
         FrameTransfer::Linear => decode_p010_rows(&layout, dst, |r, g, b| {
-            [clamp_u8(linear_to_srgb(b) * 255.0), clamp_u8(linear_to_srgb(g) * 255.0), clamp_u8(linear_to_srgb(r) * 255.0), 255]
+            [clamp_u8(linear_to_srgb_f32(b) * 255.0), clamp_u8(linear_to_srgb_f32(g) * 255.0), clamp_u8(linear_to_srgb_f32(r) * 255.0), 255]
         }),
         FrameTransfer::Srgb | FrameTransfer::Unspecified => decode_p010_rows(&layout, dst, |r, g, b| {
             [clamp_u8(b * 255.0), clamp_u8(g * 255.0), clamp_u8(r * 255.0), 255]

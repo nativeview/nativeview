@@ -1,19 +1,8 @@
 //! Pure, bounds-checked, zero-unsafe SFNT / TrueType Collection (TTC) inspection and single-face
 //! extraction helpers (`wasm32`-clean).
 
+use nativeview_abi::codec::{read_be_u16, read_be_u32};
 use crate::font::FontFormat;
-
-#[inline]
-fn read_be_u16(bytes: &[u8], off: usize) -> Option<u16> {
-    let s = bytes.get(off..off.checked_add(2)?)?;
-    Some(u16::from_be_bytes([s[0], s[1]]))
-}
-
-#[inline]
-fn read_be_u32(bytes: &[u8], off: usize) -> Option<u32> {
-    let s = bytes.get(off..off.checked_add(4)?)?;
-    Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
-}
 
 fn sfnt_table_dir_offset(bytes: &[u8], face_index: u32) -> Option<usize> {
     if bytes.get(0..4) == Some(b"ttcf") {

@@ -2,6 +2,7 @@
 //! optional centroid-anchored pan [`MotionValue`]s from pinch/rotation gestures with log-scale
 //! rubber-band overscale, velocity handoff, spring settle on release, and `ReducedMotion` snap.
 
+use super::controller::DeferredCalls;
 use std::rc::Rc;
 
 use nativeview_physics::{RubberBandSpec, SpringSpec};
@@ -50,21 +51,8 @@ impl Default for PinchZoomState {
 /// Callback invoked on pinch-zoom lifecycle transitions.
 pub type PinchZoomCallback = Rc<dyn Fn(&PinchZoomState)>;
 
-/// Deferred pinch-zoom callbacks run after releasing any `RefCell` borrow (re-entrancy safe).
-#[must_use]
-pub(crate) struct PinchZoomCalls {
-    calls: [Option<PinchZoomCallback>; 2],
-    state: PinchZoomState,
-}
-
-impl PinchZoomCalls {
-    #[inline] fn none() -> Self { Self { calls: [None, None], state: PinchZoomState::default() } }
-    pub(crate) fn run(self, still_active: impl Fn() -> bool) {
-        let [first, second] = self.calls;
-        let ran = first.inspect(|f| f(&self.state)).is_some();
-        if let Some(f) = second && (!ran || still_active()) { f(&self.state); }
-    }
-}
+/// The [`DeferredCalls`] of a pinch or a rotation.
+pub(crate) type PinchZoomCalls = DeferredCalls<PinchZoomState>;
 
 /// Configuration for `.pinch_zoom(...)` / [`PinchZoomController`].
 #[derive(Debug, Clone, Copy, PartialEq)]

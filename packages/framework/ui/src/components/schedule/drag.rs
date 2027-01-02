@@ -3,8 +3,8 @@
 
 use nativeview_i18n::CalendarDate;
 
-use crate::components::date::input::{add_days, days_from_civil};
-use crate::components::schedule::layout::{is_spanning_header_event, timeline_window_bounds};
+use crate::components::date::input::add_days;
+use crate::components::schedule::layout::{day_diff, is_spanning_header_event, timeline_window_bounds};
 use crate::components::schedule::types::{
     DEFAULT_MIN_DURATION_MINUTES, DayTimeline, ScheduleDragMode, ScheduleDragSession,
 };
@@ -22,11 +22,6 @@ pub struct ScheduleDragPreview {
     pub end_min: u16,
     /// `true` when the dragged event is currently over the all-day drop strip.
     pub all_day: bool,
-}
-
-#[inline]
-fn day_diff(a: CalendarDate, b: CalendarDate) -> i64 {
-    days_from_civil(b) - days_from_civil(a)
 }
 
 /// Snaps `minute` to the nearest `snap_minutes` increment inside `[min_m, max_m]`.

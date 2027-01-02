@@ -1,6 +1,7 @@
 //! Shared internal uniform-row virtual window helper for `TreeView` and `CodeEditor`, backed by
 //! `nativeview_virtual_list::{LinearLayout, SizeModel, Px16, Px16Sum, ScrollAlign}`.
 
+pub use nativeview_abi::num::next_nonzero_u32 as next_nonzero_seq;
 use nativeview_reactive::StoredValue;
 use nativeview_virtual_list::{
     IndexCatalog, LinearLayout, PlacedItem, Px16, Px16Sum, ScrollAlign, SizeModel,
@@ -122,13 +123,6 @@ impl UniformVirtualWindow {
                 .map_or(cur_scroll, Px16Sum::to_f64)
         })
     }
-}
-
-/// Returns the next non-zero monotonic sequence token (`0` wraps to `1`).
-#[inline]
-pub fn next_nonzero_seq(seq: u32) -> u32 {
-    let next = seq.wrapping_add(1);
-    if next == 0 { 1 } else { next }
 }
 
 /// Clamps non-finite or negative viewport extents to `0.0`.

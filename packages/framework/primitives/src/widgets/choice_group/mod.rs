@@ -25,8 +25,6 @@ pub use nav::{
 };
 
 #[cfg(feature = "button")]
-use std::borrow::Cow;
-#[cfg(feature = "button")]
 use std::rc::Rc;
 
 #[cfg(feature = "button")]
@@ -50,14 +48,6 @@ use nativeview_view::{
 use crate::focus::Orientation;
 #[cfg(feature = "button")]
 use crate::pressable::{PressActivationKeys, Pressable, matches_activation_keys};
-
-#[cfg(feature = "button")]
-fn slot_or_default(slot: OptTextProp, fallback: &'static str) -> OptTextProp {
-    match slot {
-        OptTextProp::Static(None) => OptTextProp::Static(Some(Cow::Borrowed(fallback))),
-        other => other,
-    }
-}
 
 #[cfg(feature = "button")]
 fn aria_orientation(orientation: Orientation) -> AriaOrientation {
@@ -100,7 +90,7 @@ fn build_group_container(
         .node_ref(node_ref)
         .debug_id(id)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, default_slot))
+        .data_slot(data_slot.or_static(default_slot))
         .aria(
             AriaProps::new()
                 .role(role.container_role())
@@ -438,7 +428,7 @@ pub fn Item(
         .activation_keys(PressActivationKeys::None)
         .id(id)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "choice-group-item"))
+        .data_slot(data_slot.or_static("choice-group-item"))
         .accessibility_label(accessibility_label)
         .aria_controls(aria_controls)
         .class(class)

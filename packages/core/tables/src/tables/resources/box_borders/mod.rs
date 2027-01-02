@@ -9,6 +9,7 @@ mod dash;
 mod masks;
 mod stripe;
 mod view;
+pub(super) use nativeview_abi::num::finite_non_neg_f32 as sanitize_non_neg;
 pub use dash::{DashAlign, DashPattern, StrokeCap};
 pub use masks::{BorderSideMask, RingFlags};
 pub use stripe::{EdgeStripe, EdgeStripeSide, ResolvedEdgeStripe};
@@ -38,11 +39,6 @@ pub const SEM_SLOT_LEFT: usize = 3;
 pub const SEM_SLOT_RING: usize = 4;
 /// Semantic color slot index for focus ring offset color.
 pub const SEM_SLOT_RING_OFFSET: usize = 5;
-
-#[inline(always)]
-pub(super) fn sanitize_non_neg(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
-}
 
 /// Outward paint/damage expansion beyond a node's border box caused by a decoupled focus ring.
 /// Returns `0.0` when `inset` is true or `width` is non-positive/non-finite.

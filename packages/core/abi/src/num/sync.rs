@@ -187,6 +187,14 @@ pub fn set_offline_flag(slot: &mut bool, rev: &mut u64, offline: bool) {
     *rev = rev.wrapping_add(1);
 }
 
+/// The sequence token after `seq`, never `0` (which stands for "none").
+#[must_use]
+#[inline]
+pub const fn next_nonzero_u32(seq: u32) -> u32 {
+    let next = seq.wrapping_add(1);
+    if next == 0 { 1 } else { next }
+}
+
 /// Allocates the next non-zero `u32` identifier from an atomic counter (skipping wrap-around `0`).
 #[must_use]
 #[inline]

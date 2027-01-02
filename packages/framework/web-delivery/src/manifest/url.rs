@@ -1,6 +1,7 @@
 //! URL resolution, HTML preload tag formatting, RFC 8288 Link URI escaping, and byte formatting
 //! helpers shared by [`crate::manifest`] and [`crate::boot_plan`].
 
+pub(crate) use nativeview_codec::html_entity::escaped as escape_attr;
 use crate::manifest::AssetRecord;
 
 pub use nativeview_codec::web_url::{
@@ -66,14 +67,6 @@ pub(crate) fn format_wasm_preload_tag(
         None => format!("<link rel=\"preload\" href=\"{escaped}\" as=\"fetch\" crossorigin>"),
     };
     (href, escaped, tag)
-}
-
-pub(crate) fn escape_attr(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 /// Normalizes a public URL `base_path` into a root-relative prefix (either `""` for root or

@@ -5,7 +5,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
-use nativeview_interop::traits::{Locale, try_use_trait};
 use nativeview_reactive::{
     Callback, CopyProp, LocalSignal, Memo, provide_context, try_use_context, untrack,
 };
@@ -424,11 +423,7 @@ impl SidebarContext {
     /// direction.
     #[inline]
     pub fn is_rtl(&self) -> bool {
-        match self.direction.get() {
-            Some(LayoutDirection::Rtl) => true,
-            Some(LayoutDirection::Ltr) => false,
-            None => try_use_trait::<Locale>().is_some_and(|l| l.is_rtl()),
-        }
+        crate::direction::is_rtl(self.direction.get())
     }
 
     /// Memoized visible anchor owning the active gliding indicator right now

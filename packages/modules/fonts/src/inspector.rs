@@ -3,6 +3,7 @@
 //! Reads SFNT `head`, `name`, `OS/2`, and `fvar` tables with checked bounds and arithmetic so
 //! arbitrary untrusted bytes never panic.
 
+use nativeview_abi::codec::{read_be_u16, read_be_u32};
 use crate::spec::{FontAxis, FontFormat, FontMetadata, FontStyle};
 
 /// Errors produced by [`validate_font_container`] and [`inspect_font`].
@@ -13,18 +14,6 @@ pub enum FontInspectError {
     TruncatedHeader,
     InvalidFaceIndex,
     CorruptTableDirectory,
-}
-
-#[inline]
-fn be_u16(b: &[u8], off: usize) -> Option<u16> {
-    let s = b.get(off..off.checked_add(2)?)?;
-    Some(u16::from_be_bytes([s[0], s[1]]))
-}
-
-#[inline]
-fn be_u32(b: &[u8], off: usize) -> Option<u32> {
-    let s = b.get(off..off.checked_add(4)?)?;
-    Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
 }
 
 #[inline]
@@ -58,7 +47,7 @@ pub fn validate_font_container(bytes: &[u8]) -> Result<FontFormat, FontInspectEr
     match fmt {
         FontFormat::Unknown => Err(FontInspectError::UnrecognizedFormat),
         FontFormat::TrueType | FontFormat::OpenType => {
-            let num_tables = be_u16(bytes, 4).ok_or(FontInspectError::TruncatedHeader)?;
+            let num_tables = read_be_u16(bytes, 4).ok_or(FontInspectError::TruncatedHeader)?;
             let dir_end = 12usize
                 .checked_add(usize::from(num_tables).checked_mul(16).ok_or(FontInspectError::CorruptTableDirectory)?)
                 .ok_or(FontInspectError::CorruptTableDirectory)?;
@@ -68,11 +57,11 @@ pub fn validate_font_container(bytes: &[u8]) -> Result<FontFormat, FontInspectEr
             Ok(fmt)
         }
         FontFormat::TrueTypeCollection => {
-            let num_fonts = be_u32(bytes, 8).ok_or(FontInspectError::TruncatedHeader)?;
+            let num_fonts = read_be_u32(bytes, 8).ok_or(FontInspectError::TruncatedHeader)?;
             if num_fonts == 0 || bytes.len() < 16 {
                 return Err(FontInspectError::TruncatedHeader);
             }
-            let first_off = be_u32(bytes, 12).ok_or(FontInspectError::TruncatedHeader)? as usize;
+            let first_off = read_be_u32(bytes, 12).ok_or(FontInspectError::TruncatedHeader)? as usize;
             if first_off >= bytes.len() {
                 return Err(FontInspectError::TruncatedHeader);
             }
@@ -101,7 +90,7 @@ struct TableDir<'a> {
 
 impl<'a> TableDir<'a> {
     fn open(bytes: &'a [u8], offset_table: usize) -> Result<Self, FontInspectError> {
-        let num_tables = be_u16(bytes, offset_table.checked_add(4).ok_or(FontInspectError::TruncatedHeader)?)
+        let num_tables = read_be_u16(bytes, offset_table.checked_add(4).ok_or(FontInspectError::TruncatedHeader)?)
             .ok_or(FontInspectError::TruncatedHeader)?;
         let records_start = offset_table.checked_add(12).ok_or(FontInspectError::TruncatedHeader)?;
         let records_len = usize::from(num_tables)
@@ -125,8 +114,8 @@ impl<'a> TableDir<'a> {
         for i in 0..usize::from(self.num_tables) {
             let rec = base.checked_add(i.checked_mul(16)?)?;
             if self.data.get(rec..rec + 4) == Some(tag.as_slice()) {
-                let off = be_u32(self.data, rec + 8)? as usize;
-                let len = be_u32(self.data, rec + 12)? as usize;
+                let off = read_be_u32(self.data, rec + 8)? as usize;
+                let len = read_be_u32(self.data, rec + 12)? as usize;
                 let end = off.checked_add(len)?;
                 return self.data.get(off..end);
             }
@@ -173,8 +162,8 @@ fn decode_mac_roman(raw: &[u8]) -> Option<String> {
 }
 
 fn read_name_id(name_table: &[u8], target_id: u16) -> Option<String> {
-    let count = be_u16(name_table, 2)?;
-    let storage_off = be_u16(name_table, 4)? as usize;
+    let count = read_be_u16(name_table, 2)?;
+    let storage_off = read_be_u16(name_table, 4)? as usize;
     if storage_off > name_table.len() {
         return None;
     }
@@ -188,15 +177,15 @@ fn read_name_id(name_table: &[u8], target_id: u16) -> Option<String> {
         if rec + 12 > name_table.len() {
             break;
         }
-        let platform_id = be_u16(name_table, rec)?;
-        let encoding_id = be_u16(name_table, rec + 2)?;
-        let language_id = be_u16(name_table, rec + 4)?;
-        let name_id = be_u16(name_table, rec + 6)?;
+        let platform_id = read_be_u16(name_table, rec)?;
+        let encoding_id = read_be_u16(name_table, rec + 2)?;
+        let language_id = read_be_u16(name_table, rec + 4)?;
+        let name_id = read_be_u16(name_table, rec + 6)?;
         if name_id != target_id {
             continue;
         }
-        let length = be_u16(name_table, rec + 8)? as usize;
-        let offset = be_u16(name_table, rec + 10)? as usize;
+        let length = read_be_u16(name_table, rec + 8)? as usize;
+        let offset = read_be_u16(name_table, rec + 10)? as usize;
         let Some(start) = storage_off.checked_add(offset) else {
             continue;
         };
@@ -238,13 +227,13 @@ fn fixed_16_16(raw: i32) -> f32 {
 }
 
 fn parse_fvar_axes(fvar: &[u8], name_table: Option<&[u8]>) -> Vec<FontAxis> {
-    let Some(axes_off) = be_u16(fvar, 4).map(usize::from) else {
+    let Some(axes_off) = read_be_u16(fvar, 4).map(usize::from) else {
         return Vec::new();
     };
-    let Some(axis_count) = be_u16(fvar, 8).map(usize::from) else {
+    let Some(axis_count) = read_be_u16(fvar, 8).map(usize::from) else {
         return Vec::new();
     };
-    let Some(axis_size) = be_u16(fvar, 10).map(usize::from) else {
+    let Some(axis_size) = read_be_u16(fvar, 10).map(usize::from) else {
         return Vec::new();
     };
     if axis_size < 20 || axis_count == 0 {
@@ -264,7 +253,7 @@ fn parse_fvar_axes(fvar: &[u8], name_table: Option<&[u8]>) -> Vec<FontAxis> {
             be_i32(fvar, off + 4),
             be_i32(fvar, off + 8),
             be_i32(fvar, off + 12),
-            be_u16(fvar, off + 18),
+            read_be_u16(fvar, off + 18),
         ) else {
             break;
         };
@@ -308,14 +297,14 @@ pub fn inspect_font_face(bytes: &[u8], face_index: u32) -> Result<FontMetadata, 
     }
 
     let sfnt_offset = if format == FontFormat::TrueTypeCollection {
-        let num_fonts = be_u32(bytes, 8).ok_or(FontInspectError::TruncatedHeader)?;
+        let num_fonts = read_be_u32(bytes, 8).ok_or(FontInspectError::TruncatedHeader)?;
         if face_index >= num_fonts {
             return Err(FontInspectError::InvalidFaceIndex);
         }
         let table_pos = 12usize
             .checked_add((face_index as usize).checked_mul(4).ok_or(FontInspectError::InvalidFaceIndex)?)
             .ok_or(FontInspectError::InvalidFaceIndex)?;
-        be_u32(bytes, table_pos).ok_or(FontInspectError::TruncatedHeader)? as usize
+        read_be_u32(bytes, table_pos).ok_or(FontInspectError::TruncatedHeader)? as usize
     } else {
         if face_index != 0 {
             return Err(FontInspectError::InvalidFaceIndex);
@@ -339,14 +328,14 @@ pub fn inspect_font_face(bytes: &[u8], face_index: u32) -> Result<FontMetadata, 
         .and_then(|nt| read_name_id(nt, 6))
         .unwrap_or_default();
 
-    let units_per_em = head_table.and_then(|h| be_u16(h, 18)).unwrap_or(0);
-    let mac_style = head_table.and_then(|h| be_u16(h, 44)).unwrap_or(0);
+    let units_per_em = head_table.and_then(|h| read_be_u16(h, 18)).unwrap_or(0);
+    let mac_style = head_table.and_then(|h| read_be_u16(h, 44)).unwrap_or(0);
 
     let weight = os2_table
-        .and_then(|o| be_u16(o, 4))
+        .and_then(|o| read_be_u16(o, 4))
         .map(|w| w.clamp(1, 1000))
         .unwrap_or(400);
-    let fs_selection = os2_table.and_then(|o| be_u16(o, 62)).unwrap_or(0);
+    let fs_selection = os2_table.and_then(|o| read_be_u16(o, 62)).unwrap_or(0);
     let style = if (fs_selection & 0x0200) != 0 {
         FontStyle::Oblique
     } else if (fs_selection & 0x0001) != 0 || (mac_style & 0x0002) != 0 {

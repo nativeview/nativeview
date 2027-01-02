@@ -2,6 +2,7 @@
 //! [`nv_ota_guest_open_interface`]) exposing a verified OTA `app.wasm` bundle as an
 //! `NvGetInterfaceFn` compatible with `nv::host::AppModule::from_interface`.
 
+use nativeview_abi::value::utf8_from_raw;
 use core::ffi::c_void;
 use core::slice;
 use std::fs;
@@ -475,30 +476,23 @@ pub unsafe extern "C" fn nv_ota_guest_open_interface(
     expected_assets_manifest_sha256_ptr: *const u8, expected_assets_manifest_sha256_len: usize,
 ) -> Option<NvOtaGetInterfaceFn> {
     // SAFETY: Caller upholds C-ABI UTF-8 slice contracts for all five inputs.
-    let Ok(wasm_path) = (unsafe { read_utf8_slice(wasm_path_ptr, wasm_path_len) }) else { return None };
+    let Some(wasm_path) = (unsafe { utf8_from_raw(wasm_path_ptr, wasm_path_len) }) else { return None };
     if wasm_path.is_empty() { return None; }
     // SAFETY: Caller upholds C-ABI UTF-8 slice contract.
-    let Ok(assets_dir) = (unsafe { read_utf8_slice(assets_dir_ptr, assets_dir_len) }) else { return None };
+    let Some(assets_dir) = (unsafe { utf8_from_raw(assets_dir_ptr, assets_dir_len) }) else { return None };
     // SAFETY: Caller upholds C-ABI UTF-8 slice contract.
-    let Ok(release_tag) = (unsafe { read_utf8_slice(release_tag_ptr, release_tag_len) }) else { return None };
+    let Some(release_tag) = (unsafe { utf8_from_raw(release_tag_ptr, release_tag_len) }) else { return None };
     // SAFETY: Caller upholds C-ABI UTF-8 slice contract.
-    let Ok(expected_wasm_sha) = (unsafe { read_utf8_slice(expected_wasm_sha256_ptr, expected_wasm_sha256_len) }) else { return None };
+    let Some(expected_wasm_sha) = (unsafe { utf8_from_raw(expected_wasm_sha256_ptr, expected_wasm_sha256_len) }) else { return None };
     if expected_wasm_sha.is_empty() { return None; }
     // SAFETY: Caller upholds C-ABI UTF-8 slice contract.
-    let Ok(expected_assets_sha) = (unsafe { read_utf8_slice(expected_assets_manifest_sha256_ptr, expected_assets_manifest_sha256_len) }) else { return None };
+    let Some(expected_assets_sha) = (unsafe { utf8_from_raw(expected_assets_manifest_sha256_ptr, expected_assets_manifest_sha256_len) }) else { return None };
     let assets_opt = (!assets_dir.is_empty()).then(|| PathBuf::from(assets_dir));
     let assets_sha_opt = (!expected_assets_sha.is_empty()).then_some(expected_assets_sha);
     let default_cfg = WasmGuestConfig::for_ota(SurfaceId::new(1, 0), Arc::new(PermissionStore::in_memory()));
     OtaAppInterfaceBridge::open(
         Path::new(wasm_path), assets_opt.as_deref(), release_tag, expected_wasm_sha, assets_sha_opt, default_cfg,
     ).ok()
-}
-
-unsafe fn read_utf8_slice<'a>(ptr: *const u8, len: usize) -> Result<&'a str, ()> {
-    if len == 0 { return Ok(""); }
-    if ptr.is_null() { return Err(()); }
-    // SAFETY: Non-null caller pointer readable for `len` bytes.
-    core::str::from_utf8(unsafe { slice::from_raw_parts(ptr, len) }).map_err(|_| ())
 }
 
 fn dir_has_any_file(dir: &Path) -> bool {

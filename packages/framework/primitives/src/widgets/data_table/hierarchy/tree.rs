@@ -50,17 +50,6 @@ impl<K> HierarchyNode<K> {
     pub const fn child_count(&self) -> u32 {
         self.child_count
     }
-
-    /// 1-based WAI-ARIA `aria-level`.
-    #[inline]
-    pub const fn aria_level(&self) -> u8 {
-        let lvl = self.depth.saturating_add(1);
-        if lvl > u8::MAX as u16 {
-            u8::MAX
-        } else {
-            lvl as u8
-        }
-    }
 }
 
 /// Arena-backed hierarchical row tree supporting flat tables, collapsible row groups, and

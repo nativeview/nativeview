@@ -34,6 +34,7 @@ use nativeview_view::{EventCx, Node, NodeRef, use_node_rect, use_node_ref, use_r
 
 use crate::hover_corridor::{PointerSample, layout_to_rect};
 use crate::pointer_near::is_hover_pointer;
+use crate::task_slot::cancel_task;
 
 /// Tooltip open delay (ms): long enough that sweeping across controls shows nothing.
 pub const TOOLTIP_OPEN_DELAY_MS: u32 = 350;
@@ -103,7 +104,7 @@ pub fn use_hover_intent_with_kind(
 
     let group_cleanup = resolved_group.clone();
     on_cleanup(move || {
-        cancel(pending);
+        cancel_task(pending);
         group_cleanup.unregister(member_id);
     });
 
@@ -122,7 +123,7 @@ pub fn use_hover_intent_with_kind(
     create_effect(move || {
         let open = is_open();
         if !open {
-            cancel(pending);
+            cancel_task(pending);
             group_eff.unregister(member_id);
             let _ = morph_delta.try_set(None);
             let _ = state.try_write(|st| st.sync_open(false));
@@ -140,7 +141,7 @@ pub fn use_hover_intent_with_kind(
     });
 
     let peer_close = Callback::new(move |()| {
-        cancel(pending);
+        cancel_task(pending);
         let _ = morph_delta.try_set(None);
         let _ = state.try_write(|st| {
             let _ = st.on_peer_handoff_close();
@@ -176,12 +177,6 @@ pub fn use_hover_intent_with_kind(
         }
     });
     hi
-}
-
-fn cancel(pending: StoredValue<Option<Task>>) {
-    if let Some(task) = pending.try_write(Option::take).ok().flatten() {
-        task.cancel();
-    }
 }
 
 fn compute_warm_morph_delta(
@@ -346,7 +341,7 @@ impl HoverIntentController {
     }
 
     fn run_with_mode(&self, action: HoverIntentAction, explicit_dismiss: bool) {
-        cancel(self.pending);
+        cancel_task(self.pending);
         let (delay_ms, opening) = match action {
             HoverIntentAction::OpenNow => {
                 commit_open(
@@ -541,7 +536,7 @@ impl HoverIntentController {
         }
         let had_pending = self.pending.try_with(Option::is_some).unwrap_or(false);
         if had_pending {
-            cancel(self.pending);
+            cancel_task(self.pending);
             let _ = self.state.try_write(|st| {
                 st.reasons = HoverReasons::default();
                 st.corridor.reset();

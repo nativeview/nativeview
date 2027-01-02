@@ -31,6 +31,8 @@ pub use plan::{
 };
 #[cfg(target_arch = "wasm32")]
 use plan::active_end;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use plan::css_color;
 #[cfg(any(test, target_arch = "wasm32"))]
 use plan::return_time;
 

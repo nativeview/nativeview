@@ -6,6 +6,7 @@
 //! `MaskImage::cutout_one(BoxShape::circle(...))` (`clip_to_box: false`), cleanly intersecting
 //! icon strokes, avatars, and outer story rings alike.
 
+use nativeview_abi::num::{positive_or_f32, sanitize_finite_f32};
 use std::borrow::Cow;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
@@ -58,8 +59,8 @@ impl BadgeAnchorPlacement {
     #[inline]
     #[must_use]
     pub const fn cutout_center(self, offset: (f32, f32), rtl: bool) -> (DimCoord, DimCoord) {
-        let dx = sanitize_finite(offset.0);
-        let dy = sanitize_finite(offset.1);
+        let dx = sanitize_finite_f32(offset.0);
+        let dy = sanitize_finite_f32(offset.1);
         let ltr_x = if self.is_end() {
             DimCoord::new(1.0, dx)
         } else {
@@ -92,10 +93,10 @@ impl BadgeAnchorPlacement {
         badge_height: f32,
         rtl: bool,
     ) -> TypedStyle {
-        let dx = sanitize_finite(offset.0);
-        let dy = sanitize_finite(offset.1);
-        let h = sanitize_positive(badge_height, 10.0);
-        let half_w = sanitize_positive(badge_width, h) * 0.5;
+        let dx = sanitize_finite_f32(offset.0);
+        let dy = sanitize_finite_f32(offset.1);
+        let h = positive_or_f32(badge_height, 10.0);
+        let half_w = positive_or_f32(badge_width, h) * 0.5;
         let half_h = h * 0.5;
         let on_right = self.is_end() ^ rtl;
         let edge_inset = if self.is_end() {
@@ -166,20 +167,6 @@ impl IndicatorTone {
     }
 }
 
-#[inline]
-const fn sanitize_finite(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
-
-#[inline]
-const fn sanitize_positive(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() && v > 0.0 {
-        v
-    } else {
-        fallback
-    }
-}
-
 /// Resolves the effective cutout circle radius from explicit `cutout_radius`, or from
 /// `badge_size * 0.5 + cutout_gap`, returning `None` when hidden or unset.
 #[must_use]
@@ -202,7 +189,7 @@ pub fn resolve_cutout_radius(
         && gap.is_finite()
         && gap > 0.0
     {
-        return Some(sanitize_positive(badge_size, 10.0) * 0.5 + gap);
+        return Some(positive_or_f32(badge_size, 10.0) * 0.5 + gap);
     }
     None
 }
@@ -226,7 +213,7 @@ pub fn resolve_cutout_shape(
 ) -> Option<BoxShape> {
     let r = resolve_cutout_radius(visible, badge_size, cutout_radius, cutout_gap)?;
     let (cx, cy) = placement.cutout_center(offset, rtl);
-    let h = sanitize_positive(badge_size, 10.0);
+    let h = positive_or_f32(badge_size, 10.0);
     if let Some(pill_w) = badge_width.filter(|v| v.is_finite() && *v > h) {
         let rx = r + (pill_w - h) * 0.5;
         let ry = r;
@@ -328,7 +315,7 @@ pub fn IndicatorBadge(
                 .hidden(is_decorative),
         )
         .style(move || {
-            let d = sanitize_positive(size.get(), 10.0);
+            let d = positive_or_f32(size.get(), 10.0);
             let has_count = count.get().is_some();
             let (fill, fg) = tone.get().resolve(&use_theme());
             let mut st = TypedStyle::row()
@@ -355,7 +342,7 @@ pub fn IndicatorBadge(
             .data_slot("indicator-badge-halo")
             .style(move || {
                 let active = pulse.get() && count.get().is_none();
-                let d = sanitize_positive(size.get(), 10.0);
+                let d = positive_or_f32(size.get(), 10.0);
                 let halo_d = d * 1.95;
                 let inset = -(halo_d - d) * 0.5;
                 let (fill, _) = tone.get().resolve(&use_theme());
@@ -389,7 +376,7 @@ pub fn IndicatorBadge(
             })
             .aria(AriaProps::new().hidden(true))
             .style(move || {
-                let d = sanitize_positive(size.get(), 10.0);
+                let d = positive_or_f32(size.get(), 10.0);
                 let (_, fg) = tone.get().resolve(&use_theme());
                 TypedStyle::new()
                     .font_size((d * 0.62).max(9.0))

@@ -86,13 +86,9 @@ fn eq_any_ci(s: &str, candidates: &[&str]) -> bool {
     candidates.iter().any(|c| s.eq_ignore_ascii_case(c))
 }
 
-use nativeview_abi::ends_with_ignore_ascii_case as ends_with_ci;
+use nativeview_abi::{contains_ignore_ascii_case as contains_ci, ends_with_ignore_ascii_case as ends_with_ci};
 
-fn contains_ci(haystack: &str, needle: &str) -> bool {
-    let hb = haystack.as_bytes();
-    let nb = needle.as_bytes();
-    !nb.is_empty() && hb.len() >= nb.len() && hb.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb))
-}
+use crate::cargo_env::origins::paths_match;
 
 pub(super) fn is_native_updater_artifact(art: &ReleasePackageArtifact) -> bool {
     eq_any_ci(&art.target, &["macos", "darwin", "windows", "linux"])
@@ -304,16 +300,6 @@ fn extract_from_version_from_delta_name(name: &str) -> Option<String> {
     if after.is_empty() { None } else { Some(after.to_owned()) }
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => false,
-    }
-}
-
 fn find_relocated_artifact(
     manifest_dir: &Path,
     stored_path: Option<&Path>,
@@ -482,7 +468,7 @@ pub(super) fn load_release_artifacts(
     let mut loaded_manifests: Vec<PathBuf> = Vec::with_capacity(manifest_paths.len());
 
     for path in manifest_paths {
-        if loaded_manifests.iter().any(|p| same_path(p, path)) {
+        if loaded_manifests.iter().any(|p| paths_match(p, path)) {
             continue;
         }
         verify_and_merge_package_manifest(
@@ -504,7 +490,7 @@ pub(super) fn load_release_artifacts(
         if manifest_in_dir.is_file() {
             // Never re-scan a directory that carries an authoritative package-artifacts.json,
             // whether it was already loaded explicitly or discovered here.
-            if !loaded_manifests.iter().any(|p| same_path(p, &manifest_in_dir)) {
+            if !loaded_manifests.iter().any(|p| paths_match(p, &manifest_in_dir)) {
                 verify_and_merge_package_manifest(
                     &manifest_in_dir,
                     &mut app_name,

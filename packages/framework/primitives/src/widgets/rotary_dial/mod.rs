@@ -22,7 +22,7 @@ use std::rc::Rc;
 use nativeview_abi::InteractionEvent;
 use nativeview_gestures::DEFAULT_ANGULAR_MIN_RADIUS;
 use nativeview_gestures::view::{AngularDragHandle, AngularDragModifier};
-use nativeview_interop::traits::{Locale, ReducedMotion, use_trait};
+use nativeview_interop::traits::{ReducedMotion, use_trait};
 use nativeview_reactive::{
     Callback, LocalSignal, create_effect, provide_context, try_use_context, untrack,
 };
@@ -135,11 +135,7 @@ pub fn Root(
             .get()
             .unwrap_or_else(|| use_trait::<ReducedMotion>())
     };
-    let is_rtl_now = move || match dir_copy.get() {
-        Some(LayoutDirection::Rtl) => true,
-        Some(LayoutDirection::Ltr) => false,
-        None => use_trait::<Locale>().is_rtl(),
-    };
+    let is_rtl_now = move || crate::direction::is_rtl(dir_copy.get());
 
     let init_map = untrack(mapping_now);
     let init_val = init_map.quantize(default_value);

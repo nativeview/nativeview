@@ -1,6 +1,7 @@
 //! Caret and selection bounding-rect query & reporting types ([`TextSelectionRect`],
 //! [`TextRectQuery`]) and zero-allocation 6-word inline event payload codecs for `nv.text_input`.
 
+use nativeview_abi::num::finite_non_neg_f32;
 use crate::selection::{
     TEXT_INPUT_RECT_FLAG_CLIPPED, TEXT_INPUT_RECT_FLAG_COMPOSING, TEXT_INPUT_RECT_FLAG_PRESENT,
     TEXT_INPUT_RECT_FLAG_RANGE, TEXT_INPUT_RECT_FLAG_RTL, TEXT_INPUT_RECT_QUERY_LIVE,
@@ -155,11 +156,6 @@ fn sanitize_coord(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
 }
 
-#[inline]
-fn sanitize_extent(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
-}
-
 /// Encodes a [`TextSelectionRect`] into the zero-allocation 6-word inline `NvEvent` payload
 /// (`[x_bits, y_bits, width_bits, height_bits, flags, query_gen]`).
 #[must_use]
@@ -168,8 +164,8 @@ pub fn encode_selection_rect_payload(rect: TextSelectionRect) -> [u32; 6] {
     [
         sanitize_coord(rect.x).to_bits(),
         sanitize_coord(rect.y).to_bits(),
-        sanitize_extent(rect.width).to_bits(),
-        sanitize_extent(rect.height).to_bits(),
+        finite_non_neg_f32(rect.width).to_bits(),
+        finite_non_neg_f32(rect.height).to_bits(),
         rect.flags_bits(),
         rect.query_gen,
     ]

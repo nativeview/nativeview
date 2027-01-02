@@ -105,7 +105,7 @@ pub(crate) fn KitchenSinkToolbar(
                                 AriaTriState::False
                             })
                         }),
-                    with: sections::focusable_mod(),
+                    with: nativeview_view::modifier::focusable(),
                     style: move || icon_btn_style(handle.mobile_drawer_open.get()),
                     on_press: move |_| {
                         handle
@@ -172,7 +172,7 @@ pub(crate) fn KitchenSinkToolbar(
                                 AriaTriState::True
                             })
                         }),
-                    with: sections::focusable_mod(),
+                    with: nativeview_view::modifier::focusable(),
                     style: move || icon_btn_style(!handle.sidebar_collapsed.get()),
                     on_press: move |_| {
                         handle

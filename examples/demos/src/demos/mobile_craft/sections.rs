@@ -1,6 +1,7 @@
 //! Visual sections of the mobile-craft screen: top bar with stroke-cutout bell, horizontal
 //! presence strip, electric-blue curved-ripple live hero card, and topics/inbox elevated card.
 
+pub(crate) use nativeview_view::modifier::focusable;
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
@@ -13,7 +14,7 @@ use nativeview_style::{BorderStyle, DashPattern, TypedStyle};
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::tables::{
-    AriaRole, AriaTriState, BoxShadow, CursorKind, FlexWrap, Interaction, Overflow,
+    AriaRole, AriaTriState, BoxShadow, CursorKind, FlexWrap, Overflow,
     OverscrollBehavior, PointerEvents, Scrollbars, TextOverflow, UserSelect, WhiteSpace,
 };
 use nativeview_ui::parts::{ReducedMotion, Rgba, is_activation_key, use_trait};
@@ -23,7 +24,7 @@ use nativeview_ui::{
     use_theme,
 };
 use nativeview_view::{
-    AnyView, AriaProps, IntoAnyView, Node, Show, Text, table_fn, use_node_rect, use_node_ref,
+    AnyView, AriaProps, IntoAnyView, Node, Show, Text, use_node_rect, use_node_ref,
 };
 
 use super::shaders::{RIPPLE_POINTER_DEFAULT, RippleCardParams};
@@ -36,13 +37,6 @@ pub(crate) const ELECTRIC_BLUE: ColorRgba = ColorRgba::rgb(0x2F, 0x7D, 0xF6);
 const LIVE_MINT: ColorRgba = ColorRgba::rgb(0x3C, 0xF2, 0x8E);
 const ONLINE_GREEN: ColorRgba = ColorRgba::rgb(0x00, 0xC8, 0x53);
 const OVERFLOW_INK_BG: ColorRgba = ColorRgba::rgb(0x14, 0x14, 0x16);
-
-#[inline]
-pub(crate) fn focusable() -> impl nativeview_view::Modifier {
-    table_fn(|tx, id| {
-        tx.edit::<Interaction>(id).focusable(true).tab_index(Some(0));
-    })
-}
 
 #[inline]
 pub(crate) fn on_activate<F: Fn() + 'static>(node: Node, action: F) -> Node {

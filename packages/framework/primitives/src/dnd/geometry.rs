@@ -229,24 +229,14 @@ impl DndRect {
 
     /// Returns `true` when all coordinates are finite and both extents are strictly positive.
     #[inline]
-    pub const fn is_valid(self) -> bool {
-        self.x.is_finite()
-            && self.y.is_finite()
-            && self.width.is_finite()
-            && self.height.is_finite()
-            && self.width > 0.0
-            && self.height > 0.0
+    pub fn is_valid(self) -> bool {
+        LayoutRect::from(self).is_finite_non_empty()
     }
 
     /// Returns `true` when `p` lies inside `[x, right] × [y, bottom]`.
     #[inline]
     pub fn contains(self, p: DndPoint) -> bool {
-        self.is_valid()
-            && p.is_finite()
-            && p.x >= self.x
-            && p.x <= self.right()
-            && p.y >= self.y
-            && p.y <= self.bottom()
+        self.is_valid() && p.is_finite() && self.closest_to(p) == p
     }
 
     /// Returns a rectangle shifted by `(dx, dy)`.

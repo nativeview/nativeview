@@ -1,5 +1,6 @@
 //! Text and heading guideline scanners shared by [`super::validate_page_guidelines`].
 
+use nativeview_codec::is_ident_byte;
 use crate::ast::Inline;
 
 use super::super::{Diagnostic, DiagnosticKind, DiagnosticSeverity};
@@ -483,8 +484,8 @@ pub fn contains_word_phrase(lower: &str, needle: &str) -> bool {
     while let Some(rel) = lower[start..].find(needle) {
         let idx = start + rel;
         let end = idx + needle.len();
-        let before_ok = idx == 0 || !is_word_byte(lower.as_bytes()[idx - 1]);
-        let after_ok = end == lower.len() || !is_word_byte(lower.as_bytes()[end]);
+        let before_ok = idx == 0 || !is_ident_byte(lower.as_bytes()[idx - 1]);
+        let after_ok = end == lower.len() || !is_ident_byte(lower.as_bytes()[end]);
         if before_ok && after_ok {
             return true;
         }
@@ -501,14 +502,14 @@ pub fn contains_internal_type(lower: &str, needle: &str) -> bool {
         let idx = start + rel;
         let end = idx + needle.len();
         let before_ok = idx == 0
-            || !is_word_byte(lower.as_bytes()[idx - 1])
+            || !is_ident_byte(lower.as_bytes()[idx - 1])
             || (idx >= 2
                 && &lower.as_bytes()[idx - 2..idx] == b"nv"
-                && (idx == 2 || !is_word_byte(lower.as_bytes()[idx - 3])));
+                && (idx == 2 || !is_ident_byte(lower.as_bytes()[idx - 3])));
         let after_ok = end == lower.len()
-            || !is_word_byte(lower.as_bytes()[end])
+            || !is_ident_byte(lower.as_bytes()[end])
             || lower[end..].starts_with('s')
-                && (end + 1 == lower.len() || !is_word_byte(lower.as_bytes()[end + 1]));
+                && (end + 1 == lower.len() || !is_ident_byte(lower.as_bytes()[end + 1]));
         if before_ok && after_ok {
             return true;
         }
@@ -522,7 +523,7 @@ pub fn contains_layer_number(lower: &str) -> bool {
     let mut start = 0;
     while let Some(rel) = lower[start..].find("layer ") {
         let idx = start + rel;
-        let before_ok = idx == 0 || !is_word_byte(lower.as_bytes()[idx - 1]);
+        let before_ok = idx == 0 || !is_ident_byte(lower.as_bytes()[idx - 1]);
         let after_space = idx + "layer ".len();
         if before_ok
             && lower
@@ -535,10 +536,6 @@ pub fn contains_layer_number(lower: &str) -> bool {
         start = idx + 1;
     }
     false
-}
-
-fn is_word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 pub(super) fn check_selling_point_count(

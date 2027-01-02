@@ -344,7 +344,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                             Node(
                                 debug_id: format!("ks-mobile-tab-{}", sec.id()),
                                 test_id: format!("ks-mobile-tab-{}", sec.id()),
-                                with: sections::focusable_mod(),
+                                with: nativeview_view::modifier::focusable(),
                                 aria: AriaProps::new().role(AriaRole::Button),
                                 style: move || {
                                     let theme = use_theme();

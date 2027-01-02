@@ -13,20 +13,21 @@ use super::keyboard::{
 use super::registry::seen_in;
 use super::types::{DndEvent, DragInputMode};
 
-#[inline]
-fn find_item_label(items: &[ItemEntry], id: DndItemId) -> &str {
-    items
-        .iter()
-        .find(|it| it.desc.id == id)
-        .map_or("", |it| it.desc.label.as_str())
+/// The label of the entry `id`, or nothing when it has gone; `desc` gives an entry's id and label.
+fn label_of<'a, E, Id: PartialEq>(
+    entries: &'a [E],
+    id: Id,
+    desc: impl Fn(&'a E) -> (Id, &'a str),
+) -> &'a str {
+    entries.iter().map(desc).find(|(entry, _)| *entry == id).map_or("", |(_, label)| label)
 }
 
-#[inline]
+fn find_item_label(items: &[ItemEntry], id: DndItemId) -> &str {
+    label_of(items, id, |it| (it.desc.id, &it.desc.label))
+}
+
 fn find_container_label(containers: &[ContainerEntry], id: DndContainerId) -> &str {
-    containers
-        .iter()
-        .find(|c| c.desc.id == id)
-        .map_or("", |c| c.desc.label.as_str())
+    label_of(containers, id, |c| (c.desc.id, &c.desc.label))
 }
 
 #[inline]

@@ -98,7 +98,8 @@ fn sanitize_cache_token(raw: &str, fallback: &str) -> String {
     }
 }
 
-fn escape_js_json(json: String) -> String {
+/// Makes serialized JSON safe to embed in a script.
+pub(crate) fn escape_js_json(json: String) -> String {
     json.replace('<', "\\u003c")
         .replace('>', "\\u003e")
         .replace('\u{2028}', "\\u2028")
@@ -107,13 +108,6 @@ fn escape_js_json(json: String) -> String {
 
 pub(super) fn js_str(raw: &str) -> String {
     escape_js_json(serde_json::to_string(raw).unwrap_or_else(|_| "\"\"".to_owned()))
-}
-
-pub(super) fn escape_html_attr(raw: &str) -> String {
-    raw.replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 /// Renders the standalone, IIFE-wrapped Web Push (`push`) and same-origin `notificationclick`

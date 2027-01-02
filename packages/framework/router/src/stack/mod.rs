@@ -30,7 +30,7 @@ pub use storage::{
     decode_path_hex, encode_path_hex, MemoryPathStorage, PathPersistence, PathStorage,
 };
 pub use plan::{Plan, Step, Visit};
-pub(crate) use plan::{Arrived, Edit, GetIdFn, Planner};
+pub(crate) use plan::{Arrived, Edit, GetIdFn, Planner, instance_id_of};
 pub use views::{ViewId, Views};
 
 /// Type-safe navigation history stack with cursor, forward history, isolated modal overlay stack,
@@ -104,10 +104,7 @@ impl<R: Routable> RouterState<R> {
     }
 
     pub(crate) fn resolve_instance_id(&self, route: &R) -> Option<String> {
-        self.get_id
-            .as_deref()
-            .and_then(|f| f(route))
-            .or_else(|| route.route_instance_id().map(std::borrow::Cow::into_owned))
+        instance_id_of(self.get_id.as_deref(), route)
     }
 
     pub(crate) fn get_id_ref(&self) -> Option<&GetIdFn<R>> {

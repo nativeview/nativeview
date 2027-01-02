@@ -2,6 +2,7 @@
 //! formatting/extraction, validation state, and exact UTF-8 display↔raw caret mapping for
 //! [`super::InputMaskState`].
 
+pub use nativeview_abi::char_index_to_byte_offset as char_to_byte;
 use std::sync::Arc;
 
 use super::slot::Alphabet;
@@ -526,15 +527,6 @@ fn repeated_literals(
         matches!(token, MaskToken::Literal(c) if *c == ch && kind.accept(ch).is_none())
     });
     (overflow || formatted).then_some(len)
-}
-
-/// Converts a character offset into a UTF-8 byte offset inside `s` (clamped safely to `s.len()`).
-#[inline]
-#[must_use]
-pub fn char_to_byte(s: &str, char_pos: usize) -> usize {
-    s.char_indices()
-        .nth(char_pos)
-        .map_or(s.len(), |(byte_idx, _)| byte_idx)
 }
 
 /// Converts a UTF-8 byte offset into a character offset inside `s` (clamped safely to char boundaries).

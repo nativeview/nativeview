@@ -1,5 +1,6 @@
 //! `AppContext` & `NvSdkRoot` resolution for `nv build` / `nv run` / `nv dev`.
 
+use super::origins::paths_match;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::env;
 use std::ffi::OsStr;
@@ -327,14 +328,6 @@ pub fn resolve_sdk_root(
     )
 }
 
-fn paths_equal_or_canonical(a: &Path, b: &Path) -> bool {
-    a == b
-        || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-            (Ok(ca), Ok(cb)) => ca == cb,
-            _ => false,
-        }
-}
-
 fn path_starts_with_or_canonical(child: &Path, parent: &Path) -> bool {
     child.starts_with(parent)
         || match (std::fs::canonicalize(child), std::fs::canonicalize(parent)) {
@@ -362,7 +355,7 @@ pub fn resolve_app_target_directory(
     if !has_env
         && !is_packaged
         && path_starts_with_or_canonical(manifest_dir, sdk_root)
-        && paths_equal_or_canonical(meta_target_dir, &meta_workspace_root.join("target"))
+        && paths_match(meta_target_dir, &meta_workspace_root.join("target"))
     {
         return sdk_root.join("target");
     }

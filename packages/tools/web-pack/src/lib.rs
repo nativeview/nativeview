@@ -38,8 +38,6 @@ pub mod html;
 #[cfg(feature = "bundle")]
 pub mod image_pipeline;
 #[cfg(feature = "bundle")]
-pub mod image_variants;
-#[cfg(feature = "bundle")]
 pub mod js_bundle;
 #[cfg(feature = "bundle")]
 pub mod js_codegen;
@@ -60,8 +58,6 @@ pub use image_pipeline::{
     DEFAULT_IMAGE_QUALITY, DEFAULT_RESPONSIVE_IMAGE_WIDTHS, ImagePipelineConfig, ImageSourceInput,
     ImageVariantEncoders, pack_image_assets,
 };
-#[cfg(feature = "bundle")]
-pub use image_variants::{PackedImageVariant, ResponsiveImageSet};
 #[cfg(feature = "bundle")]
 pub use pack::{
     AssetWriter, BundleInput, ExtraAssetInput, PackError, PackOptions, PackResult, pack_web_bundle,

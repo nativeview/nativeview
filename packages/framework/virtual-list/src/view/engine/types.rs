@@ -1,6 +1,7 @@
 //! Internal signal bundles, callback containers, and zero-allocation catalog/key resolution
 //! helpers shared between `engine::ops` and `controller`.
 
+pub(crate) use crate::px::sanitize_nonneg_f64;
 use core::ops::Range;
 
 use nativeview_reactive::{Callback, FlatState, FlatStateOwned, LocalSignal, Signal, SlabData, untrack};
@@ -32,12 +33,6 @@ pub(crate) fn step_clock(synthetic_ms: &mut u64, now_ms: u64) -> u64 {
         *synthetic_ms = synthetic_ms.saturating_add(16);
         *synthetic_ms
     }
-}
-
-/// Sanitizes an `f64` offset to finite non-negative logical pixels.
-#[inline]
-pub(crate) fn sanitize_nonneg_f64(v: f64) -> f64 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
 /// Safety cap on speculative `ScrollEvent::Prepare` overscan expansion per side (in viewports)

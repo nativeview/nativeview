@@ -3,10 +3,8 @@
 use std::future::Future;
 
 use nativeview_abi::{DragFileEntry, DragFileHandle};
-use nativeview_filesystem::{AsyncDroppedRead, DroppedFileCancelToken, DroppedFileStream};
+use nativeview_filesystem::{AsyncDroppedRead, DroppedFileCancelToken, DroppedFileStream, DroppedReadCancellation};
 use nativeview_resources::AssetError;
-
-const CANCELLED_MSG: &str = "dropped file read cancelled";
 
 /// A retained browser `File` / `Blob` from a trusted external drop event.
 ///
@@ -19,8 +17,7 @@ pub struct WebDroppedFile {
     len: usize,
     name: Option<String>,
     mime_type: Option<String>,
-    cancel_token: Option<DroppedFileCancelToken>,
-    cancelled: bool,
+    cancellation: DroppedReadCancellation,
 }
 
 impl WebDroppedFile {
@@ -63,7 +60,7 @@ impl WebDroppedFile {
     /// Attaches a cooperative [`DroppedFileCancelToken`] that aborts subsequent reads cleanly.
     #[must_use]
     pub fn with_cancel_token(mut self, token: DroppedFileCancelToken) -> Self {
-        self.cancel_token = Some(token);
+        self.cancellation.attach(token);
         self
     }
 
@@ -71,34 +68,19 @@ impl WebDroppedFile {
     #[inline]
     #[must_use]
     pub fn cancel_token(&self) -> Option<&DroppedFileCancelToken> {
-        self.cancel_token.as_ref()
+        self.cancellation.token()
     }
 
     /// Cancels further reads on this file (and signals any attached [`DroppedFileCancelToken`]).
     pub fn cancel(&mut self) {
-        self.cancelled = true;
-        if let Some(tok) = &self.cancel_token {
-            tok.cancel();
-        }
+        self.cancellation.cancel();
     }
 
     /// Returns `true` when cancelled directly or via its attached [`DroppedFileCancelToken`].
     #[inline]
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled
-            || self
-                .cancel_token
-                .as_ref()
-                .is_some_and(DroppedFileCancelToken::is_cancelled)
-    }
-
-    fn check_cancelled(&self) -> Result<(), AssetError> {
-        if self.is_cancelled() {
-            Err(AssetError::Io(CANCELLED_MSG.into()))
-        } else {
-            Ok(())
-        }
+        self.cancellation.is_cancelled()
     }
 
     /// Wraps this dropped file in a bounded zero-allocation [`DroppedFileStream`].
@@ -132,8 +114,7 @@ impl WebDroppedFile {
             len,
             name: None,
             mime_type: None,
-            cancel_token: None,
-            cancelled: false,
+            cancellation: DroppedReadCancellation::default(),
         })
     }
 
@@ -175,14 +156,13 @@ impl WebDroppedFile {
             len: size as usize,
             name,
             mime_type,
-            cancel_token: None,
-            cancelled: false,
+            cancellation: DroppedReadCancellation::default(),
         })
     }
 
     /// Reads the next chunk into caller-owned Rust memory, returning zero at EOF.
     pub async fn read_chunk(&mut self, out: &mut [u8]) -> Result<usize, AssetError> {
-        self.check_cancelled()?;
+        self.cancellation.check()?;
         let count = out.len().min(self.remaining());
         if count == 0 {
             return Ok(0);
@@ -196,7 +176,7 @@ impl WebDroppedFile {
             .array_buffer()
             .await
             .map_err(|_| AssetError::Io("File read failed".into()))?;
-        self.check_cancelled()?;
+        self.cancellation.check()?;
         let view = js_sys::Uint8Array::new(&buffer);
         let actual = view.length() as usize;
         if actual > count {
@@ -220,7 +200,7 @@ impl WebDroppedFile {
 
     /// Reads all remaining bytes into one owned `Vec<u8>`.
     pub async fn read_to_vec(&mut self) -> Result<Vec<u8>, AssetError> {
-        self.check_cancelled()?;
+        self.cancellation.check()?;
         let remaining = self.remaining();
         if remaining == 0 {
             return Ok(Vec::new());
@@ -233,7 +213,7 @@ impl WebDroppedFile {
             .array_buffer()
             .await
             .map_err(|_| AssetError::Io("File read failed".into()))?;
-        self.check_cancelled()?;
+        self.cancellation.check()?;
         let view = js_sys::Uint8Array::new(&buffer);
         let size = view.byte_length() as usize;
         if size > remaining {
@@ -253,7 +233,7 @@ impl WebDroppedFile {
 
     /// Independent browser-native stream bounded to the open-time byte length.
     pub fn stream(&self) -> Result<web_sys::ReadableStream, AssetError> {
-        self.check_cancelled()?;
+        self.cancellation.check()?;
         let slice = self
             .blob
             .slice_with_f64_and_f64(0.0, self.len as f64)
@@ -263,7 +243,7 @@ impl WebDroppedFile {
 
     /// Zero-copy `Uint8Array` view of the whole browser file, independent of the chunk cursor.
     pub async fn bytes(&self) -> Result<js_sys::Uint8Array, AssetError> {
-        self.check_cancelled()?;
+        self.cancellation.check()?;
         let buffer = self
             .blob
             .slice_with_f64_and_f64(0.0, self.len as f64)
@@ -271,7 +251,7 @@ impl WebDroppedFile {
             .array_buffer()
             .await
             .map_err(|_| AssetError::Io("File read failed".into()))?;
-        self.check_cancelled()?;
+        self.cancellation.check()?;
         let view = js_sys::Uint8Array::new(&buffer);
         let size = view.byte_length() as usize;
         if size > self.len {

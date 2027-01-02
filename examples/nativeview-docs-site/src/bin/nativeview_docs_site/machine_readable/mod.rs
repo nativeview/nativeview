@@ -11,14 +11,14 @@ mod llms;
 #[cfg(test)]
 mod tests;
 
-use std::fs;
+use nativeview_docs::llms::{demo_markdown, write_text_file};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use nativeview_docs::{DocsSiteConfig, PlaygroundRegistry};
 use nativeview_docs_site::bento::overview::{ModuleCatalog, ModuleEntry};
 use nativeview_mdx::to_markdown::{
-    RenderContext, code_span, escape_link_label, fenced, one_line, plain, render_page,
+    RenderContext, code_span, escape_link_label, one_line, plain, render_page,
 };
 use nativeview_mdx::{ApiCrate, ApiIndex, ApiItem, CompiledPage, CompiledSite};
 
@@ -293,28 +293,7 @@ impl RenderContext for PageContext<'_, '_> {
 
     fn demo(&self, id: &str, title: Option<&str>, code: Option<&str>) -> String {
         let meta = self.corpus.playgrounds.get(id).map(|entry| &entry.meta);
-        let title = title.or(meta.map(|m| m.title.as_str())).unwrap_or(id);
-        let mut md = format!("**Live demo: {}**", plain(title));
-        if let Some(desc) = meta
-            .and_then(|m| m.description.as_deref())
-            .map(plain)
-            .filter(|d| !d.is_empty())
-        {
-            md.push_str(&format!(" ({})", desc.trim_end_matches('.')));
-        }
-        md.push_str(&format!(". Runs in the browser on [the HTML page]({}).", self.page_url));
-        let source = code
-            .filter(|c| !c.trim().is_empty())
-            .map(|c| (c, "rust"))
-            .or_else(|| {
-                meta.map(|m| (m.source_code.as_str(), m.language.as_str()))
-                    .filter(|(c, _)| !c.trim().is_empty())
-            });
-        if let Some((source, lang)) = source {
-            md.push_str("\n\n");
-            md.push_str(&fenced(lang, source));
-        }
-        md
+        demo_markdown(id, title, code, meta, self.page_url)
     }
 
     fn bento(&self, id: &str) -> String {
@@ -341,13 +320,6 @@ pub(crate) struct MachineReadableSummary {
     pub demos: usize,
 }
 
-fn write_file(path: &Path, contents: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
-    }
-    fs::write(path, contents).map_err(|e| format!("failed to write {}: {e}", path.display()))
-}
-
 /// `<out>`-relative file of a public route plus `suffix` (`/docs/modules` + `.md`).
 ///
 /// Mirrors [`markdown_url`] on root `"/"` (`index.md`) and strips leading `'/'` when `stem` is
@@ -361,20 +333,20 @@ fn out_path(out: &Path, public_route: &str, suffix: &str) -> Result<PathBuf, Str
 pub(crate) fn emit_machine_readable(out: &Path, corpus: &DocsCorpus<'_>) -> Result<MachineReadableSummary, String> {
     for page in &corpus.pages {
         let public = corpus.links.public(&page.route);
-        write_file(&out_path(out, &public, ".md")?, &corpus.page_markdown(page))?;
+        write_text_file(&out_path(out, &public, ".md")?, &corpus.page_markdown(page))?;
     }
-    write_file(&out.join(LLMS_TXT), &llms::llms_txt(corpus))?;
+    write_text_file(&out.join(LLMS_TXT), &llms::llms_txt(corpus))?;
     let full = llms::llms_full_txt(corpus);
-    write_file(&out.join(LLMS_FULL_TXT), &full)?;
-    write_file(&out.join(DEMOS_JSON), &catalog_json::demos_json(corpus)?)?;
+    write_text_file(&out.join(LLMS_FULL_TXT), &full)?;
+    write_text_file(&out.join(DEMOS_JSON), &catalog_json::demos_json(corpus)?)?;
     for spec in nativeview_demos::DEMOS {
-        write_file(&out.join("demos").join(format!("{}.rs", spec.slug)), spec.source())?;
+        write_text_file(&out.join("demos").join(format!("{}.rs", spec.slug)), spec.source())?;
     }
     let (route, suffix) = MODULES_JSON;
-    write_file(&out_path(out, &corpus.links.public(route), suffix)?, &catalog_json::modules_json(corpus)?)?;
+    write_text_file(&out_path(out, &corpus.links.public(route), suffix)?, &catalog_json::modules_json(corpus)?)?;
     if let Some(api) = corpus.api {
         let (route, suffix) = API_INDEX_JSON;
-        write_file(
+        write_text_file(
             &out_path(out, &corpus.links.public(route), suffix)?,
             &catalog_json::api_index_json(corpus, api)?,
         )?;

@@ -15,6 +15,7 @@ use nativeview_reactive::{
     on_node_cleanup_in_scope, untrack,
 };
 use nativeview_store::{NodeId, NvTable, TableValue, Transaction};
+use nativeview_tables::tables::Interaction;
 use smallvec::SmallVec;
 
 use crate::context::{MountCx, with_mount_cx};
@@ -435,6 +436,14 @@ pub fn table_fn(
     f: impl FnOnce(&mut Transaction<'_>, NodeId) + 'static,
 ) -> TableFnModifier<impl FnOnce(&mut Transaction<'_>, NodeId) + 'static> {
     TableFnModifier(f)
+}
+
+/// Lets the keyboard reach a node that is a control but has no focus of its own: it takes the focus
+/// and its place in the tab order follows the tree.
+pub fn focusable() -> impl Modifier + 'static {
+    table_fn(|tx, node| {
+        tx.edit::<Interaction>(node).focusable(true).tab_index(Some(0));
+    })
 }
 
 /// Reactive `NodeStore` transaction escape hatch returned by [`table_effect`].

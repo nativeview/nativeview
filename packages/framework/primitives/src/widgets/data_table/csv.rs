@@ -146,14 +146,9 @@ pub struct CsvExportOptions {
 }
 
 impl Default for CsvExportOptions {
+    #[inline]
     fn default() -> Self {
-        Self {
-            delimiter: CsvDelimiter::Comma,
-            utf8_bom: false,
-            formula_guard: FormulaGuard::Neutralize,
-            line_ending: CsvLineEnding::Crlf,
-            include_header: true,
-        }
+        Self::new()
     }
 }
 

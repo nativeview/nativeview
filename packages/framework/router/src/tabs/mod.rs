@@ -14,7 +14,7 @@ use crate::devtools::{RouterEventKind, RouterEventLog};
 use crate::guard::{guard_fn, GuardChain, GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
 use crate::stack::{
-    Edit, GetIdFn, NavDirection, NavigationAction, NavigationError, NavigationTransition, Plan,
+    Edit, GetIdFn, NavDirection, NavigationAction, NavigationError, NavigationTransition, Plan, instance_id_of,
     Planner, RouteEntry, RouterState, Step, ViewId,
 };
 
@@ -176,10 +176,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
     }
 
     pub(crate) fn resolve_instance_id(&self, route: &R) -> Option<String> {
-        self.get_id
-            .as_deref()
-            .and_then(|f| f(route))
-            .or_else(|| route.route_instance_id().map(std::borrow::Cow::into_owned))
+        instance_id_of(self.get_id.as_deref(), route)
     }
 
     /// Returns the bounded navigation & guard telemetry event log (`devtools` feature).

@@ -4,6 +4,8 @@
 //! jumps, `animation-timeline:scroll()|view()`, `animation-range`, and
 //! `@media (prefers-reduced-motion:reduce)` overrides.
 
+pub(crate) use nativeview_abi::num::canonical_f32_bits;
+use nativeview_abi::num::{canonical_f32, sanitize_finite_f32};
 use nativeview_abi::num::write_f32;
 use nativeview_backend_web::css::{format_plugin_class, CssClassNaming};
 use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
@@ -65,12 +67,8 @@ pub struct CompiledScrollAnimationRule {
 }
 
 #[inline]
-fn canon_f32(v: f32) -> f32 {
-    if !v.is_finite() || v == 0.0 {
-        0.0
-    } else {
-        v
-    }
+fn canon_length(v: f32) -> f32 {
+    canonical_f32(sanitize_finite_f32(v))
 }
 
 #[inline]
@@ -82,11 +80,6 @@ fn canon_scale(v: f32) -> f32 {
     } else {
         v
     }
-}
-
-#[inline]
-pub(crate) fn canonical_f32_bits(v: f32) -> u32 {
-    canon_f32(v).to_bits()
 }
 
 /// Canonicalizes a [`ScrollTimelineSource`] equality comparison (folding `-0.0` to `0.0`).
@@ -147,8 +140,8 @@ fn write_timeline_css(tl: ScrollTimelineSource, out: &mut String) {
             end_inset,
             ..
         } => {
-            let s = canon_f32(start_inset);
-            let e = canon_f32(end_inset);
+            let s = canon_length(start_inset);
+            let e = canon_length(end_inset);
             out.push_str(if horizontal { "view(inline" } else { "view(block" });
             if s != 0.0 || e != 0.0 {
                 out.push(' ');
@@ -171,7 +164,7 @@ fn timeline_needs_range(tl: ScrollTimelineSource) -> bool {
             start_inset,
             end_inset,
             ..
-        } => canon_f32(start_inset) != 0.0 || canon_f32(end_inset) != 0.0,
+        } => canon_length(start_inset) != 0.0 || canon_length(end_inset) != 0.0,
         ScrollTimelineSource::View { .. } => true,
     }
 }
@@ -183,8 +176,8 @@ fn write_range_css(tl: ScrollTimelineSource, out: &mut String) {
             end_inset,
             ..
         } => {
-            let s = canon_f32(start_inset);
-            let e = canon_f32(end_inset);
+            let s = canon_length(start_inset);
+            let e = canon_length(end_inset);
             if s == 0.0 && e == 0.0 {
                 out.push_str("normal");
             } else {
@@ -216,7 +209,7 @@ fn write_range_css(tl: ScrollTimelineSource, out: &mut String) {
 }
 
 fn write_channel_prop_value(prop: ScrollDrivenProperty, value: f32, out: &mut String) {
-    let v = canon_f32(value);
+    let v = canon_length(value);
     match prop {
         ScrollDrivenProperty::Opacity => {
             out.push_str("opacity:");
@@ -257,7 +250,7 @@ fn build_channel_keyframes_body(spec: ScrollAnimationSpecView<'_>) -> String {
     let mut body = String::new();
     let count = spec.stop_count();
     for (i, stop) in spec.stops().enumerate() {
-        write_f32(&mut body, canon_f32(stop.offset) * 100.0);
+        write_f32(&mut body, canon_length(stop.offset) * 100.0);
         body.push_str("%{");
         write_channel_prop_value(spec.property(), stop.value, &mut body);
         if i + 1 < count && stop.easing != EasingCurve::Linear {
@@ -319,11 +312,11 @@ impl AnimatedTransformFlags {
         }
         const EPS: f32 = 1e-6;
         let base = authored.unwrap_or(Transform2D::IDENTITY);
-        let atx = canon_f32(base.translate_x);
-        let aty = canon_f32(base.translate_y);
+        let atx = canon_length(base.translate_x);
+        let aty = canon_length(base.translate_y);
         let asx = canon_scale(base.scale_x);
         let asy = canon_scale(base.scale_y);
-        let arot = canon_f32(base.rotate_deg);
+        let arot = canon_length(base.rotate_deg);
 
         // Seed authored baselines onto animated channels so `prefers-reduced-motion:reduce`
         // (`animation-name:none`) reverts cleanly to the authored channel instead of `0px`/`1`/`0deg`.

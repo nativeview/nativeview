@@ -207,6 +207,13 @@ impl<R: Routable> Plan<R> {
 /// Optional per-instance identity resolver closure (`get_id`).
 pub(crate) type GetIdFn<R> = dyn Fn(&R) -> Option<String> + Send + Sync;
 
+/// The instance identity of `route`: what `get_id` says, else the route itself.
+pub(crate) fn instance_id_of<R: Routable>(get_id: Option<&GetIdFn<R>>, route: &R) -> Option<String> {
+    get_id
+        .and_then(|f| f(route))
+        .or_else(|| route.route_instance_id().map(Cow::into_owned))
+}
+
 /// Guards and entries a plan is made with.
 pub(crate) struct Planner<'a, R: Routable> {
     pub(crate) guards: &'a GuardChain<R>,
@@ -224,8 +231,7 @@ impl<R: Routable> Planner<'_, R> {
         explicit: Option<String>,
     ) -> Option<String> {
         explicit
-            .or_else(|| self.get_id.and_then(|f| f(route)))
-            .or_else(|| route.route_instance_id().map(Cow::into_owned))
+            .or_else(|| instance_id_of(self.get_id, route))
     }
 
     /// Where `target` leads from `from`, and through how many redirects.

@@ -73,14 +73,6 @@ use nativeview_view::{
     Show, View, component, table_effect, use_style_env,
 };
 
-#[inline]
-fn slot_or_default(slot: OptTextProp, fallback: &'static str) -> OptTextProp {
-    match slot {
-        OptTextProp::Static(None) => OptTextProp::Static(Some(Cow::Borrowed(fallback))),
-        other => other,
-    }
-}
-
 /// Root provider for headless cross-container drag-and-drop (`dnd::Root`).
 ///
 /// Supplies [`DragDropCoordinator`] via context, registers it on the surface-shared
@@ -147,7 +139,7 @@ pub fn Root(
 
     let mut root = Node::new()
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "dnd-root"))
+        .data_slot(data_slot.or_static("dnd-root"))
         .class(class)
         .with(mods)
         .child(children)

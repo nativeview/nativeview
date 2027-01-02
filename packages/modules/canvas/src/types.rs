@@ -1,6 +1,7 @@
 //! Core types, bounds constants, and zero-alloc stack-buffered sparkline painter for
 //! `nv.res.draw_list` draw lists and [`CanvasPainter`] streams.
 
+use nativeview_abi::num::positive_or_f32;
 use std::fmt;
 
 use nativeview_abi::ColorRgba;
@@ -186,8 +187,8 @@ pub fn paint_sparkline<P: CanvasPainter + ?Sized>(
     stroke_color: ColorRgba,
     background_color: ColorRgba,
 ) {
-    let w = sanitize_positive(width, 16.0);
-    let h = sanitize_positive(height, 16.0);
+    let w = positive_or_f32(width, 16.0);
+    let h = positive_or_f32(height, 16.0);
     let pad_x = (w * 0.04).clamp(4.0, 12.0);
     let pad_y = (h * 0.14).clamp(4.0, 12.0);
     let plot_w = (w - pad_x * 2.0).max(1.0);
@@ -306,13 +307,4 @@ pub fn paint_sparkline<P: CanvasPainter + ?Sized>(
     }
 
     p.restore_clip();
-}
-
-#[inline]
-fn sanitize_positive(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() && v > 0.0 {
-        v
-    } else {
-        fallback
-    }
 }

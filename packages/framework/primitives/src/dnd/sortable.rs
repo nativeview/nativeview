@@ -55,14 +55,6 @@ pub fn use_sortable_item() -> Option<SortableItemContext> {
     try_use_context::<SortableItemContext>()
 }
 
-#[inline]
-fn slot_or_default(slot: OptTextProp, fallback: &'static str) -> OptTextProp {
-    match slot {
-        OptTextProp::Static(None) => OptTextProp::Static(Some(Cow::Borrowed(fallback))),
-        other => other,
-    }
-}
-
 /// Headless droppable / sortable container (`dnd::Container`).
 #[component]
 #[allow(clippy::too_many_arguments)]
@@ -161,7 +153,7 @@ pub fn Container(
     let mut node = Node::new()
         .debug_id(id)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "dnd-container"))
+        .data_slot(data_slot.or_static("dnd-container"))
         .aria(
             AriaProps::new()
                 .role(AriaRole::List)
@@ -263,7 +255,7 @@ pub fn Sortable(
     let mut node = Node::new()
         .debug_id(id)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "dnd-sortable"))
+        .data_slot(data_slot.or_static("dnd-sortable"))
         .aria(
             AriaProps::new()
                 .role(AriaRole::ListItem)
@@ -319,7 +311,7 @@ pub fn Handle(
 
     let mut node = Node::new()
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "dnd-handle"))
+        .data_slot(data_slot.or_static("dnd-handle"))
         .aria(
             AriaProps::new()
                 .role(AriaRole::Button)

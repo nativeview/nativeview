@@ -1,5 +1,6 @@
 //! Pure deterministic layout geometry solver and constraints for [`super::NavigationSplitView`].
 
+use nativeview_abi::num::positive_or_f32;
 use nativeview_interop::traits::SafeAreaEdges;
 
 use crate::view_ui::insets::side;
@@ -81,8 +82,8 @@ impl SplitBreakpoints {
     /// Creates sanitized breakpoints ensuring `compact_max <= expanded_min`.
     #[inline]
     pub fn new(compact_max: f32, expanded_min: f32) -> Self {
-        let c = sanitize_pos(compact_max, DEFAULT_SPLIT_COMPACT_BREAKPOINT_PX);
-        let e = sanitize_pos(expanded_min, DEFAULT_SPLIT_EXPANDED_BREAKPOINT_PX).max(c);
+        let c = positive_or_f32(compact_max, DEFAULT_SPLIT_COMPACT_BREAKPOINT_PX);
+        let e = positive_or_f32(expanded_min, DEFAULT_SPLIT_EXPANDED_BREAKPOINT_PX).max(c);
         Self {
             compact_max: c,
             expanded_min: e,
@@ -235,7 +236,7 @@ pub fn compute_split_geometry(
     let sb_clamped = widths.clamp_sidebar(sidebar_desired);
     let ct_clamped = widths.clamp_content(content_desired);
     let in_clamped = widths.clamp_inspector(inspector_desired);
-    let detail_min = sanitize_pos(widths.detail_min, 240.0).min(vw);
+    let detail_min = positive_or_f32(widths.detail_min, 240.0).min(vw);
     let show_inspector = has_inspector && inspector_open;
 
     match size_class {
@@ -359,15 +360,10 @@ pub fn compute_split_geometry(
 }
 
 #[inline]
-pub(super) fn sanitize_pos(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { fallback }
-}
-
-#[inline]
 fn clamp_range(v: f32, min: f32, max: f32, fallback: f32) -> f32 {
-    let lo = sanitize_pos(min, 120.0);
-    let hi = sanitize_pos(max, lo).max(lo);
-    let fb = sanitize_pos(fallback, lo);
+    let lo = positive_or_f32(min, 120.0);
+    let hi = positive_or_f32(max, lo).max(lo);
+    let fb = positive_or_f32(fallback, lo);
     let val = if v.is_finite() { v } else { fb };
     val.clamp(lo, hi)
 }

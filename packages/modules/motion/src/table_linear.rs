@@ -356,23 +356,31 @@ pub(crate) fn encode_transition_words_pooled(
     [hdr, t.duration_ms.0, t.delay_ms.0, payload[0], payload[1], payload[2], payload[3]]
 }
 
+/// Decodes one transition; `easing` reads its curve from the tag and the payload words.
 #[inline]
-pub(crate) fn decode_transition_words_pooled(
+fn decode_transition_words(
     w: [u32; TRANSITION_STRIDE],
-    pool: &[u32],
+    easing: impl FnOnce(u32, [u32; 4]) -> Option<EasingCurve>,
 ) -> Option<TransitionSpec> {
     let hdr = w[0];
     if ((hdr >> 16) & 0xFF) > 1 || (hdr >> 24) != 0 {
         return None;
     }
-    let easing = decode_easing_words_pooled((hdr >> 8) & 0xFF, [w[3], w[4], w[5], w[6]], pool)?;
     Some(TransitionSpec {
+        easing: easing((hdr >> 8) & 0xFF, [w[3], w[4], w[5], w[6]])?,
         property: TransitionProperty::try_from_word(u32::from(hdr as u8))?,
         duration_ms: DurationMs(w[1]),
         delay_ms: DurationMs(w[2]),
-        easing,
         reduced_motion_instant: ((hdr >> 16) & 0xFF) != 0,
     })
+}
+
+#[inline]
+pub(crate) fn decode_transition_words_pooled(
+    w: [u32; TRANSITION_STRIDE],
+    pool: &[u32],
+) -> Option<TransitionSpec> {
+    decode_transition_words(w, |tag, payload| decode_easing_words_pooled(tag, payload, pool))
 }
 
 #[inline]
@@ -380,19 +388,7 @@ pub(crate) fn decode_transition_words_bytes_pooled(
     w: [u32; TRANSITION_STRIDE],
     pool_bytes: &[u8],
 ) -> Option<TransitionSpec> {
-    let hdr = w[0];
-    if ((hdr >> 16) & 0xFF) > 1 || (hdr >> 24) != 0 {
-        return None;
-    }
-    let easing =
-        decode_easing_words_bytes_pooled((hdr >> 8) & 0xFF, [w[3], w[4], w[5], w[6]], pool_bytes)?;
-    Some(TransitionSpec {
-        property: TransitionProperty::try_from_word(u32::from(hdr as u8))?,
-        duration_ms: DurationMs(w[1]),
-        delay_ms: DurationMs(w[2]),
-        easing,
-        reduced_motion_instant: ((hdr >> 16) & 0xFF) != 0,
-    })
+    decode_transition_words(w, |tag, payload| decode_easing_words_bytes_pooled(tag, payload, pool_bytes))
 }
 
 #[inline]

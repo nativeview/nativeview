@@ -17,6 +17,8 @@ use nativeview_view::{
     use_style_env,
 };
 
+use crate::task_slot::cancel_task;
+
 use super::state::{GlideSource, glide_anchor_name, is_glide_hover_pointer};
 
 /// Shared reactive context provided by [`super::Scope`] to descendant [`super::Target`]s,
@@ -278,12 +280,6 @@ impl GlideGroupContext {
         if untrack(|| self.focused.get()).as_deref() == Some(key) {
             let _ = self.focused.try_set(None);
         }
-    }
-}
-
-fn cancel_task(slot: StoredValue<Option<Task>>) {
-    if let Some(task) = slot.try_write(Option::take).ok().flatten() {
-        task.cancel();
     }
 }
 

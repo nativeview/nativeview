@@ -43,6 +43,46 @@ impl DroppedFileCancelToken {
     }
 }
 
+/// Whether the reading of a dropped file was called off: by the file itself or by its attached
+/// [`DroppedFileCancelToken`].
+#[derive(Debug, Default)]
+pub struct DroppedReadCancellation {
+    token: Option<DroppedFileCancelToken>,
+    cancelled: bool,
+}
+
+impl DroppedReadCancellation {
+    /// Reading stops as well once `token` is cancelled.
+    pub fn attach(&mut self, token: DroppedFileCancelToken) {
+        self.token = Some(token);
+    }
+
+    /// The attached token, if any.
+    #[must_use]
+    pub fn token(&self) -> Option<&DroppedFileCancelToken> {
+        self.token.as_ref()
+    }
+
+    /// Calls the reading off, and with it everything else that holds the attached token.
+    pub fn cancel(&mut self) {
+        self.cancelled = true;
+        if let Some(token) = &self.token {
+            token.cancel();
+        }
+    }
+
+    /// Returns `true` once [`Self::cancel`] was called here or on the attached token.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled || self.token.as_ref().is_some_and(DroppedFileCancelToken::is_cancelled)
+    }
+
+    /// An error once the reading was called off.
+    pub fn check(&self) -> Result<(), AssetError> {
+        if self.is_cancelled() { Err(AssetError::Io(CANCELLED_MSG.into())) } else { Ok(()) }
+    }
+}
+
 /// Cross-platform async chunk reader implemented by native [`DroppedFile`] and browser
 /// `WebDroppedFile` so application streaming code runs identically on desktop, mobile, headless
 /// tests, and Web `wasm32`.
@@ -203,8 +243,7 @@ pub struct DroppedFile {
     len: usize,
     name: Option<String>,
     mime_type: Option<String>,
-    cancel_token: Option<DroppedFileCancelToken>,
-    cancelled: bool,
+    cancellation: DroppedReadCancellation,
 }
 
 impl DroppedFile {
@@ -255,7 +294,7 @@ impl DroppedFile {
     /// Attaches a cooperative [`DroppedFileCancelToken`] that aborts subsequent reads cleanly.
     #[must_use]
     pub fn with_cancel_token(mut self, token: DroppedFileCancelToken) -> Self {
-        self.cancel_token = Some(token);
+        self.cancellation.attach(token);
         self
     }
 
@@ -263,34 +302,19 @@ impl DroppedFile {
     #[inline]
     #[must_use]
     pub fn cancel_token(&self) -> Option<&DroppedFileCancelToken> {
-        self.cancel_token.as_ref()
+        self.cancellation.token()
     }
 
     /// Cancels further reads on this file (and signals any attached [`DroppedFileCancelToken`]).
     pub fn cancel(&mut self) {
-        self.cancelled = true;
-        if let Some(tok) = &self.cancel_token {
-            tok.cancel();
-        }
+        self.cancellation.cancel();
     }
 
     /// Returns `true` when cancelled directly or via its attached [`DroppedFileCancelToken`].
     #[inline]
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled
-            || self
-                .cancel_token
-                .as_ref()
-                .is_some_and(DroppedFileCancelToken::is_cancelled)
-    }
-
-    fn check_cancelled(&self) -> Result<(), AssetError> {
-        if self.is_cancelled() {
-            Err(AssetError::Io(CANCELLED_MSG.into()))
-        } else {
-            Ok(())
-        }
+        self.cancellation.is_cancelled()
     }
 
     /// Wraps this dropped file in a bounded zero-allocation [`DroppedFileStream`].
@@ -320,8 +344,7 @@ impl DroppedFile {
             len,
             name: None,
             mime_type: None,
-            cancel_token: None,
-            cancelled: false,
+            cancellation: DroppedReadCancellation::default(),
         })
     }
 
@@ -341,15 +364,14 @@ impl DroppedFile {
             source: NativeSource::File(reader),
             name,
             mime_type,
-            cancel_token: None,
-            cancelled: false,
+            cancellation: DroppedReadCancellation::default(),
         })
     }
 
     /// Reads the remaining stream into one owned buffer. A concurrent truncation
     /// returns only the bytes actually read.
     pub fn bytes(self) -> Result<Vec<u8>, AssetError> {
-        self.check_cancelled()?;
+        self.cancellation.check()?;
         #[cfg(not(target_arch = "wasm32"))]
         use std::io::Read;
         match self.source {
@@ -379,7 +401,7 @@ impl DroppedFile {
     pub async fn read_chunk(&mut self, out: &mut [u8]) -> Result<usize, AssetError> {
         use std::io::Read;
         loop {
-            self.check_cancelled()?;
+            self.cancellation.check()?;
             match self.read(out) {
                 Ok(n) => return Ok(n),
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted && !self.is_cancelled() => {
@@ -392,7 +414,7 @@ impl DroppedFile {
 
     /// Reads all remaining bytes into one owned `Vec<u8>`.
     pub async fn read_to_vec(&mut self) -> Result<Vec<u8>, AssetError> {
-        self.check_cancelled()?;
+        self.cancellation.check()?;
         #[cfg(not(target_arch = "wasm32"))]
         use std::io::Read;
         match &mut self.source {
@@ -542,6 +564,6 @@ mod tests {
                 "{bad}"
             );
         }
-        assert_eq!(validate_native_drop_path(r"C:\Users\alice\report.pdf", true), Ok(()));
+        assert_eq!(validate_native_drop_path(r"C:\Files\alice\report.pdf", true), Ok(()));
     }
 }

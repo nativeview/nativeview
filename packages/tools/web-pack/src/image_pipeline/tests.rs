@@ -116,7 +116,7 @@ fn resizes_png_and_jpeg_preserves_aspect_never_upscales_and_hits_cache() {
     let hero = first.get("images/hero.png").expect("hero record");
     assert_eq!(hero.intrinsic_width, 160);
     assert_eq!(hero.intrinsic_height, 80);
-    assert_eq!(hero.available_widths(), vec![40, 80, 160]);
+    assert_eq!(hero.variants.iter().map(|v| v.width).collect::<std::collections::BTreeSet<_>>(), [40, 80, 160].into());
     for v in &hero.variants {
         assert_eq!(v.height * 2, v.width, "must preserve 2:1 aspect ratio: {v:?}");
         let file_bytes = fs::read(out_dir.join(&v.path)).expect("variant file");
@@ -135,7 +135,7 @@ fn resizes_png_and_jpeg_preserves_aspect_never_upscales_and_hits_cache() {
     let banner = first.get("images/banner.jpg").expect("banner record");
     assert_eq!(banner.intrinsic_width, 160);
     assert_eq!(banner.intrinsic_height, 80);
-    assert_eq!(banner.available_widths(), vec![40, 80, 160]);
+    assert_eq!(banner.variants.iter().map(|v| v.width).collect::<std::collections::BTreeSet<_>>(), [40, 80, 160].into());
     let jpg_40 = banner
         .variants
         .iter()

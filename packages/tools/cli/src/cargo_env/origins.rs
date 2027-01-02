@@ -224,7 +224,8 @@ fn is_parent_manifest_dir(root: &CargoPackageInfo, candidate: &CargoPackageInfo)
     paths_match(parent, cand_dir)
 }
 
-fn paths_match(a: &Path, b: &Path) -> bool {
+/// `true` when `a` and `b` name the same file or directory, also through symbolic links.
+pub(crate) fn paths_match(a: &Path, b: &Path) -> bool {
     a == b
         || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
             (Ok(ca), Ok(cb)) => ca == cb,

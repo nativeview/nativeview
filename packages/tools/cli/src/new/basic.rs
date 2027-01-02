@@ -1,32 +1,11 @@
 //! Default minimal `basic` NativeView starter template.
 
-use super::{render_web_index_html, TemplateContext, TemplateFile};
+use super::{starter_files, TemplateContext, TemplateFile};
 
 pub(super) fn render(ctx: &TemplateContext) -> Vec<TemplateFile> {
     let name = ctx.name;
-    let lib_name = &ctx.lib_name;
     let app_id = &ctx.app_id;
-    let sdk_req = &ctx.sdk_req;
     let cache_section = &ctx.cache_section;
-
-    let cargo_toml = format!(
-        r#"[package]
-name = "{name}"
-version = "0.1.0"
-edition = "2024"
-
-[lib]
-name = "{lib_name}"
-crate-type = ["cdylib", "rlib"]
-
-[features]
-web = ["nativeview/web", "dep:wasm-bindgen"]
-
-[dependencies]
-nativeview = {{ version = "{sdk_req}", default-features = false, features = ["core", "ui"] }}
-wasm-bindgen = {{ version = "0.2", optional = true }}
-"#
-    );
 
     let nv_toml = format!(
         r#"[app]
@@ -103,26 +82,5 @@ nv build --target web
 {cache_section}"#
     );
 
-    vec![
-        TemplateFile {
-            rel_path: "Cargo.toml",
-            contents: cargo_toml,
-        },
-        TemplateFile {
-            rel_path: "nativeview.toml",
-            contents: nv_toml,
-        },
-        TemplateFile {
-            rel_path: "src/lib.rs",
-            contents: lib_rs,
-        },
-        TemplateFile {
-            rel_path: "web/index.html",
-            contents: render_web_index_html(ctx),
-        },
-        TemplateFile {
-            rel_path: "README.md",
-            contents: readme,
-        },
-    ]
+    starter_files(ctx, nv_toml, lib_rs, readme)
 }

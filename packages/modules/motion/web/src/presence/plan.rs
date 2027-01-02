@@ -249,7 +249,8 @@ fn lerp_values(from: &ChannelValues, to: &ChannelValues, mask: ChannelMask, p: f
     v
 }
 
-fn css_color(c: ColorRgba) -> String {
+/// Formats `c` as CSS color text into a new `String`.
+pub(crate) fn css_color(c: ColorRgba) -> String {
     let mut s = String::new();
     c.write_css(&mut s);
     s

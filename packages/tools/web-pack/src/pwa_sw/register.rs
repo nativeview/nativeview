@@ -1,11 +1,12 @@
 //! Inline `<script data-nv-sw-register>` rendering and safe HTML injection helpers.
 
+use nativeview_abi::codec::html_entity::escaped;
 use std::sync::LazyLock;
 
 use nativeview_web_delivery::manifest::contains_header_control_chars;
 use regex::Regex;
 
-use super::{PWA_SW_FILENAME, escape_html_attr, js_str, validate_sw_url_or_scope};
+use super::{PWA_SW_FILENAME, js_str, validate_sw_url_or_scope};
 
 static SW_REGISTER_SCRIPT_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*\bdata-nv-sw-register\b").ok());
@@ -21,7 +22,7 @@ fn format_sw_register_script_tag(
             if trimmed.is_empty() || contains_header_control_chars(n) {
                 return Err("invalid CSP script nonce".to_owned());
             }
-            format!(" nonce=\"{}\"", escape_html_attr(trimmed))
+            format!(" nonce=\"{}\"", escaped(trimmed))
         }
         None => String::new(),
     };

@@ -5,6 +5,7 @@
 //! `OS/2` tables, remapping original glyph IDs to contiguous subset GIDs `0..N` while recursively
 //! pulling in and rewriting composite glyph component indices.
 
+use nativeview_abi::codec::{read_be_u16, read_be_u32};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
@@ -96,20 +97,8 @@ pub fn measure_ttf_text_width(font_data: &[u8], text: &str, font_size: f32) -> O
 }
 
 #[inline]
-fn read_be_u16(b: &[u8], off: usize) -> Option<u16> {
-    let s = b.get(off..off + 2)?;
-    Some(u16::from_be_bytes([s[0], s[1]]))
-}
-
-#[inline]
 fn read_be_i16(b: &[u8], off: usize) -> Option<i16> {
     read_be_u16(b, off).map(|v| v as i16)
-}
-
-#[inline]
-fn read_be_u32(b: &[u8], off: usize) -> Option<u32> {
-    let s = b.get(off..off + 4)?;
-    Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
 }
 
 fn glyph_range(loca: &[u8], index_to_loc_format: i16, orig_gid: u16) -> Option<(usize, usize)> {

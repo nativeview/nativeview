@@ -19,6 +19,7 @@ mod platform_tests;
 #[cfg(test)]
 mod tests;
 
+use nativeview_abi::contains_ignore_ascii_case;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -270,12 +271,6 @@ pub(crate) fn find_tool_on_path(program: &str) -> Option<PathBuf> {
     None
 }
 
-fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
-    let h = haystack.as_bytes();
-    let n = needle.as_bytes();
-    !n.is_empty() && h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
-}
-
 fn format_command_failure_detail(stdout: &str, stderr: &str) -> String {
     let out = stdout.trim();
     let err = stderr.trim();
@@ -306,7 +301,7 @@ fn format_command_failure_detail(stdout: &str, stderr: &str) -> String {
                         "failed with exit code",
                     ]
                     .iter()
-                    .any(|needle| contains_ascii_ci(line, needle))
+                    .any(|needle| contains_ignore_ascii_case(line, needle))
                 })
                 .collect();
             let tail_start = lines.len().saturating_sub(MAX_TAIL_LINES);

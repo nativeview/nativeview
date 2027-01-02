@@ -1,6 +1,7 @@
 //! Strict AST-predicate verification of compile-time `#[repr(C)]` layout, alignment, and
 //! `offset_of!` locks for `packages/framework/sync` (`[INV:sync-layout-locks]`).
 
+use crate::hygiene::silent_skips::peel_parens;
 use std::collections::{BTreeMap, BTreeSet};
 
 use syn::punctuated::Punctuated;
@@ -327,7 +328,7 @@ fn expr_mentions_layout_metric(expr: &Expr, usize_consts: &BTreeMap<String, usiz
 }
 
 fn expr_mentions_layout_metric_syntactic(expr: &Expr) -> bool {
-    match unwrap_groups(expr) {
+    match peel_parens(expr) {
         Expr::Binary(b) => {
             expr_mentions_layout_metric_syntactic(&b.left)
                 || expr_mentions_layout_metric_syntactic(&b.right)
@@ -379,13 +380,13 @@ fn record_eq_predicate(
 }
 
 fn match_metric_call(expr: &Expr, metric: &str) -> Option<String> {
-    let Expr::Call(call) = unwrap_groups(expr) else {
+    let Expr::Call(call) = peel_parens(expr) else {
         return None;
     };
     if !call.args.is_empty() {
         return None;
     }
-    let Expr::Path(ep) = unwrap_groups(&call.func) else {
+    let Expr::Path(ep) = peel_parens(&call.func) else {
         return None;
     };
     let seg = ep.path.segments.last()?;
@@ -405,7 +406,7 @@ fn match_metric_call(expr: &Expr, metric: &str) -> Option<String> {
 }
 
 fn match_offset_of_macro(expr: &Expr) -> Option<(String, String)> {
-    let Expr::Macro(m) = unwrap_groups(expr) else {
+    let Expr::Macro(m) = peel_parens(expr) else {
         return None;
     };
     if !m
@@ -439,7 +440,7 @@ fn match_offset_of_macro(expr: &Expr) -> Option<(String, String)> {
 }
 
 fn eval_usize_expr(expr: &Expr, usize_consts: &BTreeMap<String, usize>) -> Option<usize> {
-    match unwrap_groups(expr) {
+    match peel_parens(expr) {
         Expr::Lit(l) => match &l.lit {
             Lit::Int(int) => int.base10_parse::<usize>().ok(),
             _ => None,
@@ -449,15 +450,5 @@ fn eval_usize_expr(expr: &Expr, usize_consts: &BTreeMap<String, usize>) -> Optio
             usize_consts.get(&ident).copied()
         }
         _ => None,
-    }
-}
-
-fn unwrap_groups(mut expr: &Expr) -> &Expr {
-    loop {
-        match expr {
-            Expr::Paren(p) => expr = &p.expr,
-            Expr::Group(g) => expr = &g.expr,
-            _ => return expr,
-        }
     }
 }

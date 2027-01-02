@@ -159,9 +159,7 @@ impl MenuLevelContext {
 
     #[cfg(feature = "overlays")]
     pub fn preempt_hover_ancestry(&self) {
-        if self.parent_preempt.and_then(|p| p.try_call(())).is_none() {
-            self.preempt_hover_tree();
-        }
+        crate::widgets::menu::sub_kbd::preempt_ancestry(self.parent_preempt, || self.preempt_hover_tree());
     }
 }
 

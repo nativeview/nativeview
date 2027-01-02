@@ -17,7 +17,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::{InteractionEvent, LayoutEvent};
-use nativeview_interop::traits::{Locale, use_trait};
 use nativeview_reactive::{
     Callback, LocalSignal, create_effect, provide_context, try_use_context, untrack,
 };
@@ -131,11 +130,7 @@ pub fn Root(
     let nv_copy = nv_style.into_copy();
 
     let range_now = move || SliderRange::new(min_copy.get(), max_copy.get(), step_copy.get());
-    let is_rtl_now = move || match direction_copy.get() {
-        Some(LayoutDirection::Rtl) => true,
-        Some(LayoutDirection::Ltr) => false,
-        None => use_trait::<Locale>().is_rtl(),
-    };
+    let is_rtl_now = move || crate::direction::is_rtl(direction_copy.get());
 
     let init_range = untrack(range_now);
     let init_val = init_range.quantize(default_value);

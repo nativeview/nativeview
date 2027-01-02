@@ -94,12 +94,8 @@ impl BackHistoryGuardState {
     }
 
     fn alloc_token(&mut self) -> u32 {
-        let mut next = self.next_token.wrapping_add(1);
-        if next == 0 {
-            next = 1;
-        }
-        self.next_token = next;
-        next
+        self.next_token = next_nonzero_u32(self.next_token);
+        self.next_token
     }
 
     /// Reconciles guard state with `want_active`, `state_matches_active`
@@ -216,6 +212,7 @@ impl BackHistoryGuardState {
     }
 }
 
+use nativeview_abi::num::next_nonzero_u32;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use live::BackHistoryGuard;
 

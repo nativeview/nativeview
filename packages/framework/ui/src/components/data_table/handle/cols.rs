@@ -2,7 +2,7 @@
 //! [`crate::components::data_table::handle::DataTableHandle`].
 
 use nativeview_primitives::data_table::{
-    ColumnReorderKeyAction, ColumnSpec, CsvExportOptions, SELECT_COLUMN_WIDTH_PX, TableLayoutMode,
+    ColumnManager, ColumnReorderKeyAction, ColumnSpec, CsvExportOptions, SELECT_COLUMN_WIDTH_PX, TableLayoutMode,
     TopScrollbarMetrics,
 };
 use nativeview_reactive::batch;
@@ -111,14 +111,12 @@ impl DataTableHandle {
         self.inner.with(|i| i.state.columns.auto_hidden_count())
     }
 
-    /// Resizes column `spec_idx` to `width_px` (clamped to bounds) and reconciles focus if
-    /// container auto-hiding changed visible columns.
-    pub fn resize_column(&self, spec_idx: usize, width_px: u32) -> bool {
+    /// Runs `edit`; if it changed the columns, clamps the scroll position, keeps the focus on a
+    /// visible cell and tells everyone who reads the columns.
+    fn edit_columns(&self, edit: impl FnOnce(&mut ColumnManager) -> bool) -> bool {
         let (changed, clamped, focus_changed) = self.inner.with_mut(|i| {
-            let c = i.state.columns.resize_column(spec_idx, width_px);
-            let cl = if c { i.state.clamp_scroll_x() } else { false };
-            let fc = if c { i.reconcile_focus() } else { false };
-            (c, cl, fc)
+            let changed = edit(&mut i.state.columns);
+            (changed, changed && i.state.clamp_scroll_x(), changed && i.reconcile_focus())
         });
         if changed {
             batch(|| {
@@ -133,6 +131,12 @@ impl DataTableHandle {
             });
         }
         changed
+    }
+
+    /// Resizes column `spec_idx` to `width_px` (clamped to bounds) and reconciles focus if
+    /// container auto-hiding changed visible columns.
+    pub fn resize_column(&self, spec_idx: usize, width_px: u32) -> bool {
+        self.edit_columns(|c| c.resize_column(spec_idx, width_px))
     }
 
     /// Resizes column `spec_idx` from `start_width_px` by pointer `delta_x_px` (RTL-aware) and
@@ -144,52 +148,13 @@ impl DataTableHandle {
         delta_x_px: f32,
         is_rtl: bool,
     ) -> bool {
-        let (changed, clamped, focus_changed) = self.inner.with_mut(|i| {
-            let c = i
-                .state
-                .columns
-                .resize_by_delta(spec_idx, start_width_px, delta_x_px, is_rtl);
-            let cl = if c { i.state.clamp_scroll_x() } else { false };
-            let fc = if c { i.reconcile_focus() } else { false };
-            (c, cl, fc)
-        });
-        if changed {
-            batch(|| {
-                bump_rev(self.columns_rev);
-                bump_rev(self.scroll_rev);
-                if clamped {
-                    bump_rev(self.scroll_sync_rev);
-                }
-                if focus_changed {
-                    bump_rev(self.focus_rev);
-                }
-            });
-        }
-        changed
+        self.edit_columns(|c| c.resize_by_delta(spec_idx, start_width_px, delta_x_px, is_rtl))
     }
 
     /// Resets column `spec_idx` to its natural/default width (double-click resize reset) and
     /// reconciles focus if container auto-hiding changed visible columns.
     pub fn reset_column_width(&self, spec_idx: usize) -> bool {
-        let (changed, clamped, focus_changed) = self.inner.with_mut(|i| {
-            let c = i.state.columns.reset_column_width(spec_idx);
-            let cl = if c { i.state.clamp_scroll_x() } else { false };
-            let fc = if c { i.reconcile_focus() } else { false };
-            (c, cl, fc)
-        });
-        if changed {
-            batch(|| {
-                bump_rev(self.columns_rev);
-                bump_rev(self.scroll_rev);
-                if clamped {
-                    bump_rev(self.scroll_sync_rev);
-                }
-                if focus_changed {
-                    bump_rev(self.focus_rev);
-                }
-            });
-        }
-        changed
+        self.edit_columns(|c| c.reset_column_width(spec_idx))
     }
 
     /// Computes drop target visible slot during header pointer drag.
@@ -240,71 +205,17 @@ impl DataTableHandle {
 
     /// Toggles manual visibility for `col_id`.
     pub fn toggle_column_visible(&self, col_id: &str) -> bool {
-        let (changed, clamped, focus_changed) = self.inner.with_mut(|i| {
-            let c = i.state.columns.toggle_visible(col_id);
-            let cl = if c { i.state.clamp_scroll_x() } else { false };
-            let fc = if c { i.reconcile_focus() } else { false };
-            (c, cl, fc)
-        });
-        if changed {
-            batch(|| {
-                bump_rev(self.columns_rev);
-                bump_rev(self.scroll_rev);
-                if clamped {
-                    bump_rev(self.scroll_sync_rev);
-                }
-                if focus_changed {
-                    bump_rev(self.focus_rev);
-                }
-            });
-        }
-        changed
+        self.edit_columns(|c| c.toggle_visible(col_id))
     }
 
     /// Sets manual visibility for `col_id`.
     pub fn set_column_visible(&self, col_id: &str, visible: bool) -> bool {
-        let (changed, clamped, focus_changed) = self.inner.with_mut(|i| {
-            let c = i.state.columns.set_visible(col_id, visible);
-            let cl = if c { i.state.clamp_scroll_x() } else { false };
-            let fc = if c { i.reconcile_focus() } else { false };
-            (c, cl, fc)
-        });
-        if changed {
-            batch(|| {
-                bump_rev(self.columns_rev);
-                bump_rev(self.scroll_rev);
-                if clamped {
-                    bump_rev(self.scroll_sync_rev);
-                }
-                if focus_changed {
-                    bump_rev(self.focus_rev);
-                }
-            });
-        }
-        changed
+        self.edit_columns(|c| c.set_visible(col_id, visible))
     }
 
     /// Restores all manually hidden columns.
     pub fn show_all_columns(&self) -> bool {
-        let (changed, clamped, focus_changed) = self.inner.with_mut(|i| {
-            let c = i.state.columns.show_all();
-            let cl = if c { i.state.clamp_scroll_x() } else { false };
-            let fc = if c { i.reconcile_focus() } else { false };
-            (c, cl, fc)
-        });
-        if changed {
-            batch(|| {
-                bump_rev(self.columns_rev);
-                bump_rev(self.scroll_rev);
-                if clamped {
-                    bump_rev(self.scroll_sync_rev);
-                }
-                if focus_changed {
-                    bump_rev(self.focus_rev);
-                }
-            });
-        }
-        changed
+        self.edit_columns(|c| c.show_all())
     }
 
     /// Updates container dimensions, resolving responsive card mode, priority column auto-hiding,

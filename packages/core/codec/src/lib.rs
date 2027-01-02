@@ -70,6 +70,7 @@
 mod flat;
 pub mod base64;
 pub mod cbor;
+pub mod font_display;
 pub mod html_entity;
 pub mod json;
 pub mod media_type;
@@ -515,6 +516,22 @@ pub fn crc32_ieee_update(crc: u32, bytes: &[u8]) -> u32 {
 #[inline]
 pub fn crc32_ieee(data: &[u8]) -> u32 {
     crc32_ieee_update(0, data)
+}
+
+/// Reads a big-endian `u16` at `off`, or `None` past the end of `bytes`.
+#[must_use]
+#[inline]
+pub fn read_be_u16(bytes: &[u8], off: usize) -> Option<u16> {
+    let s = bytes.get(off..off.checked_add(2)?)?;
+    Some(u16::from_be_bytes([s[0], s[1]]))
+}
+
+/// Reads a big-endian `u32` at `off`, or `None` past the end of `bytes`.
+#[must_use]
+#[inline]
+pub fn read_be_u32(bytes: &[u8], off: usize) -> Option<u32> {
+    let s = bytes.get(off..off.checked_add(4)?)?;
+    Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
 }
 
 /// Returns `true` for Unicode C1 controls (`U+0080..=U+009F`), Bidi overrides/isolates/marks

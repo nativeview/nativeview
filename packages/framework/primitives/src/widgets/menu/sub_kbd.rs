@@ -50,6 +50,14 @@ pub(super) struct MenuLevelKbd {
     mounted: Rc<Cell<bool>>,
 }
 
+/// Calls off the hover timers of a whole menu: of the levels above through `parent`, or, at the root,
+/// of `own` level and everything below it.
+pub(crate) fn preempt_ancestry(parent: Option<Callback<()>>, own: impl FnOnce()) {
+    if parent.and_then(|p| p.try_call(())).is_none() {
+        own();
+    }
+}
+
 impl MenuLevelKbd {
     pub fn new(
         own_open_sub: LocalSignal<Option<String>>,
@@ -103,9 +111,7 @@ impl MenuLevelKbd {
     /// Walks up to the root menu level (zero `Rc` cycles via scope-owned `Callback`) and cancels
     /// pending hover / dwell timers across the entire active menu ancestry and descendants ONCE.
     pub fn preempt_hover_ancestry(&self) {
-        if self.parent_preempt.and_then(|p| p.try_call(())).is_none() {
-            self.preempt_hover_tree();
-        }
+        preempt_ancestry(self.parent_preempt, || self.preempt_hover_tree());
     }
 
     #[inline]

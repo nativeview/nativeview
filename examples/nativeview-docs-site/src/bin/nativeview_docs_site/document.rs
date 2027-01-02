@@ -1,6 +1,7 @@
 //! Static HTML document chrome, hydration bootstrap script, and `sitemap.xml` formatting for
 //! `nativeview-docs-site build`.
 
+use nativeview_codec::html_entity::xml_escaped;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -26,8 +27,8 @@ pub(crate) fn docs_chrome_css(base_path: &str) -> String {
         .code
         .family
         .css();
-    let inter_url = escape_xml(&resolve_asset_url(base_path, INTER_WOFF2_ASSET));
-    let mono_url = escape_xml(&resolve_asset_url(base_path, JETBRAINS_MONO_WOFF2_ASSET));
+    let inter_url = xml_escaped(&resolve_asset_url(base_path, INTER_WOFF2_ASSET));
+    let mono_url = xml_escaped(&resolve_asset_url(base_path, JETBRAINS_MONO_WOFF2_ASSET));
     format!(
         concat!(
             "@font-face{{font-family:\"Inter\";src:url(\"{inter_url}\") format(\"woff2\");font-weight:400 700;font-style:normal;font-display:swap;}}",
@@ -63,7 +64,7 @@ pub(crate) fn docs_chrome_css(base_path: &str) -> String {
 }
 
 pub(crate) fn docs_head_chrome(base_path: &str) -> String {
-    let inter_url = escape_xml(&resolve_asset_url(base_path, INTER_WOFF2_ASSET));
+    let inter_url = xml_escaped(&resolve_asset_url(base_path, INTER_WOFF2_ASSET));
     format!(
         "<link rel=\"preload\" href=\"{inter_url}\" as=\"font\" type=\"font/woff2\" crossorigin>"
     )
@@ -91,27 +92,19 @@ pub(crate) fn build_sitemap_xml(
     xml.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
     for meta in nativeview_docs_site::CUSTOM_ROUTES {
         let loc = canonical_url_for(site_url, meta.route);
-        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
+        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", xml_escaped(&loc));
     }
     for page in &site.pages {
         let public_route = site_cfg.docs_route_for_content(&page.route);
         let loc = canonical_url_for(site_url, public_route.as_str());
-        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
+        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", xml_escaped(&loc));
     }
     for (public_route, _, _) in api_routes {
         let loc = canonical_url_for(site_url, public_route);
-        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
+        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", xml_escaped(&loc));
     }
     xml.push_str("</urlset>\n");
     xml
-}
-
-pub(crate) fn escape_xml(raw: &str) -> String {
-    raw.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
 }
 
 pub(crate) fn escape_inline_js_string(raw: &str) -> String {
@@ -177,7 +170,7 @@ fn push_fetch_preload(out: &mut String, base_path: &str, rel_path: &str) {
     let _ = write!(
         out,
         "<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
-        escape_xml(&url),
+        xml_escaped(&url),
     );
 }
 
@@ -188,7 +181,7 @@ fn push_meta_tag(out: &mut String, name: &str, content: &str) {
     let _ = write!(
         out,
         "<meta name=\"{name}\" content=\"{}\">",
-        escape_xml(content),
+        xml_escaped(content),
     );
 }
 

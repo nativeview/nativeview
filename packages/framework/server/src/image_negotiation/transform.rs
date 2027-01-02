@@ -6,6 +6,7 @@
 //! non-immutable default `Cache-Control`, strong `ETag` + `If-None-Match` (`304 Not Modified`),
 //! and `Vary: Accept`.
 
+use nativeview_codec::hex_nibble;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -398,15 +399,6 @@ impl ImageTransformService {
                     .unwrap_or_else(|| self.allowed_sorted[self.allowed_sorted.len() - 1]),
             ),
         }
-    }
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
     }
 }
 

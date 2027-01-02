@@ -1,5 +1,6 @@
 //! Normalized, query/anchor-safe documentation route type implementing `nativeview_router::Routable`.
 
+use nativeview_abi::num::percent_decode_strict;
 use std::fmt;
 
 use nativeview_mdx::normalize_route;
@@ -126,9 +127,9 @@ impl DocsRoute {
         for pair in query.split('&') {
             if let Some((k, v)) = pair.split_once('=') {
                 if k.eq_ignore_ascii_case("route") && !v.is_empty() {
-                    route_raw = percent_decode_str(v);
+                    route_raw = percent_decode_strict(v);
                 } else if k.eq_ignore_ascii_case("anchor") && !v.is_empty() {
-                    anchor_param = percent_decode_str(v);
+                    anchor_param = percent_decode_strict(v);
                 }
             }
         }
@@ -164,27 +165,6 @@ fn is_safe_internal_route(s: &str) -> bool {
 
 fn has_traversal_segment(path: &str) -> bool {
     path.split('/').any(|seg| seg == "..")
-}
-
-fn percent_decode_str(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hi = (bytes[i + 1] as char).to_digit(16)? as u8;
-            let lo = (bytes[i + 2] as char).to_digit(16)? as u8;
-            out.push((hi << 4) | lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 impl fmt::Display for DocsRoute {

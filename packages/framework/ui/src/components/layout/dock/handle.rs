@@ -67,10 +67,6 @@ pub fn use_dock_state<K: Clone + Eq + 'static>(initial: DockTreeState<K>) -> Doc
     }
 }
 
-fn bump(revision: Signal<u64>) {
-    revision.set(revision.peek().wrapping_add(1));
-}
-
 impl<K: Clone + Eq + 'static> DockHandle<K> {
     #[inline]
     pub(super) fn with_state<Out>(&self, f: impl FnOnce(&DockTreeState<K>) -> Out) -> Out {
@@ -95,9 +91,9 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         });
         if is_new {
             batch(|| {
-                bump(revision);
+                revision.bump();
                 if is_other_maximized && revision != self.maximize_rev {
-                    bump(self.maximize_rev);
+                    self.maximize_rev.bump();
                 }
                 if revision != self.tab_rev {
                     self.solve();
@@ -190,7 +186,7 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
                 true
             });
             if is_other_folded {
-                bump(self.collapse_rev);
+                self.collapse_rev.bump();
             }
         });
     }
@@ -289,7 +285,7 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
             let was_folded = self.is_group_collapsed(group);
             let is_new = self.change(self.structure_rev, f);
             if was_folded && !self.is_group_collapsed(group) {
-                bump(self.collapse_rev);
+                self.collapse_rev.bump();
             }
             is_new
         })

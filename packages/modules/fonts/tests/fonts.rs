@@ -262,7 +262,7 @@ fn google_fonts_css2_subsetting_and_web_pack_manifest_helper() {
             "/assets/brand-sans.ttf",
             &synth,
             true,
-            FontDisplayPolicy::Block,
+            FontDisplay::Block,
             Some(UNICODE_RANGE_ASCII.into()),
         )
         .expect("add bytes");
@@ -295,7 +295,7 @@ fn manifest_escapes_css_and_html_injection_payloads() {
             "/assets/a'\")}</style><script>x</script>\r\n.ttf",
             &hostile_font,
             true,
-            FontDisplayPolicy::Swap,
+            FontDisplay::Swap,
             Some("U+0020-007E, } body { background: red }".into()),
         )
         .expect("add hostile font");

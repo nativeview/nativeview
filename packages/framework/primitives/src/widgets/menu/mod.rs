@@ -8,7 +8,7 @@ mod dispatch;
 pub(crate) mod hover;
 pub(crate) mod panel;
 mod sub;
-mod sub_kbd;
+pub(crate) mod sub_kbd;
 
 use std::borrow::Cow;
 use std::rc::Rc;

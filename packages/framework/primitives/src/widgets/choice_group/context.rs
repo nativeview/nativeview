@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
-use nativeview_interop::traits::{Locale, try_use_trait};
 use nativeview_reactive::{CopyProp, LocalSignal, provide_context, try_use_context, untrack};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::LayoutDirection;
@@ -196,11 +195,7 @@ impl ChoiceGroupContext {
     /// Returns `true` when horizontal arrows should be mirrored for RTL reading direction.
     #[inline]
     pub fn is_rtl(&self) -> bool {
-        match self.direction.get() {
-            Some(LayoutDirection::Rtl) => true,
-            Some(LayoutDirection::Ltr) => false,
-            None => try_use_trait::<Locale>().is_some_and(|l| l.is_rtl()),
-        }
+        crate::direction::is_rtl(self.direction.get())
     }
 
     /// Returns the list container [`NodeRef`] (bound by `choice_group::List` or `tabs::List`).

@@ -6,12 +6,12 @@
 //! `nv_updater_boot_mark_healthy` / `nv_updater_mark_healthy_token`.
 
 #[cfg(feature = "cabi")]
-use core::slice;
-#[cfg(feature = "cabi")]
 use std::path::Path;
 #[cfg(feature = "cabi")]
 use std::sync::Arc;
 
+#[cfg(feature = "cabi")]
+use nativeview_abi::value::utf8_from_raw;
 #[cfg(feature = "cabi")]
 use nativeview_abi::{NvHostStatus, NvModStatus};
 #[cfg(feature = "cabi")]
@@ -114,11 +114,11 @@ unsafe fn open_boot_manager_c(
     fp_len: usize,
 ) -> Result<OtaSlotManager, i32> {
     // SAFETY: Caller upholds C-ABI UTF-8 input slice contract for `dir_ptr..dir_len`.
-    let dir = unsafe { read_utf8(dir_ptr, dir_len) }.map_err(|()| NvModStatus::InvalidArg as i32)?;
+    let dir = unsafe { utf8_from_raw(dir_ptr, dir_len) }.ok_or(NvModStatus::InvalidArg as i32)?;
     // SAFETY: Caller upholds C-ABI UTF-8 input slice contract for `ver_ptr..ver_len`.
-    let ver = unsafe { read_utf8(ver_ptr, ver_len) }.map_err(|()| NvModStatus::InvalidArg as i32)?;
+    let ver = unsafe { utf8_from_raw(ver_ptr, ver_len) }.ok_or(NvModStatus::InvalidArg as i32)?;
     // SAFETY: Caller upholds C-ABI UTF-8 input slice contract for `fp_ptr..fp_len`.
-    let fp = unsafe { read_utf8(fp_ptr, fp_len) }.map_err(|()| NvModStatus::InvalidArg as i32)?;
+    let fp = unsafe { utf8_from_raw(fp_ptr, fp_len) }.ok_or(NvModStatus::InvalidArg as i32)?;
     open_boot_manager(dir, ver, fp).map_err(|_| NvModStatus::IoError as i32)
 }
 
@@ -467,11 +467,11 @@ pub unsafe extern "C" fn nv_updater_mark_healthy_token(
         Err(rc) => return rc,
     };
     // SAFETY: Caller upholds UTF-8 input slice contracts.
-    let Ok(slot_str) = (unsafe { read_utf8(slot_ptr, slot_len) }) else {
+    let Some(slot_str) = (unsafe { utf8_from_raw(slot_ptr, slot_len) }) else {
         return NvModStatus::InvalidArg as i32;
     };
     // SAFETY: Caller upholds UTF-8 input slice contracts.
-    let Ok(update_id) = (unsafe { read_utf8(update_id_ptr, update_id_len) }) else {
+    let Some(update_id) = (unsafe { utf8_from_raw(update_id_ptr, update_id_len) }) else {
         return NvModStatus::InvalidArg as i32;
     };
     let slot = if slot_str.is_empty() {
@@ -544,7 +544,7 @@ pub unsafe extern "C" fn nv_updater_activate_boot_assets(
     assets_dir_len: usize,
 ) -> i32 {
     // SAFETY: Caller upholds UTF-8 input slice contract.
-    let Ok(assets_dir) = (unsafe { read_utf8(assets_dir_ptr, assets_dir_len) }) else {
+    let Some(assets_dir) = (unsafe { utf8_from_raw(assets_dir_ptr, assets_dir_len) }) else {
         return NvModStatus::InvalidArg as i32;
     };
     let chain = AssetSourceChain::global();
@@ -598,13 +598,6 @@ pub unsafe extern "C" fn nv_updater_activate_boot_assets(
 fn dir_has_any_file(dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else { return false; };
     entries.flatten().any(|e| { let p = e.path(); if p.is_dir() { dir_has_any_file(&p) } else { true } })
-}
-
-unsafe fn read_utf8<'a>(ptr: *const u8, len: usize) -> Result<&'a str, ()> {
-    if len == 0 { return Ok(""); }
-    if ptr.is_null() { return Err(()); }
-    // SAFETY: Caller guarantees `ptr..len` is valid for reads.
-    core::str::from_utf8(unsafe { slice::from_raw_parts(ptr, len) }).map_err(|_| ())
 }
 
 unsafe fn write_out_bytes(src: &[u8], out_buf: *mut u8, out_cap: usize, out_len: *mut usize) -> Result<(), ()> {

@@ -412,6 +412,15 @@ impl Default for OptTextProp {
 }
 
 impl OptTextProp {
+    /// This prop, or the static text `fallback` when the caller passed nothing.
+    #[must_use]
+    pub fn or_static(self, fallback: &'static str) -> Self {
+        match self {
+            Self::Static(None) => Self::Static(Some(Cow::Borrowed(fallback))),
+            other => other,
+        }
+    }
+
     /// Returns `true` if this optional text prop is reactive.
     #[inline]
     pub fn is_reactive(&self) -> bool {

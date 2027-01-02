@@ -339,6 +339,44 @@ fn write_project_files(
     Ok(())
 }
 
+/// The files of a template that runs on every target and needs nothing but `nativeview`.
+fn starter_files(
+    ctx: &TemplateContext,
+    nv_toml: String,
+    lib_rs: String,
+    readme: String,
+) -> Vec<TemplateFile> {
+    let (name, lib_name, sdk_req) = (ctx.name, &ctx.lib_name, &ctx.sdk_req);
+    let cargo_toml = format!(
+        r#"[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "{lib_name}"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+web = ["nativeview/web", "dep:wasm-bindgen"]
+
+[dependencies]
+nativeview = {{ version = "{sdk_req}", default-features = false, features = ["core", "ui"] }}
+wasm-bindgen = {{ version = "0.2", optional = true }}
+"#
+    );
+    [
+        ("Cargo.toml", cargo_toml),
+        ("nativeview.toml", nv_toml),
+        ("src/lib.rs", lib_rs),
+        ("web/index.html", render_web_index_html(ctx)),
+        ("README.md", readme),
+    ]
+    .into_iter()
+    .map(|(rel_path, contents)| TemplateFile { rel_path, contents })
+    .collect()
+}
+
 pub(crate) fn render_web_index_html(ctx: &TemplateContext) -> String {
     let head_meta = &ctx.head_meta;
     let name = ctx.name;

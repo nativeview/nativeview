@@ -15,6 +15,7 @@
 pub mod craft;
 #[cfg(feature = "origins")]
 mod dev_registry;
+mod direction;
 pub mod dnd;
 pub mod focus;
 #[cfg(feature = "overlays")]
@@ -34,6 +35,7 @@ pub mod presentation;
 pub mod pressable;
 pub mod scroll_affordance;
 pub mod split_divider;
+mod task_slot;
 pub mod typeahead;
 pub mod visually_hidden;
 pub mod widgets;

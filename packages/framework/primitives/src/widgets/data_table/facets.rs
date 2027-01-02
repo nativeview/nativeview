@@ -361,54 +361,27 @@ impl FacetFilterEngine {
         }
     }
 
+    /// Adds row `r` to (or takes it out of) the count of its value in facet `f`.
     #[inline]
     fn adjust_single_facet_for_row(&mut self, r: usize, f: usize, add: bool) {
-        let f_count = self.facets.len();
-        let val = self.row_values[r * f_count + f];
+        let val = self.row_values[r * self.facets.len() + f];
         if val != u32::MAX {
-            let slot = &mut self.facets[f];
-            if add {
-                slot.counts[val as usize] += 1;
-            } else {
-                slot.counts[val as usize] = slot.counts[val as usize].saturating_sub(1);
-            }
+            let count = &mut self.facets[f].counts[val as usize];
+            *count = if add { *count + 1 } else { count.saturating_sub(1) };
         }
     }
 
     #[inline]
     fn adjust_other_facets_for_row(&mut self, r: usize, skip_f: usize, add: bool) {
-        let f_count = self.facets.len();
-        let base = r * f_count;
-        for f in 0..f_count {
-            if f == skip_f {
-                continue;
-            }
-            let val = self.row_values[base + f];
-            if val != u32::MAX {
-                let slot = &mut self.facets[f];
-                if add {
-                    slot.counts[val as usize] += 1;
-                } else {
-                    slot.counts[val as usize] = slot.counts[val as usize].saturating_sub(1);
-                }
-            }
+        for f in (0..self.facets.len()).filter(|&f| f != skip_f) {
+            self.adjust_single_facet_for_row(r, f, add);
         }
     }
 
     #[inline]
     fn adjust_all_facets_for_row(&mut self, r: usize, add: bool) {
-        let f_count = self.facets.len();
-        let base = r * f_count;
-        for f in 0..f_count {
-            let val = self.row_values[base + f];
-            if val != u32::MAX {
-                let slot = &mut self.facets[f];
-                if add {
-                    slot.counts[val as usize] += 1;
-                } else {
-                    slot.counts[val as usize] = slot.counts[val as usize].saturating_sub(1);
-                }
-            }
+        for f in 0..self.facets.len() {
+            self.adjust_single_facet_for_row(r, f, add);
         }
     }
 

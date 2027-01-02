@@ -78,12 +78,6 @@ impl<M: 'static> ToastController<M> {
         }
     }
     #[inline]
-    fn bump(&self) {
-        if let Ok(cur) = self.version.try_peek() {
-            let _ = self.version.try_set(cur.wrapping_add(1));
-        }
-    }
-    #[inline]
     fn track(&self) {
         let _ = self.version.get();
     }
@@ -103,7 +97,7 @@ impl<M: 'static> ToastController<M> {
         let id = self
             .queue
             .with_mut(|q| q.push_record(title, description, priority, duration_ms, meta));
-        self.bump();
+        self.version.bump();
         id
     }
 
@@ -123,7 +117,7 @@ impl<M: 'static> ToastController<M> {
         let out = self.queue.with_mut(|q| {
             q.push_keyed_record_with_removed(key, title, description, priority, duration_ms, meta)
         });
-        self.bump();
+        self.version.bump();
         out
     }
 
@@ -170,7 +164,7 @@ impl<M: 'static> ToastController<M> {
             )
         });
         if out.is_some() {
-            self.bump();
+            self.version.bump();
         }
         out
     }
@@ -207,7 +201,7 @@ impl<M: 'static> ToastController<M> {
             q.update_by_key_checked(key, title, description, priority, duration_ms, meta)
         });
         if out.is_some() {
-            self.bump();
+            self.version.bump();
         }
         out
     }
@@ -233,7 +227,7 @@ impl<M: 'static> ToastController<M> {
         }
         let out = self.queue.with_mut(|q| q.dismiss_record(id, expected_rev));
         if out.is_some() {
-            self.bump();
+            self.version.bump();
         }
         out
     }
@@ -248,7 +242,7 @@ impl<M: 'static> ToastController<M> {
         }
         let out = self.queue.with_mut(|q| q.dismiss_by_key_record(key));
         if out.is_some() {
-            self.bump();
+            self.version.bump();
         }
         out
     }
@@ -271,7 +265,7 @@ impl<M: 'static> ToastController<M> {
         }
         let out = self.queue.with_mut(ToastQueue::clear_records);
         if !out.is_empty() {
-            self.bump();
+            self.version.bump();
         }
         out
     }
@@ -283,7 +277,7 @@ impl<M: 'static> ToastController<M> {
         let had = self.queue.with(|q| !q.is_empty());
         self.queue.with_mut(ToastQueue::clear);
         if had {
-            self.bump();
+            self.version.bump();
         }
     }
     /// Advances auto-dismiss timers by `dt_ms` (no-op while paused) and returns expired records.
@@ -294,7 +288,7 @@ impl<M: 'static> ToastController<M> {
         }
         let expired = self.queue.with_mut(|q| q.tick_records(dt_ms));
         if !expired.is_empty() {
-            self.bump();
+            self.version.bump();
         }
         expired
     }
@@ -305,7 +299,7 @@ impl<M: 'static> ToastController<M> {
         }
         let expired = self.queue.with_mut(|q| q.tick(dt_ms));
         if !expired.is_empty() {
-            self.bump();
+            self.version.bump();
         }
         expired
     }
@@ -374,7 +368,7 @@ impl<M: 'static> ToastController<M> {
         let already = self.queue.with(ToastQueue::is_paused);
         if already != paused {
             self.queue.with_mut(|q| q.set_paused(paused));
-            self.bump();
+            self.version.bump();
         }
     }
 }

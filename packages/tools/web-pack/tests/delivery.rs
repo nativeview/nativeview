@@ -13,8 +13,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use nativeview_hash::sha256_hex;
+use nativeview_web_delivery::boot_plan::{ImagePreloadSpec, SpeculationPolicy, WebBootPlan};
+use nativeview_web_delivery::manifest::{ImageVariantRecord, ResponsiveImageRecord};
 use nativeview_web_pack::dictionary::decode_dcb;
 use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
+use nativeview_web_pack::html::rewrite_standalone_html_with_plan;
 use nativeview_web_pack::wasm_opt::WasmOptOptions;
 use nativeview_web_pack::{BundleInput, ExtraAssetInput, PackOptions, pack_web_bundle};
 
@@ -472,4 +475,53 @@ fn step_cache_does_not_cache_skipped_wasm_opt_or_bypass_strict_tools() {
         strict_err.to_string().contains("wasm-opt"),
         "unexpected error: {strict_err}"
     );
+}
+
+#[test]
+fn image_srcset_skips_unsafe_and_repeated_widths_and_is_preloaded_once() {
+    let variant = |path: &str, width: u32, mime: &str| ImageVariantRecord {
+        path: path.into(),
+        hash: String::new(),
+        width,
+        height: width * 9 / 16,
+        mime: mime.into(),
+        raw_bytes: 1,
+    };
+    let record = ResponsiveImageRecord {
+        intrinsic_width: 1600,
+        intrinsic_height: 900,
+        original_mime: "image/webp".into(),
+        fallback_path: "assets/hero-800.webp".into(),
+        variants: vec![
+            variant("assets/hero-1200.avif", 1200, "image/avif"),
+            variant("assets/hero-600.avif", 600, "image/avif"),
+            variant("assets/hero-600-dup.avif", 600, "image/avif"),
+            variant("javascript:alert(1)", 900, "image/avif"),
+            variant("//evil.example/a.avif", 950, "image/avif"),
+            variant("assets/bad,comma.avif", 1000, "image/avif"),
+            variant("assets/hero-800.webp", 800, "image/webp"),
+        ],
+    };
+    assert_eq!(
+        record.srcset_for_mime("image/avif", "/"),
+        "/assets/hero-600.avif 600w, /assets/hero-1200.avif 1200w"
+    );
+    let srcset = record.srcset_for_mime("image/avif", "/app/");
+    let expected = "/app/assets/hero-600.avif 600w, /app/assets/hero-1200.avif 1200w";
+    assert_eq!(srcset, expected);
+
+    let sizes = "(max-width: 768px) 100vw, 50vw";
+    let plan = WebBootPlan::new("/app/")
+        .with_speculation(SpeculationPolicy::Disabled)
+        .with_image_preload(ImagePreloadSpec::new(
+            srcset,
+            Some(sizes.into()),
+            Some("image/avif".into()),
+        ));
+    let html = "<!doctype html><html><head><title>App</title></head><body></body></html>";
+    let once = rewrite_standalone_html_with_plan(html, "app", &plan);
+    assert!(once.contains(&format!(
+        "<link rel=\"preload\" as=\"image\" type=\"image/avif\" imagesrcset=\"{expected}\" imagesizes=\"{sizes}\">"
+    )));
+    assert_eq!(rewrite_standalone_html_with_plan(&once, "app", &plan), once);
 }

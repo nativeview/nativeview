@@ -3,6 +3,7 @@
 //! Enforces uniform bounds and syntax rules for unload-guard reasons, background task identifiers,
 //! scheduling intervals, and execution handles across Rust and every native/Web host.
 
+use nativeview_abi::codec::is_unicode_disallowed_control_or_bidi;
 use nativeview_abi::NvModStatus;
 
 use crate::spec::{
@@ -22,18 +23,6 @@ pub const MAX_SCHEDULE_SECS: u32 = 30 * 24 * 3600;
 #[inline]
 const fn is_ascii_control(b: u8) -> bool {
     b < 0x20 || b == 0x7F
-}
-
-#[inline]
-const fn is_unicode_disallowed_control_or_bidi(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{0080}'..='\u{009F}'
-            | '\u{061C}'
-            | '\u{200E}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-    )
 }
 
 /// Validates an unload-guard reason string (empty allowed; `<= 256` UTF-8 bytes; zero control or

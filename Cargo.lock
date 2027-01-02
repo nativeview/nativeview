@@ -8754,6 +8754,7 @@ dependencies = [
  "criterion",
  "http",
  "minicbor",
+ "nativeview-codec",
  "nativeview-rpc",
  "nativeview-test-support",
  "nativeview-workspace-hack",

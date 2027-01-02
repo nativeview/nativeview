@@ -1,6 +1,8 @@
 //! Canonical overflow-safe proleptic Gregorian civil calendar arithmetic shared across
 //! `nativeview-primitives` and `nativeview-ui` (`date::input`).
 
+pub use nativeview_abi::num::is_leap_year;
+
 /// Minimum representable proleptic Gregorian year for overflow-safe civil arithmetic.
 pub const MIN_CIVIL_YEAR: i32 = -999_999;
 /// Maximum representable proleptic Gregorian year for overflow-safe civil arithmetic.
@@ -57,12 +59,6 @@ impl CivilWeekday {
     const fn from_monday_index(idx: i64) -> Self {
         Self::ALL[idx.rem_euclid(7) as usize]
     }
-}
-
-/// Returns `true` if `year` is a proleptic Gregorian leap year.
-#[inline]
-pub const fn is_leap_year(year: i32) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
 }
 
 /// Returns the number of calendar days in `(year, month)`.

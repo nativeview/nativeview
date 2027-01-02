@@ -8,13 +8,12 @@
 //! `own_opacity * prod(active_ancestors)`, so nested fading ancestors never clobber one another
 //! with `composite: "replace"`.
 
+use crate::presence::css_color;
 use std::cell::RefCell;
 
 use js_sys::{Array, Object};
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::num::write_f32;
-use nativeview_abi::ColorRgba;
-use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::performance_now_ms;
 use nativeview_store::NodeId;
 use wasm_bindgen::{JsCast, JsValue};
@@ -24,13 +23,6 @@ use crate::waapi_dom::{element_animate, element_hold, set};
 
 use super::compose::{compose_opacity_curves, ComposedTrack, OpacityCurve};
 use super::{scale_color_alpha, BackdropOpacityPlan, WrapperColorFade};
-
-/// Formats `c` as CSS color text into a new `String`.
-pub(crate) fn css_color(c: ColorRgba) -> String {
-    let mut s = String::new();
-    c.write_css(&mut s);
-    s
-}
 
 /// Formats `opacity` (clamped `0..=1`) into a `JsValue`.
 pub(crate) fn opacity_js(v: f32) -> JsValue {

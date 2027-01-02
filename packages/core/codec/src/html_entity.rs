@@ -239,6 +239,22 @@ pub fn write_xml_escaped(out: &mut String, text: &str) {
     write_escaped_inner(out, text, true);
 }
 
+/// `text` with HTML special characters escaped, ready for an attribute or for text content.
+#[must_use]
+pub fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    write_escaped(&mut out, text);
+    out
+}
+
+/// `text` with XML special characters escaped.
+#[must_use]
+pub fn xml_escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    write_xml_escaped(&mut out, text);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

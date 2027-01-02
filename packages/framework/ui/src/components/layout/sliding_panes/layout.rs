@@ -3,6 +3,7 @@
 //! Decides how many fixed-measure panes sit side-by-side in the available width and how overflowed
 //! ancestor (and trailing) panes fold into vertical spines plus an optional overflow counter spine.
 
+use nativeview_abi::num::positive_or_f32;
 use nativeview_abi::ColorRgba;
 
 /// Default width of a reference (non-active) pane in logical pixels (dp).
@@ -126,9 +127,9 @@ impl SlidingPanesLayout {
             return Self::default();
         }
         let active = active_index.min(pane_count - 1);
-        let pane_w = sanitize_positive(pane_width_px, DEFAULT_PANE_WIDTH_PX);
-        let active_min = sanitize_positive(active_min_width_px, DEFAULT_ACTIVE_MIN_WIDTH_PX);
-        let spine_w = sanitize_positive(spine_width_px, DEFAULT_SPINE_WIDTH_PX);
+        let pane_w = positive_or_f32(pane_width_px, DEFAULT_PANE_WIDTH_PX);
+        let active_min = positive_or_f32(active_min_width_px, DEFAULT_ACTIVE_MIN_WIDTH_PX);
+        let spine_w = positive_or_f32(spine_width_px, DEFAULT_SPINE_WIDTH_PX);
         let max_vis = max_visible.max(1).min(pane_count);
 
         let width_for = |idx: usize| -> f32 {
@@ -198,15 +199,6 @@ impl SlidingPanesLayout {
     #[inline]
     pub const fn visible_count(&self) -> usize {
         self.visible_end - self.visible_start
-    }
-}
-
-#[inline]
-fn sanitize_positive(value: f32, fallback: f32) -> f32 {
-    if value.is_finite() && value > 0.0 {
-        value
-    } else {
-        fallback
     }
 }
 

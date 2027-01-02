@@ -2,6 +2,7 @@
 //! parsers, RTL-aware 2D keyboard transitions, and ARIA `aria-valuetext` formatters for
 //! [`crate::ColorAreaPicker`].
 
+use nativeview_abi::{hex_nibble, num::{linear_to_srgb_f32, parse_hex_byte}};
 use core::fmt::Write as _;
 use nativeview_abi::ColorRgba;
 
@@ -240,16 +241,6 @@ fn srgb_to_linear(c: f32) -> f32 {
     }
 }
 
-#[inline]
-fn linear_to_srgb(c: f32) -> f32 {
-    let x = c.clamp(0.0, 1.0);
-    if x <= 0.003_130_8 {
-        12.92 * x
-    } else {
-        1.055 * x.powf(1.0 / 2.4) - 0.055
-    }
-}
-
 /// Converts sRGB [`ColorRgba`] to perceptual OKLCH `(L [0..1], C >= 0, H [0..360), A [0..1])`.
 #[must_use]
 pub fn color_rgba_to_oklcha(color: ColorRgba) -> (f32, f32, f32, f32) {
@@ -290,7 +281,7 @@ pub fn oklcha_to_color_rgba(ok_l: f32, c: f32, h_deg: f32, a: f32) -> ColorRgba 
     let r = 4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s;
     let g = -1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s;
     let b = -0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s;
-    let to_u8 = |lin: f32| (linear_to_srgb(lin) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let to_u8 = |lin: f32| (linear_to_srgb_f32(lin) * 255.0).round().clamp(0.0, 255.0) as u8;
     pack_color_rgba(
         to_u8(r),
         to_u8(g),
@@ -497,21 +488,6 @@ pub fn parse_color_input(raw: &str, supports_alpha: bool) -> Option<ColorRgba> {
     None
 }
 
-#[inline]
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-#[inline]
-fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
-    Some((hex_nibble(hi)? << 4) | hex_nibble(lo)?)
-}
-
 fn parse_hex_digits(hex: &str) -> Option<ColorRgba> {
     let b = hex.as_bytes();
     match b.len() {
@@ -528,16 +504,16 @@ fn parse_hex_digits(hex: &str) -> Option<ColorRgba> {
             hex_nibble(b[3])? * 17,
         )),
         6 => Some(pack_color_rgba(
-            hex_byte(b[0], b[1])?,
-            hex_byte(b[2], b[3])?,
-            hex_byte(b[4], b[5])?,
+            parse_hex_byte(b[0], b[1])?,
+            parse_hex_byte(b[2], b[3])?,
+            parse_hex_byte(b[4], b[5])?,
             255,
         )),
         8 => Some(pack_color_rgba(
-            hex_byte(b[0], b[1])?,
-            hex_byte(b[2], b[3])?,
-            hex_byte(b[4], b[5])?,
-            hex_byte(b[6], b[7])?,
+            parse_hex_byte(b[0], b[1])?,
+            parse_hex_byte(b[2], b[3])?,
+            parse_hex_byte(b[4], b[5])?,
+            parse_hex_byte(b[6], b[7])?,
         )),
         _ => None,
     }

@@ -1,5 +1,6 @@
 //! Pre-indexed searchable story catalog, route handoff decoder, and [`WorkbenchCatalogHandle`].
 
+use nativeview_abi::num::percent_decode_strict;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -329,31 +330,10 @@ fn extract_nv_open_route(raw: &str) -> Option<String> {
             && k.eq_ignore_ascii_case("route")
             && !v.is_empty()
         {
-            return percent_decode_utf8(v);
+            return percent_decode_strict(v);
         }
     }
     None
-}
-
-fn percent_decode_utf8(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hi = (bytes[i + 1] as char).to_digit(16)? as u8;
-            let lo = (bytes[i + 2] as char).to_digit(16)? as u8;
-            out.push((hi << 4) | lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 fn score_token(meta: &IndexedStory, tok: &str) -> f32 {

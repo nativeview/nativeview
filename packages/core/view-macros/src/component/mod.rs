@@ -2,7 +2,7 @@
 //! struct (monomorphization firewall) with positional `::new(...)`, chainable setters, and a
 //! required-props typestate `::builder()`.
 
-mod attrs;
+pub(crate) mod attrs;
 mod builder;
 mod dev_registry;
 mod origins;

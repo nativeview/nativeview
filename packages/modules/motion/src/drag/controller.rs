@@ -30,18 +30,21 @@ pub struct DragState {
 /// A drag callback.
 pub type DragCallback = Rc<dyn Fn(&DragState)>;
 
-/// The callbacks one drag step owes (`on_start` then `on_move`, or `on_end`), taken out of the
+/// The callbacks one step of a gesture owes (`on_start` then `on_move`, or `on_end`), taken out of the
 /// controller so a caller holding it in a `RefCell` runs them unborrowed: a callback may then
 /// dispose the dragged node (its finalizer cancels the drag) without re-entering a borrow.
 #[must_use]
-pub(crate) struct DragCalls {
-    calls: [Option<DragCallback>; 2],
-    state: DragState,
+pub(crate) struct DeferredCalls<S> {
+    pub(super) calls: [Option<Rc<dyn Fn(&S)>>; 2],
+    pub(super) state: S,
 }
 
-impl DragCalls {
-    fn none() -> Self {
-        Self { calls: [None, None], state: DragState::default() }
+/// The [`DeferredCalls`] of a drag.
+pub(crate) type DragCalls = DeferredCalls<DragState>;
+
+impl<S: Default> DeferredCalls<S> {
+    pub(super) fn none() -> Self {
+        Self { calls: [None, None], state: S::default() }
     }
 
     /// Runs the calls in order; a later one runs only while `still_dragging()` (an earlier one

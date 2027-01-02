@@ -10,7 +10,7 @@ use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 use nativeview_view::{component, view, AriaProps, Prop, View};
 
 use crate::i18n_copy::copy;
-use crate::sections::{self, DemoStage};
+use crate::sections::DemoStage;
 
 /// `.rodata` `ConstPackedStyle` variant A (compact neutral pill).
 const PILL_COMPACT: StyleSpec =
@@ -44,7 +44,7 @@ pub fn SelectorsMotionCard(pseudo: Prop<bool>) -> impl View {
                 // Row 1: Named `group/row` + compound `@md/card:hover:*` + `md:hover:*` + state-folded layout/font/color + conditional motion
                 Node(
                     test_id: "ks-style-v2-group-row",
-                    with: sections::focusable_mod(),
+                    with: nativeview_view::modifier::focusable(),
                     class: "group/row w-full flex-row flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-surface border border-border cursor-pointer hover:bg-subtle md:hover:bg-primary/80 @md/card:hover:border-primary hover:px-6 hover:transition-all duration-300 motion-reduce:transition-none",
                 ) {
                     Node(class: "flex-col gap-0.5 min-w-0") {
@@ -75,7 +75,7 @@ pub fn SelectorsMotionCard(pseudo: Prop<bool>) -> impl View {
                     Node(class: "flex-row flex-wrap items-center gap-3") {
                         Node(
                             test_id: "ks-style-v2-peer-chk",
-                            with: sections::focusable_mod(),
+                            with: nativeview_view::modifier::focusable(),
                             aria: AriaProps::new()
                                 .role(AriaRole::Checkbox)
                                 .label("Toggle named peer/chk")
@@ -127,7 +127,7 @@ pub fn SelectorsMotionCard(pseudo: Prop<bool>) -> impl View {
                 Node(class: "w-full flex-row flex-wrap items-center justify-between gap-3") {
                     Node(
                         test_id: "ks-style-v2-data-attr-node",
-                        with: sections::focusable_mod(),
+                        with: nativeview_view::modifier::focusable(),
                         class: "flex-row items-center gap-2.5 px-3 py-2 rounded-lg bg-surface border border-border cursor-pointer data-[state=open]:border-2 data-[state=open]:border-primary data-[state=open]:bg-accent transition-colors duration-150",
                         style: move || {
                             TypedStyle::new().data_attr(

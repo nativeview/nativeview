@@ -15,6 +15,7 @@
 
 mod sanitize;
 
+use nativeview_hash::read_u32_le;
 use std::borrow::Cow;
 
 use crate::id::{EventFlags, NodeId, SurfaceId, TimestampUs};
@@ -309,11 +310,6 @@ impl<'a> Iterator for PasteFilesIter<'a> {
 }
 
 impl ExactSizeIterator for PasteFilesIter<'_> {}
-
-#[inline(always)]
-fn read_u32_le(slice: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes([slice[off], slice[off + 1], slice[off + 2], slice[off + 3]])
-}
 
 #[inline(always)]
 fn write_u32_le(dst: &mut [u8], off: usize, v: u32) {

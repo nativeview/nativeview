@@ -29,8 +29,9 @@ const MAX_KEEP_REPLICA_RESOURCE_CHILDREN: usize = 1 << 18;
 /// Maximum retained capacity for non-slab bookkeeping/scratch buffers across replica resets.
 const MAX_KEEP_REPLICA_SCRATCH: usize = 4_096;
 
+/// Empties `v` and gives its memory back if it holds more than `max_keep` slots.
 #[inline]
-fn clear_vec_bounded<T>(v: &mut Vec<T>, max_keep: usize) {
+pub(crate) fn clear_vec_bounded<T>(v: &mut Vec<T>, max_keep: usize) {
     v.clear();
     if v.capacity() > max_keep {
         v.shrink_to_fit();

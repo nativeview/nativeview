@@ -5,6 +5,7 @@
 //! `llms.txt` indexes, complete single-file `llms-full.txt` bundles, and clean per-route `.md`
 //! twins without duplicating Markdown AST serialization logic.
 
+use nativeview_abi::codec::html_entity::xml_escaped;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ use nativeview_mdx::to_markdown::{
 use nativeview_mdx::{ApiIndex, CompiledPage, CompiledSite, NavNode};
 
 use crate::config::DocsSiteConfig;
-use crate::registry::PlaygroundRegistry;
+use crate::registry::{PlaygroundMeta, PlaygroundRegistry};
 
 /// Standard filename for the llmstxt.org site index.
 pub const LLMS_TXT: &str = "llms.txt";
@@ -149,8 +150,8 @@ pub fn markdown_url_for(site_root: &str, public_route: &str) -> String {
 pub fn markdown_alternate_link_tag(site_root: &str, public_route: &str, title: &str) -> String {
     format!(
         "<link rel=\"alternate\" type=\"text/markdown\" href=\"{}\" title=\"{} (Markdown)\">",
-        escape_xml_attr(&markdown_url_for(site_root, public_route)),
-        escape_xml_attr(title),
+        xml_escaped(&markdown_url_for(site_root, public_route)),
+        xml_escaped(title),
     )
 }
 
@@ -289,33 +290,46 @@ impl RenderContext for LlmsPageContext<'_> {
 
     fn demo(&self, id: &str, title: Option<&str>, code: Option<&str>) -> String {
         let meta = self.playgrounds.and_then(|pg| pg.get(id)).map(|e| &e.meta);
-        let title = title.or(meta.map(|m| m.title.as_str())).unwrap_or(id);
-        let mut md = format!("**Live demo: {}**", plain(title));
-        if let Some(desc) = meta
-            .and_then(|m| m.description.as_deref())
-            .map(plain)
-            .filter(|d| !d.is_empty())
-        {
-            md.push_str(&format!(" ({})", desc.trim_end_matches('.')));
-        }
-        md.push_str(&format!(". Runs interactively on [the HTML page]({}).", self.page_url));
-        let source = code
-            .filter(|c| !c.trim().is_empty())
-            .map(|c| (c, "rust"))
-            .or_else(|| {
-                meta.map(|m| (m.source_code.as_str(), m.language.as_str()))
-                    .filter(|(c, _)| !c.trim().is_empty())
-            });
-        if let Some((source, lang)) = source {
-            md.push_str("\n\n");
-            md.push_str(&fenced(lang, source));
-        }
-        md
+        demo_markdown(id, title, code, meta, self.page_url)
     }
 
     fn bento(&self, id: &str) -> String {
         self.bento_renderer.map_or_else(String::new, |f| f(id))
     }
+}
+
+/// A live demo in Markdown: its title, what it shows, a link to the page that runs it and its
+/// source (`code` if the page shows its own, else that of the playground).
+#[must_use]
+pub fn demo_markdown(
+    id: &str,
+    title: Option<&str>,
+    code: Option<&str>,
+    meta: Option<&PlaygroundMeta>,
+    page_url: &str,
+) -> String {
+    let title = title.or(meta.map(|m| m.title.as_str())).unwrap_or(id);
+    let mut md = format!("**Live demo: {}**", plain(title));
+    if let Some(desc) = meta
+        .and_then(|m| m.description.as_deref())
+        .map(plain)
+        .filter(|d| !d.is_empty())
+    {
+        md.push_str(&format!(" ({})", desc.trim_end_matches('.')));
+    }
+    md.push_str(&format!(". Runs in the browser on [the HTML page]({page_url})."));
+    let source = code
+        .filter(|c| !c.trim().is_empty())
+        .map(|c| (c, "rust"))
+        .or_else(|| {
+            meta.map(|m| (m.source_code.as_str(), m.language.as_str()))
+                .filter(|(c, _)| !c.trim().is_empty())
+        });
+    if let Some((source, lang)) = source {
+        md.push_str("\n\n");
+        md.push_str(&fenced(lang, source));
+    }
+    md
 }
 
 impl LlmsBundle {
@@ -520,20 +534,13 @@ fn append_link_line(out: &mut String, link: &LlmsExtraLink) {
     ));
 }
 
-fn write_text_file(path: &Path, contents: &str) -> Result<(), String> {
+/// Writes `contents` to `path` and makes its directories.
+pub fn write_text_file(path: &Path, contents: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
     }
     fs::write(path, contents).map_err(|e| format!("failed to write {}: {e}", path.display()))
-}
-
-fn escape_xml_attr(raw: &str) -> String {
-    raw.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
 }
 
 #[cfg(test)]

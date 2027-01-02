@@ -106,8 +106,9 @@ pub struct AgendaDayGroup {
     pub event_indices: Vec<usize>,
 }
 
+/// Days from `a` to `b` (negative when `b` is earlier).
 #[inline]
-fn day_diff(a: CalendarDate, b: CalendarDate) -> i64 {
+pub(super) fn day_diff(a: CalendarDate, b: CalendarDate) -> i64 {
     days_from_civil(b) - days_from_civil(a)
 }
 

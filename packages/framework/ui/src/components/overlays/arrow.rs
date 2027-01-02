@@ -41,15 +41,9 @@ impl PopoverAnchorRegistry {
         }
     }
 
-    fn bump(&self) {
-        if let Ok(cur) = self.version.try_peek() {
-            let _ = self.version.try_set(cur.wrapping_add(1));
-        }
-    }
-
     fn register(&self, id: String, sig: ReadSignal<Option<LayoutRect>>) {
         self.entries.borrow_mut().insert(id, sig);
-        self.bump();
+        self.version.bump();
     }
 
     fn unregister(&self, id: &str, sig: ReadSignal<Option<LayoutRect>>) {
@@ -63,7 +57,7 @@ impl PopoverAnchorRegistry {
             }
         };
         if removed {
-            self.bump();
+            self.version.bump();
         }
     }
 

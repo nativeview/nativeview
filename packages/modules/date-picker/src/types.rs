@@ -1,6 +1,7 @@
 //! Packed `YYYYMMDD` civil date helpers, ISO-8601 zero-alloc formatting/parsing, and
 //! [`DatePickerEvent`] ABI for [`crate::DatePicker`].
 
+pub use nativeview_abi::num::is_leap_year;
 use nativeview_abi::{EventEnum, NvAbi};
 
 /// Packed civil date sentinel meaning unset / no date selected (`0`).
@@ -22,12 +23,6 @@ pub const MAX_YEAR: i32 = 9999;
 pub enum DatePickerEvent {
     /// Selected date changed or cleared (`0`).
     Change = 0,
-}
-
-/// Returns `true` when Gregorian `year` is a leap year.
-#[inline]
-pub const fn is_leap_year(year: i32) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
 }
 
 /// Returns the number of days in `(year, month)`, or `0` when `month` is outside `1..=12`.

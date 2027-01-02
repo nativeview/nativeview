@@ -1,25 +1,10 @@
 //! Vector path `d="..."` emitters, affine `BoxShape::Path` padding-box mapping, and exact
 //! per-side even-odd border rings (including fixed-pixel `Circle` / `Ellipse` contours).
 
-use nativeview_engine::shape::{PathVerb, emit_box_shape, emit_box_shape_view};
+use nativeview_engine::shape::{PathVerb, emit_box_shape, emit_box_shape_view, resolve_circle_radius_px};
 use nativeview_tables::{BoxShape, BoxShapeView, DimCoord};
 
-use super::push_num;
-
-#[inline]
-fn write_path_xy(x: f32, y: f32, out: &mut String) {
-    push_num(out, x);
-    out.push(' ');
-    push_num(out, y);
-}
-
-#[inline]
-fn resolve_circle_radius_px(w: f32, h: f32, norm_radius: f32) -> f32 {
-    if !w.is_finite() || !h.is_finite() || !norm_radius.is_finite() || norm_radius <= 0.0 {
-        return 0.0;
-    }
-    norm_radius * (w * w + h * h).sqrt() * core::f32::consts::FRAC_1_SQRT_2
-}
+use super::write_path_xy;
 
 /// Formats a resolved pixel-space vector path `d="..."` string for `shape` in `(x, y, w, h)`.
 pub fn write_path_data(

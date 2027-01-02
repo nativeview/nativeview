@@ -53,12 +53,6 @@ impl ScreenChromeRegistry {
         }
     }
 
-    fn bump(&self) {
-        if let Ok(cur) = self.rev.try_peek() {
-            let _ = self.rev.try_set(cur.wrapping_add(1));
-        }
-    }
-
     fn cache_view_title(&self, view: ViewId, title: &str) {
         let mut cache = self.inner.titles_by_view.borrow_mut();
         cache.retain(|(v, _)| *v != view);
@@ -99,7 +93,7 @@ impl ScreenChromeRegistry {
             focused,
             chrome,
         });
-        self.bump();
+        self.rev.bump();
         id
     }
 
@@ -115,7 +109,7 @@ impl ScreenChromeRegistry {
             if reg.chrome != chrome {
                 reg.chrome = chrome;
                 drop(regs);
-                self.bump();
+                self.rev.bump();
             }
         }
     }
@@ -124,7 +118,7 @@ impl ScreenChromeRegistry {
         let before = self.inner.registrations.borrow().len();
         self.inner.registrations.borrow_mut().retain(|r| r.id != id);
         if self.inner.registrations.borrow().len() < before {
-            self.bump();
+            self.rev.bump();
         }
     }
 

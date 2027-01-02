@@ -17,9 +17,7 @@ use crate::i18n_copy::copy;
 use crate::sections::DemoStage;
 
 fn ks_nav_icon(paths: &'static [&'static str]) -> AnyView {
-    AnyView::new(
-        Icon::new(IconSource::from_stroked_paths(24.0, 24.0, 1.75, paths)).size(IconSize::Px(15.0)),
-    )
+    AnyView::new(Icon::new(IconSource::line(paths)).size(IconSize::Px(15.0)))
 }
 
 #[component]

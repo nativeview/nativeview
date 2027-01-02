@@ -73,12 +73,6 @@ impl<R: Routable> PreloadQueue<R> {
         let _ = self.rev.get();
     }
 
-    fn bump(&self) {
-        if let Ok(cur) = self.rev.try_peek() {
-            let _ = self.rev.try_set(cur.wrapping_add(1));
-        }
-    }
-
     /// Queues `route` (with optional `instance_id`) for offscreen pre-mounting unless already
     /// warm or already queued.
     pub(crate) fn enqueue(&self, route: R, instance_id: Option<String>) -> bool {
@@ -99,7 +93,7 @@ impl<R: Routable> PreloadQueue<R> {
             instance_id,
         });
         drop(pending);
-        self.bump();
+        self.rev.bump();
         true
     }
 

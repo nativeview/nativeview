@@ -155,7 +155,7 @@ pub use responsive::{
     evaluate_sizes, format_srcset, is_safe_image_uri, parse_srcset,
     resolve_validated_image_source, sanitize_srcset_with, select_responsive_candidate,
     validate_placeholder_uri, validate_sizes, ImageCandidate, ImageDescriptor, ImageFlags,
-    ImageFormat, ImageRevealPhase, ImageRevealState, ParsedSrcsetCandidate, PreparedSrcset,
+    ImageRevealPhase, ImageRevealState, ParsedSrcsetCandidate, PreparedSrcset,
     SrcsetError, MAX_IMAGE_SIZES_BYTES, MAX_IMAGE_SRCSET_BYTES,
 };
 pub use table::{

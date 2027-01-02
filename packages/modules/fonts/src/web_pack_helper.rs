@@ -1,6 +1,7 @@
 //! Build-time Google Fonts CSS2 URL/rule helper, Unicode-range subset planner, and local font
 //! CSS/manifest generator ready for `nativeview-web-pack` consumption.
 
+pub use nativeview_abi::codec::font_display::FontDisplay;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -20,31 +21,6 @@ pub const UNICODE_RANGE_LATIN_EXT: &str = "U+0100-02BA, U+02BD-02C5, U+02C7-02CC
 pub const UNICODE_RANGE_CYRILLIC: &str = "U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116";
 /// Canonical Greek unicode-range descriptor.
 pub const UNICODE_RANGE_GREEK: &str = "U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF";
-
-/// CSS `font-display` policy emitted into `@font-face` rules and manifests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FontDisplayPolicy {
-    Auto,
-    Block,
-    #[default]
-    Swap,
-    Fallback,
-    Optional,
-}
-
-impl FontDisplayPolicy {
-    /// Returns the CSS `font-display` keyword.
-    #[must_use]
-    pub const fn as_css(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Block => "block",
-            Self::Swap => "swap",
-            Self::Fallback => "fallback",
-            Self::Optional => "optional",
-        }
-    }
-}
 
 /// Inclusive Unicode scalar range (`start..=end`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -141,7 +117,7 @@ pub struct GoogleFontRequest {
     /// Variable font weight axis range `(min, max)` (e.g. `Some((100, 900))`).
     pub weight_range: Option<(u16, u16)>,
     pub include_italic: bool,
-    pub display: FontDisplayPolicy,
+    pub display: FontDisplay,
     /// Optional explicit character subset string appended as `&text=...` for aggressive subsetting.
     pub subset_text: Option<String>,
 }
@@ -172,7 +148,7 @@ impl GoogleFontRequest {
             weights: Vec::new(),
             weight_range: Some((min_weight.min(max_weight), min_weight.max(max_weight))),
             include_italic: false,
-            display: FontDisplayPolicy::Swap,
+            display: FontDisplay::Swap,
             subset_text: None,
         }
     }
@@ -185,7 +161,7 @@ impl GoogleFontRequest {
             weights: weights.into(),
             weight_range: None,
             include_italic: false,
-            display: FontDisplayPolicy::Swap,
+            display: FontDisplay::Swap,
             subset_text: None,
         }
     }
@@ -227,7 +203,7 @@ impl GoogleFontRequest {
 
         let mut url = format!(
             "https://fonts.googleapis.com/css2?family={fam}{axis_spec}&display={}",
-            self.display.as_css()
+            self.display.as_str()
         );
         if let Some(text) = &self.subset_text {
             let dedup: BTreeSet<char> = text.chars().collect();
@@ -396,7 +372,7 @@ pub struct FontManifestEntry {
     pub mime: String,
     pub weight: String,
     pub style: String,
-    pub display: FontDisplayPolicy,
+    pub display: FontDisplay,
     pub critical: bool,
     pub unicode_range: Option<String>,
     pub byte_len: ByteLen,
@@ -440,7 +416,7 @@ impl FontManifest {
         public_url: impl Into<String>,
         bytes: &[u8],
         critical: bool,
-        display: FontDisplayPolicy,
+        display: FontDisplay,
         unicode_range: Option<String>,
     ) -> Result<&FontManifestEntry, FontInspectError> {
         let meta = inspect_font(bytes)?;
@@ -483,7 +459,7 @@ impl FontManifest {
         path: &Path,
         public_url: impl Into<String>,
         critical: bool,
-        display: FontDisplayPolicy,
+        display: FontDisplay,
         unicode_range: Option<String>,
     ) -> Result<&FontManifestEntry, String> {
         let bytes = std::fs::read(path)
@@ -544,7 +520,7 @@ impl FontManifest {
             );
             let _ = writeln!(out, "  font-weight: {};", e.weight);
             let _ = writeln!(out, "  font-style: {};", e.style);
-            let _ = writeln!(out, "  font-display: {};", e.display.as_css());
+            let _ = writeln!(out, "  font-display: {};", e.display.as_str());
             if let Some(ur) = &e.unicode_range {
                 let canonical = parse_unicode_range_list(ur)
                     .into_iter()
@@ -627,7 +603,7 @@ impl FontManifest {
                 esc(&e.mime),
                 esc(&e.weight),
                 esc(&e.style),
-                e.display.as_css(),
+                e.display.as_str(),
                 e.critical,
                 e.byte_len.0,
                 e.content_hash

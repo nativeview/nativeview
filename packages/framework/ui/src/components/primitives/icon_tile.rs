@@ -3,8 +3,8 @@
 //!
 //! Requires the `icons` feature (matches [`crate::components::primitives::icon`]).
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_store::Rgba;
+use nativeview_abi::num::positive_or_f32;
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_style::TypedStyle;
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::tables::{AriaRole, BoxShadow};
@@ -12,21 +12,8 @@ use nativeview_view::{AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop,
 
 use crate::components::primitives::icon::{Icon, IconSize, IconSource};
 use crate::theme::use_theme;
+use crate::theme::to_rgba;
 pub use crate::theme::{IconTilePalette, IconTileTone};
-
-#[inline]
-const fn to_rgba(c: ColorRgba) -> Rgba {
-    Rgba::new(c.r, c.g, c.b, c.a)
-}
-
-#[inline]
-const fn sanitize_size(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() && v > 0.0 {
-        v
-    } else {
-        fallback
-    }
-}
 
 /// Continuous-squircle tinted icon tile with layered inner glow, top specular highlight,
 /// translucent hairline border, and polarity-aware monochrome [`Icon`].
@@ -70,7 +57,7 @@ pub fn IconTile(
     let glyph = Icon::builder()
         .icon(icon)
         .size(move || {
-            let dim = sanitize_size(size.get(), 48.0);
+            let dim = positive_or_f32(size.get(), 48.0);
             let px = icon_size
                 .get()
                 .filter(|v| v.is_finite() && *v > 0.0)
@@ -92,7 +79,7 @@ pub fn IconTile(
         )
         .style(move || {
             let theme = use_theme();
-            let dim = theme.scaled_control_px(sanitize_size(size.get(), 48.0));
+            let dim = theme.scaled_control_px(positive_or_f32(size.get(), 48.0));
             let pal = tone.get().palette(&theme);
             let base_r = (dim * 0.29).max(6.0);
             let mut st = TypedStyle::row()

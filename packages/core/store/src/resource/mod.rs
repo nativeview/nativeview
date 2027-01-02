@@ -6,6 +6,7 @@
 //! In-process readers borrow typed zero-copy `View<'a>` handles directly over the `u32` slab;
 //! `NV02` wire framing copies the exact slab words verbatim.
 
+use crate::store::clear_vec_bounded;
 use std::any::TypeId;
 use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
@@ -415,12 +416,6 @@ impl ResourceStore {
             self.free = VecDeque::new();
         } else {
             self.free.clear();
-        }
-        fn clear_vec_bounded<T>(v: &mut Vec<T>, max_keep: usize) {
-            v.clear();
-            if v.capacity() > max_keep {
-                v.shrink_to_fit();
-            }
         }
         clear_vec_bounded(&mut self.pending_free, MAX_KEEP_SCRATCH);
         clear_vec_bounded(&mut self.defined, MAX_KEEP_SCRATCH);

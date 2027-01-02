@@ -4,7 +4,7 @@ use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 #[cfg(feature = "charts")]
 use nativeview_charts::ChartPalette;
 use nativeview_interop::ThemeContext;
-#[cfg(feature = "charts")]
+#[cfg(any(feature = "charts", feature = "icons"))]
 use nativeview_store::Rgba;
 use nativeview_interop::traits::{TextScale, UiDensity};
 use nativeview_style::TypedStyle;
@@ -95,9 +95,9 @@ pub(super) const fn syntax_hue(p: Polarity, hue: f32) -> ColorRgba {
     Oklch::new(l, c, hue).to_srgb()
 }
 
-#[cfg(feature = "charts")]
+#[cfg(any(feature = "charts", feature = "icons"))]
 #[inline]
-pub(super) const fn to_rgba(c: ColorRgba) -> Rgba {
+pub(crate) const fn to_rgba(c: ColorRgba) -> Rgba {
     Rgba::new(c.r, c.g, c.b, c.a)
 }
 

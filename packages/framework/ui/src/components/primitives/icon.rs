@@ -67,6 +67,13 @@ impl IconSource {
         }
     }
 
+    /// A line icon drawn on the usual 24-unit grid with a stroke of 1.75 (as Lucide and similar sets
+    /// publish their paths).
+    #[must_use]
+    pub fn line(paths: &[&str]) -> Self {
+        Self::from_stroked_paths(24.0, 24.0, 1.75, paths)
+    }
+
     /// Builds a multicolor [`IconSource::Picture`] from `(svg_path_d, fill_color)` layers in a
     /// `0 0 width height` viewBox, returning `None` if dimensions are invalid, `paths` is empty,
     /// or any path string fails parsing.

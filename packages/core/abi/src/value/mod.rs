@@ -27,6 +27,7 @@ pub use bin::writer::{BinArrayWriter, BinMapWriter, BinWriter};
 pub use tree::NvValueTree;
 pub(crate) use ffi_types::guarded_slice;
 pub use ffi_types::{
-    NvMapEntry, NvStrSlice, NvValue, NvValueArray, NvValueData, NvValueMap, NvValueTag,
+    utf8_from_raw, NvMapEntry, NvStrSlice, NvValue, NvValueArray, NvValueData, NvValueMap,
+    NvValueTag,
 };
 pub use ffi_views::{NvArrayRef, NvMapRef, NvPropsRef, NvValueRef};

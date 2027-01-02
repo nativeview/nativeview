@@ -20,14 +20,6 @@ use super::state::{
     GlideMotion, GlidePhase, GlideSource, GlideTrackState, GlideTransitionKind,
 };
 
-#[inline]
-fn slot_or_default(slot: OptTextProp, fallback: &'static str) -> OptTextProp {
-    match slot {
-        OptTextProp::Static(None) => OptTextProp::Static(Some(Cow::Borrowed(fallback))),
-        other => other,
-    }
-}
-
 /// Isolated anchor coordinate scope (`anchor-scope: all`, `position: relative`,
 /// `isolation: isolate`) coordinating [`Target`]s and [`Indicator`]s.
 ///
@@ -76,7 +68,7 @@ pub fn Scope(
     Node::new()
         .debug_id(id)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "glide-scope"))
+        .data_slot(data_slot.or_static("glide-scope"))
         .anchor_scope_all()
         .class(class)
         .style(move || {
@@ -116,7 +108,7 @@ pub fn Target(
     Node::new()
         .debug_id(id)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "glide-target"))
+        .data_slot(data_slot.or_static("glide-target"))
         .class(class)
         .style(move || {
             TypedStyle::new()
@@ -262,7 +254,7 @@ pub fn Indicator(
 
     Node::new()
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "glide-indicator"))
+        .data_slot(data_slot.or_static("glide-indicator"))
         .aria(AriaProps::new().hidden(true))
         .anchor_target(anchor_target)
         .anchor_placement(anchor_placement)

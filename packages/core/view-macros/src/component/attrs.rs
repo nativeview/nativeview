@@ -199,7 +199,7 @@ pub(crate) fn extract_param_attrs(attrs: &[Attribute]) -> syn::Result<ExtractedP
     })
 }
 
-fn is_lint_attr(attr: &Attribute) -> bool {
+pub(crate) fn is_lint_attr(attr: &Attribute) -> bool {
     let p = attr.path();
     p.is_ident("allow")
         || p.is_ident("expect")

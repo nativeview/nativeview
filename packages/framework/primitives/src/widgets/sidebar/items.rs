@@ -21,7 +21,6 @@ use crate::pressable::{PressActivationKeys, Pressable, is_activation_key};
 use crate::widgets::glide::context::glide_target_mod_visible;
 
 use super::context::{SidebarContext, SidebarParentContext};
-use super::shell::slot_or_default;
 use super::state::SidebarEntry;
 
 /// Interactive sidebar navigation item participating in active selection (`aria-current="page"`),
@@ -205,7 +204,7 @@ pub fn Item(
         .on_press(press_cb)
         .id(id)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-item"))
+        .data_slot(data_slot.or_static("sidebar-item"))
         .accessibility_label(accessibility_label)
         .class(class)
         .nv_style(item_style)
@@ -362,7 +361,7 @@ pub fn Subgroup(
 
     let mut node = Node::new()
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-subgroup"))
+        .data_slot(data_slot.or_static("sidebar-subgroup"))
         .class(class)
         .with(with);
     if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {

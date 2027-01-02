@@ -15,6 +15,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+nativeview-codec = { workspace = true }
 nativeview-rpc = { workspace = true }
 http = { workspace = true }
 bytes = { workspace = true }

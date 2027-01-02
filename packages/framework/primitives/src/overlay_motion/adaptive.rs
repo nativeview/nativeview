@@ -1,6 +1,7 @@
 //! Size- and distance-aware adaptive duration resolution, ambient opt-in context, and
 //! [`VisitDecay`] integration for [`super::OverlayMotionState`] and [`super::use_overlay_motion_with`].
 
+use nativeview_abi::num::finite_non_neg_f32;
 use std::borrow::Cow;
 
 use nativeview_engine::LayoutRect;
@@ -86,10 +87,10 @@ impl OverlayGeometry {
     /// overlays never double-count their own half-extents as travel).
     #[inline]
     pub fn from_rects(anchor: Rect, overlay: Rect) -> Self {
-        let aw = sanitize_extent(anchor.width);
-        let ah = sanitize_extent(anchor.height);
-        let ow = sanitize_extent(overlay.width);
-        let oh = sanitize_extent(overlay.height);
+        let aw = finite_non_neg_f32(anchor.width);
+        let ah = finite_non_neg_f32(anchor.height);
+        let ow = finite_non_neg_f32(overlay.width);
+        let oh = finite_non_neg_f32(overlay.height);
         let dx = axis_edge_gap(anchor.x, aw, overlay.x, ow);
         let dy = axis_edge_gap(anchor.y, ah, overlay.y, oh);
         Self {
@@ -106,7 +107,7 @@ impl OverlayGeometry {
         let ov = Rect::new(overlay.x, overlay.y, overlay.width, overlay.height);
         match anchor {
             Some(a) => Self::from_rects(Rect::new(a.x, a.y, a.width, a.height), ov),
-            None => Self::from_size(sanitize_extent(ov.width), sanitize_extent(ov.height)),
+            None => Self::from_size(finite_non_neg_f32(ov.width), finite_non_neg_f32(ov.height)),
         }
     }
 
@@ -219,8 +220,8 @@ pub fn resolve_overlay_durations(
         return (0.0, 0.0);
     }
     if let AdaptiveDurationMode::Spec(spec) = config.adaptive {
-        let w = sanitize_extent(geometry.width);
-        let h = sanitize_extent(geometry.height);
+        let w = finite_non_neg_f32(geometry.width);
+        let h = finite_non_neg_f32(geometry.height);
         let morph = morph_delta
             .map(sanitize_travel)
             .filter(|&(dx, dy)| dx != 0.0 || dy != 0.0);
@@ -228,7 +229,7 @@ pub fn resolve_overlay_durations(
             let t = sanitize_travel(geometry.travel);
             (t.0 != 0.0 || t.1 != 0.0).then_some(t)
         };
-        let fallback_offset = sanitize_extent(config.offset_px);
+        let fallback_offset = finite_non_neg_f32(config.offset_px);
         let effective_travel = morph.or(geom_travel).unwrap_or((0.0, fallback_offset));
         let mut durations = spec.overlay_durations(w, h, effective_travel, MotionPreference::Full);
         if let Some(v) = visit {
@@ -236,8 +237,8 @@ pub fn resolve_overlay_durations(
         }
         return (durations.enter_ms as f32, durations.exit_ms as f32);
     }
-    let enter = sanitize_extent(config.enter_ms);
-    let exit = sanitize_extent(config.exit_ms);
+    let enter = finite_non_neg_f32(config.enter_ms);
+    let exit = finite_non_neg_f32(config.exit_ms);
     match visit {
         Some(v) => (v.duration_ms(enter) as f32, v.duration_ms(exit) as f32),
         None => (enter, exit),
@@ -368,11 +369,6 @@ fn axis_edge_gap(a0: f32, a_len: f32, o0: f32, o_len: f32) -> f32 {
         0.0
     };
     sanitize_f64_to_f32(gap)
-}
-
-#[inline]
-fn sanitize_extent(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
 #[inline]

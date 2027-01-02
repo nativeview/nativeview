@@ -20,7 +20,6 @@ use nativeview_view::{
 
 use crate::i18n_copy::copy;
 use crate::icons;
-use crate::sections;
 use crate::shell::AppHandle;
 use crate::state::{
     density_id, density_label, next_theme_mode, AccentPreset, DensityPreset, LocalePreset,
@@ -104,7 +103,7 @@ fn segment_btn(
         Node::new()
             .test_id(test_id)
             .aria(aria)
-            .with(sections::focusable_mod())
+            .with(nativeview_view::modifier::focusable())
             .style(move || segment_item_style(&use_theme(), selected()))
             .on_press(move |_| on_press())
             .child(icon_pic.map(|pic| {
@@ -133,7 +132,7 @@ fn switch_row(
         Node::new()
             .test_id(test_id)
             .aria(AriaProps::new().role(AriaRole::Switch).label(aria_label).checked(move || tri(on())))
-            .with(sections::focusable_mod())
+            .with(nativeview_view::modifier::focusable())
             .style(move || {
                 let theme = use_theme();
                 let (hover, focus) = (theme.state.hover, theme.border.focus);
@@ -217,7 +216,7 @@ fn appearance_section(handle: AppHandle, pseudo: Memo<bool>) -> AnyView {
     let cycle_pill = Node::new()
         .test_id("ks-theme-toggle")
         .aria(AriaProps::new().role(AriaRole::Button).label("Cycle color theme"))
-        .with(sections::focusable_mod())
+        .with(nativeview_view::modifier::focusable())
         .style(move || {
             let theme = use_theme();
             let hover = theme.state.hover;
@@ -297,7 +296,7 @@ fn look_and_accent_sections(handle: AppHandle, pseudo: Memo<bool>) -> (AnyView, 
                             .label(format!("Accent {}", preset.label()))
                             .pressed(move || tri(selected())),
                     )
-                    .with(sections::focusable_mod())
+                    .with(nativeview_view::modifier::focusable())
                     .style(move || {
                         let theme = use_theme();
                         let on = selected();
@@ -439,7 +438,7 @@ fn locale_section(handle: AppHandle, pseudo: Memo<bool>) -> AnyView {
                     Node::new()
                         .test_id("ks-pseudo-toggle")
                         .aria(AriaProps::new().role(AriaRole::Button).pressed(move || tri(pseudo.get())))
-                        .with(sections::focusable_mod())
+                        .with(nativeview_view::modifier::focusable())
                         .style(move || {
                             let theme = use_theme();
                             let on = pseudo.get();
@@ -527,7 +526,7 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
                 .label("Open workbench controls")
                 .expanded(move || tri(open.get())),
         )
-        .with(sections::focusable_mod())
+        .with(nativeview_view::modifier::focusable())
         .style(move || {
             let theme = use_theme();
             let is_open = open.get();

@@ -350,7 +350,7 @@ fn release_web_pack_resizes_declared_web_images_and_registers_manifest_variants(
 
     let hero = manifest.images.get("images/hero.png").expect("hero in AssetManifest::images");
     assert_eq!((hero.intrinsic_width, hero.intrinsic_height), (120, 60));
-    assert_eq!(hero.available_widths(), vec![40, 80, 120]);
+    assert_eq!(hero.variants.iter().map(|v| v.width).collect::<std::collections::BTreeSet<_>>(), [40, 80, 120].into());
     assert!(hero.variants.iter().any(|v| v.mime == "image/png" && v.width == 40));
     assert!(hero.variants.iter().any(|v| v.mime == "image/png" && v.width == 80));
     for v in hero.variants.iter().filter(|v| v.mime == "image/webp") {

@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::PathBuf;
 
 use nativeview_docs::default_component_registry;

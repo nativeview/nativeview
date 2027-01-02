@@ -12,6 +12,7 @@ mod reset;
 mod tables;
 mod visibility;
 pub(crate) use inline_rules::{InlineBoxRule, InlineRules};
+pub(crate) use reset::clear_vec_bounded;
 pub(crate) mod types;
 
 pub(crate) use crate::node::read::NodeRef;

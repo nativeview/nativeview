@@ -12,7 +12,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_xtask::bench_paired::report::{DryRunPlan, PairedBenchReport};
-use nativeview_xtask::bench_paired::schedule::Variant;
+use nativeview_xtask::bench_paired::schedule::BenchSide;
 use nativeview_xtask::bench_paired::stats::Verdict;
 
 static NEXT_DIR_ID: AtomicU64 = AtomicU64::new(1);
@@ -171,7 +171,7 @@ fn cli_dry_run_emits_valid_json_and_markdown_via_both_entry_points() {
     assert_eq!(plan.schedule.len(), 20);
     assert_eq!(
         plan.schedule[4..8].iter().map(|t| t.variant).collect::<Vec<_>>(),
-        vec![Variant::A, Variant::B, Variant::B, Variant::A]
+        vec![BenchSide::A, BenchSide::B, BenchSide::B, BenchSide::A]
     );
 
     let md = fs::read_to_string(&md_path).expect("read plan.md");

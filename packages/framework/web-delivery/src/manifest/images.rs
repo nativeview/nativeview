@@ -43,14 +43,6 @@ pub struct ResponsiveImageRecord {
 }
 
 impl ResponsiveImageRecord {
-    /// Returns deduplicated available widths sorted ascending.
-    #[must_use]
-    pub fn available_widths(&self) -> Vec<u32> {
-        let mut widths: Vec<u32> = self.variants.iter().map(|v| v.width).filter(|&w| w > 0).collect();
-        widths.sort_unstable();
-        widths.dedup();
-        widths
-    }
 
     /// Formats a deduplicated HTML `srcset` string for `mime` under `base_prefix`.
     #[must_use]
@@ -92,38 +84,5 @@ impl ResponsiveImageRecord {
             last_width = Some(v.width);
         }
         out
-    }
-
-    /// Selects the best variant for `requested_width` (snapping to the smallest available width
-    /// `>= requested_width`, or clamping to the largest available width without upscaling) and
-    /// `preferred_mimes` in preference order.
-    #[must_use]
-    pub fn select_variant(
-        &self,
-        requested_width: Option<u32>,
-        preferred_mimes: &[&str],
-    ) -> Option<&ImageVariantRecord> {
-        let widths = self.available_widths();
-        if widths.is_empty() {
-            return None;
-        }
-        let target_width = match requested_width {
-            Some(req) if req > 0 => widths
-                .iter()
-                .copied()
-                .find(|&w| w >= req)
-                .unwrap_or_else(|| widths[widths.len() - 1]),
-            _ => widths[widths.len() - 1],
-        };
-        for &mime in preferred_mimes {
-            if let Some(found) = self
-                .variants
-                .iter()
-                .find(|v| v.width == target_width && v.mime.eq_ignore_ascii_case(mime))
-            {
-                return Some(found);
-            }
-        }
-        self.variants.iter().find(|v| v.width == target_width)
     }
 }

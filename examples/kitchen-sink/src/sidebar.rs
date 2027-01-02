@@ -78,7 +78,7 @@ pub(crate) fn SidebarNavItem(
         Node(
             debug_id: nav_id.clone(),
             test_id: nav_id,
-            with: sections::focusable_mod(),
+            with: nativeview_view::modifier::focusable(),
             aria: AriaProps::new()
                 .role(AriaRole::Button)
                 .current(move || active.get().then_some(AriaCurrent::Page)),

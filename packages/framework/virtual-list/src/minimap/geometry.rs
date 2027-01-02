@@ -1,6 +1,7 @@
 //! Pure sans-IO geometry, 1:1 variable-height scrub mapping, marker coalescing, and keyboard
 //! stepping math for [`crate::ScrollMinimap`].
 
+use crate::px::sanitize_nonneg_f64;
 use std::collections::BTreeMap;
 
 use crate::find::VirtualFindMatches;
@@ -18,11 +19,6 @@ pub fn sanitize_fraction(v: f32) -> f32 {
     } else {
         0.0
     }
-}
-
-#[inline]
-fn sanitize_nonneg_f64(v: f64) -> f64 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
 #[inline]

@@ -2,6 +2,7 @@
 //! binary `search.nv-idx`, `sitemap.xml`, `.nojekyll`, `404.html`, and optional `wasm32`
 //! progressive hydration bundle.
 
+use nativeview_codec::html_entity::escaped;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -551,8 +552,8 @@ fn write_ssr_document(
         for (hl, href) in site_cfg.hreflang_alternates_for_routes(site_root, &unlocalized, |r| {
             emitted.contains(r)
         }) {
-            let esc_hl = escape_html_attr(&hl);
-            let esc_href = escape_html_attr(&href);
+            let esc_hl = escaped(&hl);
+            let esc_href = escaped(&href);
             hreflang_tags.push_str(&format!(
                 "<link rel=\"alternate\" hreflang=\"{esc_hl}\" href=\"{esc_href}\">"
             ));
@@ -604,13 +605,6 @@ fn print_build_summary(out: &Path, s: &BuildSummary, elapsed: Duration) {
         let js = s.js_brotli_bytes.map(|b| format!(" | JS: {:.1} KiB brotli", b as f64 / 1024.0)).unwrap_or_default();
         println!("  WASM: {} bytes ({:.1} KiB raw{gz}{br}){js}", raw, raw as f64 / 1024.0);
     }
-}
-
-fn escape_html_attr(raw: &str) -> String {
-    raw.replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 fn route_output_path(out_dir: &Path, route: &str) -> PathBuf {

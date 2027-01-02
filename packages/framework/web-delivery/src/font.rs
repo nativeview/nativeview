@@ -1,6 +1,7 @@
 //! First-class web font asset metadata, CSS `@font-face` rendering, and preload descriptors.
 
-use std::fmt::{self, Write as _};
+pub use nativeview_codec::font_display::FontDisplay;
+use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,55 +17,23 @@ pub const DEFAULT_FONT_WEIGHT: &str = "400";
 /// Default CSS `font-style` descriptor when omitted.
 pub const DEFAULT_FONT_STYLE: &str = "normal";
 
-/// CSS `font-display` strategy for an emitted `@font-face` rule.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FontDisplay {
-    Auto,
-    Block,
-    Swap,
-    Fallback,
-    #[default]
-    Optional,
-}
+/// [`FontDisplay`] as its CSS keyword in the asset manifest.
+mod display_keyword {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
-impl FontDisplay {
-    /// Parses a CSS `font-display` keyword (`auto`, `block`, `swap`, `fallback`, `optional`).
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        let trimmed = raw.trim();
-        if trimmed.eq_ignore_ascii_case("auto") {
-            Ok(Self::Auto)
-        } else if trimmed.eq_ignore_ascii_case("block") {
-            Ok(Self::Block)
-        } else if trimmed.eq_ignore_ascii_case("swap") {
-            Ok(Self::Swap)
-        } else if trimmed.eq_ignore_ascii_case("fallback") {
-            Ok(Self::Fallback)
-        } else if trimmed.eq_ignore_ascii_case("optional") {
-            Ok(Self::Optional)
-        } else {
-            Err(format!(
-                "invalid font-display '{trimmed}' (expected one of: auto, block, swap, fallback, optional)"
-            ))
-        }
+    use super::FontDisplay;
+
+    pub(super) fn serialize<S: Serializer>(display: &FontDisplay, s: S) -> Result<S::Ok, S::Error> {
+        display.as_str().serialize(s)
     }
 
-    /// Canonical lowercase CSS keyword.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Block => "block",
-            Self::Swap => "swap",
-            Self::Fallback => "fallback",
-            Self::Optional => "optional",
-        }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<FontDisplay, D::Error> {
+        FontDisplay::parse(&String::deserialize(d)?).map_err(D::Error::custom)
     }
-}
 
-impl fmt::Display for FontDisplay {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+    /// A font the manifest says nothing about never moves the page.
+    pub(super) fn absent() -> FontDisplay {
+        FontDisplay::Optional
     }
 }
 
@@ -166,7 +135,7 @@ pub struct FontAssetRecord {
     pub critical: bool,
     /// Effective CSS `font-display` value (`block` for inlined critical fonts, `optional` default
     /// for external fonts, unless explicitly overridden).
-    #[serde(default)]
+    #[serde(default = "display_keyword::absent", with = "display_keyword")]
     pub display: FontDisplay,
     /// Optional CSS `unicode-range` descriptor (e.g. `"U+0000-00FF"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

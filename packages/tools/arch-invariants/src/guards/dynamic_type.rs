@@ -44,6 +44,8 @@ pub const GEOMETRY: &[(&str, &str, &str)] = &[
     ("packages/framework/ui/src/components/collection/list/mod.rs", "place_in_page", "an empty box where a row is, for the page around it to scroll to"),
     ("packages/framework/ui/src/components/collection/list/card.rs", "card", "the surface behind a card, as high as the measured row"),
     ("packages/framework/ui/src/components/collection/list/card.rs", "mark", "the line where a card is dropped, as high as the measured row"),
+    ("packages/framework/ui/src/components/craft/media_header.rs", "MediaHeader", "the square of the artwork, scaled with the text"),
+    ("packages/framework/ui/src/components/layout/sliding_panes/spine.rs", "build_spine_view", "the dot that shows a status, beside the title"),
     ("packages/framework/ui/src/components/reading/anchored_margin.rs", "viewport", "scroll viewport, as high as the measured surface"),
     ("packages/framework/ui/src/components/collection/picture.rs", "cover", "a picture, not higher than a part of the page"),
 ];
@@ -170,6 +172,17 @@ pub fn scan_dynamic_type_fixed_height(
         }
     }
 
+    impl HeightCallVisitor<'_> {
+        /// Runs `walk` as the body of the function `name`.
+        fn inside(&mut self, name: &syn::Ident, walk: impl FnOnce(&mut Self)) {
+            let prev_fn = self.current_fn.replace(name.to_string());
+            let prev_binding = self.current_binding.take();
+            walk(self);
+            self.current_fn = prev_fn;
+            self.current_binding = prev_binding;
+        }
+    }
+
     impl<'ast> Visit<'ast> for HeightCallVisitor<'_> {
         fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
             if is_cfg_test_attr(&m.attrs) {
@@ -182,22 +195,14 @@ pub fn scan_dynamic_type_fixed_height(
             if is_cfg_test_attr(&f.attrs) {
                 return;
             }
-            let prev_fn = self.current_fn.replace(f.sig.ident.to_string());
-            let prev_binding = self.current_binding.take();
-            visit::visit_item_fn(self, f);
-            self.current_fn = prev_fn;
-            self.current_binding = prev_binding;
+            self.inside(&f.sig.ident, |v| visit::visit_item_fn(v, f));
         }
 
         fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
             if is_cfg_test_attr(&f.attrs) {
                 return;
             }
-            let prev_fn = self.current_fn.replace(f.sig.ident.to_string());
-            let prev_binding = self.current_binding.take();
-            visit::visit_impl_item_fn(self, f);
-            self.current_fn = prev_fn;
-            self.current_binding = prev_binding;
+            self.inside(&f.sig.ident, |v| visit::visit_impl_item_fn(v, f));
         }
 
         fn visit_local(&mut self, local: &'ast syn::Local) {

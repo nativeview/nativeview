@@ -44,6 +44,7 @@ pub mod oklch;
 /// Thread-safety, monotonic revision-buffer, bounded-collection, and ASCII suffix helpers.
 pub mod sync;
 pub use sync::*;
+pub use nativeview_codec::web_url::starts_with_ignore_ascii_case;
 
 /// Fractional digits kept by [`write_f64`] (1/1000 px is below any device pixel).
 pub const FRACTION_DIGITS: u32 = 3;
@@ -64,6 +65,35 @@ pub const fn finite_non_neg_f32(v: f32) -> f32 {
         v
     } else {
         0.0
+    }
+}
+
+/// Returns `v` when finite and strictly positive, otherwise `fallback`.
+#[inline(always)]
+pub const fn positive_or_f32(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() && v > 0.0 { v } else { fallback }
+}
+
+/// Returns `v` when finite and not negative, otherwise `fallback`.
+#[inline(always)]
+pub const fn non_neg_or_f32(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() && v >= 0.0 { v } else { fallback }
+}
+
+/// Returns `true` if `year` is a leap year of the proleptic Gregorian calendar.
+#[inline]
+pub const fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+/// Encodes one linear-light channel (clamped to `0..=1`) as gamma-encoded sRGB.
+#[inline]
+pub fn linear_to_srgb_f32(v: f32) -> f32 {
+    let x = v.clamp(0.0, 1.0);
+    if x <= 0.003_130_8 {
+        12.92 * x
+    } else {
+        1.055 * x.powf(1.0 / 2.4) - 0.055
     }
 }
 
@@ -159,16 +189,6 @@ pub fn format_u32_ascii(mut v: u32, buf: &mut [u8; 10]) -> &str {
     core::str::from_utf8(&buf[pos..]).unwrap_or("0")
 }
 
-/// ASCII case-insensitive prefix test without allocation.
-#[must_use]
-#[inline]
-pub fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
-    haystack
-        .as_bytes()
-        .get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
-}
-
 /// ASCII case-insensitive [`str::strip_prefix`] (URI schemes, MIME types), without allocation.
 #[must_use]
 #[inline]
@@ -228,6 +248,24 @@ pub const fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
 #[inline(always)]
 pub fn saturating_u32(v: usize) -> u32 {
     u32::try_from(v).unwrap_or(u32::MAX)
+}
+
+/// Percent-decodes `%XX` hex escapes, or `None` for a malformed escape or invalid UTF-8.
+#[must_use]
+pub fn percent_decode_strict(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            out.push(parse_hex_byte(*bytes.get(i + 1)?, *bytes.get(i + 2)?)?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// Percent-decodes `%XX` hex escapes into UTF-8 (preserving malformed escapes verbatim and

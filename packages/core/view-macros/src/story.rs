@@ -1,6 +1,7 @@
 //! `#[story]` attribute macro emitting a zero-linker [`StorySpec`] descriptor and
 //! release-zero-overhead lazy registration for zero-argument `fn() -> impl View` examples.
 
+use crate::component::attrs::is_lint_attr;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
@@ -157,15 +158,6 @@ pub(crate) fn expand_story(attr: TokenStream, item: TokenStream) -> TokenStream 
         Ok(ts) => ts,
         Err(err) => err.to_compile_error(),
     }
-}
-
-fn is_lint_attr(attr: &Attribute) -> bool {
-    let p = attr.path();
-    p.is_ident("allow")
-        || p.is_ident("expect")
-        || p.is_ident("warn")
-        || p.is_ident("deny")
-        || p.is_ident("forbid")
 }
 
 fn is_doc_hidden_attr(attr: &Attribute) -> bool {

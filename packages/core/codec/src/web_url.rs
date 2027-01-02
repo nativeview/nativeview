@@ -14,7 +14,10 @@ const RASTER_IMAGE_DATA_PREFIXES: &[&str] = &[
     "data:image/webp;", "data:image/gif;", "data:image/avif;",
 ];
 
-fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
+/// ASCII case-insensitive prefix test without allocation.
+#[must_use]
+#[inline]
+pub fn starts_with_ignore_ascii_case(s: &str, prefix: &str) -> bool {
     s.as_bytes()
         .get(..prefix.len())
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
@@ -27,7 +30,7 @@ fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
 pub fn is_safe_raster_image_data_url(url: &str) -> bool {
     RASTER_IMAGE_DATA_PREFIXES
         .iter()
-        .any(|p| starts_with_ascii_ci(url, p) && url.get(p.len()..).is_some_and(|rest| rest.contains(',')))
+        .any(|p| starts_with_ignore_ascii_case(url, p) && url.get(p.len()..).is_some_and(|rest| rest.contains(',')))
 }
 
 #[inline]
@@ -172,12 +175,12 @@ pub fn validate_same_origin_web_path(
     let path_and_prefix = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
     if ["javascript:", "data:", "vbscript:", "file:", "blob:"]
         .iter()
-        .any(|s| starts_with_ascii_ci(path_and_prefix, s))
+        .any(|s| starts_with_ignore_ascii_case(path_and_prefix, s))
     {
         return Err("forbidden URI scheme in URL/path");
     }
-    let path_to_check = if starts_with_ascii_ci(path_and_prefix, "https://")
-        || starts_with_ascii_ci(path_and_prefix, "http://")
+    let path_to_check = if starts_with_ignore_ascii_case(path_and_prefix, "https://")
+        || starts_with_ignore_ascii_case(path_and_prefix, "http://")
     {
         if !allow_http_absolute {
             return Err("expected same-origin relative path, got absolute URL");

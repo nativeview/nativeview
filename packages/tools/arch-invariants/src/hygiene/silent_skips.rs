@@ -93,7 +93,8 @@ fn stmt_macro(stmt: &Stmt) -> Option<&Macro> {
     }
 }
 
-fn peel_parens(mut expr: &Expr) -> &Expr {
+/// `expr` without the parentheses and invisible groups around it.
+pub(crate) fn peel_parens(mut expr: &Expr) -> &Expr {
     loop {
         match expr {
             Expr::Paren(p) => expr = &p.expr,

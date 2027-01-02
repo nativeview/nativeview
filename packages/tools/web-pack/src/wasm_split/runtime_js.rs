@@ -7,6 +7,7 @@
 //! `_loadedChunks`, `_primaryExports`, `_sharedExportsMap`, `_sharedExports`, and URL resolution
 //! base so sibling bundles never cross-link chunks or overwrite each other's shared exports.
 
+use crate::pwa_sw::escape_js_json;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
@@ -30,13 +31,6 @@ fn encode_js_dep_map_entries(map: &BTreeMap<String, Vec<String>>) -> String {
         .map(|(k, v)| (k.as_str(), v.as_slice()))
         .collect();
     escape_js_json(serde_json::to_string(&entries).unwrap_or_else(|_| "[]".to_owned()))
-}
-
-fn escape_js_json(raw: String) -> String {
-    raw.replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029")
 }
 
 /// Shared bundle-registration preamble reused by both `runtime_js.rs` (WASM split) and

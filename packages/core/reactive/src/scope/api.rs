@@ -176,25 +176,21 @@ pub fn with_scope_snapshot<R>(
 
 impl RuntimeCore {
     pub(crate) fn mark_scope_faulted(&mut self, scope: ScopeId) {
-        if !scope.belongs_to(self.scopes.runtime_id) {
-            return;
-        }
-        if let Some(node) = self.scopes.records.get_mut(scope.index as usize)
-            && node.generation == scope.generation
-        {
-            node.faulted = true;
-            node.fault_epoch = node.fault_epoch.wrapping_add(1);
-            self.scopes.ever_faulted = true;
-        }
+        self.advance_fault_epoch(scope, true);
     }
 
     pub(crate) fn bump_scope_fault_epoch(&mut self, scope: ScopeId) {
+        self.advance_fault_epoch(scope, false);
+    }
+
+    fn advance_fault_epoch(&mut self, scope: ScopeId, faulted: bool) {
         if !scope.belongs_to(self.scopes.runtime_id) {
             return;
         }
         if let Some(node) = self.scopes.records.get_mut(scope.index as usize)
             && node.generation == scope.generation
         {
+            node.faulted |= faulted;
             node.fault_epoch = node.fault_epoch.wrapping_add(1);
             self.scopes.ever_faulted = true;
         }

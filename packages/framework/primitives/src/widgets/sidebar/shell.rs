@@ -27,14 +27,6 @@ use crate::widgets::glide::{
 use super::context::SidebarContext;
 use super::state::{SidebarCollapseBehavior, SidebarMode};
 
-#[inline]
-pub(super) fn slot_or_default(slot: OptTextProp, fallback: &'static str) -> OptTextProp {
-    match slot {
-        OptTextProp::Static(None) => OptTextProp::Static(Some(Cow::Borrowed(fallback))),
-        other => other,
-    }
-}
-
 /// Root provider managing controlled/uncontrolled active item, desktop collapse mode, mobile
 /// drawer state, expanded subgroups, and keyboard tree navigation for a compound sidebar.
 #[component]
@@ -101,7 +93,7 @@ pub fn Root(
         .node_ref(root_node)
         .debug_id(base_id)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-root"))
+        .data_slot(data_slot.or_static("sidebar-root"))
         .class(class)
         .with(with);
     if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
@@ -126,7 +118,7 @@ pub fn Panel(
     let nv_copy = nv_style.into_copy();
     let mut node = Node::new()
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-panel"))
+        .data_slot(data_slot.or_static("sidebar-panel"))
         .aria(
             AriaProps::new()
                 .role(AriaRole::Navigation)
@@ -155,7 +147,7 @@ fn sidebar_slot_node(
     let nv_copy = nv_style.into_copy();
     let mut node = Node::new()
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, default_slot))
+        .data_slot(data_slot.or_static(default_slot))
         .class(class)
         .with(with);
     if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
@@ -227,7 +219,7 @@ pub fn Body(
         .warm_window_ms(warm_window_ms)
         .leave_grace_ms(leave_grace_ms)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-body"))
+        .data_slot(data_slot.or_static("sidebar-body"))
         .class(class)
         .nv_style(nv_style)
         .with(mods)
@@ -271,7 +263,7 @@ pub fn Group(
     let nv_copy = nv_style.into_copy();
     let mut node = Node::new()
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-group"))
+        .data_slot(data_slot.or_static("sidebar-group"))
         .aria(
             AriaProps::new()
                 .role(AriaRole::Group)
@@ -327,7 +319,7 @@ pub fn ActiveIndicator(
         .fade_ms(fade_ms)
         .z_index(z_index)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-active-indicator"))
+        .data_slot(data_slot.or_static("sidebar-active-indicator"))
         .class(class)
         .nv_style(nv_style)
         .with(with)
@@ -358,7 +350,7 @@ pub fn HoverIndicator(
         .fade_ms(fade_ms)
         .z_index(z_index)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-hover-indicator"))
+        .data_slot(data_slot.or_static("sidebar-hover-indicator"))
         .class(class)
         .nv_style(nv_style)
         .with(with)
@@ -403,7 +395,7 @@ pub fn Trigger(
         .aria_controls(aria_controls)
         .accessibility_label(accessibility_label)
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-trigger"))
+        .data_slot(data_slot.or_static("sidebar-trigger"))
         .class(class)
         .nv_style(nv_style)
         .with(with)
@@ -430,7 +422,7 @@ pub fn Content(
     let nv_copy = nv_style.into_copy();
     let mut node = Node::new()
         .test_id(test_id)
-        .data_slot(slot_or_default(data_slot, "sidebar-content"))
+        .data_slot(data_slot.or_static("sidebar-content"))
         .aria(
             AriaProps::new()
                 .role(AriaRole::Main)

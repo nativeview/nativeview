@@ -96,9 +96,7 @@ fn dot(tone: ProjectTone) -> AnyView {
 
 fn nav_icon(paths: &'static [&'static str]) -> AnyView {
     // Uniform 15px stroked vector icons inheriting `currentColor` from `SidebarRecipe::item_icon`.
-    AnyView::new(
-        Icon::new(IconSource::from_stroked_paths(24.0, 24.0, 1.75, paths)).size(IconSize::Px(15.0)),
-    )
+    AnyView::new(Icon::new(IconSource::line(paths)).size(IconSize::Px(15.0)))
 }
 
 fn skeleton_row(tone: ProjectTone, unread: bool, primary_w: f32, secondary_w: f32) -> Node {

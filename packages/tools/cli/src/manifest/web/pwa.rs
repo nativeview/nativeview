@@ -1,6 +1,7 @@
 //! Declarative `[web.pwa]` and `[web.images]` sections of `nativeview.toml` and strict URL/path
 //! validation for PWA manifest fields, icons, and origin-root Service Workers.
 
+use nativeview_abi::num::starts_with_ignore_ascii_case;
 use std::path::Path;
 
 use nativeview_web_delivery::manifest::validate_same_origin_web_path;
@@ -186,12 +187,6 @@ pub(crate) fn validate_pwa_url(
     Ok(trimmed.to_owned())
 }
 
-fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
-    s.as_bytes()
-        .get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
-}
-
 fn validate_pwa_hex_color(field: &'static str, raw: &str) -> Result<String, ManifestError> {
     let trimmed = raw.trim();
     let bytes = trimmed.as_bytes();
@@ -276,7 +271,7 @@ fn validate_pwa_icon_sizes(raw: &str) -> Result<String, ManifestError> {
 
 fn validate_pwa_icon_mime(raw: &str) -> Result<String, ManifestError> {
     let trimmed = validate_non_empty_label("web.pwa.icons.type", raw)?;
-    let valid = starts_with_ascii_ci(&trimmed, "image/")
+    let valid = starts_with_ignore_ascii_case(&trimmed, "image/")
         && trimmed.len() > "image/".len()
         && trimmed
             .bytes()

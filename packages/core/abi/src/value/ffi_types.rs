@@ -35,6 +35,17 @@ pub(crate) unsafe fn guarded_slice<'a, T>(ptr: *const T, len: usize) -> Option<&
     Some(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
+/// The UTF-8 text a C caller passes as pointer and length (`""` for length 0), or `None` for null,
+/// oversized or invalid input.
+///
+/// # Safety
+/// A non-null `ptr` must be readable for `len` bytes that stay unchanged for `'a`.
+#[inline]
+pub unsafe fn utf8_from_raw<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
+    // SAFETY: the caller's contract is that of `guarded_slice`.
+    core::str::from_utf8(unsafe { guarded_slice(ptr, len) }?).ok()
+}
+
 /// Borrowed UTF-8 string slice matching `NvStrSlice` in `nv_abi.generated.h`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]

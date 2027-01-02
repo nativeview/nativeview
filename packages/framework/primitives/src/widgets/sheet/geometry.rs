@@ -3,6 +3,7 @@
 //!
 //! All types and functions are pure `Copy` value computations with zero heap allocations.
 
+use nativeview_abi::num::finite_non_neg_f32;
 use nativeview_abi::{DisplayCornerRadii, EdgeInsets};
 use nativeview_physics::SpringSpec;
 use nativeview_tables::shape::{CornerKind, CornerSpec};
@@ -58,7 +59,7 @@ impl SheetGeometryStyle {
     #[inline]
     pub fn floating_with_inset(inset_px: f32) -> Self {
         Self::Floating {
-            inset_px: sanitize_non_neg(inset_px),
+            inset_px: finite_non_neg_f32(inset_px),
         }
     }
 
@@ -67,7 +68,7 @@ impl SheetGeometryStyle {
     pub fn edge_inset_px(self) -> f32 {
         match self {
             Self::Flush => 0.0,
-            Self::Floating { inset_px } => sanitize_non_neg(inset_px),
+            Self::Floating { inset_px } => finite_non_neg_f32(inset_px),
         }
     }
 
@@ -152,15 +153,15 @@ fn resolve_sheet_corners_impl(
     input: SheetCornerResolutionInput,
     strict_concentric: bool,
 ) -> [CornerSpec; 4] {
-    let inner_r = sanitize_non_neg(input.inner_radius_px);
+    let inner_r = finite_non_neg_f32(input.inner_radius_px);
     let inner_spec = CornerSpec::new(inner_r, CornerKind::Squircle);
 
     let SheetGeometryStyle::Floating { inset_px } = input.style else {
         return corner_array(input.side, inner_spec, |_| CornerSpec::SQUARE);
     };
 
-    let inset = sanitize_non_neg(inset_px);
-    let fallback_r = sanitize_non_neg(input.fallback_outer_radius_px);
+    let inset = finite_non_neg_f32(inset_px);
+    let fallback_r = finite_non_neg_f32(input.fallback_outer_radius_px);
     let fallback_spec = CornerSpec::new(fallback_r, CornerKind::Squircle);
     let dc = input.display_corners.sanitized();
     let disp = dc.as_array();
@@ -214,7 +215,7 @@ pub fn floating_edge_margins(
     side: Side,
     inset_px: f32,
 ) -> (Option<f32>, Option<f32>, Option<f32>, Option<f32>) {
-    let m = sanitize_non_neg(inset_px);
+    let m = finite_non_neg_f32(inset_px);
     match side {
         Side::Bottom => (None, Some(m), Some(m), Some(m)),
         Side::Top => (Some(m), Some(m), None, Some(m)),
@@ -228,10 +229,10 @@ pub fn floating_edge_margins(
 /// Dynamic Island), while leaving the unanchored viewport-facing side untouched.
 #[inline]
 pub fn adjust_safe_area_for_inset(safe: EdgeInsets, side: Side, inset_px: f32) -> EdgeInsets {
-    let inset = sanitize_non_neg(inset_px);
+    let inset = finite_non_neg_f32(inset_px);
     match side {
         Side::Bottom => EdgeInsets {
-            top: sanitize_non_neg(safe.top),
+            top: finite_non_neg_f32(safe.top),
             right: sub_clamped(safe.right, inset),
             bottom: sub_clamped(safe.bottom, inset),
             left: sub_clamped(safe.left, inset),
@@ -239,12 +240,12 @@ pub fn adjust_safe_area_for_inset(safe: EdgeInsets, side: Side, inset_px: f32) -
         Side::Top => EdgeInsets {
             top: sub_clamped(safe.top, inset),
             right: sub_clamped(safe.right, inset),
-            bottom: sanitize_non_neg(safe.bottom),
+            bottom: finite_non_neg_f32(safe.bottom),
             left: sub_clamped(safe.left, inset),
         },
         Side::Left => EdgeInsets {
             top: sub_clamped(safe.top, inset),
-            right: sanitize_non_neg(safe.right),
+            right: finite_non_neg_f32(safe.right),
             bottom: sub_clamped(safe.bottom, inset),
             left: sub_clamped(safe.left, inset),
         },
@@ -252,7 +253,7 @@ pub fn adjust_safe_area_for_inset(safe: EdgeInsets, side: Side, inset_px: f32) -
             top: sub_clamped(safe.top, inset),
             right: sub_clamped(safe.right, inset),
             bottom: sub_clamped(safe.bottom, inset),
-            left: sanitize_non_neg(safe.left),
+            left: finite_non_neg_f32(safe.left),
         },
     }
 }
@@ -265,14 +266,14 @@ impl SheetState {
     /// exact 1:1 pointer drag tracking.
     #[inline]
     pub fn with_edge_inset_px(mut self, inset_px: f32) -> Self {
-        self.config.edge_inset_px = sanitize_non_neg(inset_px);
+        self.config.edge_inset_px = finite_non_neg_f32(inset_px);
         self
     }
 
     /// Updates the floating edge inset in logical pixels (`0.0` for flush sheets).
     #[inline]
     pub fn set_edge_inset_px(&mut self, inset_px: f32) {
-        self.config.edge_inset_px = sanitize_non_neg(inset_px);
+        self.config.edge_inset_px = finite_non_neg_f32(inset_px);
     }
 
     /// Returns the configured floating edge inset in logical pixels (`0.0` for flush sheets).
@@ -293,11 +294,6 @@ impl SheetState {
     pub(super) fn edge_drag_travel_px(&self) -> f32 {
         self.min_extent_px().max(1.0) + self.config.edge_inset_px
     }
-}
-
-#[inline]
-fn sanitize_non_neg(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
 #[inline]

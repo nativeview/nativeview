@@ -84,8 +84,10 @@ const fn read_u64(b: &[u8], i: usize) -> u64 {
     ])
 }
 
+/// Reads a little-endian `u32` at `i` (panics past the end of `b`).
+#[must_use]
 #[inline(always)]
-const fn read_u32(b: &[u8], i: usize) -> u32 {
+pub const fn read_u32_le(b: &[u8], i: usize) -> u32 {
     u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
 }
 
@@ -144,7 +146,7 @@ const fn finalize(mut h: u64, b: &[u8], mut i: usize, end: usize) -> u64 {
         i += 8;
     }
     if i + 4 <= end {
-        h ^= (read_u32(b, i) as u64).wrapping_mul(PRIME1);
+        h ^= (read_u32_le(b, i) as u64).wrapping_mul(PRIME1);
         h = h.rotate_left(23).wrapping_mul(PRIME2).wrapping_add(PRIME3);
         i += 4;
     }

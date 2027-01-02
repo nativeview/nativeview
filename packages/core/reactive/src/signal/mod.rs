@@ -485,6 +485,17 @@ impl<T: FlatState> Signal<T> {
     }
 }
 
+impl Signal<u64> {
+    /// Advances a revision counter, so everything that reads it runs again (nothing happens once
+    /// the signal is disposed).
+    #[inline]
+    pub fn bump(self) {
+        if let Ok(cur) = self.try_peek() {
+            let _ = self.try_set(cur.wrapping_add(1));
+        }
+    }
+}
+
 impl<T: FlatStateOwned> Signal<T> {
     /// Tracks this signal and returns a materialized owned `T`, panicking if disposed.
     #[track_caller]

@@ -343,12 +343,7 @@ pub struct ComputedPosition {
     pub fallback: ResolvedAnchorFallback,
 }
 
-use nativeview_abi::num::finite_non_neg_f32 as sanitize_non_neg;
-
-#[inline]
-fn sanitize_finite(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
+use nativeview_abi::num::{finite_non_neg_f32 as sanitize_non_neg, sanitize_finite_f32 as sanitize_finite};
 
 #[inline]
 fn push_unique_arr<const N: usize>(buf: &mut [Placement; N], len: &mut usize, p: Placement) {

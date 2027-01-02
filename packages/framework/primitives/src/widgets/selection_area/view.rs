@@ -65,34 +65,57 @@ pub fn use_clipboard_exchange() -> Option<ClipboardExchangeHandle> {
     try_use_context::<ClipboardExchangeHandle>()
 }
 
+/// A controller that several handles share and whose readers subscribe to its changes.
+struct Tracked<C: 'static> {
+    inner: Rc<RefCell<C>>,
+    revision: LocalSignal<u32>,
+}
+
+impl<C: 'static> Clone for Tracked<C> {
+    fn clone(&self) -> Self {
+        Self { inner: Rc::clone(&self.inner), revision: self.revision }
+    }
+}
+
+impl<C: 'static> Tracked<C> {
+    fn new(controller: C) -> Self {
+        Self { inner: Rc::new(RefCell::new(controller)), revision: LocalSignal::new(0) }
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&C) -> R) -> R {
+        let _ = self.revision.get();
+        f(&self.inner.borrow())
+    }
+
+    fn with_mut<R>(&self, f: impl FnOnce(&mut C) -> R) -> R {
+        let res = f(&mut self.inner.borrow_mut());
+        self.revision.set(self.revision.peek().wrapping_add(1));
+        res
+    }
+}
+
 /// Shared reactive handle to the enclosing [`SelectionArea`]'s [`SelectionController`].
 #[derive(Clone)]
 pub struct SelectionHandle {
-    inner: Rc<RefCell<SelectionController>>,
-    revision: LocalSignal<u32>,
+    controller: Tracked<SelectionController>,
 }
 
 impl SelectionHandle {
     /// Creates a new [`SelectionHandle`].
     pub fn new() -> Self {
         Self {
-            inner: Rc::new(RefCell::new(SelectionController::new())),
-            revision: LocalSignal::new(0),
+            controller: Tracked::new(SelectionController::new()),
         }
     }
 
     /// Reads the controller while subscribing to selection changes.
     pub fn with<R>(&self, f: impl FnOnce(&SelectionController) -> R) -> R {
-        let _ = self.revision.get();
-        f(&self.inner.borrow())
+        self.controller.with(f)
     }
 
     /// Mutates the controller and notifies reactive subscribers.
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut SelectionController) -> R) -> R {
-        let res = f(&mut self.inner.borrow_mut());
-        let next = untrack(|| self.revision.get()).wrapping_add(1);
-        self.revision.set(next);
-        res
+        self.controller.with_mut(f)
     }
 
     /// Extracts the currently selected text across paragraphs.
@@ -124,7 +147,7 @@ impl SelectionHandle {
     }
 
     pub(super) fn revision_signal(&self) -> LocalSignal<u32> {
-        self.revision
+        self.controller.revision
     }
 }
 
@@ -143,31 +166,25 @@ pub fn use_selection_controller() -> Option<SelectionHandle> {
 /// Shared reactive handle to the enclosing [`SelectionArea`]'s [`FindInPageController`].
 #[derive(Clone)]
 pub struct FindInPageHandle {
-    inner: Rc<RefCell<FindInPageController>>,
-    revision: LocalSignal<u32>,
+    controller: Tracked<FindInPageController>,
 }
 
 impl FindInPageHandle {
     /// Creates a new [`FindInPageHandle`].
     pub fn new() -> Self {
         Self {
-            inner: Rc::new(RefCell::new(FindInPageController::new())),
-            revision: LocalSignal::new(0),
+            controller: Tracked::new(FindInPageController::new()),
         }
     }
 
     /// Reads the find-in-page controller while subscribing to updates.
     pub fn with<R>(&self, f: impl FnOnce(&FindInPageController) -> R) -> R {
-        let _ = self.revision.get();
-        f(&self.inner.borrow())
+        self.controller.with(f)
     }
 
     /// Mutates the find-in-page controller and notifies reactive subscribers.
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut FindInPageController) -> R) -> R {
-        let res = f(&mut self.inner.borrow_mut());
-        let next = untrack(|| self.revision.get()).wrapping_add(1);
-        self.revision.set(next);
-        res
+        self.controller.with_mut(f)
     }
 
     /// Updates the query against `selection`'s paragraphs and returns the match count.
@@ -214,7 +231,7 @@ impl FindInPageHandle {
     }
 
     pub(super) fn revision_signal(&self) -> LocalSignal<u32> {
-        self.revision
+        self.controller.revision
     }
 }
 
@@ -285,7 +302,7 @@ pub fn SelectionArea(
         tx.edit::<Interaction>(node).focusable(!d);
         let mut pending_scroll_target: Option<FindScrollTarget> = None;
         {
-            let mut sel_ref = sync_sel.inner.borrow_mut();
+            let mut sel_ref = sync_sel.controller.inner.borrow_mut();
             let mut docs_changed = false;
             if sel_ref.auto_registered || sel_ref.paragraphs.is_empty() {
                 let prev_anchor_id = sel_ref
@@ -435,7 +452,7 @@ pub fn SelectionArea(
                 }
                 cur = tx.store().parent(nid);
             }
-            let mut find_ref = sync_find.inner.borrow_mut();
+            let mut find_ref = sync_find.controller.inner.borrow_mut();
             if docs_changed && find_ref.is_open() {
                 let q = find_ref.query().to_owned();
                 find_ref.set_query(&q, sel_ref.paragraphs());
@@ -516,8 +533,8 @@ pub fn SelectionArea(
     let cleanup_sel = handle.clone();
     let cleanup_find = find_handle.clone();
     on_cleanup(move || {
-        cleanup_sel.inner.borrow_mut().clear();
-        cleanup_find.inner.borrow_mut().dismiss();
+        cleanup_sel.controller.inner.borrow_mut().clear();
+        cleanup_find.controller.inner.borrow_mut().dismiss();
     });
     mods.extend_list(with);
 

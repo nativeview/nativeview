@@ -1,6 +1,7 @@
 //! Pure-Rust, zero-allocation iPhone & Safari viewport geometry alignment (ported from
 //! `Skywt2003/rounded-drawer`'s `iphone-geometry` rules).
 
+use nativeview_codec::is_ident_byte;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -305,19 +306,18 @@ impl BrowserViewportAlignment {
     }
 }
 
-#[inline(always)] fn is_word_byte(b: u8) -> bool { b.is_ascii_alphanumeric() || b == b'_' }
 #[inline(always)] fn near(v: f32, expected: f32) -> bool { v.is_finite() && f32_abs(v - expected) <= 2.0 }
 #[inline(always)] fn near_exact(v: f32, expected: f32) -> bool { v.is_finite() && f32_abs(v - expected) <= 0.5 }
 
 fn find_word_token(h: &[u8], needle: &[u8], ci: bool) -> Option<usize> {
     if needle.is_empty() || h.len() < needle.len() { return None; }
-    (0..=h.len() - needle.len()).find(|&i| (i == 0 || !is_word_byte(h[i - 1]))
+    (0..=h.len() - needle.len()).find(|&i| (i == 0 || !is_ident_byte(h[i - 1]))
         && if ci { h[i..i + needle.len()].eq_ignore_ascii_case(needle) } else { &h[i..i + needle.len()] == needle })
 }
 
 fn contains_whole_word_ci(h: &[u8], w: &[u8]) -> bool {
-    !w.is_empty() && h.len() >= w.len() && (0..=h.len() - w.len()).any(|i| (i == 0 || !is_word_byte(h[i - 1]))
-        && (i + w.len() == h.len() || !is_word_byte(h[i + w.len()])) && h[i..i + w.len()].eq_ignore_ascii_case(w))
+    !w.is_empty() && h.len() >= w.len() && (0..=h.len() - w.len()).any(|i| (i == 0 || !is_ident_byte(h[i - 1]))
+        && (i + w.len() == h.len() || !is_ident_byte(h[i + w.len()])) && h[i..i + w.len()].eq_ignore_ascii_case(w))
 }
 
 fn parse_u16_prefix(b: &[u8]) -> Option<(u16, usize)> {

@@ -10,6 +10,12 @@ use core::fmt;
 /// Fixed-point sub-pixel divisor (`16` units per logical pixel, `0.0625 px` resolution).
 pub const PX16_SCALE: u32 = 16;
 
+/// `v` when it is finite and positive, otherwise `0.0` (offsets and extents from a host).
+#[inline]
+pub(crate) fn sanitize_nonneg_f64(v: f64) -> f64 {
+    if v.is_finite() && v > 0.0 { v } else { 0.0 }
+}
+
 /// Minimum sanitized size for a list item (`1.0` logical pixel = `16` px16).
 pub const MIN_ITEM_PX16: Px16 = Px16(PX16_SCALE);
 
