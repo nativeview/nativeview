@@ -47,6 +47,8 @@ void test_keyboard_focus_activation_and_readonly() {
   w.create(kReadOnly);
   (void)w.set_str(kReadOnly, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "locked");
   w.set_bool(kReadOnly, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_READ_ONLY, true);
+  // What makes a field a tab stop. A `Focus` listener alone does not.
+  w.set_bool(kReadOnly, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, true);
   w.set_events(kReadOnly, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
                NV_INTERACTION_EVENT_SET_FOCUS | NV_INTERACTION_EVENT_SET_BLUR | NV_INTERACTION_EVENT_SET_KEY_DOWN);
 

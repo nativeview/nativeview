@@ -51,6 +51,7 @@ fn text_input_table_key_words_defaults_and_roundtrip() {
             ("rect_query_start", 21, 0, 32),
             ("rect_query_end", 22, 0, 32),
             ("rect_query_gen", 23, 0, 32),
+            ("blur_on_submit", 9, 27, 1),
         ]
     );
 

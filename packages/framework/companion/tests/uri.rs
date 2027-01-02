@@ -185,8 +185,8 @@ fn parses_nv_open_route_deep_links_and_rejects_traversal() {
         "nv://open?route=%2Fdocs%5Csecret",
     ] {
         assert!(
-            matches!(CompanionUri::parse(bad, true), Err(UriError::InvalidTargetUrl(_))),
-            "expected InvalidTargetUrl for {bad:?}"
+            matches!(CompanionUri::parse(bad, true), Err(UriError::InvalidRouteParam(_))),
+            "expected InvalidRouteParam for {bad:?}"
         );
     }
 }

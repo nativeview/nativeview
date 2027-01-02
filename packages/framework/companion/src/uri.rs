@@ -275,7 +275,7 @@ fn parse_nv_open(trimmed: &str, allow_local_dev: bool) -> Result<CompanionUri, U
         return Ok(CompanionUri::OpenUrl { target });
     }
 
-    if let Some(encoded_route) = raw_route_param.filter(|s| !s.is_empty()) {
+    if let Some(encoded_route) = raw_route_param {
         let decoded = percent_decode_utf8(encoded_route)?;
         let route = validate_open_route(&decoded)?;
         return Ok(CompanionUri::OpenRoute { route });
