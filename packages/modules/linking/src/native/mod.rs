@@ -326,7 +326,7 @@ impl<H> Drop for CInboundHook<H> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(super) fn install_c_inbound_hook<H>(
+fn install_c_inbound_hook<H>(
     weak: std::sync::Weak<NativeLinkingInner>,
     channel: Option<&str>,
     install: unsafe extern "C" fn(

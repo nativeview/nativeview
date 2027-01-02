@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use crate::error::UpdaterError;
 use crate::native::install_root::{InstallRootTargetKind, resolve_install_root_entrypoint};
-use crate::native::materialize::{detect_archive_magic, has_native_executable_magic};
+use crate::native::materialize::detect_archive_magic;
+#[cfg(not(target_os = "linux"))]
+use crate::native::materialize::has_native_executable_magic;
 use crate::native::swap::SwapTargetKind;
 
 /// Injectable verification & quarantine hook so live tests and unit tests can verify code
