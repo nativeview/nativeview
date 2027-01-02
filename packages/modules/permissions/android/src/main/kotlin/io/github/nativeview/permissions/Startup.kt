@@ -12,7 +12,7 @@ class PermissionsInitializer : Initializer<Unit> {
     override fun create(context: Context) {
         val id = PermissionsDirectConstants.SERVICE_ID
         val app = context.applicationContext as? Application ?: return
-        val providers = NvForegroundProviders<Activity, PermissionsProvider>(id)
+        val providers = NvForegroundProviders<Activity, PermissionsProvider>(id) { it.isFinishing || it.isDestroyed }
         val hub = NvLocalEventHub()
         NvServiceRegistry.registerDefaultEventTransportFactory(id) { hub }
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {

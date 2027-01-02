@@ -158,8 +158,8 @@ jobs:
             fi
             # Cargo records the *resolved* commit after '#', even for ?rev= or ?branch=.
             refs="$(awk -F'"' '
-              /^\[/ { ours = 0 }
-              /^name *= *"/ { ours = ($2 ~ /^nativeview(-.*)?$/) }
+              /^\[/ { ours = 0; package = /^\[\[package\]\]/ }
+              /^name *= *"/ { ours = package && ($2 ~ /^nativeview(-.*)?$/) }
               /^source *= *"/ && ours { print tolower($2) }
             ' "$lock" | sed -nE \
               's,^git\+(https://|ssh://git@)github\.com/nativeview/nativeview(\.git)?/?(\?[^#]*)?#([0-9a-f]{40})$,\4,p' |

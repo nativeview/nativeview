@@ -35,11 +35,11 @@ private fun permissionRelay(a: Activity): SensorsPermissionFragment? {
 @Suppress("DEPRECATION")
 class SensorsInitializer : Initializer<Unit> {
     override fun create(context: Context) {
-        val id = SensorsDirectConstants.SERVICE_ID; val hub = NvLocalEventHub(); val front = NvForeground<Activity>()
+        val id = SensorsDirectConstants.SERVICE_ID; val hub = NvLocalEventHub(); val front = NvForeground<Activity> { it.isFinishing || it.isDestroyed }
         (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityCreated(a: Activity, s: Bundle?) = front.enter(a)
-            override fun onActivityStarted(a: Activity) = front.enter(a)
-            override fun onActivityResumed(a: Activity) = front.enter(a)
+            override fun onActivityCreated(a: Activity, s: Bundle?) { front.enter(a) }
+            override fun onActivityStarted(a: Activity) { front.enter(a) }
+            override fun onActivityResumed(a: Activity) { front.enter(a) }
             override fun onActivityDestroyed(a: Activity) { front.leave(a) }
             override fun onActivityStopped(a: Activity) = Unit; override fun onActivityPaused(a: Activity) = Unit
             override fun onActivitySaveInstanceState(a: Activity, out: Bundle) = Unit
@@ -60,7 +60,6 @@ class SensorsInitializer : Initializer<Unit> {
                 },
                 requestActivityPermission = { perm, cb ->
                     val a = front.get() ?: return@AndroidSensorsHost false
-                    if (a.isFinishing || a.isDestroyed) return@AndroidSensorsHost false
                     a.runOnUiThread {
                         if (a.isFinishing || a.isDestroyed) { cb(false); return@runOnUiThread }
                         val ok = runCatching { val relay = permissionRelay(a); relay != null && relay.isAdded && relay.prompt(perm, cb) }.getOrDefault(false)

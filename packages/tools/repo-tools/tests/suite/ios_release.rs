@@ -231,6 +231,8 @@ fn a_missing_foreign_conflicting_or_malformed_pin_is_never_guessed() {
         package("nativeview", &pinned) + &package("nativeview", &format!("{source}#{}", "f".repeat(40))),
         // The name of one package never vouches for the source of the next.
         format!("[[package]]\nname = \"nativeview\"\n\n[[package]]\nsource = \"{pinned}\"\n"),
+        // Cargo lists a patch here that nothing uses.
+        package("nativeview", &pinned).replace("[[package]]", "[[patch.unused]]"),
         "package = 1".to_owned(),
         "[package]\nname = 'nativeview'".to_owned(),
         "package = [42]".to_owned(),
@@ -241,6 +243,9 @@ fn a_missing_foreign_conflicting_or_malformed_pin_is_never_guessed() {
         c.write("Cargo.lock", &lock);
         c.rejects(&[]);
     }
+    let unused = package("nativeview", &format!("{source}#{}", "f".repeat(40))).replace("[[package]]", "[[patch.unused]]");
+    c.write("Cargo.lock", &(package("nativeview", &pinned) + &unused));
+    assert_eq!(c.resolve(&[]).2, SHA, "an unused patch does not count beside the package");
     fs::remove_file(c.repo.join("Cargo.lock")).unwrap();
     fs::write(c.root.join("lock"), package("nativeview", &pinned)).unwrap();
     symlink(c.root.join("lock"), c.repo.join("Cargo.lock")).unwrap();

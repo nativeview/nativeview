@@ -12,7 +12,7 @@ class DragOutInitializer : Initializer<Unit> {
     override fun create(context: Context) {
         val id = DragOutDirectConstants.SERVICE_ID
         val app = context.applicationContext as? Application ?: return
-        val front = NvForeground<Activity>()
+        val front = NvForeground<Activity> { it.isFinishing || it.isDestroyed }
         val hub = NvLocalEventHub()
         val host = AndroidDragOutHost({ front.get()?.window?.decorView }) { ev ->
             val w = WireCodec.Writer(); DragOutSessionChangedEvent(ev).encodeWire(w)
@@ -21,7 +21,7 @@ class DragOutInitializer : Initializer<Unit> {
         NvServiceRegistry.registerDefaultEventTransportFactory(id) { hub }
         NvServiceRegistry.registerDefaultProviderFactory(id) { host }
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityResumed(a: Activity) = front.enter(a)
+            override fun onActivityResumed(a: Activity) { front.enter(a) }
             override fun onActivityDestroyed(a: Activity) { front.leave(a) }
             override fun onActivityCreated(a: Activity, s: Bundle?) = Unit
             override fun onActivityStarted(a: Activity) = Unit

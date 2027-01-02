@@ -42,11 +42,11 @@ private fun permissionRelay(a: Activity): LocationPermissionFragment? {
 @Suppress("DEPRECATION")
 class LocationInitializer : Initializer<Unit> {
     override fun create(context: Context) {
-        val id = LocationDirectConstants.SERVICE_ID; val hub = NvLocalEventHub(); val front = NvForeground<Activity>()
+        val id = LocationDirectConstants.SERVICE_ID; val hub = NvLocalEventHub(); val front = NvForeground<Activity> { it.isFinishing || it.isDestroyed }
         (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityCreated(a: Activity, s: Bundle?) = front.enter(a)
-            override fun onActivityStarted(a: Activity) = front.enter(a)
-            override fun onActivityResumed(a: Activity) = front.enter(a)
+            override fun onActivityCreated(a: Activity, s: Bundle?) { front.enter(a) }
+            override fun onActivityStarted(a: Activity) { front.enter(a) }
+            override fun onActivityResumed(a: Activity) { front.enter(a) }
             override fun onActivityDestroyed(a: Activity) { front.leave(a) }
             override fun onActivityStopped(a: Activity) = Unit; override fun onActivityPaused(a: Activity) = Unit
             override fun onActivitySaveInstanceState(a: Activity, out: Bundle) = Unit
@@ -58,7 +58,7 @@ class LocationInitializer : Initializer<Unit> {
                 onAuthChanged = { st -> emit(LocationDirectConstants.EVENT_AUTHORIZATION_CHANGED) { LocationAuthorizationChangedEvent(st).encodeWire(it) } },
                 onGeofence = { fId, tr, fix -> emit(LocationDirectConstants.EVENT_GEOFENCE_EVENT) { LocationGeofenceEventEvent(fId, tr, fix).encodeWire(it) } },
                 requestPermissions = { perms, cb ->
-                    val a = front.get() ?: return@AndroidLocationHost false; if (a.isFinishing || a.isDestroyed) return@AndroidLocationHost false
+                    val a = front.get() ?: return@AndroidLocationHost false
                     a.runOnUiThread { if (a.isFinishing || a.isDestroyed) cb(emptyMap()) else if (!runCatching { permissionRelay(a)?.takeIf { it.isAdded }?.prompt(perms, cb) == true }.getOrDefault(false)) cb(emptyMap()) }; true
                 })
         }

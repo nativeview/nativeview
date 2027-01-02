@@ -143,12 +143,12 @@ use bytes::Bytes;
 use http::header::{{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS}};
 use http::{{Method, Request, Response, StatusCode}};
 use hyper::body::Body;
-use nativeview::http_hyper::{{serve_service_with_shutdown, RequestBody}};
+use nativeview::http_hyper::{{serve_service_with_shutdown, HttpBody}};
 use nativeview::ssr::{{render_reactive_to_string, SsrPageOptions}};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-type ResponseFuture = Pin<Box<dyn Future<Output = Result<Response<RequestBody>, Infallible>> + Send>>;
+type ResponseFuture = Pin<Box<dyn Future<Output = Result<Response<HttpBody>, Infallible>> + Send>>;
 
 struct WorkerState {{
     shutting_down: AtomicBool,
@@ -171,20 +171,20 @@ struct AppService {{
 }}
 
 impl AppService {{
-    fn response(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Response<RequestBody> {{
+    fn response(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Response<HttpBody> {{
         match Response::builder()
             .status(status)
             .header(CONTENT_TYPE, content_type)
             .header(X_CONTENT_TYPE_OPTIONS, "nosniff")
             .header(CACHE_CONTROL, "no-store")
-            .body(RequestBody::full(body.into()))
+            .body(HttpBody::full(body.into()))
         {{
             Ok(resp) => resp,
-            Err(_) => Response::new(RequestBody::full(Bytes::from_static(b"internal error"))),
+            Err(_) => Response::new(HttpBody::full(Bytes::from_static(b"internal error"))),
         }}
     }}
 
-    fn handle_healthz(&self) -> Response<RequestBody> {{
+    fn handle_healthz(&self) -> Response<HttpBody> {{
         let ticks = self.state.ticks.load(Ordering::Relaxed);
         if self.state.shutting_down.load(Ordering::Acquire) {{
             let payload = format!(r#"{{{{"status":"draining","worker_ticks":{{ticks}}}}}}"#);
@@ -194,7 +194,7 @@ impl AppService {{
         Self::response(StatusCode::OK, "application/json", payload)
     }}
 
-    fn handle_ssr_index(&self) -> Response<RequestBody> {{
+    fn handle_ssr_index(&self) -> Response<HttpBody> {{
         let mut page = SsrPageOptions::new("{name}", nativeview::web::default_web_backend);
         if self.web_dir.is_some() {{
             page = page.with_body_scripts(
@@ -211,7 +211,7 @@ impl AppService {{
         }}
     }}
 
-    fn handle_pkg_asset(&self, req_path: &str) -> Response<RequestBody> {{
+    fn handle_pkg_asset(&self, req_path: &str) -> Response<HttpBody> {{
         let Some(root) = &self.web_dir else {{
             return Self::response(StatusCode::NOT_FOUND, "text/plain; charset=utf-8", "not found");
         }};
@@ -254,7 +254,7 @@ where
     B: Body<Data = Bytes> + Unpin + Send + 'static,
     B::Error: core::fmt::Display,
 {{
-    type Response = Response<RequestBody>;
+    type Response = Response<HttpBody>;
     type Error = Infallible;
     type Future = ResponseFuture;
 

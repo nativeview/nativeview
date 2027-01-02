@@ -13,7 +13,7 @@ class PrintInitializer : Initializer<Unit> {
     override fun create(context: Context) {
         val id = PrintDirectConstants.SERVICE_ID
         val app = context.applicationContext as? Application ?: return
-        val providers = NvForegroundProviders<Activity, PrintProvider>(id)
+        val providers = NvForegroundProviders<Activity, PrintProvider>(id) { it.isFinishing || it.isDestroyed }
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, state: Bundle?) {
                 providers.add(a, AndroidPrintHost(a))

@@ -12,7 +12,7 @@ class BiometricsInitializer : Initializer<Unit> {
     override fun create(context: Context) {
         val id = BiometricsDirectConstants.SERVICE_ID
         val app = context.applicationContext as? Application ?: return
-        val providers = NvForegroundProviders<Activity, BiometricsProvider>(id)
+        val providers = NvForegroundProviders<Activity, BiometricsProvider>(id) { it.isFinishing || it.isDestroyed }
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, state: Bundle?) {
                 if (a !is androidx.fragment.app.FragmentActivity) return
