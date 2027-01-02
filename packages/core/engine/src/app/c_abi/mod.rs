@@ -599,6 +599,6 @@ impl Drop for CAbiAppInstance {
             unsafe { (self.tables.surface.destroy)(self.handle) };
             self.handle = core::ptr::null_mut();
         }
-        drop(self.module.take());
+        self.module = None;
     }
 }

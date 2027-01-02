@@ -243,13 +243,13 @@ fn all_overlay_components_wire_ambient_adaptive_durations_and_visit_decay_end_to
 #[test]
 fn per_overlay_motion_config_with_adaptive_and_without_adaptive_override_ambient() {
     let zero_spec = AdaptiveDurationSpec {
-        min_ms: 0,
-        max_ms: 0,
+        min_ms: nativeview_abi::DurationMs(0),
+        max_ms: nativeview_abi::DurationMs(0),
         ..AdaptiveDurationSpec::OVERLAY
     };
     let custom_spec = AdaptiveDurationSpec {
-        min_ms: 140,
-        max_ms: 340,
+        min_ms: nativeview_abi::DurationMs(140),
+        max_ms: nativeview_abi::DurationMs(340),
         ..AdaptiveDurationSpec::OVERLAY
     };
     let fixed_instant = OverlayMotionConfig {

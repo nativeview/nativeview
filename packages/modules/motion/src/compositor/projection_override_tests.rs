@@ -16,7 +16,7 @@ fn motion_driver_has_any_overrides_tracks_non_promoted_projection_poses() {
 
 #[test]
 fn adaptive_duration_survives_driver_reset_with_and_without_linked_values() {
-    let timing = crate::AdaptiveDurationSpec { min_ms: 111, max_ms: 111, ..crate::AdaptiveDurationSpec::PROJECTION };
+    let timing = crate::AdaptiveDurationSpec { min_ms: nativeview_abi::DurationMs(111), max_ms: nativeview_abi::DurationMs(111), ..crate::AdaptiveDurationSpec::PROJECTION };
     for mut driver in [MotionDriver::new(), MotionDriver::with_motion_values(crate::MotionValues::new())] {
         driver.set_adaptive_duration(Some(timing));
         driver.reset();

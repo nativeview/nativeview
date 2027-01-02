@@ -120,7 +120,7 @@ impl SurfaceRuntime {
                         .scroll_offsets()
                         .iter()
                         .map(|(node_id, (x, y))| nativeview_abi::NvScrollOffset {
-                            node_id: node_id.raw(),
+                            node_id,
                             x,
                             y,
                         })

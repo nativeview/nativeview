@@ -59,7 +59,7 @@ fn published(rt: &SurfaceRuntime) -> (u64, Vec<NvScrollOffset>) {
     (v.frame_id, offsets)
 }
 
-fn shift(offsets: &[NvScrollOffset], node: u32) -> (f32, f32) {
+fn shift(offsets: &[NvScrollOffset], node: NodeId) -> (f32, f32) {
     offsets
         .iter()
         .find(|s| s.node_id == node)
@@ -89,8 +89,8 @@ fn scroll_offsets_publish_visual_shift_on_next_tick() {
     let (frame1, offsets) = published(&rt);
     assert!(frame1 > frame0);
     assert!(offsets.windows(2).all(|w| w[0].node_id < w[1].node_id), "sorted by node: {offsets:?}");
-    assert_eq!(shift(&offsets, plain.raw()), (0.0, 40.0));
-    assert_eq!(shift(&offsets, spaced.raw()), (0.0, 20.0), "virtual_top_spacer is subtracted");
+    assert_eq!(shift(&offsets, plain), (0.0, 40.0));
+    assert_eq!(shift(&offsets, spaced), (0.0, 20.0), "virtual_top_spacer is subtracted");
 
     // Rects stay absolute and pre-scroll: the host applies the shift.
     let guard = rt.acquire_scene().expect("acquire");
@@ -110,8 +110,8 @@ fn scroll_offsets_publish_visual_shift_on_next_tick() {
     assert_eq!(rt.scroll_by(spaced, 0.0, -45.0).expect("into spacer"), (0.0, 5.0));
     assert!(rt.tick(0.0).expect("tick"));
     let (_, offsets) = published(&rt);
-    assert_eq!(shift(&offsets, plain.raw()), (0.0, 200.0));
-    assert_eq!(shift(&offsets, spaced.raw()), (0.0, 0.0), "shift never goes negative inside the spacer");
+    assert_eq!(shift(&offsets, plain), (0.0, 200.0));
+    assert_eq!(shift(&offsets, spaced), (0.0, 0.0), "shift never goes negative inside the spacer");
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn maintain_visible_content_position_publishes_compensated_scroll_offset_pre_pai
     }
     rt.submit_nv02(&wire).expect("submit prepend frame");
     let (_, offsets) = published(&rt);
-    assert_eq!(shift(&offsets, scroller.raw()), (0.0, 200.0));
+    assert_eq!(shift(&offsets, scroller), (0.0, 200.0));
 }
 
 /// A native scroll view says where it is after each step. That costs one call, and nothing at all if the runtime has it there.
@@ -207,7 +207,7 @@ fn a_native_scroller_says_where_it_is_in_one_call() {
     for (y, is_at) in [(40.0, 40.0), (40.0, 40.0), (10.5, 10.5), (1_000.0, 200.0), (-5.0, 0.0), (60.0, 60.0)] {
         assert_eq!(rt.scroll_to(plain, 0.0, y).unwrap(), (0.0, is_at));
         rt.tick(0.016).expect("tick");
-        assert_eq!(shift(&published(&rt).1, plain.raw()), (0.0, is_at));
+        assert_eq!(shift(&published(&rt).1, plain), (0.0, is_at));
     }
     assert!(wakes.load(Ordering::Relaxed) > 0, "a new place is worth a frame");
 

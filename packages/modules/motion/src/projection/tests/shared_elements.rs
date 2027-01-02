@@ -409,7 +409,7 @@ fn adaptive_zero_area_release_at_destination_with_velocity_finishes_synchronousl
     let (mut t, owner, key) = adaptive_swap();
     let zero = h(rect(10.0, 20.0, 0.0, 0.0));
     t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec {
-        min_ms: 0, ..crate::AdaptiveDurationSpec::PROJECTION
+        min_ms: nativeview_abi::DurationMs(0), ..crate::AdaptiveDurationSpec::PROJECTION
     }));
     assert!(t.eng.launch_shared_with_velocity(key, h(THUMB), zero, 0.0, 0.0));
     assert!(t.eng.scrub_shared(key, 1.0, (0.0, 0.0)));
@@ -424,7 +424,7 @@ fn adaptive_instant_release_resolves_forward_and_cancel_without_a_tick() {
         let (mut t, owner, key) = adaptive_swap();
         assert!(t.eng.scrub_shared(key, 0.4, (17.0, -43.0)));
         t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec {
-            min_ms: 0, max_ms: 0, ..crate::AdaptiveDurationSpec::PROJECTION
+            min_ms: nativeview_abi::DurationMs(0), max_ms: nativeview_abi::DurationMs(0), ..crate::AdaptiveDurationSpec::PROJECTION
         }));
         assert!(t.eng.release_shared_progress(key, -3.0, commit));
         assert_eq!(t.eng.is_flying(owner), !commit);

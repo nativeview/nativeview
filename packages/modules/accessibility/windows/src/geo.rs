@@ -117,37 +117,32 @@ impl SceneGeo {
             let b = next[j];
             if a.node_id == b.node_id {
                 if (a.x - b.x).abs() > 1e-6 || (a.y - b.y).abs() > 1e-6 {
-                    let nid = NodeId::from_raw_or_null(a.node_id);
-                    if !nid.is_null() {
-                        dirty_out.push(nid);
+                    if !a.node_id.is_null() {
+                        dirty_out.push(a.node_id);
                     }
                 }
                 i += 1;
                 j += 1;
             } else if a.node_id < b.node_id {
-                let nid = NodeId::from_raw_or_null(a.node_id);
-                if !nid.is_null() {
-                    dirty_out.push(nid);
+                if !a.node_id.is_null() {
+                    dirty_out.push(a.node_id);
                 }
                 i += 1;
             } else {
-                let nid = NodeId::from_raw_or_null(b.node_id);
-                if !nid.is_null() {
-                    dirty_out.push(nid);
+                if !b.node_id.is_null() {
+                    dirty_out.push(b.node_id);
                 }
                 j += 1;
             }
         }
         for a in &prev[i..] {
-            let nid = NodeId::from_raw_or_null(a.node_id);
-            if !nid.is_null() {
-                dirty_out.push(nid);
+            if !a.node_id.is_null() {
+                dirty_out.push(a.node_id);
             }
         }
         for b in &next[j..] {
-            let nid = NodeId::from_raw_or_null(b.node_id);
-            if !nid.is_null() {
-                dirty_out.push(nid);
+            if !b.node_id.is_null() {
+                dirty_out.push(b.node_id);
             }
         }
         self.scroll_offsets.clear();
@@ -210,7 +205,7 @@ impl A11yGeometryProvider for SceneGeo {
     #[inline]
     fn scroll_offset(&self, id: NodeId) -> (f32, f32) {
         self.scroll_offsets
-            .binary_search_by_key(&id.raw(), |s| s.node_id)
+            .binary_search_by_key(&id, |s| s.node_id)
             .map_or((0.0, 0.0), |i| {
                 (self.scroll_offsets[i].x, self.scroll_offsets[i].y)
             })

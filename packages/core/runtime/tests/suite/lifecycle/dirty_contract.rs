@@ -113,9 +113,9 @@ impl Frame {
     /// Box of slot `i` relative to its parent's rect (absolute for roots).
     fn local(&self, i: usize) -> NvLayoutRect {
         let r = self.rects[i];
-        match NodeId::from_raw(self.rows[i].parent) {
-            None => r,
-            Some(p) => {
+        match self.rows[i].parent {
+            NodeId::NULL => r,
+            p => {
                 let p = p.index();
                 NvLayoutRect { x: r.x - self.rects[p].x, y: r.y - self.rects[p].y, ..r }
             }

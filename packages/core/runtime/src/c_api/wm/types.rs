@@ -55,7 +55,7 @@ pub(crate) fn event_to_abi(ev: WindowLifecycleEvent) -> NvWmEvent {
             kind: NV_WM_EVENT_OPENED,
             state: state as u8,
             _reserved: [0; 2],
-            surface_id: surface_id.raw(),
+            surface_id,
             x: bounds.x,
             y: bounds.y,
             width: bounds.width,
@@ -64,12 +64,12 @@ pub(crate) fn event_to_abi(ev: WindowLifecycleEvent) -> NvWmEvent {
         },
         WindowLifecycleEvent::CloseRequested { surface_id } => NvWmEvent {
             kind: NV_WM_EVENT_CLOSE_REQUESTED,
-            surface_id: surface_id.raw(),
+            surface_id,
             ..NvWmEvent::default()
         },
         WindowLifecycleEvent::Closed { surface_id } => NvWmEvent {
             kind: NV_WM_EVENT_CLOSED,
-            surface_id: surface_id.raw(),
+            surface_id,
             ..NvWmEvent::default()
         },
         WindowLifecycleEvent::Focused {
@@ -78,12 +78,12 @@ pub(crate) fn event_to_abi(ev: WindowLifecycleEvent) -> NvWmEvent {
         } => NvWmEvent {
             kind: NV_WM_EVENT_FOCUSED,
             state: u8::from(focused),
-            surface_id: surface_id.raw(),
+            surface_id,
             ..NvWmEvent::default()
         },
         WindowLifecycleEvent::Moved { surface_id, x, y } => NvWmEvent {
             kind: NV_WM_EVENT_MOVED,
-            surface_id: surface_id.raw(),
+            surface_id,
             x,
             y,
             ..NvWmEvent::default()
@@ -95,7 +95,7 @@ pub(crate) fn event_to_abi(ev: WindowLifecycleEvent) -> NvWmEvent {
             scale_factor,
         } => NvWmEvent {
             kind: NV_WM_EVENT_RESIZED,
-            surface_id: surface_id.raw(),
+            surface_id,
             width,
             height,
             scale_factor,
@@ -104,13 +104,13 @@ pub(crate) fn event_to_abi(ev: WindowLifecycleEvent) -> NvWmEvent {
         WindowLifecycleEvent::StateChanged { surface_id, state } => NvWmEvent {
             kind: NV_WM_EVENT_STATE_CHANGED,
             state: state as u8,
-            surface_id: surface_id.raw(),
+            surface_id,
             ..NvWmEvent::default()
         },
         WindowLifecycleEvent::SceneStateChanged { surface_id, state } => NvWmEvent {
             kind: NV_WM_EVENT_SCENE_STATE_CHANGED,
             state: state as u8,
-            surface_id: surface_id.raw(),
+            surface_id,
             ..NvWmEvent::default()
         },
     }
@@ -144,7 +144,7 @@ pub(crate) fn build_presentation(
         state,
         flags: WindowFlags::from_bits_truncate(desc.flags),
     };
-    let parent = SurfaceId::from_raw(desc.parent_surface_id);
+    let parent = SurfaceId::from_raw(desc.parent_surface_id.raw());
     match desc.presentation_kind {
         NV_WM_PRES_PRIMARY => Ok(SurfacePresentation::PrimaryWindow(win_desc)),
         NV_WM_PRES_SECONDARY => Ok(SurfacePresentation::SecondaryWindow {

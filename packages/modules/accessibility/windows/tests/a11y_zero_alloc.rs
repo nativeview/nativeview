@@ -78,7 +78,7 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
         rows.len()
     ];
     let scrolls = [NvScrollOffset {
-        node_id: scroller.raw(),
+        node_id: scroller,
         x: 0.0,
         y: 16.0,
     }];

@@ -106,7 +106,7 @@ fn adaptive_zero_duration_release_never_plans_a_promoted_midair_hold() {
     let mut state = page.web.state();
     let engine = &mut state.engine;
     engine.set_adaptive_duration(Some(nativeview_motion::AdaptiveDurationSpec {
-        min_ms: 0, max_ms: 0, ..nativeview_motion::AdaptiveDurationSpec::PROJECTION
+        min_ms: nativeview_abi::DurationMs(0), max_ms: nativeview_abi::DurationMs(0), ..nativeview_motion::AdaptiveDurationSpec::PROJECTION
     }));
     assert!(engine.scrub_shared(key, 0.5, (12.0, 16.0)));
     assert!(engine.release_shared(key, -500.0, 900.0, true));
@@ -124,7 +124,7 @@ fn adaptive_cancelled_web_plan_always_ends_at_the_exact_source_transform() {
     let source = anim(&super::plan_projection(engine), id).frames[0].transform.clone();
     for ms in [1, 7, 11, 33, 61, 110, 197, 211, 300, 372] {
         engine.set_adaptive_duration(Some(nativeview_motion::AdaptiveDurationSpec {
-            min_ms: ms, max_ms: ms, ..nativeview_motion::AdaptiveDurationSpec::PROJECTION
+            min_ms: nativeview_abi::DurationMs(ms), max_ms: nativeview_abi::DurationMs(ms), ..nativeview_motion::AdaptiveDurationSpec::PROJECTION
         }));
         assert!(engine.scrub_shared(key, 0.74, (31.0, -87.0)));
         assert!(engine.release_shared(key, 3600.0, -2100.0, false));

@@ -107,7 +107,7 @@ fn mirror_projects_aria_relations_inputs_scroll_and_incremental_updates() {
         1,
         1,
         vec![NvScrollOffset {
-            node_id: scroller.raw(),
+            node_id: scroller,
             x: 0.0,
             y: 12.0,
         }],
@@ -164,7 +164,7 @@ fn mirror_projects_aria_relations_inputs_scroll_and_incremental_updates() {
         2,
         1,
         vec![NvScrollOffset {
-            node_id: scroller.raw(),
+            node_id: scroller,
             x: 0.0,
             y: 48.0,
         }],

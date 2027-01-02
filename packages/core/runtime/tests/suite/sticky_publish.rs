@@ -61,7 +61,7 @@ fn read_scroll_y(view: &NvSceneView, id: NodeId) -> Option<f32> {
     }
     // SAFETY: `view.scroll_offsets` holds `scroll_count` entries while guard is held.
     let offs = unsafe { std::slice::from_raw_parts(view.scroll_offsets, view.scroll_count as usize) };
-    offs.iter().find(|o| o.node_id == id.raw()).map(|o| o.y)
+    offs.iter().find(|o| o.node_id == id).map(|o| o.y)
 }
 
 struct WireSession {

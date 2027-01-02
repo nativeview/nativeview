@@ -9,6 +9,7 @@
 //! - Under [`MotionPreference::Reduce`], every duration helper snaps to `0 ms` and decay scales
 //!   collapse to `0.0`.
 
+use nativeview_abi::DurationMs;
 use crate::TransitionSpec;
 use nativeview_engine::LayoutRect;
 use nativeview_physics::{EasingCurve, SpringSpec};
@@ -31,9 +32,9 @@ pub const MAX_ADAPTIVE_DURATION_MS: u32 = 400;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AdaptiveDurationSpec {
     /// Minimum duration (ms) for tiny or zero-distance transitions.
-    pub min_ms: u32,
+    pub min_ms: DurationMs,
     /// Maximum duration (ms) for full-screen / long-distance transitions.
-    pub max_ms: u32,
+    pub max_ms: DurationMs,
     /// Travel distance (logical dp) at which the distance factor saturates at `1.0`.
     pub reference_distance_dp: f32,
     /// Surface area (logical dp²) at which the area factor saturates at `1.0`.
@@ -45,8 +46,8 @@ pub struct AdaptiveDurationSpec {
 impl AdaptiveDurationSpec {
     /// Preset for menus, popovers, tooltips, and dialogs (`120–300 ms`).
     pub const OVERLAY: Self = Self {
-        min_ms: 120,
-        max_ms: 300,
+        min_ms: DurationMs(120),
+        max_ms: DurationMs(300),
         reference_distance_dp: 240.0,
         reference_area_dp2: 140_000.0,
         exit_ratio: 0.78,
@@ -54,8 +55,8 @@ impl AdaptiveDurationSpec {
 
     /// Preset for shared-element / FLIP layout projection flights (`160–380 ms`).
     pub const PROJECTION: Self = Self {
-        min_ms: 160,
-        max_ms: 380,
+        min_ms: DurationMs(160),
+        max_ms: DurationMs(380),
         reference_distance_dp: 420.0,
         reference_area_dp2: 240_000.0,
         exit_ratio: 0.82,
@@ -63,8 +64,8 @@ impl AdaptiveDurationSpec {
 
     /// Preset for `Presence` enter/exit list items and panels (`140–320 ms`).
     pub const PRESENCE: Self = Self {
-        min_ms: 140,
-        max_ms: 320,
+        min_ms: DurationMs(140),
+        max_ms: DurationMs(320),
         reference_distance_dp: 300.0,
         reference_area_dp2: 160_000.0,
         exit_ratio: 0.80,
@@ -76,9 +77,9 @@ impl AdaptiveDurationSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverlayDurations {
     /// Time to open, in milliseconds.
-    pub enter_ms: u32,
+    pub enter_ms: DurationMs,
     /// Time to close, in milliseconds.
-    pub exit_ms: u32,
+    pub exit_ms: DurationMs,
 }
 
 impl OverlayDurations {
@@ -86,8 +87,8 @@ impl OverlayDurations {
     #[must_use]
     pub fn for_visit(self, visit: VisitDecay) -> Self {
         Self {
-            enter_ms: visit.duration_ms(self.enter_ms),
-            exit_ms: visit.duration_ms(self.exit_ms),
+            enter_ms: DurationMs(visit.duration_ms(self.enter_ms.0)),
+            exit_ms: DurationMs(visit.duration_ms(self.exit_ms.0)),
         }
     }
 }
@@ -106,9 +107,9 @@ impl AdaptiveDurationSpec {
         let exit_ms = if enter_ms == 0 {
             0
         } else {
-            exit_duration_ms(enter_ms, self.exit_ratio, preference).clamp(self.min_ms.min(self.max_ms), enter_ms)
+            exit_duration_ms(enter_ms, self.exit_ratio, preference).clamp(self.min_ms.min(self.max_ms).0, enter_ms)
         };
-        OverlayDurations { enter_ms, exit_ms }
+        OverlayDurations { enter_ms: DurationMs(enter_ms), exit_ms: DurationMs(exit_ms) }
     }
 }
 
@@ -142,8 +143,8 @@ pub fn adaptive_duration_ms(
     if preference.is_reduced() {
         return 0;
     }
-    let lo = spec.min_ms.min(spec.max_ms);
-    let hi = spec.max_ms.max(spec.min_ms);
+    let lo = spec.min_ms.min(spec.max_ms).0;
+    let hi = spec.max_ms.max(spec.min_ms).0;
     let d_norm = normalized_sqrt(distance_dp, spec.reference_distance_dp);
     let a_norm = normalized_sqrt(area_dp2, spec.reference_area_dp2);
     let factor = (0.65 * d_norm.max(a_norm) + 0.35 * d_norm.min(a_norm)).clamp(0.0, 1.0);
@@ -203,7 +204,7 @@ pub struct VisitDecaySpec {
     /// Asymptotic minimum scale factor (`0.0..=1.0`).
     pub min_scale: f32,
     /// Floor duration (ms) once decayed, ignored when `min_scale == 0.0` or `base_ms == 0`.
-    pub min_duration_ms: u32,
+    pub min_duration_ms: DurationMs,
 }
 
 impl VisitDecaySpec {
@@ -212,7 +213,7 @@ impl VisitDecaySpec {
         full_visits: 1,
         half_life_visits: 3.0,
         min_scale: 0.45,
-        min_duration_ms: 80,
+        min_duration_ms: DurationMs(80),
     };
 
     /// Brisk power-user decay: full on visit 1, tightening quickly toward `0.25x` (`>= 50 ms`).
@@ -220,7 +221,7 @@ impl VisitDecaySpec {
         full_visits: 1,
         half_life_visits: 2.0,
         min_scale: 0.25,
-        min_duration_ms: 50,
+        min_duration_ms: DurationMs(50),
     };
 
     /// Decays all the way to instant (`0 ms`) once the scale drops below `0.05`.
@@ -228,7 +229,7 @@ impl VisitDecaySpec {
         full_visits: 1,
         half_life_visits: 2.0,
         min_scale: 0.0,
-        min_duration_ms: 0,
+        min_duration_ms: DurationMs(0),
     };
 }
 

@@ -22,7 +22,7 @@ fn base_desc(presentation_kind: u8) -> NvWmOpenDesc {
         modal: 0,
         always_on_top: 0,
         follow_active_space: 0,
-        parent_surface_id: 0,
+        parent_surface_id: SurfaceId::NULL,
         flags: 0,
         state: WindowState::Normal as u8,
         anchor_kind: 0,
@@ -177,7 +177,7 @@ fn window_manager_c_abi_lifecycle_modal_hibernation_partial_drain_and_flyout() {
         let modal_child = NvWmOpenDesc {
             presentation_kind: NV_WM_PRES_SECONDARY,
             modal: 1,
-            parent_surface_id: 3,
+            parent_surface_id: SurfaceId::new(3, 0),
             flags: WindowFlags::MODAL.bits(),
             has_min_size: 0,
             has_max_size: 0,

@@ -55,8 +55,8 @@ fn dropdown_menu_dynamic_size_hint_scales_cold_open_duration_with_async_item_cou
     // (200x52 -> ~208ms) and 20-item (200x736 -> ~667ms) menus. Checking when the 1-item menu
     // first settles (`op_small >= 0.999`) is immune to single-tick timer scheduling jitter.
     let wide_spec = AdaptiveDurationSpec {
-        min_ms: 30,
-        max_ms: 1_000,
+        min_ms: nativeview_abi::DurationMs(30),
+        max_ms: nativeview_abi::DurationMs(1_000),
         reference_distance_dp: 10_000.0,
         reference_area_dp2: 140_000.0,
         exit_ratio: 0.78,

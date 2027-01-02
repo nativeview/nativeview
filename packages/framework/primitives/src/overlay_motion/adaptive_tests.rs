@@ -31,10 +31,10 @@ fn adaptive_duration_scales_monotonically_from_tooltip_to_menu_to_popover() {
         false,
     );
 
-    assert!(small.0 >= spec.min_ms as f32 && small.0 < medium.0);
-    assert!(medium.0 < large.0 && large.0 <= spec.max_ms as f32);
-    assert!(small.1 >= spec.min_ms as f32 && small.1 <= medium.1 && medium.1 < large.1);
-    assert!(large.1 <= large.0 && large.1 <= spec.max_ms as f32);
+    assert!(small.0 >= spec.min_ms.0 as f32 && small.0 < medium.0);
+    assert!(medium.0 < large.0 && large.0 <= spec.max_ms.0 as f32);
+    assert!(small.1 >= spec.min_ms.0 as f32 && small.1 <= medium.1 && medium.1 < large.1);
+    assert!(large.1 <= large.0 && large.1 <= spec.max_ms.0 as f32);
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn warm_group_morph_scales_with_morph_delta_and_stale_delta_never_inflates_exit(
         near.duration_ms(),
         far.duration_ms()
     );
-    assert!(far.duration_ms() <= AdaptiveDurationSpec::OVERLAY.max_ms as f32);
+    assert!(far.duration_ms() <= AdaptiveDurationSpec::OVERLAY.max_ms.0 as f32);
     assert_eq!(far.frame(Placement::Top, false).opacity, 1.0);
     assert!((far.frame(Placement::Top, false).translate_x + 220.0).abs() < 1e-3);
 
@@ -262,7 +262,7 @@ fn adaptive_mid_flight_reversal_and_same_direction_in_flight_calls_preserve_cont
     assert!((after_exit.scale - before_same.scale).abs() < 1e-4);
     assert!((after_exit.translate_y - before_same.translate_y).abs() < 1e-3);
     let exit_dur = st.duration_ms();
-    assert!(exit_dur > AdaptiveDurationSpec::OVERLAY.min_ms as f32 + 30.0);
+    assert!(exit_dur > AdaptiveDurationSpec::OVERLAY.min_ms.0 as f32 + 30.0);
 
     // Reverse Exiting -> Entering mid-flight -> C0-continuous again.
     assert!(st.step(exit_dur * 0.3));
@@ -330,8 +330,8 @@ fn from_rects_uses_edge_to_edge_gap_without_double_counting_size_and_handles_non
     ] {
         let (en, ex) = resolve_overlay_durations(&cfg, bad, Some((f32::NAN, f32::INFINITY)), None, false);
         assert!(en.is_finite() && ex.is_finite());
-        assert!((spec.min_ms as f32..=spec.max_ms as f32).contains(&en));
-        assert!((spec.min_ms as f32..=en).contains(&ex));
+        assert!((spec.min_ms.0 as f32..=spec.max_ms.0 as f32).contains(&en));
+        assert!((spec.min_ms.0 as f32..=en).contains(&ex));
     }
     let safe = OverlayGeometry::from_rects(
         Rect::new(f32::NAN, 10.0, -5.0, 20.0),
@@ -344,8 +344,8 @@ fn from_rects_uses_edge_to_edge_gap_without_double_counting_size_and_handles_non
 #[test]
 fn adaptive_mode_fixed_overrides_ambient_and_hook_preserves_measured_over_hint_and_reversal_visits() {
     let custom_spec = AdaptiveDurationSpec {
-        min_ms: 140,
-        max_ms: 360,
+        min_ms: nativeview_abi::DurationMs(140),
+        max_ms: nativeview_abi::DurationMs(360),
         ..AdaptiveDurationSpec::OVERLAY
     };
     let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);

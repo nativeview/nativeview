@@ -1,5 +1,7 @@
 //! A visit is resolved once, then shared by all the channels of a surface.
 
+use nativeview_abi::DurationMs;
+
 use super::{EasingCurve, MotionPreference, TransitionSpec, VisitDecaySpec, visit_decay_scale};
 
 /// A decay curve with a hard cutoff. The cutoff wins even when it falls within
@@ -41,7 +43,7 @@ impl VisitDecayPolicy {
         let min_ms = if self.curve.min_scale.is_finite() && self.curve.min_scale > 0.0 {
             self.curve.min_duration_ms
         } else {
-            0
+            DurationMs::ZERO
         };
         VisitDecay { count, scale, min_ms }
     }
@@ -52,7 +54,7 @@ impl VisitDecayPolicy {
 pub struct VisitDecay {
     count: u32,
     scale: f32,
-    min_ms: u32,
+    min_ms: DurationMs,
 }
 
 impl VisitDecay {
@@ -74,7 +76,7 @@ impl VisitDecay {
             return 0;
         }
         let scaled = (base * f64::from(self.scale)).round() as u32;
-        scaled.max(self.min_ms).min(base.round() as u32)
+        scaled.max(self.min_ms.0).min(base.round() as u32)
     }
 }
 

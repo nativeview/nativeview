@@ -235,7 +235,7 @@ pub fn resolve_overlay_durations(
         if let Some(v) = visit {
             durations = durations.for_visit(v);
         }
-        return (durations.enter_ms as f32, durations.exit_ms as f32);
+        return (durations.enter_ms.0 as f32, durations.exit_ms.0 as f32);
     }
     let enter = finite_non_neg_f32(config.enter_ms);
     let exit = finite_non_neg_f32(config.exit_ms);

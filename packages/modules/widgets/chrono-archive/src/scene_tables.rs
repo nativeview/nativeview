@@ -143,7 +143,7 @@ impl<'a> SceneCursor<'a> {
     /// Finds the root live node (`parent == 0`, index >= 1).
     pub fn root_node(&self) -> Option<usize> {
         for (idx, r) in self.rows.iter().enumerate().skip(1) {
-            if (r.flags & NV_NODE_ROW_FLAG_LIVE) != 0 && r.parent == 0 {
+            if (r.flags & NV_NODE_ROW_FLAG_LIVE) != 0 && r.parent.is_null() {
                 return Some(idx);
             }
         }

@@ -223,7 +223,7 @@ fn published_scroll_y(view: &NvSceneView, scroller: NodeId) -> f32 {
         unsafe { std::slice::from_raw_parts(view.scroll_offsets, view.scroll_count as usize) };
     slice
         .iter()
-        .find(|s| s.node_id == scroller.raw())
+        .find(|s| s.node_id == scroller)
         .map_or(0.0, |s: &NvScrollOffset| s.y)
 }
 

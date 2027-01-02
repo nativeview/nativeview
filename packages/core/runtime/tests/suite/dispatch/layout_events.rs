@@ -242,7 +242,7 @@ fn two_pass_same_frame_convergence_updates_size_and_scroll_before_first_publish(
     assert_eq!(published_rect(&rt, sibling).y, 96.0);
 
     let scrolls = published_scroll_offsets(&rt);
-    let sc_entry = scrolls.iter().find(|s| s.node_id == scroller.raw()).expect("scroller offset");
+    let sc_entry = scrolls.iter().find(|s| s.node_id == scroller).expect("scroller offset");
     assert!(
         (sc_entry.y - 150.0).abs() < 0.5,
         "programmatic scroll from Pass 1 must publish in the same frame: {sc_entry:?}"

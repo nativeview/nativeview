@@ -359,7 +359,7 @@ fn adaptive_projection_is_opt_in_bounded_and_continuous_across_retargets() {
     assert_eq!(flight.spec(), LayoutProjection::new(Bounds).spring_or_default());
     assert_eq!(flight.settle_duration_s(), t.eng.remaining_s());
     t.eng.snap_all();
-    t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec { min_ms: 0, max_ms: 0, ..spec }));
+    t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec { min_ms: nativeview_abi::DurationMs(0), max_ms: nativeview_abi::DurationMs(0), ..spec }));
     t.rects.insert(id, b);
     t.layout();
     assert!(!t.eng.is_flying(id));
@@ -374,7 +374,7 @@ fn adaptive_zero_duration_retarget_finishes_layout_and_radius_only_changes() {
         t.tick(3);
         assert!(t.eng.is_flying(id));
         t.eng.set_adaptive_duration(Some(crate::AdaptiveDurationSpec {
-            min_ms: 0, max_ms: 0, ..crate::AdaptiveDurationSpec::PROJECTION
+            min_ms: nativeview_abi::DurationMs(0), max_ms: nativeview_abi::DurationMs(0), ..crate::AdaptiveDurationSpec::PROJECTION
         }));
         if moved {
             t.rects.insert(id, rect(-80.0, 200.0, 80.0, 40.0));

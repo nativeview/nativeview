@@ -2,6 +2,7 @@
 //! and toggle-debounce entry points (`[INV:single-source-generated-abi]`,
 //! `[INV:window-manager-single-source]`).
 
+use crate::id::SurfaceId;
 use nativeview_abi_macros::{NvAbi, ReprEnum};
 
 /// Status codes returned by `nv_wm_*` entry points.
@@ -111,9 +112,9 @@ pub struct NvWmOpenDesc {
     /// Non-zero to follow the user across virtual desktops/Spaces.
     #[nativeview_abi(offset = 3)]
     pub follow_active_space: u8,
-    /// Parent surface ID (`0` for top-level windows).
+    /// Parent surface ([`SurfaceId::NULL`] for top-level windows).
     #[nativeview_abi(offset = 4)]
-    pub parent_surface_id: u32,
+    pub parent_surface_id: SurfaceId,
     /// Bitwise window behavior flags (resizable, closable, minimizable, etc.).
     #[nativeview_abi(offset = 8)]
     pub flags: u32,
@@ -187,9 +188,9 @@ pub struct NvWmEvent {
     /// Reserved alignment padding (`[0; 2]`).
     #[nativeview_abi(offset = 2)]
     pub _reserved: [u8; 2],
-    /// Affected surface ID.
+    /// Affected surface.
     #[nativeview_abi(offset = 4)]
-    pub surface_id: u32,
+    pub surface_id: SurfaceId,
     /// Logical window X coordinate (for move/resize events).
     #[nativeview_abi(offset = 8)]
     pub x: f32,

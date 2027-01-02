@@ -150,7 +150,7 @@ fn published_scroll_y(rt: &SurfaceRuntime, scroller: NodeId) -> f32 {
     let slice = unsafe { std::slice::from_raw_parts(v.scroll_offsets, v.scroll_count as usize) };
     slice
         .iter()
-        .find(|s| s.node_id == scroller.raw())
+        .find(|s| s.node_id == scroller)
         .map_or(0.0, |s: &NvScrollOffset| s.y)
 }
 

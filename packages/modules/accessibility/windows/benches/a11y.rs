@@ -64,7 +64,7 @@ mod native_bench {
                 })
                 .collect();
             let scrolls = vec![NvScrollOffset {
-                node_id: scroller.raw(),
+                node_id: scroller,
                 x: 0.0,
                 y: scroll_y,
             }];

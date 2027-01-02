@@ -447,7 +447,7 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
                 if let Some((container, (sx, sy))) = scroll_of(id) {
                     self.scroll_containers.push(container);
                     self.scroll_offsets.push(NvScrollOffset {
-                        node_id: id.raw(),
+                        node_id: id,
                         x: sx,
                         y: sy,
                     });
@@ -491,10 +491,9 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
         if !self.shared.has_hooks() {
             return;
         }
-        let raw_id = scroll_id.raw();
         match self
             .scroll_offsets
-            .binary_search_by_key(&raw_id, |o| o.node_id)
+            .binary_search_by_key(&scroll_id, |o| o.node_id)
         {
             Ok(idx) => {
                 self.scroll_offsets[idx].x = scroll_x;
@@ -504,7 +503,7 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
                 self.scroll_offsets.insert(
                     idx,
                     NvScrollOffset {
-                        node_id: raw_id,
+                        node_id: scroll_id,
                         x: scroll_x,
                         y: scroll_y,
                     },

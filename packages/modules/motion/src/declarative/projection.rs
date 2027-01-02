@@ -174,7 +174,7 @@ impl DeclarativeMotionTickHook {
 
     pub(super) fn projection_scroll(&mut self, offsets: &[NvScrollOffset]) {
         let moved = self.projection.set_scroll_offsets(
-            offsets.iter().filter_map(|o| Some((NodeId::from_raw(o.node_id)?, [o.x, o.y]))),
+            offsets.iter().filter(|o| !o.node_id.is_null()).map(|o| (o.node_id, [o.x, o.y])),
         );
         if moved {
             self.projection_dirty();

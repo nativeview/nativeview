@@ -379,7 +379,7 @@ impl SurfaceState {
         let scroll = scene.scroll_offsets();
         for (node_id, (sx, sy)) in scroll.iter() {
             self.published_scroll.push(NvScrollOffset {
-                node_id: node_id.raw(),
+                node_id,
                 x: sx,
                 y: sy,
             });
@@ -394,11 +394,7 @@ impl SurfaceState {
             );
         }
         for entry in &mut self.published_scroll {
-            if let Some(node_id) = nativeview_abi::NodeId::from_raw(entry.node_id) {
-                let (x, y) = ScrollOffsets::visual_shift_with(store, node_id, entry.x, entry.y);
-                entry.x = x;
-                entry.y = y;
-            }
+            (entry.x, entry.y) = ScrollOffsets::visual_shift_with(store, entry.node_id, entry.x, entry.y);
         }
 
         self.tick_hooks

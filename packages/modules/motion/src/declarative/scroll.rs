@@ -16,8 +16,7 @@ use super::DeclarativeMotionTickHook;
 
 #[inline]
 fn lookup_scroll_offset(offsets: &[NvScrollOffset], scroller: NodeId) -> (f32, f32) {
-    let raw = scroller.raw();
-    match offsets.binary_search_by_key(&raw, |s| s.node_id) {
+    match offsets.binary_search_by_key(&scroller, |s| s.node_id) {
         Ok(i) => (offsets[i].x, offsets[i].y),
         Err(_) => (0.0, 0.0),
     }
@@ -485,7 +484,7 @@ impl DeclarativeMotionTickHook {
                 {
                     self.cached_scroll_containers.insert(pos, info);
                     self.cached_scroll_offsets
-                        .insert(pos, NvScrollOffset { node_id: raw, x: sx, y: sy });
+                        .insert(pos, NvScrollOffset { node_id: sc, x: sx, y: sy });
                     self.set_cached_rect(sc.index(), layout_of(sc));
                 }
             }
@@ -514,7 +513,7 @@ impl DeclarativeMotionTickHook {
         }
         let Ok(pos) = self
             .cached_scroll_offsets
-            .binary_search_by_key(&scroll_id.raw(), |o| o.node_id)
+            .binary_search_by_key(&scroll_id, |o| o.node_id)
         else {
             return;
         };

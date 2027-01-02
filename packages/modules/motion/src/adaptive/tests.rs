@@ -6,18 +6,18 @@ fn adaptive_duration_scales_monotonically_and_caps() {
     let small = adaptive_duration_ms(12.0, 40.0 * 40.0, spec, MotionPreference::Full);
     let medium = adaptive_duration_ms(120.0, 200.0 * 120.0, spec, MotionPreference::Full);
     let large = adaptive_duration_ms(900.0, 1000.0 * 800.0, spec, MotionPreference::Full);
-    assert!(small >= spec.min_ms && small < medium);
-    assert!(medium < large && large == spec.max_ms);
-    assert!(spec.max_ms <= MAX_ADAPTIVE_DURATION_MS);
+    assert!(small >= spec.min_ms.0 && small < medium);
+    assert!(medium < large && large == spec.max_ms.0);
+    assert!(spec.max_ms.0 <= MAX_ADAPTIVE_DURATION_MS);
 
     // Non-finite / negative values clamp safely to min_ms.
     assert_eq!(
         adaptive_duration_ms(f32::NAN, -50.0, spec, MotionPreference::Full),
-        spec.min_ms
+        spec.min_ms.0
     );
     assert_eq!(
         adaptive_duration_ms(f32::INFINITY, f32::INFINITY, spec, MotionPreference::Full),
-        spec.max_ms
+        spec.max_ms.0
     );
     // Reduced motion snaps to 0.
     assert_eq!(
@@ -67,13 +67,13 @@ fn visit_decay_tightens_smoothly_and_respects_reduced_motion() {
     let v100 = visit_decay_duration_ms(300, 100, spec, MotionPreference::Full);
     assert_eq!(v1, 300);
     assert!(v3 < v1 && v10 < v3 && v100 <= v10);
-    assert!(v100 >= spec.min_duration_ms);
+    assert!(v100 >= spec.min_duration_ms.0);
     assert_eq!(visit_decay_duration_ms(300, 1, spec, MotionPreference::Reduce), 0);
     assert_eq!(visit_decay_scale(1, spec, MotionPreference::Reduce), 0.0);
 
     // Snappy skip decays to 0 after enough visits and ignores min_duration_ms when min_scale == 0.
     let skip_with_floor = VisitDecaySpec {
-        min_duration_ms: 90,
+        min_duration_ms: DurationMs(90),
         ..VisitDecaySpec::SNAPPY_SKIP
     };
     assert!(visit_decay_duration_ms(240, 8, skip_with_floor, MotionPreference::Full) < 90);
@@ -174,27 +174,27 @@ fn overlay_timing_is_symmetric_in_displacement_and_bounded_in_both_directions() 
     assert_eq!(chip, durations(20.0, 16.0, (0.0, 5.0)));
     let far = durations(16.0, 20.0, (-120.0, 160.0));
     let large = durations(320.0, 200.0, (-120.0, 160.0));
-    assert!(chip.enter_ms < far.enter_ms && far.enter_ms < large.enter_ms);
-    assert!(chip.exit_ms < far.exit_ms && far.exit_ms < large.exit_ms);
+    assert!(chip.enter_ms.0 < far.enter_ms.0 && far.enter_ms.0 < large.enter_ms.0);
+    assert!(chip.exit_ms.0 < far.exit_ms.0 && far.exit_ms.0 < large.exit_ms.0);
     let skipped = spec.overlay_durations(320.0, 200.0, (80.0, 0.0), MotionPreference::Reduce);
-    assert_eq!((skipped.enter_ms, skipped.exit_ms), (0, 0));
+    assert_eq!((skipped.enter_ms.0, skipped.exit_ms.0), (0, 0));
     let policy = VisitDecayPolicy::new(1, 5);
     assert_eq!(large.for_visit(policy.resolve(1, MotionPreference::Full)), large);
     assert_eq!(large.for_visit(policy.resolve(6, MotionPreference::Full)), skipped);
     let second = large.for_visit(policy.resolve(2, MotionPreference::Full));
-    assert!(second.enter_ms < large.enter_ms && second.exit_ms < large.exit_ms);
+    assert!(second.enter_ms.0 < large.enter_ms.0 && second.exit_ms.0 < large.exit_ms.0);
     for a in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX] {
         for b in [0.0, 8.0, -2.0, f32::NAN, f32::INFINITY, f32::MAX] {
             let pair = durations(a, b, (b, a));
-            assert!((spec.min_ms..=spec.max_ms).contains(&pair.enter_ms));
-            assert!((spec.min_ms..=pair.enter_ms).contains(&pair.exit_ms));
+            assert!((spec.min_ms.0..=spec.max_ms.0).contains(&pair.enter_ms.0));
+            assert!((spec.min_ms.0..=pair.enter_ms.0).contains(&pair.exit_ms.0));
         }
     }
     assert_eq!(
-        durations(f32::MAX, f32::MAX, (f32::MAX, f32::MAX)).enter_ms,
-        spec.max_ms
+        durations(f32::MAX, f32::MAX, (f32::MAX, f32::MAX)).enter_ms.0,
+        spec.max_ms.0
     );
-    assert_eq!(durations(-100.0, -100.0, (0.0, 0.0)).enter_ms, spec.min_ms);
+    assert_eq!(durations(-100.0, -100.0, (0.0, 0.0)).enter_ms.0, spec.min_ms.0);
 }
 
 #[test]
@@ -231,15 +231,15 @@ fn invalid_geometry_and_reference_values_stay_within_ordered_bounds() {
     let spec = AdaptiveDurationSpec::PROJECTION;
     for value in [f32::NAN, f32::NEG_INFINITY, -1.0, 0.0, 1.0, f32::MAX, f32::INFINITY] {
         let custom = AdaptiveDurationSpec {
-            min_ms: 280,
-            max_ms: 100,
+            min_ms: DurationMs(280),
+            max_ms: DurationMs(100),
             reference_distance_dp: value,
             reference_area_dp2: value,
             exit_ratio: value,
         };
         let pair = custom.overlay_durations(30.0, 40.0, (25.0, -50.0), full);
-        assert!((100..=280).contains(&pair.enter_ms));
-        assert!((100..=pair.enter_ms).contains(&pair.exit_ms));
+        assert!((100..=280).contains(&pair.enter_ms.0));
+        assert!((100..=pair.enter_ms.0).contains(&pair.exit_ms.0));
         let a = LayoutRect {
             x: value,
             y: -value,
@@ -253,7 +253,7 @@ fn invalid_geometry_and_reference_values_stay_within_ordered_bounds() {
             height: -3.0,
         };
         let ms = rect_transition_duration_ms(a, b, spec, full);
-        assert!((spec.min_ms..=spec.max_ms).contains(&ms));
+        assert!((spec.min_ms.0..=spec.max_ms.0).contains(&ms));
         assert_eq!(rect_transition_duration_ms(b, a, spec, full), ms);
         assert_eq!(rect_transition_duration_ms(a, b, spec, MotionPreference::Reduce), 0);
     }
@@ -264,7 +264,7 @@ fn invalid_geometry_and_reference_values_stay_within_ordered_bounds() {
         height: f32::MAX,
     };
     let b = LayoutRect { x: -f32::MAX, ..a };
-    assert_eq!(rect_transition_duration_ms(a, b, spec, full), spec.max_ms);
+    assert_eq!(rect_transition_duration_ms(a, b, spec, full), spec.max_ms.0);
     let at_rest = LayoutRect { x: 0.0, ..a };
     assert!(
         rect_transition_duration_ms(at_rest, LayoutRect { x: 100.0, ..a }, spec, full)

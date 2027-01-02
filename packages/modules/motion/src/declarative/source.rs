@@ -250,7 +250,7 @@ impl<'a> CommitViewSource<'a> {
         out.clear();
         out.reserve(self.rows.len());
         for row in self.rows {
-            out.push(NodeId::from_raw(row.parent).unwrap_or(NodeId::NULL));
+            out.push(row.parent);
         }
     }
 
@@ -505,7 +505,7 @@ impl crate::projection::ProjectionSource for CommitViewSource<'_> {
 
     fn box_parent(&self, id: NodeId) -> Option<NodeId> {
         let row = self.live_row(id)?;
-        if row.is_inline() { None } else { NodeId::from_raw(row.parent) }
+        (!row.is_inline() && !row.parent.is_null()).then_some(row.parent)
     }
 
     #[inline]

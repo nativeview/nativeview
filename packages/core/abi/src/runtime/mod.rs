@@ -358,9 +358,9 @@ impl Default for NvSurfaceMeasure {
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
 #[nativeview_abi(size = 12)]
 pub struct NvScrollOffset {
-    /// Raw `NodeId` of the scroll container.
+    /// The scroll container.
     #[nativeview_abi(offset = 0)]
-    pub node_id: u32,
+    pub node_id: NodeId,
     /// Horizontal visual child shift in logical pixels.
     #[nativeview_abi(offset = 4)]
     pub x: f32,
@@ -380,9 +380,9 @@ pub struct NvNodeRow {
     /// 128-bit attached-table bitset in little-endian 32-bit words (`bit s = word[s/32] & (1<<(s%32))`).
     #[nativeview_abi(offset = 0)]
     pub table_set: [u32; 4],
-    /// Parent `NodeId` (`0` = root / detached).
+    /// Parent node ([`NodeId::NULL`]: root or detached).
     #[nativeview_abi(offset = 16)]
-    pub parent: u32,
+    pub parent: NodeId,
     /// Element offset (in `u32` entries) into `NvSceneView::children_slab`.
     #[nativeview_abi(offset = 20)]
     pub child_off: u32,
