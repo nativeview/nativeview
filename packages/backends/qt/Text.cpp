@@ -155,17 +155,19 @@ static QTextCharFormat run_char_format(const NvTextParagraphView& para, const Nv
   if ((run.run_flags & host::kTextRunFlagPlaceholder) != 0u) return detail::make_placeholder_char_format(run);
   QTextCharFormat f;
   const bool hidden = (run.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
-  const host::TextLines lines = hidden ? host::TextLines{} : host::TextLines::of(run);
-  const uint8_t qt_lines = (hidden || lines.own()) ? uint8_t{0} : run.text_decoration;
+  host::TextLines lines = hidden ? host::TextLines{} : host::TextLines::of(run);
+  const uint8_t custom = lines.custom_lines();
+  lines.lines = custom;
+  const uint8_t qt_lines = hidden ? uint8_t{0} : static_cast<uint8_t>(run.text_decoration & ~custom);
   f.setFont(make_font(run.font_size, run.font_weight, run.font_style, host::run_font_family_view(para, run),
                       run.letter_spacing, qt_lines, host::run_variations(para, run),
                       host::run_features(para, run), run.text_decoration_style));
-  if (lines.own()) detail::set_own_lines(f, lines);
+  if (custom != 0u) detail::set_own_lines(f, lines);
   if ((qt_lines & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
     f.setUnderlineStyle(qt_underline_style(run.text_decoration_style));
   }
-  if (!hidden && (lines.own() || (run.text_decoration != 0u && run.text_decoration_style != NV_TEXT_DECORATION_STYLE_SOLID))) {
-    f.setProperty(kDecoProp, static_cast<int>((static_cast<uint32_t>(run.text_decoration) << 8u) |
+  if (qt_lines != 0u && run.text_decoration_style != NV_TEXT_DECORATION_STYLE_SOLID) {
+    f.setProperty(kDecoProp, static_cast<int>((static_cast<uint32_t>(qt_lines) << 8u) |
                                               static_cast<uint32_t>(run.text_decoration_style)));
   }
   // Paint-only baseline shift: stored in custom property instead of `setBaselineOffset` so
@@ -392,19 +394,7 @@ void draw_laid_out(const QTextLayout& layout, const LaidOut& laid, const QString
       draw_extra_deco_span(p, origin.x() + nr.left(), origin.x() + nr.right(), baseline, line.ascent(),
                            style.font, style.color, style.text_decoration, style.text_decoration_style);
     } else if (!has_shifts) {
-      const int ls = line.textStart(), le = ls + line.textLength();
-      for (const auto& fr : formats) {
-        if (!fr.format.hasProperty(kDecoProp) || fr.format.hasProperty(detail::kLineSetProp)) continue;
-        const int s = std::max(ls, fr.start), e = std::min(le, fr.start + fr.length);
-        if (e <= s) continue;
-        const uint32_t packed = static_cast<uint32_t>(fr.format.intProperty(kDecoProp));
-        const qreal x0 = origin.x() + line.cursorToX(s);
-        const qreal x1 = origin.x() + line.cursorToX(e);
-        const QColor col = fr.format.hasProperty(QTextFormat::ForegroundBrush) ? fr.format.foreground().color() : style.color;
-        draw_extra_deco_span(p, std::min(x0, x1), std::max(x0, x1), baseline, line.ascent(),
-                             fr.format.font(), col, static_cast<uint8_t>((packed >> 8u) & 0xFFu),
-                             static_cast<uint8_t>(packed & 0xFFu));
-      }
+      detail::draw_extra_deco_of(p, line, formats, origin, style.color);
     }
   }
   if (laid.truncated && laid.visible > 0) {
@@ -497,7 +487,11 @@ void build_paragraph_formats(const NvTextParagraphView& para, bool for_paint, QS
       const bool hidden = (run.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
       fr.format.setForeground(QBrush(hidden ? QColor(Qt::transparent) : qcolor(run.color)));
       if (!hidden && (run.background >> 24u) != 0u) {
-        fr.format.setBackground(QBrush(qcolor(run.background)));
+        const bool own_bg = fr.format.hasProperty(detail::kLineSetProp) &&
+                            (detail::own_lines(fr.format).lines & host::kLinesBehindText) != 0u &&
+                            (detail::own_lines(fr.format).rgba >> 24u) != 0u;
+        if (own_bg) fr.format.setProperty(detail::kLineBgProp, run.background);
+        else fr.format.setBackground(QBrush(qcolor(run.background)));
       }
     }
     out_formats.push_back(std::move(fr));
