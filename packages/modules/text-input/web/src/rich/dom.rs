@@ -10,11 +10,9 @@ use web_sys::{Element, HtmlElement, Node, Text};
 
 use super::Rules;
 use super::guard::Guard;
-use super::live::{WebDomTree, is_filler, push_text};
+use super::live::{WebDomTree, apply_run_style, is_filler, push_text, style_of};
 use super::region::RichRegion;
-use super::runs::{
-    Change, FILLER, MONOSPACE, RunStyle, change, needs_filler, runs, shift, write_color,
-};
+use super::runs::{Change, FILLER, RunStyle, change, match_painted_run, needs_filler, runs, shift};
 
 /// Steps a field remembers for undo.
 const MAX_STEPS: usize = 200;
@@ -69,6 +67,8 @@ pub(crate) struct RichField {
     spans: Vec<TextInputSpan>,
     /// Last painted run elements with their styles and observed `style` attribute text.
     painted: Vec<PaintedRun>,
+    #[cfg(test)]
+    last_paint_comparisons: usize,
     /// Spans the app sent while the browser owned the text.
     late_spans: Option<Vec<TextInputSpan>>,
     pub(crate) rules: Rules,
@@ -187,6 +187,8 @@ impl RichField {
             shown: String::new(),
             spans: Vec::new(),
             painted: Vec::new(),
+            #[cfg(test)]
+            last_paint_comparisons: 0,
             late_spans: None,
             rules: Rules::default(),
             in_region: false,
@@ -364,6 +366,9 @@ impl RichField {
         let runs = runs(&self.shown, &self.spans);
         let mut next_painted = Vec::with_capacity(runs.len());
         let mut child = self.el.first_child();
+        let mut prev_cursor = 0usize;
+        #[cfg(test)]
+        let mut comparisons = 0usize;
         for run in runs {
             let want = &self.shown[run.text];
             // Whatever is no run of ours was put here by somebody else.
@@ -375,7 +380,18 @@ impl RichField {
                 patch(&text, want);
                 let el: &Element = node.unchecked_ref();
                 let have = style_of(&node);
-                let prev = self.painted.iter().find(|p| p.el == *el);
+                let prev = match_painted_run(
+                    &self.painted,
+                    &mut prev_cursor,
+                    |p| {
+                        #[cfg(test)]
+                        {
+                            comparisons += 1;
+                        }
+                        p.el == *el
+                    },
+                    |p| p.el.parent_node().is_some_and(|parent| *self.el == parent),
+                );
                 let snapshot = match prev {
                     Some(p) if p.style == run.style && p.snapshot == have => have,
                     Some(p) if p.snapshot == have => {
@@ -400,6 +416,10 @@ impl RichField {
             }
         }
         self.painted = next_painted;
+        #[cfg(test)]
+        {
+            self.last_paint_comparisons = comparisons;
+        }
         let filler = needs_filler(&self.shown);
         while let Some(node) = child {
             child = node.next_sibling();
@@ -559,70 +579,6 @@ fn is_clean_filler(node: &Node) -> bool {
         && node.unchecked_ref::<Element>().get_attribute_names().length() == 1
 }
 
-fn style_of(node: &Node) -> (Option<String>, String) {
-    let el: &HtmlElement = node.unchecked_ref();
-    (el.get_attribute("style"), el.style().css_text())
-}
-
-/// Applies `next` onto a run `<span>` via single CSSOM property calls so a strict `style-src` CSP
-/// without `'unsafe-inline'` never blocks rich-text styling. When `prev` is `Some`, only
-/// properties that differ from `prev` are touched; when `prev` is `None`, any pre-existing `style`
-/// attribute is first removed to drop foreign or SSR inline declarations.
-fn apply_run_style(el: &Element, prev: Option<RunStyle>, next: RunStyle) {
-    if next.is_empty() {
-        if el.has_attribute("style") {
-            let _ = el.remove_attribute("style");
-        }
-        return;
-    }
-    if prev.is_none() && el.has_attribute("style") {
-        let _ = el.remove_attribute("style");
-    }
-    let css = el.unchecked_ref::<HtmlElement>().style();
-    let set_opt = |name: &str, val: Option<&str>| match val {
-        Some(v) => {
-            let _ = css.set_property(name, v);
-        }
-        None => {
-            let _ = css.remove_property(name);
-        }
-    };
-    let old = prev.unwrap_or(RunStyle::EMPTY);
-    let mut color_buf = String::new();
-    if old.color != next.color {
-        let val = next.color.map(|c| {
-            color_buf.clear();
-            write_color(c, &mut color_buf);
-            color_buf.as_str()
-        });
-        set_opt("color", val);
-    }
-    if old.background != next.background {
-        let val = next.background.map(|c| {
-            color_buf.clear();
-            write_color(c, &mut color_buf);
-            color_buf.as_str()
-        });
-        set_opt("background-color", val);
-        set_opt("border-radius", next.background.map(|_| "3px"));
-    }
-    if old.font_weight != next.font_weight {
-        let mut num_buf = [0u8; 10];
-        let val = (next.font_weight > 0)
-            .then(|| nativeview_abi::num::format_u32_ascii(u32::from(next.font_weight), &mut num_buf));
-        set_opt("font-weight", val);
-    }
-    if old.italic != next.italic {
-        set_opt("font-style", next.italic.then_some("italic"));
-    }
-    if old.monospace != next.monospace {
-        set_opt("font-family", next.monospace.then_some(MONOSPACE));
-    }
-    if old.text_decoration() != next.text_decoration() {
-        set_opt("text-decoration-line", next.text_decoration());
-    }
-}
-
 fn patch(text: &Text, want: &str) {
     let have = text.data();
     if let Some(c) = change(&have, want, None) {
@@ -631,3 +587,7 @@ fn patch(text: &Text, want: &str) {
         let _ = text.replace_data(at, end - at, &want[c.at..c.new_end]);
     }
 }
+
+#[cfg(test)]
+#[path = "dom_tests.rs"]
+mod tests;

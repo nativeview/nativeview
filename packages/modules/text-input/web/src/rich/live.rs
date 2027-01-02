@@ -7,10 +7,10 @@ use nativeview_text_input::{
     TextInput, TextInputRef, TextRegion, region_of, utf8_byte_to_utf16_offset,
 };
 use wasm_bindgen::JsCast;
-use web_sys::{Element, Node, Text};
+use web_sys::{Element, HtmlElement, Node, Text};
 
 use super::events::lock;
-use super::runs::FILLER;
+use super::runs::{FILLER, MONOSPACE, RunStyle, write_color};
 use super::{Rules, spans_of};
 use crate::TextInputWebSystem;
 use crate::region::lets_write;
@@ -242,4 +242,68 @@ impl crate::rect::DomTextTree for WebDomTree {
 
 pub(super) fn push_text(node: &Node, _root: bool, out: &mut String) {
     crate::rect::extract_dom_text::<WebDomTree>(node, out);
+}
+
+pub(super) fn style_of(node: &Node) -> (Option<String>, String) {
+    let el: &HtmlElement = node.unchecked_ref();
+    (el.get_attribute("style"), el.style().css_text())
+}
+
+/// Applies `next` onto a run `<span>` via single CSSOM property calls so a strict `style-src` CSP
+/// without `'unsafe-inline'` never blocks rich-text styling. When `prev` is `Some`, only
+/// properties that differ from `prev` are touched; when `prev` is `None`, any pre-existing `style`
+/// attribute is first removed to drop foreign or SSR inline declarations.
+pub(super) fn apply_run_style(el: &Element, prev: Option<RunStyle>, next: RunStyle) {
+    if next.is_empty() {
+        if el.has_attribute("style") {
+            let _ = el.remove_attribute("style");
+        }
+        return;
+    }
+    if prev.is_none() && el.has_attribute("style") {
+        let _ = el.remove_attribute("style");
+    }
+    let css = el.unchecked_ref::<HtmlElement>().style();
+    let set_opt = |name: &str, val: Option<&str>| match val {
+        Some(v) => {
+            let _ = css.set_property(name, v);
+        }
+        None => {
+            let _ = css.remove_property(name);
+        }
+    };
+    let old = prev.unwrap_or(RunStyle::EMPTY);
+    let mut color_buf = String::new();
+    if old.color != next.color {
+        let val = next.color.map(|c| {
+            color_buf.clear();
+            write_color(c, &mut color_buf);
+            color_buf.as_str()
+        });
+        set_opt("color", val);
+    }
+    if old.background != next.background {
+        let val = next.background.map(|c| {
+            color_buf.clear();
+            write_color(c, &mut color_buf);
+            color_buf.as_str()
+        });
+        set_opt("background-color", val);
+        set_opt("border-radius", next.background.map(|_| "3px"));
+    }
+    if old.font_weight != next.font_weight {
+        let mut num_buf = [0u8; 10];
+        let val = (next.font_weight > 0)
+            .then(|| nativeview_abi::num::format_u32_ascii(u32::from(next.font_weight), &mut num_buf));
+        set_opt("font-weight", val);
+    }
+    if old.italic != next.italic {
+        set_opt("font-style", next.italic.then_some("italic"));
+    }
+    if old.monospace != next.monospace {
+        set_opt("font-family", next.monospace.then_some(MONOSPACE));
+    }
+    if old.text_decoration() != next.text_decoration() {
+        set_opt("text-decoration-line", next.text_decoration());
+    }
 }

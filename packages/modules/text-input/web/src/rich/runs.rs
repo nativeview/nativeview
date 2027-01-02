@@ -140,6 +140,32 @@ pub(crate) fn needs_filler(text: &str) -> bool {
     text.is_empty() || text.ends_with('\n')
 }
 
+/// Matches the next live run element against `prev` in a single forward pass (`O(N + M)` across a
+/// full repaint; exactly `N` comparisons and zero parent checks when runs are unchanged).
+///
+/// Advances past entries whose element was detached from the field; stops without advancing
+/// `cursor` when the current entry is still attached (a foreign or displaced element appeared
+/// ahead of it).
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(super) fn match_painted_run<'a, T>(
+    prev: &'a [T],
+    cursor: &mut usize,
+    mut matches: impl FnMut(&T) -> bool,
+    mut is_in_parent: impl FnMut(&T) -> bool,
+) -> Option<&'a T> {
+    while let Some(candidate) = prev.get(*cursor) {
+        if matches(candidate) {
+            *cursor += 1;
+            return Some(candidate);
+        }
+        if is_in_parent(candidate) {
+            return None;
+        }
+        *cursor += 1;
+    }
+    None
+}
+
 /// The markup the browser shows for `text`: what [`super::dom`] keeps up to date once it is live.
 pub fn write_rich_html(text: &str, spans: &[TextInputSpan], out: &mut String) {
     let mut css = String::new();
@@ -438,5 +464,66 @@ mod tests {
                 .all(|r| r[0].text.end == r[1].text.start && r[0].style != r[1].style)
         );
         assert!(runs.iter().all(|r| text.get(r.text.clone()).is_some()));
+    }
+
+    #[test]
+    fn match_painted_run_stays_linear_across_large_repaints() {
+        let n = 4_097usize;
+        let prev: Vec<usize> = (0..n).collect();
+
+        let run_pass = |live: &[usize]| -> (usize, usize, usize) {
+            let live_set: std::collections::HashSet<usize> = live.iter().copied().collect();
+            let mut cursor = 0usize;
+            let mut comparisons = 0usize;
+            let mut parent_checks = 0usize;
+            let mut matched = 0usize;
+            for &id in live {
+                let hit = match_painted_run(
+                    &prev,
+                    &mut cursor,
+                    |&cand| {
+                        comparisons += 1;
+                        cand == id
+                    },
+                    |&cand| {
+                        parent_checks += 1;
+                        live_set.contains(&cand)
+                    },
+                );
+                if hit.is_some() {
+                    matched += 1;
+                }
+            }
+            (comparisons, parent_checks, matched)
+        };
+
+        // Unchanged 4,097 runs: exactly N comparisons, 0 parent checks, all N matched.
+        assert_eq!(run_pass(&prev), (n, 0, n));
+
+        // Front deletion: skips detached run 0 once and matches remaining N - 1 runs.
+        assert_eq!(run_pass(&prev[1..]), (n, 1, n - 1));
+
+        // Front foreign insertion: 1 miss on foreign element, then N matches.
+        let mut with_foreign = Vec::with_capacity(n + 1);
+        with_foreign.push(usize::MAX);
+        with_foreign.extend_from_slice(&prev);
+        assert_eq!(run_pass(&with_foreign), (n + 1, 1, n));
+
+        // Displaced last run moved to front: stays strictly linear and matches remaining N - 1.
+        let mut moved_last = Vec::with_capacity(n);
+        moved_last.push(n - 1);
+        moved_last.extend_from_slice(&prev[..n - 1]);
+        assert_eq!(run_pass(&moved_last), (n, 1, n - 1));
+
+        // Displaced first run moved to end: stays strictly linear without advancing past it.
+        let mut moved_first = Vec::with_capacity(n);
+        moved_first.extend_from_slice(&prev[1..]);
+        moved_first.push(0);
+        assert_eq!(run_pass(&moved_first), (n, n - 1, 1));
+
+        // Full replacement (all old runs detached): linear skip of old runs.
+        let fresh: Vec<usize> = (n..2 * n).collect();
+        let (cmp, _, matched) = run_pass(&fresh);
+        assert_eq!((cmp, matched), (n, 0));
     }
 }
