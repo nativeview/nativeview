@@ -43,8 +43,9 @@ extern "C" {
     fn retag_element_with(can_move: bool, old: &web_sys::Element, fresh: &web_sys::Element) -> bool;
 }
 
+/// Whether the browser moves an element without forgetting its state.
 #[inline]
-fn can_move() -> bool {
+pub(crate) fn can_move() -> bool {
     crate::web_caps().has(crate::WebCap::MoveBefore)
 }
 

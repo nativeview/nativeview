@@ -1,7 +1,7 @@
 //! Parent/child tree operations of [`Transaction`].
 
 use crate::id::{NodeId, NodeIndex};
-use crate::store::{ANCESTOR_MARK, CHILD_SEEN, CHILDREN_DIRTY, CONNECTED, CREATED, LIVE, NodeStore};
+use crate::store::{ANCESTOR_MARK, CHILD_SEEN, CHILDREN_DIRTY, CONNECTED, CREATED, LIVE, MOVED, NodeStore};
 use crate::tx::{touch, TxCore};
 use nativeview_abi::table::effect;
 
@@ -29,9 +29,25 @@ impl TxCore<'_> {
         );
     }
 
-    /// Notes that `child` leaves its parent, if anybody has seen it there.
-    fn mark_moved(&mut self, child: NodeId) {
-        if self.store.nodes[child.node_index()].flags & (CONNECTED | CREATED) == CONNECTED {
+    /// Notes that `child` leaves `parent`, if anybody saw it there before this frame.
+    fn mark_moved(&mut self, child: NodeId, parent: Option<NodeId>) {
+        if parent.is_none() || !self.store.is_live(child) {
+            return;
+        }
+        let s = &*self.store;
+        let idx = child.node_index();
+        let flags = s.nodes[idx].flags;
+        if flags & (CREATED | MOVED) != 0 {
+            return;
+        }
+        // It is not connected any more when something around it has left before it.
+        let was_shown = || {
+            core::iter::successors(parent, |&node| s.parent(node))
+                .take(s.nodes.len())
+                .any(|node| s.nodes[node.node_index()].flags & (LIVE | MOVED) == (LIVE | MOVED))
+        };
+        if flags & CONNECTED != 0 || was_shown() {
+            self.store.nodes[idx].flags |= MOVED;
             self.store.moved.push(child);
         }
     }
@@ -59,7 +75,7 @@ impl TxCore<'_> {
                     r.flags |= CHILD_SEEN;
                 }
             } else {
-                let mut should_disconnect = false;
+                let (mut has_left, mut should_disconnect) = (false, false);
                 {
                     let NodeStore { nodes, touched, .. } = &mut *self.store;
                     let Some(r) = nodes.get_mut(idx) else {
@@ -67,12 +83,15 @@ impl TxCore<'_> {
                     };
                     if r.flags & CHILD_SEEN != 0 && r.parent.is_null() {
                         touch(r, touched, idx, Self::DETACHED_EFFECTS);
+                        has_left = true;
                         should_disconnect = (r.flags & CONNECTED) != 0;
                     }
                     r.flags &= !CHILD_SEEN;
                 }
+                if has_left {
+                    self.mark_moved(c, Some(parent));
+                }
                 if should_disconnect {
-                    self.mark_moved(c);
                     self.store.propagate_connected(idx, false);
                 }
             }
@@ -168,8 +187,8 @@ impl TxCore<'_> {
         for &c in new_children {
             let idx = c.node_index();
             if self.store.nodes[idx].flags & CHILD_SEEN == 0 {
-                if self.store.parent(c).is_some() {
-                    self.mark_moved(c);
+                if let Some(before) = self.store.parent(c) {
+                    self.mark_moved(c, Some(before));
                     self.detach_child_inner(c, false);
                 }
                 self.mark_reparented(idx);
@@ -210,7 +229,7 @@ impl TxCore<'_> {
         let parent_connected = (self.store.nodes[parent_idx].flags & CONNECTED) != 0;
         let moved_in = self.store.parent(child) != Some(parent);
         if moved_in {
-            self.mark_moved(child);
+            self.mark_moved(child, self.store.parent(child));
         }
         self.detach_child_inner(child, false);
         let s = &mut *self.store;
@@ -236,7 +255,7 @@ impl TxCore<'_> {
 
     /// Detaches `child` from its parent (the child stays alive).
     pub fn detach_child(&mut self, child: NodeId) {
-        self.mark_moved(child);
+        self.mark_moved(child, self.store.parent(child));
         self.detach_child_inner(child, true);
     }
 

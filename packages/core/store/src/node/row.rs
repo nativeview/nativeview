@@ -14,6 +14,9 @@ pub(crate) const CHILDREN_DIRTY: u8 = 1 << 2;
 /// Live node is connected to [`NodeId::ROOT`] (valid only when `LIVE != 0`; shares bit 3 with
 /// `DEAD_MASK`, which is valid only when `LIVE == 0`).
 pub const CONNECTED: u8 = 1 << 3;
+/// Live node left a shown parent during the current frame (valid only when `LIVE != 0`; shares
+/// bit 4 with `DEAD_MASK`, which is valid only when `LIVE == 0`; cleared in `commit_into`).
+pub(crate) const MOVED: u8 = 1 << 4;
 /// 2-bit mutually exclusive dead-slot state mask (bits `3..=4`, valid only when `LIVE == 0`).
 pub(crate) const DEAD_MASK: u8 = 0b11 << 3;
 /// Dead slot queued in `pending_free` for end-of-frame recycling.
@@ -38,7 +41,8 @@ const _: () = {
             == 0
     );
     assert!((CHILDREN_DIRTY & (CONNECTED | DEAD_MASK | CREATED | CHILD_SEEN | ANCESTOR_MARK)) == 0);
-    assert!((CONNECTED & (CREATED | CHILD_SEEN | ANCESTOR_MARK)) == 0);
+    assert!((CONNECTED & (MOVED | CREATED | CHILD_SEEN | ANCESTOR_MARK)) == 0);
+    assert!((MOVED & (LIVE | INLINE | CHILDREN_DIRTY | CREATED | CHILD_SEEN | ANCESTOR_MARK)) == 0);
     assert!((DEAD_MASK & (CREATED | CHILD_SEEN | ANCESTOR_MARK)) == 0);
     assert!((CREATED & (CHILD_SEEN | ANCESTOR_MARK)) == 0);
     assert!((CHILD_SEEN & ANCESTOR_MARK) == 0);

@@ -20,7 +20,7 @@ use crate::resource::{FlatResource, ResourceStore};
 use crate::row::{DirtyList, RowRef};
 pub(crate) use crate::node::row::{
     ANCESTOR_MARK, CHILDREN_DIRTY, CHILD_SEEN, CREATED, DEAD_IN_FREE, DEAD_MASK,
-    DEAD_PENDING_FREE, DEAD_RETIRED,
+    DEAD_PENDING_FREE, DEAD_RETIRED, MOVED,
 };
 pub use crate::node::row::{NodeRow, CONNECTED, INLINE, LIVE};
 use crate::span_pool::{SpanPool, StrArena, StrSpan};

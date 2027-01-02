@@ -12,8 +12,8 @@
 use nativeview_abi::EventBatchBuf;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::StoreBackend;
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::register_core_tables;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{register_core_tables, Layout};
 use nativeview_text_input::{
     text_input_event, text_input_selection, TextInput, TextInputEvent, TextSelection,
 };
@@ -428,4 +428,39 @@ fn shadow_root_surface_resolves_focused_control_and_ime_defer() {
         d.drain(),
         vec![(TextInputEvent::CompositionEnd, String::new(), None)]
     );
+}
+
+/// A browser forgets how far a field was scrolled when it leaves the document.
+#[wasm_bindgen_test]
+fn a_field_with_many_lines_that_moves_to_another_parent_stays_where_it_was_scrolled() {
+    let mut dom = Dom::mount("nv-text-input-moves", "");
+    let node = dom.inp;
+    {
+        let mut changes = ChangeSet::default();
+        let mut tx = dom.store.tx();
+        tx.edit::<TextInput>(node).multiline(true).value(&"line\n".repeat(80));
+        tx.edit::<Layout>(node).width(Length::points(120.0)).height(Length::points(60.0));
+        tx.commit_into(&mut changes);
+        dom.web.commit(&dom.store, &changes).expect("browser DOM");
+    }
+    let field = || document().get_element_by_id("nv-text-input-moves").expect("mount").query_selector("textarea").expect("query").expect("textarea");
+    field().set_scroll_top(200);
+    assert_eq!(field().scroll_top(), 200);
+    let mut changes = ChangeSet::default();
+    let mut tx = dom.store.tx();
+    let parent = tx.create();
+    tx.set_children(NodeId::ROOT, &[parent]);
+    tx.set_children(parent, &[node]);
+    tx.commit_into(&mut changes);
+    dom.web.commit(&dom.store, &changes).expect("browser DOM");
+    assert_eq!(field().scroll_top(), 200, "direct move keeps textarea scroll");
+    // Moving a wrapper subtree containing the textarea also keeps its scroll offset.
+    let mut changes = ChangeSet::default();
+    let mut tx = dom.store.tx();
+    let outer = tx.create();
+    tx.set_children(NodeId::ROOT, &[outer]);
+    tx.set_children(outer, &[parent]);
+    tx.commit_into(&mut changes);
+    dom.web.commit(&dom.store, &changes).expect("browser DOM");
+    assert_eq!(field().scroll_top(), 200, "ancestor move keeps descendant textarea scroll");
 }

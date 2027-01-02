@@ -8,7 +8,7 @@ use crate::column::Column;
 use crate::id::{IndexVec, NodeId, NodeIndex, TableSet};
 use crate::store::{
     InlineBoxRule, InlineRules, NodeRow, NodeStore, CHILDREN_DIRTY, CREATED, DEAD_IN_FREE,
-    DEAD_MASK, DEAD_PENDING_FREE, DEAD_RETIRED, INLINE, LIVE,
+    DEAD_MASK, DEAD_PENDING_FREE, DEAD_RETIRED, INLINE, LIVE, MOVED,
 };
 use crate::table::TableSlot;
 use crate::tx::Transaction;
@@ -105,7 +105,13 @@ impl Transaction<'_> {
         }
         s.created.clear();
         changes.removed.append(&mut s.removed);
-        changes.moved.append(&mut s.moved);
+        for id in s.moved.drain(..) {
+            let row = &mut s.nodes[id.node_index()];
+            if row.flags & LIVE != 0 && row.generation == id.generation() {
+                row.flags &= !MOVED;
+                changes.moved.push(id);
+            }
+        }
 
         for &index in s.reparented.as_slice() {
             let row = &mut s.nodes[index];

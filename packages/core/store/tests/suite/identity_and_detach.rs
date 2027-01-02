@@ -376,3 +376,48 @@ fn a_node_that_was_shown_and_leaves_its_parent_is_named() {
     assert_eq!(step(&|tx| tx.append_child(hidden, view)), [], "from nowhere to nowhere");
     assert_eq!(step(&|_| {}), []);
 }
+
+/// The order in which a program changes the tree says nothing about what was shown.
+#[test]
+fn a_node_is_named_also_when_what_is_around_it_has_left_before() {
+    let moves: [(&str, fn(&mut nativeview_store::Transaction<'_>, NodeId, NodeId, NodeId)); 4] = [
+        ("the new parent first", |tx, new, view, _| {
+            tx.set_children(new, &[view]);
+            tx.set_children(NodeId::ROOT, &[new]);
+        }),
+        ("the old parent first", |tx, new, view, _| {
+            tx.set_children(NodeId::ROOT, &[new]);
+            tx.set_children(new, &[view]);
+        }),
+        ("the old parent first, then one by one", |tx, new, view, old| {
+            tx.detach_child(old);
+            tx.append_child(NodeId::ROOT, new);
+            tx.append_child(new, view);
+        }),
+        ("the old parent first, and the view waits in between", |tx, new, view, old| {
+            tx.set_children(NodeId::ROOT, &[new]);
+            tx.set_children(old, &[]);
+            tx.append_child(new, view);
+        }),
+    ];
+    for (name, change) in moves {
+        let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+        let mut tx = store.tx();
+        let [old, inner, view] = [(); 3].map(|()| tx.create());
+        tx.set_children(old, &[view]);
+        tx.set_children(view, &[inner]);
+        tx.set_children(NodeId::ROOT, &[old]);
+        tx.commit_into(&mut changes);
+        let mut tx = store.tx();
+        let new = tx.create();
+        let added = tx.create();
+        tx.append_child(old, added);
+        change(&mut tx, new, view, old);
+        tx.append_child(new, added);
+        tx.remove(old);
+        tx.commit_into(&mut changes);
+        assert_eq!(changes.moved, [view], "{name}: {:?}", changes.moved);
+        assert!(!changes.moved.contains(&inner), "{name}: it has the same parent");
+        assert!(!changes.moved.contains(&added), "{name}: it is new");
+    }
+}

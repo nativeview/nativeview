@@ -5,6 +5,7 @@ use nativeview_abi::hash::HashMap;
 use nativeview_abi::ScrollEvent;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{Overflow, Scroll, Visual};
+use wasm_bindgen::JsCast;
 
 use super::dom::check_visibility;
 use super::scroll_dom::read_scroll_xy_f64;
@@ -12,7 +13,6 @@ use crate::WebBackend;
 
 struct Kept {
     node: NodeId,
-    el: web_sys::Element,
     at: (f64, f64),
 }
 
@@ -23,11 +23,13 @@ pub(crate) struct KeptScrolls {
     stack: Vec<NodeId>,
 }
 
-fn can_scroll(store: &NodeStore, node: NodeId) -> bool {
+fn can_scroll(store: &NodeStore, node: NodeId, el: &web_sys::Element) -> bool {
     store.has::<Scroll>(node)
         || store.try_row::<Visual>(node).is_some_and(|visual| {
             [visual.overflow_x(), visual.overflow_y()].iter().any(|overflow| matches!(overflow, Overflow::Auto | Overflow::Scroll))
         })
+        || el.has_type::<web_sys::HtmlTextAreaElement>()
+        || el.has_type::<web_sys::HtmlInputElement>()
 }
 
 impl KeptScrolls {
@@ -36,13 +38,13 @@ impl KeptScrolls {
         self.stack.extend(moved.iter().filter(|&&node| store.is_live(node)));
         while let Some(node) = self.stack.pop() {
             self.stack.extend_from_slice(store.children(node));
-            if can_scroll(store, node)
-                && let Some(el) = live.get(&node).filter(|el| el.is_connected())
+            if let Some(el) = live.get(&node).filter(|el| el.is_connected())
+                && can_scroll(store, node, el)
                 && !self.kept.iter().any(|kept| kept.node == node)
             {
                 let at = read_scroll_xy_f64(el);
                 if at != (0.0, 0.0) {
-                    self.kept.push(Kept { node, el: el.clone(), at });
+                    self.kept.push(Kept { node, at });
                 }
             }
         }
@@ -60,11 +62,17 @@ impl WebBackend {
         let mut maintain = self.maintain_scroll.take();
         let mut kept = std::mem::take(&mut self.held_scrolls.kept);
         let mut is_moved = false;
-        kept.kept.retain(|Kept { node, el, at }| {
+        kept.kept.retain(|Kept { node, at }| {
+            if !store.is_live(*node) {
+                return false;
+            }
+            let Some(el) = self.live_elements.get(node) else {
+                return true;
+            };
             // The browser does not scroll what is not shown.
-            let is_back = store.is_live(*node) && el.is_connected() && check_visibility(el) != Some(false);
+            let is_back = el.is_connected() && check_visibility(el) != Some(false);
             is_moved |= is_back && self.scroll_back(*node, el, *at);
-            store.is_live(*node) && !is_back
+            !is_back
         });
         if let Some(maintain) = maintain.as_deref_mut() {
             let seqs = &self.last_requested_scroll_seq;

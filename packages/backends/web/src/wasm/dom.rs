@@ -248,6 +248,7 @@ impl WebBackend {
         let mut retagged = std::mem::take(&mut self.retagged_scratch);
         retagged.clear();
         let mut deferred_anchors = Vec::new();
+        let mut restore_focus_els = Vec::new();
         for &id in &changes.created {
             if !store.is_live(id) || !created_set.insert(id) {
                 continue;
@@ -257,9 +258,7 @@ impl WebBackend {
             if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
-            if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
-                let _ = html_el.focus();
-            }
+            if restore_focus { restore_focus_els.push(el); }
         }
 
         // Ensure ROOT is mounted into `mount_root` (unless the mount container IS the adopted root).
@@ -323,9 +322,7 @@ impl WebBackend {
             if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
-            if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
-                let _ = html_el.focus();
-            }
+            if restore_focus { restore_focus_els.push(el); }
             if !store.children(id).is_empty()
                 && (para_flipped || fx & effect::REALIZE != 0)
             {
@@ -359,6 +356,13 @@ impl WebBackend {
         for id in deferred_anchors {
             if let Some(el) = self.live_elements.get(&id).cloned() && let Some(inter) = store.try_row::<Interaction>(id) {
                 self.sync_element_tabindex(store, id, &el, "a", inter);
+            }
+        }
+        // Restore focus onto retagged elements AFTER plugins write `.value` / selection / `href`
+        // so synchronous `focusin` listeners observe the final element state, not an empty shell.
+        for el in restore_focus_els {
+            if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
+                let _ = html_el.focus();
             }
         }
         // A retagged element is a fresh element: imperative plugin state must be re-applied.
@@ -395,6 +399,9 @@ impl WebBackend {
                     cursor = cursor.and_then(|c| c.next_element_sibling());
                 } else {
                     let ref_node: Option<&web_sys::Node> = cursor.as_deref().map(AsRef::as_ref);
+                    if (!crate::dom_move::can_move() || !parent_el.is_connected()) && child_el.is_connected() {
+                        self.held_scrolls.kept.keep(store, &[cid], &self.live_elements);
+                    }
                     if !crate::dom_move::place_child(&parent_el, child_el, ref_node)
                         && crate::table_system::needs_connected_sync_on_place(&self.created_scratch, store, cid)
                         && parent_el.is_connected()
@@ -539,13 +546,10 @@ impl WebBackend {
         self.post_commit_focus_recovery(&doc, &mount_root, store, deferred_focus_recovery, autofocus_moved);
         let pending_scroll = std::mem::take(&mut self.pending_scroll_sync);
         for id in pending_scroll {
-            if store.is_live(id)
-                && let Some(el) = self.live_elements.get(&id).cloned()
-                && el.is_connected()
-            {
-                self.sync_requested_scroll(store, id, &el, false);
-                scroll_synced = true;
-            }
+            let Some(el) = self.live_elements.get(&id).filter(|_| store.is_live(id)).cloned() else { continue };
+            // Of something that is nowhere, it waits, and wins then over the place where it was.
+            scroll_synced |= el.is_connected();
+            self.sync_requested_scroll(store, id, &el, false);
         }
         if nativeview_tables::usage::scroll_used() {
             let sinks = self.event_sinks();
@@ -600,6 +604,9 @@ impl WebBackend {
             .owner_document()
             .and_then(|d| d.active_element())
             .is_some_and(|active| active.is_same_node(Some(old)));
+        if old.is_connected() {
+            self.held_scrolls.kept.keep(store, &[id], &self.live_elements);
+        }
         if !crate::dom_move::retag_element(old, fresh) {
             for &child in store.children(id) {
                 let _ = self.renderer.queue_connected_sync_subtree(store, child);
