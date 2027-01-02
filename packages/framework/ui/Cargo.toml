@@ -57,7 +57,7 @@ animated-icons = [
     "nativeview-lottie/view",
 ]
 icons = ["dep:nativeview-icons", "svg"]
-linking = ["dep:nativeview-linking"]
+linking = ["dep:nativeview-linking", "dep:nativeview-app"]
 shortcuts = ["dep:nativeview-shortcuts"]
 checkbox = ["dep:nativeview-checkbox", "button", "nativeview-primitives/checkbox"]
 toggle = ["dep:nativeview-toggle", "button"]
@@ -80,6 +80,7 @@ haptics = ["dep:nativeview-haptics", "nativeview-primitives/haptics"]
 context-menu = ["dep:nativeview-context-menu", "button", "nativeview-primitives/context-menu"]
 virtual-list = ["dep:nativeview-virtual-list"]
 collections = [
+    "dep:nativeview-app",
     "dep:nativeview-clipboard",
     "dep:nativeview-collection-view",
     "dep:nativeview-query",
@@ -121,7 +122,7 @@ nativeview-accessibility = { workspace = true }
 nativeview-adaptive-paint = { workspace = true, features = ["view"], optional = true }
 nativeview-ai = { workspace = true, optional = true }
 nativeview-animated-icons = { workspace = true, optional = true }
-nativeview-app = { workspace = true }
+nativeview-app = { workspace = true, optional = true }
 nativeview-button = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }
 nativeview-checkbox = { workspace = true, optional = true }
@@ -173,6 +174,7 @@ web-sys = { workspace = true, optional = true, features = ["Navigator", "Perform
 
 [dev-dependencies]
 nativeview-accessibility-web = { workspace = true }
+nativeview-app = { workspace = true }
 nativeview-test-support = { workspace = true, features = ["text"] }
 nativeview-backend-headless = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
