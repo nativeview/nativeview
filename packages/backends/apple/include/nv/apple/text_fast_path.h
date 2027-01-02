@@ -81,8 +81,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL nvHasContentBox;
 @property (nonatomic, assign) uint32_t nvMaxLines;
 @property (nonatomic, assign) BOOL nvNoWrap;
-@property (nonatomic, assign) BOOL nvOverline;
-@property (nonatomic, assign) uint32_t nvOverlineRgba;
 /// When `YES`, suppresses passive `display`/`drawInContext:` (used while a materialized `UITextView`
 /// owns rendering so selectable text never double-paints).
 @property (nonatomic, assign) BOOL nvSuppressPassiveDraw;
@@ -99,8 +97,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *text;
 @property (nonatomic, assign) uint32_t nvMaxLines;
 @property (nonatomic, assign) BOOL nvNoWrap;
-@property (nonatomic, assign) BOOL nvOverline;
-@property (nonatomic, assign) uint32_t nvOverlineRgba;
 @end
 
 /// Selectable text view (`user-select: text | all`) painting passively via `NvAppleFastTextLayer`
@@ -156,9 +152,7 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx,
                                          NSAttributedString *text,
                                          CGRect box,
                                          uint32_t max_lines,
-                                         bool no_wrap,
-                                         bool overline,
-                                         uint32_t overline_rgba);
+                                         bool no_wrap);
 
 #ifdef __cplusplus
 }

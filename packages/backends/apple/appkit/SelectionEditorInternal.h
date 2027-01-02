@@ -52,46 +52,4 @@ inline bool is_selection_nav_key_event(NSEvent *event) {
   }
 }
 
-inline void draw_custom_deco_for_layout_manager(NSLayoutManager *lm, NSRange glyphsToShow, NSPoint origin) {
-  NSTextStorage *storage = lm.textStorage;
-  CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
-  if (storage == nil || ctx == nullptr || glyphsToShow.length == 0u) return;
-  const NSRange chars = [lm characterRangeForGlyphRange:glyphsToShow actualGlyphRange:nullptr];
-  if (chars.length == 0u || NSMaxRange(chars) > storage.length) return;
-  CGContextSaveGState(ctx);
-  NSUInteger pos = chars.location;
-  const NSUInteger end = NSMaxRange(chars);
-  while (pos < end) {
-    NSRange runRange = NSMakeRange(0, 0);
-    NSDictionary<NSAttributedStringKey, id> *attrs = [storage attributesAtIndex:pos longestEffectiveRange:&runRange inRange:NSMakeRange(pos, end - pos)];
-    pos = NSMaxRange(runRange);
-    NSNumber *packed = attrs[@"nv.text.deco"];
-    if (packed == nil) continue;
-    const uint32_t raw = packed.unsignedIntValue;
-    const uint8_t deco = static_cast<uint8_t>((raw >> 8u) & 0xFFu);
-    const uint8_t dstyle = static_cast<uint8_t>(raw & 0xFFu);
-    const bool drawWavy = (deco & NV_TEXT_DECORATION_UNDERLINE) != 0u && dstyle == NV_TEXT_DECORATION_STYLE_WAVY;
-    const bool drawOver = (deco & NV_TEXT_DECORATION_OVERLINE) != 0u;
-    if (!drawWavy && !drawOver) continue;
-    NSFont *f = attrs[NSFontAttributeName];
-    NSColor *fg = attrs[NSForegroundColorAttributeName];
-    const CGFloat asc = f != nil ? f.ascender : 12.0;
-    const CGFloat uPos = f != nil ? f.underlinePosition : -2.0;
-    const CGFloat thick = f != nil ? std::max<CGFloat>(1.0, f.underlineThickness) : 1.0;
-    CGContextSetStrokeColorWithColor(ctx, (fg ?: NSColor.labelColor).CGColor);
-    const NSRange gr = [lm glyphRangeForCharacterRange:runRange actualCharacterRange:nullptr];
-    [lm enumerateLineFragmentsForGlyphRange:gr
-                                 usingBlock:^(NSRect lfRect, NSRect, NSTextContainer *tc, NSRange lgr, BOOL *) {
-                                   const NSRange seg = NSIntersectionRange(gr, lgr);
-                                   if (seg.length == 0u) return;
-                                   const NSRect b = [lm boundingRectForGlyphRange:seg inTextContainer:tc];
-                                   const CGFloat lo = origin.x + b.origin.x, hi = lo + b.size.width;
-                                   const CGFloat baseY = origin.y + lfRect.origin.y + [lm locationForGlyphAtIndex:seg.location].y;
-                                   if (drawWavy) draw_styled_text_rule(ctx, lo, hi, baseY - uPos, dstyle, thick);
-                                   if (drawOver) draw_styled_text_rule(ctx, lo, hi, baseY - asc + thick * 0.5, dstyle, thick);
-                                 }];
-  }
-  CGContextRestoreGState(ctx);
-}
-
 }  // namespace nv::apple

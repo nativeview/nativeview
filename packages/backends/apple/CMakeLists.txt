@@ -10,6 +10,7 @@ if(NOT TARGET nv_backend_apple)
 
   set(_nv_apple_sources
     "${_nv_apple_core_dir}/text.m"
+    "${_nv_apple_core_dir}/text_decoration.m"
     "${_nv_apple_core_dir}/sheet_anim.m"
     "${_nv_apple_core_dir}/private_spi.m"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/ValueBridge.mm"
@@ -24,6 +25,7 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextFastPath.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextFastPathViews.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextLayout.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextLayoutManager.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/KeyboardObserver.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/KeyboardReveal.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/PaintHostView.mm"

@@ -57,6 +57,9 @@ struct TextStyle {
   uint8_t text_align = NV_TEXT_ALIGN_START;
   uint8_t text_decoration = 0u;
   uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
+  std::optional<uint32_t> text_decoration_color;
+  LengthValue text_decoration_thickness{NV_LENGTH_AUTO, 0.0f};
+  LengthValue text_underline_offset{NV_LENGTH_AUTO, 0.0f};
   uint8_t vertical_align = NV_VERTICAL_ALIGN_BASELINE;
   uint8_t user_select = NV_USER_SELECT_AUTO;
   uint32_t font_variations = 0u;  // `ResourceId` (`nv.res.font_variations`), 0 = none
@@ -66,6 +69,17 @@ struct TextStyle {
 
   friend bool operator==(const TextStyle&, const TextStyle&) noexcept = default;
 };
+
+/// Resolves a text-decoration length (`points` or `%` of `font_size`); other units and invalid values are `nullopt` (`auto`).
+[[nodiscard]] inline std::optional<float> resolve_decoration_length(LengthValue l, float font_size,
+                                                                    bool non_negative) noexcept {
+  float pts = 0.0f;
+  if (l.unit == NV_LENGTH_POINTS) pts = l.value;
+  else if (l.unit == NV_LENGTH_PERCENT) pts = l.value * font_size / 100.0f;
+  else return std::nullopt;
+  if (!std::isfinite(pts) || (non_negative && pts < 0.0f)) return std::nullopt;
+  return pts;
+}
 
 /// Applies node `r`'s explicit valid `nv.typography` fields to `s`. When `resolved` is non-null
 /// (bottom-up inheritance), only fields whose explicit bit is not yet set in `*resolved` are applied.
@@ -112,6 +126,19 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
   take(NV_TABLE_TYPOGRAPHY_TEXT_ALIGN, [&]() noexcept { s.text_align = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_ALIGN)); return true; });
   take(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION, [&]() noexcept { s.text_decoration = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION)); return true; });
   take(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_STYLE, [&]() noexcept { s.text_decoration_style = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_STYLE)); return true; });
+  take(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_COLOR, [&]() noexcept { s.text_decoration_color = r.opt_bits(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_COLOR); return true; });
+  take(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_THICKNESS, [&]() noexcept {
+    const LengthValue l = r.length(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_THICKNESS);
+    s.text_decoration_thickness = (l.unit != NV_LENGTH_AUTO && std::isfinite(l.value) && l.value >= 0.0f)
+                                      ? l : LengthValue{NV_LENGTH_AUTO, 0.0f};
+    return true;
+  });
+  take(NV_TABLE_TYPOGRAPHY_TEXT_UNDERLINE_OFFSET, [&]() noexcept {
+    const LengthValue l = r.length(NV_TABLE_TYPOGRAPHY_TEXT_UNDERLINE_OFFSET);
+    s.text_underline_offset = (l.unit != NV_LENGTH_AUTO && std::isfinite(l.value))
+                                  ? l : LengthValue{NV_LENGTH_AUTO, 0.0f};
+    return true;
+  });
   take(NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN, [&]() noexcept { s.vertical_align = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN)); return true; });
   take(NV_TABLE_TYPOGRAPHY_USER_SELECT, [&]() noexcept { s.user_select = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_USER_SELECT)); return true; });
   take(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS, [&]() noexcept { s.font_variations = r.bits(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS); return true; });
@@ -146,6 +173,9 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_ALIGN.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_DECORATION.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_STYLE.explicit_bit) |
+      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_COLOR.explicit_bit) |
+      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_THICKNESS.explicit_bit) |
+      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_UNDERLINE_OFFSET.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_USER_SELECT.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS.explicit_bit) |
@@ -178,7 +208,8 @@ inline constexpr uint8_t kParagraphFlagHasPlaceholders = 1u << 3u;
          (r.background >> 24u) != 0u || r.font_family != style.font_family_res ||
          r.font_variations != style.font_variations || r.font_features != style.font_features ||
          r.baseline_shift != 0.0f || r.font_size != style.font_size || r.text_decoration != style.text_decoration ||
-         r.text_decoration_style != style.text_decoration_style;
+         r.text_decoration_style != style.text_decoration_style ||
+         (r.text_decoration != 0u && r.text_decoration_set != 0u);
 }
 
 /// Zero-allocation lookup of the nearest inherited `nv.typography.color` along `idx`'s ancestors.

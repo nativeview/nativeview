@@ -150,10 +150,8 @@ void test_custom_deco_and_overflow_visible_expansion() {
   NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 480, 360)];
   win.contentView = root;
 
-  const uint32_t wavyPacked = (static_cast<uint32_t>(NV_TEXT_DECORATION_UNDERLINE) << 8u) |
-                              static_cast<uint32_t>(NV_TEXT_DECORATION_STYLE_WAVY);
-  const uint32_t overPacked = (static_cast<uint32_t>(NV_TEXT_DECORATION_OVERLINE) << 8u) |
-                              static_cast<uint32_t>(NV_TEXT_DECORATION_STYLE_SOLID);
+  const NvAppleTextDecoration wavy{.lines = NV_TEXT_DECORATION_UNDERLINE | NV_TEXT_DECORATION_OVERLINE,
+                                   .style = NV_TEXT_DECORATION_STYLE_WAVY};
   NSMutableAttributedString *plain = [[NSMutableAttributedString alloc]
       initWithString:@"Decorated text"
           attributes:@{
@@ -161,7 +159,7 @@ void test_custom_deco_and_overflow_visible_expansion() {
             NSForegroundColorAttributeName: NSColor.blackColor,
           }];
   NSMutableAttributedString *decorated = [plain mutableCopy];
-  [decorated addAttribute:@"nv.text.deco" value:@(wavyPacked | overPacked) range:NSMakeRange(0, decorated.length)];
+  [decorated addAttribute:@"nv.text.deco" value:nv_apple_text_decoration_value(wavy) range:NSMakeRange(0, decorated.length)];
 
   const CGSize box = NSMakeSize(200.0, 40.0);
   NvAppleStaticTextView *vPlain = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(10, 10, box.width, box.height)];
@@ -183,7 +181,7 @@ void test_custom_deco_and_overflow_visible_expansion() {
   edDeco.selectedRange = NSMakeRange(0, 0);
   size_t decoInk = 0u;
   const std::vector<InkBox> activeDeco = render_ink_lines(vDeco, box, &decoInk);
-  // Active NvMacSelectionLayoutManager MUST match idle wavy-underline + overline vertical bounds (no inverted baseline / double overline!).
+  // Active NvAppleTextLayoutManager MUST match idle wavy-underline + overline vertical bounds (no inverted baseline / double overline!).
   CHECK(decoInk > plainInk + 100u);
   CHECK(idleDeco.size() == activeDeco.size() && !idleDeco.empty());
   if (!idleDeco.empty() && idleDeco.size() == activeDeco.size()) {

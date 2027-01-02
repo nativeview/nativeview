@@ -71,7 +71,7 @@ size_t pack_settings(std::span<const nv::host::FontSetting> src, SettingsBuf &ds
 NvAppleTextSpec to_core_spec(const TextSpec &s, NvAppleFontSettings settings) noexcept {
   return NvAppleTextSpec{s.font_family.data(), s.font_family.size(), s.font_size, s.letter_spacing,
       s.font_weight, s.italic, s.line_height_unit, NV_BASE_DIR_AUTO, s.white_space, s.word_break,
-      s.overflow_wrap, s.text_decoration_style, s.line_height, s.max_lines, s.text_align,
+      s.overflow_wrap, s.line_height, s.max_lines, s.text_align,
       s.text_decoration, settings, 0.0};
 }
 }  // namespace
@@ -126,7 +126,7 @@ NvPlatformFont *platform_font(float size, uint16_t weight, bool italic, std::str
 
 TextSpec text_spec_from_style(const NodeStyle &s) noexcept {
   return TextSpec{s.font_family, s.font_size, s.font_weight, s.italic, s.letter_spacing, s.line_height_unit,
-                  s.line_height, s.max_lines, s.text_align, s.text_decoration, s.text_decoration_style,
+                  s.line_height, s.max_lines, s.text_align, s.text_decoration,
                   s.white_space, s.word_break, s.overflow_wrap, s.text_rgba, s.font_variations, s.font_features};
 }
 
@@ -497,44 +497,6 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
 
   apply_outline_layer(layer, cached, box);
   apply_layer_filters(layer, style, box);
-}
-
-void draw_styled_text_rule(CGContextRef ctx, CGFloat x0, CGFloat x1, CGFloat y, uint8_t style, CGFloat thickness) {
-  if (x1 <= x0) return;
-  CGContextSaveGState(ctx);
-  CGContextSetLineWidth(ctx, thickness);
-  if (style == NV_TEXT_DECORATION_STYLE_DOUBLE) {
-    const CGFloat off = std::max<CGFloat>(1.5, thickness * 1.4) * 0.5;
-    CGContextMoveToPoint(ctx, x0, y - off); CGContextAddLineToPoint(ctx, x1, y - off);
-    CGContextMoveToPoint(ctx, x0, y + off); CGContextAddLineToPoint(ctx, x1, y + off);
-  } else if (style == NV_TEXT_DECORATION_STYLE_DOTTED || style == NV_TEXT_DECORATION_STYLE_DASHED) {
-    const CGFloat pat[2] = {style == NV_TEXT_DECORATION_STYLE_DOTTED ? thickness : thickness * 4.0,
-                            style == NV_TEXT_DECORATION_STYLE_DOTTED ? thickness * 1.6 : thickness * 2.0};
-    CGContextSetLineDash(ctx, 0.0, pat, 2);
-    CGContextMoveToPoint(ctx, x0, y); CGContextAddLineToPoint(ctx, x1, y);
-  } else if (style == NV_TEXT_DECORATION_STYLE_WAVY) {
-    const CGFloat amp = std::max<CGFloat>(1.5, thickness * 1.25), half = std::max<CGFloat>(3.0, thickness * 2.5);
-    CGContextMoveToPoint(ctx, x0, y);
-    for (CGFloat x = x0, sgn = 1.0; x < x1; sgn = -sgn) {
-      const CGFloat nx = std::min(x + half, x1);
-      CGContextAddQuadCurveToPoint(ctx, (x + nx) * 0.5, y + sgn * amp, nx, y);
-      x = nx;
-    }
-  } else {
-    // Snap a straight rule to whole device rows, so it stays crisp at every backing scale.
-    const CGAffineTransform ctm = CGContextGetUserSpaceToDeviceSpaceTransform(ctx);
-    if (ctm.b == 0.0 && ctm.c == 0.0 && ctm.d != 0.0) {
-      CGRect dev = CGContextConvertRectToDeviceSpace(ctx, CGRectMake(x0, y - thickness * 0.5, x1 - x0, thickness));
-      dev.origin.y = std::round(dev.origin.y);
-      dev.size.height = std::max<CGFloat>(1.0, std::round(dev.size.height));
-      const CGRect user = CGContextConvertRectToUserSpace(ctx, dev);
-      y = CGRectGetMidY(user);
-      CGContextSetLineWidth(ctx, CGRectGetHeight(user));
-    }
-    CGContextMoveToPoint(ctx, x0, y); CGContextAddLineToPoint(ctx, x1, y);
-  }
-  CGContextStrokePath(ctx);
-  CGContextRestoreGState(ctx);
 }
 
 }  // namespace nv::apple

@@ -13,11 +13,19 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NvCssLineBaselines : NSObject <NSLayoutManagerDelegate>
 @end
 
+/// TextKit layout manager that also draws the lines no text attribute of the system describes
+/// (see `nv_apple_text_decoration_custom_lines`), for the text views that hold a selection.
+@interface NvAppleTextLayoutManager : NSLayoutManager
+@end
+
 namespace nv::apple {
 
 /// Zero `lineFragmentPadding` (CSS text starts at the content edge) and, for `max_lines > 0`, at
 /// most that many lines, the last one ending in an ellipsis as `-webkit-line-clamp` does.
 void configure_css_text_container(NSTextContainer *container, uint32_t max_lines);
+
+/// The line height of `para` when it is fixed (`minimumLineHeight == maximumLineHeight`), else `0`.
+CGFloat fixed_line_height(NSParagraphStyle *_Nullable para);
 
 /// Returns `true` when every paragraph in `text` is left-anchored (explicit left alignment, or
 /// natural alignment with non-RTL base direction and no strong RTL characters).
@@ -59,6 +67,10 @@ bool is_text_stack_prewarmed() noexcept;
 
 /// The laid-out text's used size (unrounded; `native_paragraph_measure` reports its ceiling).
 @property (nonatomic, readonly) CGSize size;
+
+/// How far the lines of `text-decoration` reach over the edges of a box of `height`, when the
+/// layout starts `top` below its upper edge. `0` when they stay inside.
+- (CGFloat)overflowInHeight:(CGFloat)height from:(CGFloat)top;
 
 /// `YES` when this layout already is `text` at `width` / `maxLines`.
 - (BOOL)isLayoutOfText:(NSAttributedString *)text width:(CGFloat)width maxLines:(uint32_t)maxLines;

@@ -54,15 +54,26 @@ typedef struct NvAppleFontSettings {
   size_t feature_count;
 } NvAppleFontSettings;
 
+/// The lines of one run of text, without padding, so that two values compare by their bytes.
+typedef struct NvAppleTextDecoration {
+  /// `NV_TEXT_DECORATION_*` bits, one `NV_TEXT_DECORATION_STYLE_*`, and the
+  /// `NV_TEXT_DECORATION_SET_*` bits of the fields below that have a value.
+  uint8_t lines, style, set, reserved;
+  uint32_t rgba;
+  /// Points. `offset` runs from the baseline down to the upper edge of the underline.
+  float thickness, offset;
+} NvAppleTextDecoration;
+
 typedef struct NvAppleTextSpec {
   const char * _Nullable font_family;
   size_t font_family_len;
   CGFloat font_size, letter_spacing;
   uint16_t font_weight;
   bool italic;
-  uint8_t line_height_unit, base_direction, white_space, word_break, overflow_wrap, text_decoration_style;
+  uint8_t line_height_unit, base_direction, white_space, word_break, overflow_wrap;
   float line_height;
-  uint32_t max_lines, text_align, text_decoration;
+  uint32_t max_lines, text_align;
+  NvAppleTextDecoration decoration;
   NvAppleFontSettings font_settings;
   /// Core-resolved superscript / subscript baseline shift in points (positive raises).
   CGFloat baseline_shift;
@@ -82,6 +93,23 @@ NvAppleTextWrap nv_apple_text_wrap_resolve(uint8_t white_space, uint8_t word_bre
 NvAppleTextWrap nv_apple_text_wrap_min_content(NvAppleTextWrap wrap);
 CGFloat nv_apple_text_line_height_points(uint8_t unit, float value, CGFloat font_size);
 CGFloat nv_apple_text_align_fraction(uint32_t align, uint8_t base_direction);
+
+/// A packed sRGB color (`0xAABBGGRR`).
+CGColorRef _Nullable nv_apple_cgcolor_from_rgba(uint32_t rgba) CF_RETURNS_RETAINED;
+NvAppleTextDecoration nv_apple_text_run_decoration(const NvTextRun * _Nonnull run);
+/// The lines that the caller draws itself rather than delegating to TextKit: wavy underlines,
+/// overlines, every line with its own thickness or offset, and all lines for CoreText callers
+/// (`system_lines == false`, so CoreText stays pixel-aligned with TextKit and preserves z-order).
+uint8_t nv_apple_text_decoration_custom_lines(NvAppleTextDecoration decoration, bool system_lines);
+/// Underlines and overlines lie behind the glyphs, a strike-through over them.
+#define NV_APPLE_TEXT_LINES_BEHIND (NV_TEXT_DECORATION_UNDERLINE | NV_TEXT_DECORATION_OVERLINE)
+/// How far `lines` reach from the baseline: up to `above` points over it, `below` points under it.
+void nv_apple_text_decoration_reach(CTFontRef _Nullable font, NvAppleTextDecoration decoration, uint8_t lines,
+                                    CGFloat * _Nonnull above, CGFloat * _Nonnull below);
+/// Draws `lines` from `x0` to `x1`. `down` is 1 where y grows downwards, and -1 where it grows upwards.
+void nv_apple_text_draw_decoration(CGContextRef _Nonnull ctx, CTFontRef _Nullable font, NvAppleTextDecoration decoration,
+                                   uint8_t lines, CGColorRef _Nullable text_color, CGFloat x0, CGFloat x1,
+                                   CGFloat baseline, CGFloat down);
 
 CTFontRef _Nullable nv_apple_text_copy_font(CGFloat size, uint16_t weight, bool italic, const char * _Nullable family, size_t family_len) CF_RETURNS_RETAINED;
 /// The font for `family` at `size` / `weight` with `settings` applied (axes through
@@ -109,6 +137,12 @@ CGFloat nv_apple_text_min_content_width(
     CGFloat (^ _Nonnull measureWidth)(NSAttributedString * _Nonnull sub));
 
 #if TARGET_OS_OSX || ((TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION) && !TARGET_OS_WATCH)
+/// Reads the `nv.text.deco` attribute; `false` when it is absent.
+bool nv_apple_text_decoration_from_value(id _Nullable value, NvAppleTextDecoration * _Nonnull out);
+NSValue * _Nonnull nv_apple_text_decoration_value(NvAppleTextDecoration decoration);
+id _Nonnull nv_apple_text_ui_color(uint32_t rgba);
+/// Adds the `nv.text.deco` attribute, and the attributes of the system for the lines it can draw.
+void nv_apple_text_add_decoration(NSMutableDictionary<NSAttributedStringKey, id> * _Nonnull attributes, NvAppleTextDecoration decoration);
 NSLineBreakMode nv_apple_text_ns_line_break_mode(uint8_t white_space, uint8_t word_break, uint8_t overflow_wrap, bool for_min_content);
 NSDictionary<NSAttributedStringKey, id> * _Nonnull nv_apple_text_ns_attributes(
     const NvAppleTextSpec * _Nonnull spec, uint32_t text_rgba, bool include_color, bool for_min_content);

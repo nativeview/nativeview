@@ -283,7 +283,7 @@ NSAttributedString *build_color_free_copy(NSAttributedString *text) {
 }
 
 void draw_resolved_single_line(CGContextRef ctx, NvAppleSingleLineEntry *entry, uint32_t rgba,
-                               CGRect box, bool unbounded, bool overline, uint32_t overline_rgba) {
+                               CGRect box, bool unbounded) {
   const CGFloat alignWidth = unbounded ? entry.visibleWidth : box.size.width;
   const CGFloat penX = box.origin.x + static_cast<CGFloat>(CTLineGetPenOffsetForFlush(entry.line, entry.flushFactor, alignWidth));
   const CGFloat baselineY = box.origin.y + entry.baselineOffset;
@@ -294,12 +294,6 @@ void draw_resolved_single_line(CGContextRef ctx, NvAppleSingleLineEntry *entry, 
   CGContextSetTextMatrix(ctx, CGAffineTransformMakeScale(1.0, -1.0));
   CGContextSetTextPosition(ctx, penX, baselineY);
   CTLineDraw(entry.line, ctx);
-  if (overline) {
-    CGFloat or_ = 0.0, og = 0.0, ob = 0.0, oa = 1.0;
-    nv_rgba_to_components(overline_rgba, or_, og, ob, oa);
-    CGContextSetRGBFillColor(ctx, or_, og, ob, oa);
-    CGContextFillRect(ctx, CGRectMake(box.origin.x, box.origin.y, box.size.width, 1.0));
-  }
   CGContextRestoreGState(ctx);
 }
 
@@ -380,13 +374,14 @@ void draw_resolved_single_line(CGContextRef ctx, NvAppleSingleLineEntry *entry, 
 }
 @end
 
-static void nv_assign_raster_contents(CALayer *layer, CGImageRef img, CGSize boundsSize, CGFloat scale) {
+/// `overflow`: how far the image reaches over the upper and the lower edge of the layer.
+static void nv_assign_raster_contents(CALayer *layer, CGImageRef img, CGSize boundsSize, CGFloat overflow, CGFloat scale) {
   const CGFloat imgW = static_cast<CGFloat>(CGImageGetWidth(img));
   const CGFloat imgH = static_cast<CGFloat>(CGImageGetHeight(img));
-  layer.contentsGravity = kCAGravityTopLeft;
+  layer.contentsGravity = overflow > 0.0 ? kCAGravityCenter : kCAGravityTopLeft;
   if (imgW > 0.0 && imgH > 0.0) {
     const CGFloat wFrac = std::min<CGFloat>(1.0, (boundsSize.width * scale) / imgW);
-    const CGFloat hFrac = std::min<CGFloat>(1.0, (boundsSize.height * scale) / imgH);
+    const CGFloat hFrac = std::min<CGFloat>(1.0, ((boundsSize.height + 2.0 * overflow) * scale) / imgH);
     layer.contentsRect = CGRectMake(0.0, layer.contentsAreFlipped ? 0.0 : (1.0 - hFrac), wFrac, hFrac);
   } else {
     layer.contentsRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
@@ -405,7 +400,7 @@ static void nv_perform_with_delegate_appearance(id _Nullable delegate, void (^bl
 #endif
 
 bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *text, CGRect box,
-                                         uint32_t max_lines, bool no_wrap, bool overline, uint32_t overline_rgba) {
+                                         uint32_t max_lines, bool no_wrap) {
   if (ctx == nullptr || text == nil || text.length == 0u || box.size.width <= 0.0) return false;
   const bool unbounded = no_wrap && max_lines == 0u && nv::apple::text_is_left_anchored(text);
   const CGFloat lookupW = unbounded ? CGFLOAT_MAX : box.size.width;
@@ -413,7 +408,7 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
   NvAppleSingleLineEntry *entry =
       [NvAppleSingleLineLineCache cachedEntryForText:text width:lookupW maxLines:max_lines outColorRgba:&rgba];
   if (entry == nil) return false;
-  draw_resolved_single_line(ctx, entry, rgba, box, unbounded, overline, overline_rgba);
+  draw_resolved_single_line(ctx, entry, rgba, box, unbounded);
   return true;
 }
 
@@ -426,7 +421,6 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
 - (instancetype)init {
   if ((self = [super init])) {
     self.needsDisplayOnBoundsChange = YES;
-    _nvOverlineRgba = kDefaultOpaqueBlackRgba;
     self.actions = @{@"contents": [NSNull null], @"contentsRect": [NSNull null],
                      @"contentsGravity": [NSNull null], @"bounds": [NSNull null], @"position": [NSNull null]};
   }
@@ -464,18 +458,6 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
   if (!_nvSuppressPassiveDraw) [self setNeedsDisplay];
 }
 
-- (void)setNvOverline:(BOOL)nvOverline {
-  if (_nvOverline == nvOverline) return;
-  _nvOverline = nvOverline;
-  if (!_nvSuppressPassiveDraw) [self setNeedsDisplay];
-}
-
-- (void)setNvOverlineRgba:(uint32_t)nvOverlineRgba {
-  if (_nvOverlineRgba == nvOverlineRgba) return;
-  _nvOverlineRgba = nvOverlineRgba;
-  if (_nvOverline && !_nvSuppressPassiveDraw) [self setNeedsDisplay];
-}
-
 - (void)setNvSuppressPassiveDraw:(BOOL)nvSuppressPassiveDraw {
   if (_nvSuppressPassiveDraw == nvSuppressPassiveDraw) return;
   _nvSuppressPassiveDraw = nvSuppressPassiveDraw;
@@ -490,12 +472,17 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
 
 - (void)nvReset {
   _nvAttributedText = nil; _nvHasContentBox = NO; _nvContentBox = CGRectZero;
-  _nvMaxLines = 0u; _nvNoWrap = NO; _nvOverline = NO; _nvOverlineRgba = kDefaultOpaqueBlackRgba;
+  _nvMaxLines = 0u; _nvNoWrap = NO;
   _nvSuppressPassiveDraw = NO; _nvPendingEntry = nil; _nvHasPendingLookup = NO;
   _nvUsedSingleLineFastPath = NO; _nvUsedMonochromeBacking = NO;
   self.contentsGravity = kCAGravityResize;
   self.contentsRect = CGRectMake(0.0, 0.0, 1.0, 1.0);
   self.contents = nil;
+}
+
+- (NvAppleTextLayout *)_nvLayoutIn:(CGRect)box {
+  const bool unbounded = _nvNoWrap && _nvMaxLines == 0u && nv::apple::text_is_left_anchored(_nvAttributedText);
+  return [NvAppleTextLayout cachedLayoutForText:_nvAttributedText width:(unbounded ? CGFLOAT_MAX : box.size.width) maxLines:_nvMaxLines];
 }
 
 - (void)display {
@@ -522,7 +509,7 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
   NvAppleSingleLineEntry *entry =
       [NvAppleSingleLineLineCache cachedEntryForText:text width:lookupW maxLines:_nvMaxLines outColorRgba:&rgba];
   const CGFloat scale = self.contentsScale > 0.0 ? self.contentsScale : 1.0;
-  if (entry != nil && !_nvOverline && nv_apple_text_is_monochrome_eligible(rgba, entry.hasColorGlyphs)) {
+  if (entry != nil && nv_apple_text_is_monochrome_eligible(rgba, entry.hasColorGlyphs)) {
     const CGFloat alignWidth = unbounded ? entry.visibleWidth : box.size.width;
     const CGFloat penX = (box.origin.x - bounds.origin.x) +
                          static_cast<CGFloat>(CTLineGetPenOffsetForFlush(entry.line, entry.flushFactor, alignWidth));
@@ -530,13 +517,18 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
     CGImageRef mono = nv_apple_rasterize_monochrome_text(entry, bounds.size, scale, rgba, penX, drawBaselineY);
     if (mono != NULL) {
       _nvUsedSingleLineFastPath = YES; _nvUsedMonochromeBacking = YES;
-      nv_assign_raster_contents(self, mono, bounds.size, scale);
+      nv_assign_raster_contents(self, mono, bounds.size, 0.0, scale);
       CGImageRelease(mono); return;
     }
   }
   _nvUsedMonochromeBacking = NO; _nvPendingEntry = entry; _nvPendingRgba = rgba;
   _nvPendingUnbounded = unbounded ? YES : NO; _nvHasPendingLookup = YES;
-  const CGFloat pxW = std::ceil(bounds.size.width * scale), pxH = std::ceil(bounds.size.height * scale);
+  CGFloat overflow = 0.0;
+  if (entry == nil && !self.masksToBounds) {
+    overflow = [[self _nvLayoutIn:box] overflowInHeight:bounds.size.height from:box.origin.y - bounds.origin.y];
+    overflow = std::ceil(overflow * scale) / scale;
+  }
+  const CGFloat pxW = std::ceil(bounds.size.width * scale), pxH = std::ceil((bounds.size.height + 2.0 * overflow) * scale);
   if (pxW > 0.0 && pxH > 0.0 && pxW <= kMaxMonochromeRasterDimPx && pxH <= kMaxMonochromeRasterDimPx) {
     const size_t w = static_cast<size_t>(pxW), h = static_cast<size_t>(pxH);
     const size_t bpr = ((w * 4u) + 15u) & ~static_cast<size_t>(15u);
@@ -546,6 +538,7 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
     if (ctx != NULL) {
       if (self.contentsAreFlipped) { CGContextTranslateCTM(ctx, 0.0, static_cast<CGFloat>(h)); CGContextScaleCTM(ctx, scale, -scale); }
       else { CGContextScaleCTM(ctx, scale, scale); }
+      CGContextTranslateCTM(ctx, 0.0, overflow);
 #if TARGET_OS_OSX
       nv_perform_with_delegate_appearance(self.delegate, ^{ [self drawInContext:ctx]; });
 #else
@@ -554,7 +547,7 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
       CGImageRef img = CGBitmapContextCreateImage(ctx);
       CGContextRelease(ctx);
       if (img != NULL) {
-        nv_assign_raster_contents(self, img, bounds.size, scale);
+        nv_assign_raster_contents(self, img, bounds.size, overflow, scale);
         CGImageRelease(img);
         _nvPendingEntry = nil; _nvHasPendingLookup = NO;
         return;
@@ -602,19 +595,18 @@ bool nv_apple_draw_single_line_fast_path(CGContextRef ctx, NSAttributedString *t
   }
   if (_nvHasPendingLookup) {
     if (_nvPendingEntry != nil) {
-      draw_resolved_single_line(ctx, _nvPendingEntry, _nvPendingRgba, box, _nvPendingUnbounded, _nvOverline, _nvOverlineRgba);
+      draw_resolved_single_line(ctx, _nvPendingEntry, _nvPendingRgba, box, _nvPendingUnbounded);
       _nvUsedSingleLineFastPath = YES;
       if (needsFlip) CGContextRestoreGState(ctx);
       return;
     }
-  } else if (nv_apple_draw_single_line_fast_path(ctx, text, box, _nvMaxLines, _nvNoWrap, _nvOverline, _nvOverlineRgba)) {
+  } else if (nv_apple_draw_single_line_fast_path(ctx, text, box, _nvMaxLines, _nvNoWrap)) {
     _nvUsedSingleLineFastPath = YES;
     if (needsFlip) CGContextRestoreGState(ctx);
     return;
   }
   _nvUsedSingleLineFastPath = NO;
-  const bool unbounded = _nvNoWrap && _nvMaxLines == 0u && nv::apple::text_is_left_anchored(text);
-  NvAppleTextLayout *layout = [NvAppleTextLayout cachedLayoutForText:text width:(unbounded ? CGFLOAT_MAX : box.size.width) maxLines:_nvMaxLines];
+  NvAppleTextLayout *layout = [self _nvLayoutIn:box];
 #if TARGET_OS_OSX
   NSGraphicsContext *prev = NSGraphicsContext.currentContext;
   NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];

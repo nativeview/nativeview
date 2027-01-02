@@ -47,6 +47,29 @@ public enum NvTextWrap: Equatable, Sendable {
     }
 }
 
+/// What `text-decoration-color`, `text-decoration-thickness` and `text-underline-offset` say about
+/// the lines of a run. `nil` follows the color of the text and the metrics of the font.
+public struct NvTextDecorationLine: Equatable, Sendable {
+    public var color: UInt32?
+    public var thickness: Float?
+    /// Points from the baseline down to the upper edge of the underline.
+    public var underlineOffset: Float?
+
+    public init(color: UInt32? = nil, thickness: Float? = nil, underlineOffset: Float? = nil) {
+        self.color = color
+        self.thickness = thickness
+        self.underlineOffset = underlineOffset
+    }
+
+    public init(run: NvTextRun) {
+        let set = UInt32(run.text_decoration_set)
+        self.init(
+            color: set & NV_TEXT_DECORATION_SET_COLOR != 0 ? run.text_decoration_color : nil,
+            thickness: set & NV_TEXT_DECORATION_SET_THICKNESS != 0 ? run.text_decoration_thickness : nil,
+            underlineOffset: set & NV_TEXT_DECORATION_SET_OFFSET != 0 ? run.text_underline_offset : nil)
+    }
+}
+
 /// Complete typography specification shared by `NvCoreTextMeasurer` and `NvSceneRenderer`.
 public struct NvTypographySpec: Equatable, Sendable {
     public var fontFamily: String
@@ -61,6 +84,7 @@ public struct NvTypographySpec: Equatable, Sendable {
     public var baseDirection: UInt8
     public var decoration: UInt32
     public var decorationStyle: NvTextDecorationStyle
+    public var decorationLine: NvTextDecorationLine
     public var whiteSpace: NvWhiteSpace
     public var wordBreak: NvWordBreak
     public var overflowWrap: NvOverflowWrap
@@ -82,6 +106,7 @@ public struct NvTypographySpec: Equatable, Sendable {
         baseDirection: UInt8 = UInt8(NV_BASE_DIR_AUTO),
         decoration: UInt32 = 0,
         decorationStyle: NvTextDecorationStyle = .solid,
+        decorationLine: NvTextDecorationLine = NvTextDecorationLine(),
         whiteSpace: NvWhiteSpace = .normal,
         wordBreak: NvWordBreak = .normal,
         overflowWrap: NvOverflowWrap = .normal,
@@ -101,6 +126,7 @@ public struct NvTypographySpec: Equatable, Sendable {
         self.baseDirection = baseDirection
         self.decoration = decoration
         self.decorationStyle = decorationStyle
+        self.decorationLine = decorationLine
         self.whiteSpace = whiteSpace
         self.wordBreak = wordBreak
         self.overflowWrap = overflowWrap
@@ -141,6 +167,7 @@ public struct NvTypographySpec: Equatable, Sendable {
             baseDirection: p.base_direction,
             decoration: UInt32(run.text_decoration),
             decorationStyle: NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? .solid,
+            decorationLine: NvTextDecorationLine(run: run),
             whiteSpace: NvWhiteSpace(rawValue: UInt32(p.white_space)) ?? .normal,
             wordBreak: NvWordBreak(rawValue: UInt32(p.word_break)) ?? .normal,
             overflowWrap: NvOverflowWrap(rawValue: UInt32(p.overflow_wrap)) ?? .normal,
@@ -155,6 +182,7 @@ public struct NvTypographySpec: Equatable, Sendable {
             fontFamily: s.fontFamily, fontSize: s.fontSize, fontWeight: s.fontWeight, italic: s.italic,
             letterSpacing: s.letterSpacing, lineHeightUnit: s.lineHeight.unit, lineHeight: s.lineHeight.value,
             maxLines: s.maxLines, align: s.align, decoration: s.decoration, decorationStyle: s.decorationStyle,
+            decorationLine: s.decorationLine,
             whiteSpace: s.whiteSpace, wordBreak: s.wordBreak, overflowWrap: s.overflowWrap,
             fontVariations: fontVariations, fontFeatures: fontFeatures
         )
@@ -176,6 +204,17 @@ public struct NvTypographySpec: Equatable, Sendable {
         nv_apple_text_line_height_points(coreLineHeightUnit, lineHeight, fontSize)
     }
 
+    internal var coreDecoration: NvAppleTextDecoration {
+        var set: UInt32 = 0
+        if decorationLine.color != nil { set |= NV_TEXT_DECORATION_SET_COLOR }
+        if decorationLine.thickness != nil { set |= NV_TEXT_DECORATION_SET_THICKNESS }
+        if decorationLine.underlineOffset != nil { set |= NV_TEXT_DECORATION_SET_OFFSET }
+        return NvAppleTextDecoration(
+            lines: UInt8(truncatingIfNeeded: decoration), style: UInt8(clamping: decorationStyle.rawValue),
+            set: UInt8(set), reserved: 0, rgba: decorationLine.color ?? 0,
+            thickness: decorationLine.thickness ?? 0, offset: decorationLine.underlineOffset ?? 0)
+    }
+
     internal func withCoreSpec<R>(_ body: (UnsafePointer<NvAppleTextSpec>) -> R) -> R {
         return fontFamily.utf8CString.withUnsafeBufferPointer { buf in
             NvTypographyEngine.withFontSettings(fontVariations, fontFeatures) { settings in
@@ -191,11 +230,10 @@ public struct NvTypographySpec: Equatable, Sendable {
                     white_space: UInt8(clamping: whiteSpace.rawValue),
                     word_break: UInt8(clamping: wordBreak.rawValue),
                     overflow_wrap: UInt8(clamping: overflowWrap.rawValue),
-                    text_decoration_style: UInt8(clamping: decorationStyle.rawValue),
                     line_height: lineHeight,
                     max_lines: UInt32(clamping: max(0, maxLines)),
                     text_align: align.rawValue,
-                    text_decoration: decoration,
+                    decoration: coreDecoration,
                     font_settings: settings,
                     baseline_shift: baselineShift
                 )

@@ -21,16 +21,6 @@ static char kNvWindowSelectionEditorKey;
 /// nodes. Configured with TextKit 1 (`NvCssLineBaselines` + zero `lineFragmentPadding` + `max_lines`
 /// truncation) so mounting on top of `NvAppleTextLayout` causes zero baseline jump while delivering
 /// 100% native macOS selection, double/triple-click, `Cmd+C`/`Cmd+A`, Services, Look Up, and BiDi.
-@interface NvMacSelectionLayoutManager : NSLayoutManager
-@end
-
-@implementation NvMacSelectionLayoutManager
-- (void)drawGlyphsForGlyphRange:(NSRange)glyphsToShow atPoint:(NSPoint)origin {
-  [super drawGlyphsForGlyphRange:glyphsToShow atPoint:origin];
-  nv::apple::draw_custom_deco_for_layout_manager(self, glyphsToShow, origin);
-}
-@end
-
 @interface NvMacSelectionEditor : NSTextView <NvContinuousDragView>
 @property (nonatomic, weak, nullable) NvAppleStaticTextView *nvHostView;
 @property (nonatomic, assign) BOOL nvDetaching;
@@ -47,7 +37,7 @@ static char kNvWindowSelectionEditorKey;
   NvMacSelectionEditor *editor = objc_getAssociatedObject(window, &kNvWindowSelectionEditorKey);
   if (editor == nil) {
     NSTextStorage *storage = [[NSTextStorage alloc] init];
-    NSLayoutManager *layout = [[NvMacSelectionLayoutManager alloc] init];
+    NSLayoutManager *layout = [[NvAppleTextLayoutManager alloc] init];
     NvCssLineBaselines *baselines = [[NvCssLineBaselines alloc] init];
     layout.delegate = baselines;
     NSTextContainer *container = [[NSTextContainer alloc] initWithSize:NSMakeSize(100.0, CGFLOAT_MAX)];

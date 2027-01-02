@@ -1,4 +1,5 @@
 #import <nv/apple/text_fast_path.h>
+#import <nv/apple/text_layout.h>
 
 #include <cmath>
 
@@ -83,8 +84,6 @@ bool nv_apple_selectable_text_should_teardown(bool is_first_responder, size_t se
 
 namespace {
 
-constexpr uint32_t kDefaultOpaqueBlackRgba = 0xFF000000u;
-
 CGFloat nv_view_screen_scale(UIView *view) {
   if (@available(iOS 13.0, tvOS 13.0, *)) {
     const CGFloat s = view.window.windowScene.screen.scale;
@@ -112,7 +111,6 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
     self.backgroundColor = UIColor.clearColor;
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitStaticText;
-    _nvOverlineRgba = kDefaultOpaqueBlackRgba;
     nv_sync_layer_contents_scale(self, NO);
   }
   return self;
@@ -133,12 +131,6 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
 - (void)setNvNoWrap:(BOOL)n {
   if (_nvNoWrap != n) { _nvNoWrap = n; self._fastLayer.nvNoWrap = n; }
 }
-- (void)setNvOverline:(BOOL)o {
-  if (_nvOverline != o) { _nvOverline = o; self._fastLayer.nvOverline = o; }
-}
-- (void)setNvOverlineRgba:(uint32_t)c {
-  if (_nvOverlineRgba != c) { _nvOverlineRgba = c; self._fastLayer.nvOverlineRgba = c; }
-}
 
 - (void)didMoveToWindow {
   [super didMoveToWindow];
@@ -153,14 +145,15 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
 - (void)nvResetForRecycle {
   _nvMaxLines = 0u;
   _nvNoWrap = NO;
-  _nvOverline = NO;
-  _nvOverlineRgba = kDefaultOpaqueBlackRgba;
   [self._fastLayer nvReset];
 }
 @end
 
 @implementation NvIosSelectableTextView {
   UITextView *_textView;
+  // A layout manager does not keep its storage or its delegate alive.
+  NSTextStorage *_storage;
+  NvCssLineBaselines *_baselines;
   CGRect _nvContentBox;
   BOOL _nvHasContentBox;
   BOOL _savedIsA11yElement;
@@ -201,7 +194,16 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
 
 - (UITextView *)nvEnsureTextView {
   if (_textView != nil) return _textView;
-  UITextView *tv = [[UITextView alloc] initWithFrame:self.bounds textContainer:nil];
+  _storage = [[NSTextStorage alloc] init];
+  _baselines = [[NvCssLineBaselines alloc] init];
+  NvAppleTextLayoutManager *manager = [[NvAppleTextLayoutManager alloc] init];
+  manager.delegate = _baselines;
+  NSTextContainer *container = [[NSTextContainer alloc] initWithSize:CGSizeMake(self.bounds.size.width, CGFLOAT_MAX)];
+  container.widthTracksTextView = YES;
+  [manager addTextContainer:container];
+  [_storage addLayoutManager:manager];
+  UITextView *tv = [[UITextView alloc] initWithFrame:self.bounds textContainer:container];
+  tv.clipsToBounds = NO;
 #if !TARGET_OS_TV
   tv.editable = NO;
   tv.dataDetectorTypes = UIDataDetectorTypeNone;
@@ -270,7 +272,7 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
   _teardownGeneration += 1u;
   _textView.delegate = nil;
   [_textView removeFromSuperview];
-  _textView = nil;
+  _textView = nil; _storage = nil; _baselines = nil;
   [super setIsAccessibilityElement:_savedIsA11yElement];
   self._fastLayer.nvSuppressPassiveDraw = NO;
   [self._fastLayer setNeedsDisplay];
@@ -430,7 +432,7 @@ void nv_sync_layer_contents_scale(UIView *view, BOOL invalidateIfChanged) {
 
 - (void)nvResetForRecycle {
   _teardownGeneration += 1u;
-  if (_textView != nil) { _textView.delegate = nil; [_textView removeFromSuperview]; _textView = nil; }
+  if (_textView != nil) { _textView.delegate = nil; [_textView removeFromSuperview]; _textView = nil; _storage = nil; _baselines = nil; }
   _nvHasContentBox = NO;
   _nvContentBox = CGRectZero;
   _nvLineBreakMode = NSLineBreakByWordWrapping;

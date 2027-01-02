@@ -152,6 +152,7 @@ foreach(_entry
   text_selection:rendering/text_selection
   text_selection_edge:rendering/text_selection_edge
   text_selection_matrix:rendering/text_selection_matrix
+  text_decoration:rendering/text_decoration
   shortcuts:input/shortcuts
   press_focus:input/press_focus
   native_popover:input/native_popover

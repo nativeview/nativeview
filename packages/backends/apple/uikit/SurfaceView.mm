@@ -276,9 +276,6 @@ using nv::apple::NodeView;
     const nv::apple::TextSpec spec = nv::apple::text_spec_from_style(node.style);
     lbl.nvMaxLines = node.style.max_lines;
     lbl.nvNoWrap = node.style.white_space == NV_WHITE_SPACE_NO_WRAP ? YES : NO;
-    const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
-    lbl.nvOverline = overline;
-    lbl.nvOverlineRgba = overline ? node.style.text_rgba : 0xFF000000u;
     NSAttributedString *attributed =
         node.attributed_text != nil ? node.attributed_text : nv::apple::attributed_text(node.text, spec);
     if (![lbl.attributedText isEqualToAttributedString:attributed]) {

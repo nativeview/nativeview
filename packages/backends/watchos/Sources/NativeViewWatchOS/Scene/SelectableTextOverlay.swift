@@ -17,6 +17,7 @@ public struct NvSelectableTextRun: Equatable, Sendable {
     public let lineHeight: LengthValue
     public let decoration: UInt32
     public let decorationStyle: NvTextDecorationStyle
+    public let decorationLine: NvTextDecorationLine
     public let hidden: Bool
 
     public init(
@@ -31,6 +32,7 @@ public struct NvSelectableTextRun: Equatable, Sendable {
         lineHeight: LengthValue,
         decoration: UInt32,
         decorationStyle: NvTextDecorationStyle = .solid,
+        decorationLine: NvTextDecorationLine = NvTextDecorationLine(),
         hidden: Bool
     ) {
         self.text = text
@@ -44,6 +46,7 @@ public struct NvSelectableTextRun: Equatable, Sendable {
         self.lineHeight = lineHeight
         self.decoration = decoration
         self.decorationStyle = decorationStyle
+        self.decorationLine = decorationLine
         self.hidden = hidden
     }
 }

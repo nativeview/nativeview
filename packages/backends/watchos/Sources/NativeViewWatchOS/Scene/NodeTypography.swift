@@ -34,6 +34,7 @@ public struct NvTextStyle: Equatable, Sendable {
     public var maxLines: Int
     public var decoration: UInt32
     public var decorationStyle: NvTextDecorationStyle
+    public var decorationLine: NvTextDecorationLine
     public var fontFamily: String
     public var letterSpacing: CGFloat
     public var lineHeight: LengthValue
@@ -54,6 +55,7 @@ public struct NvTextStyle: Equatable, Sendable {
         maxLines: Int,
         decoration: UInt32,
         decorationStyle: NvTextDecorationStyle = .solid,
+        decorationLine: NvTextDecorationLine = NvTextDecorationLine(),
         fontFamily: String = "",
         letterSpacing: CGFloat = 0,
         lineHeight: LengthValue = LengthValue(unit: .auto, value: 0),
@@ -73,6 +75,7 @@ public struct NvTextStyle: Equatable, Sendable {
         self.maxLines = maxLines
         self.decoration = decoration
         self.decorationStyle = decorationStyle
+        self.decorationLine = decorationLine
         self.fontFamily = fontFamily
         self.letterSpacing = letterSpacing
         self.lineHeight = lineHeight
@@ -136,6 +139,8 @@ extension NvRuntimeTables {
             italic: false, align: .start, maxLines: 0, decoration: 0)
         guard let typography else { return style }
         var resolved: UInt32 = 0
+        var decoThickness = LengthValue(unit: .auto, value: 0)
+        var underlineOffset = LengthValue(unit: .auto, value: 0)
         var current = i
         var depth = 0
         while scene.isLive(current), depth < scene.nodeCapacity {
@@ -179,6 +184,15 @@ extension NvRuntimeTables {
                     set(NvTables.Typography.maxLines) { style.maxLines = Int(typography.u32(r, NvTables.Typography.maxLines) ?? 0) }
                     set(NvTables.Typography.textDecoration) { style.decoration = typography.u32(r, NvTables.Typography.textDecoration) ?? 0 }
                     takeEnum(NvTables.Typography.textDecorationStyle, .solid) { style.decorationStyle = $0 }
+                    set(NvTables.Typography.textDecorationColor) {
+                        style.decorationLine.color = typography.color(r, NvTables.Typography.textDecorationColor)?.packed
+                    }
+                    set(NvTables.Typography.textDecorationThickness) {
+                        decoThickness = typography.length(r, NvTables.Typography.textDecorationThickness) ?? LengthValue(unit: .auto, value: 0)
+                    }
+                    set(NvTables.Typography.textUnderlineOffset) {
+                        underlineOffset = typography.length(r, NvTables.Typography.textUnderlineOffset) ?? LengthValue(unit: .auto, value: 0)
+                    }
                     takeEnum(NvTables.Typography.userSelect, .auto) { style.userSelect = $0 }
                     set(NvTables.Typography.fontVariations) { style.fontVariations = typography.u32(r, NvTables.Typography.fontVariations) ?? 0 }
                     set(NvTables.Typography.fontFeatures) { style.fontFeatures = typography.u32(r, NvTables.Typography.fontFeatures) ?? 0 }
@@ -190,6 +204,18 @@ extension NvRuntimeTables {
             current = next
             depth += 1
         }
+        func resolveDecoLength(_ l: LengthValue, nonNegative: Bool) -> Float? {
+            let pts: Float
+            switch l.unit {
+            case .points: pts = l.value
+            case .percent: pts = l.value * Float(style.fontSize) / 100
+            default: return nil
+            }
+            guard pts.isFinite, (!nonNegative || pts >= 0) else { return nil }
+            return pts
+        }
+        style.decorationLine.thickness = resolveDecoLength(decoThickness, nonNegative: true)
+        style.decorationLine.underlineOffset = resolveDecoLength(underlineOffset, nonNegative: false)
         return style
     }
 }

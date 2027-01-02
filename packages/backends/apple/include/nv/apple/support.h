@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <TargetConditionals.h>
+#import <nv/apple/text_core.h>
 #import <nv/apple/text_fast_path.h>
 
 #if TARGET_OS_OSX
@@ -169,8 +170,7 @@ struct NodeStyle {
   float line_height{0.0f};
   uint32_t text_align{0u};
   uint32_t max_lines{0u};
-  uint8_t text_decoration{0u};
-  uint8_t text_decoration_style{NV_TEXT_DECORATION_STYLE_SOLID};
+  NvAppleTextDecoration text_decoration{};
   uint8_t white_space{NV_WHITE_SPACE_NORMAL};
   uint8_t word_break{NV_WORD_BREAK_NORMAL};
   uint8_t overflow_wrap{NV_OVERFLOW_WRAP_NORMAL};
@@ -193,8 +193,7 @@ struct TextSpec {
   float line_height{0.0f};
   uint32_t max_lines{0u};
   uint32_t text_align{NV_TEXT_ALIGN_START};
-  uint8_t text_decoration{0u};
-  uint8_t text_decoration_style{NV_TEXT_DECORATION_STYLE_SOLID};
+  NvAppleTextDecoration text_decoration{};
   uint8_t white_space{NV_WHITE_SPACE_NORMAL};
   uint8_t word_break{NV_WORD_BREAK_NORMAL};
   uint8_t overflow_wrap{NV_OVERFLOW_WRAP_NORMAL};
@@ -452,9 +451,6 @@ void set_logical_parent_view(NvPlatformView *_Nullable view, NvPlatformView *_Nu
 NvPlatformView *_Nullable logical_parent_view(NvPlatformView *_Nullable view);
 /// Optional test observer invoked with `(message_utf8, assertive)` whenever a live announcement fires.
 void set_live_announcement_observer(void (*_Nullable observer)(const char *_Nonnull message, bool assertive));
-
-/// Strokes one styled CSS text decoration rule (`SOLID`/`DOUBLE`/`DOTTED`/`DASHED`/`WAVY`) at `y`.
-void draw_styled_text_rule(CGContextRef _Nonnull ctx, CGFloat x0, CGFloat x1, CGFloat y, uint8_t style, CGFloat thickness);
 
 #if TARGET_OS_OSX
 /// `NV_EVENT_FLAG_MOD_*` bits of AppKit modifier flags `m` (Command is `META`).

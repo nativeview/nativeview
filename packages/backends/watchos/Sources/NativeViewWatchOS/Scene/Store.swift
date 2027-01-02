@@ -424,6 +424,7 @@ public final class NvSceneStore: ObservableObject {
                                     lineHeight: LengthValue(unit: lhUnit, value: run.line_height.isFinite ? run.line_height : 0),
                                     decoration: UInt32(run.text_decoration),
                                     decorationStyle: NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? resolved.decorationStyle,
+                                    decorationLine: NvTextDecorationLine(run: run),
                                     hidden: (UInt32(run.run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) != 0))
                             }
                         }

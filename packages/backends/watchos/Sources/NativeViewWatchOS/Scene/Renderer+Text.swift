@@ -1,6 +1,7 @@
 import CNvAbi
 import CoreText
 import Foundation
+import NativeViewAppleCore
 import NativeViewHost
 import NativeViewHostAbi
 import SwiftUI
@@ -76,7 +77,10 @@ extension NvSceneRenderer {
            (runs[0].background >> 24) == 0
         {
             let run = runs[0]
-            guard let nvColor = NvColor(Rgba(packed: run.color)) else { return }
+            let nvColor = NvColor(Rgba(packed: run.color))
+            let decoLine = NvTextDecorationLine(run: run)
+            let hasVisibleDeco = run.text_decoration != 0 && (decoLine.color.map { ($0 >> 24) != 0 } ?? false)
+            guard nvColor != nil || hasVisibleDeco else { return }
             let rf = resolveRunFont(run, style: style, scene: scene, store: store)
             let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
             case NV_LINE_HEIGHT_POINTS: .points
@@ -91,6 +95,7 @@ extension NvSceneRenderer {
                 align: NvTextAlign(rawValue: UInt32(span.text_align)) ?? style.align,
                 baseDirection: span.base_direction, decoration: UInt32(run.text_decoration),
                 decorationStyle: NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? style.decorationStyle,
+                decorationLine: decoLine,
                 whiteSpace: NvWhiteSpace(rawValue: UInt32(span.white_space)) ?? style.whiteSpace,
                 wordBreak: NvWordBreak(rawValue: UInt32(span.word_break)) ?? style.wordBreak,
                 overflowWrap: NvOverflowWrap(rawValue: UInt32(span.overflow_wrap)) ?? style.overflowWrap,
@@ -103,11 +108,11 @@ extension NvSceneRenderer {
             return
         }
         let needsCoreText = runs.contains { run in
-            let d = UInt32(run.text_decoration)
-            let st = NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? .solid
+            let custom = withUnsafePointer(to: run) { nv_apple_text_decoration_custom_lines(nv_apple_text_run_decoration($0), true) }
+            let doubled = run.text_decoration != 0 && UInt32(run.text_decoration_style) == NvTextDecorationStyle.double.rawValue
             let isPh = (UInt32(run.run_flags) & 1) != 0
             let shifted = run.baseline_shift != 0 && run.baseline_shift.isFinite
-            return isPh || shifted || (d != 0 && ((d & NvTextDecoration.overline) != 0 || st == .double || st == .wavy))
+            return isPh || shifted || custom != 0 || doubled
         }
         if needsCoreText {
             var ctRuns: [NvTypographyEngine.StyledParagraphRun] = []
@@ -126,7 +131,7 @@ extension NvSceneRenderer {
                     let ph = run.line_height.isFinite && run.line_height > 0 ? CGFloat(run.line_height) : 0
                     ctRuns.append(NvTypographyEngine.StyledParagraphRun(
                         text: "\u{FFFC}", font: fallbackFont, color: cgCol(nil), background: nil,
-                        decoration: 0, decorationStyle: .solid, letterSpacing: 0, baselineShift: 0,
+                        decoration: NvAppleTextDecoration(), letterSpacing: 0, baselineShift: 0,
                         placeholderSize: CGSize(width: pw, height: ph), placeholderAlign: run.line_height_unit
                     ))
                     continue
@@ -143,8 +148,7 @@ extension NvSceneRenderer {
                 let bg: CGColor? = (!hidden && bgNv != nil) ? cgCol(bgNv) : nil
                 ctRuns.append(NvTypographyEngine.StyledParagraphRun(
                     text: piece, font: font, color: fg, background: bg,
-                    decoration: UInt32(run.text_decoration),
-                    decorationStyle: NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? .solid,
+                    decoration: hidden ? NvAppleTextDecoration() : withUnsafePointer(to: run) { nv_apple_text_run_decoration($0) },
                     letterSpacing: run.letter_spacing.isFinite ? CGFloat(run.letter_spacing) : 0,
                     baselineShift: run.baseline_shift.isFinite ? CGFloat(run.baseline_shift) : 0
                 ))
@@ -180,14 +184,16 @@ extension NvSceneRenderer {
             if !hidden, let bg = color(NvColor(Rgba(packed: run.background))) {
                 seg.backgroundColor = bg
             }
-            let lineStyle: Text.LineStyle = switch NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? .solid {
-            case .dotted: Text.LineStyle(pattern: .dot)
-            case .dashed: Text.LineStyle(pattern: .dash)
-            case .wavy: Text.LineStyle(pattern: .dashDot)
-            case .solid, .double: .single
+            if !hidden {
+                let lineColor = NvTextDecorationLine(run: run).color.flatMap { color(NvColor(Rgba(packed: $0))) ?? .clear }
+                let lineStyle: Text.LineStyle = switch NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? .solid {
+                case .dotted: Text.LineStyle(pattern: .dot, color: lineColor)
+                case .dashed: Text.LineStyle(pattern: .dash, color: lineColor)
+                case .solid, .double, .wavy: Text.LineStyle(pattern: .solid, color: lineColor)
+                }
+                if UInt32(run.text_decoration) & NvTextDecoration.underline != 0 { seg.underlineStyle = lineStyle }
+                if UInt32(run.text_decoration) & NvTextDecoration.lineThrough != 0 { seg.strikethroughStyle = lineStyle }
             }
-            if UInt32(run.text_decoration) & NvTextDecoration.underline != 0 { seg.underlineStyle = lineStyle }
-            if UInt32(run.text_decoration) & NvTextDecoration.lineThrough != 0 { seg.strikethroughStyle = lineStyle }
             if run.letter_spacing != 0 && run.letter_spacing.isFinite { seg.kern = CGFloat(run.letter_spacing) }
             if run.baseline_shift != 0 && run.baseline_shift.isFinite { seg.baselineOffset = CGFloat(run.baseline_shift) }
             attributed.append(seg)
@@ -217,10 +223,11 @@ extension NvSceneRenderer {
         _ text: String, style: NvTextStyle, settings: (variations: [NvOpenTypeSetting], features: [NvOpenTypeSetting]),
         in rect: CGRect, into ctx: inout GraphicsContext
     ) {
-        guard let textColor = style.color, rect.width > 0, rect.height > 0 else { return }
+        let hasVisibleDeco = style.decoration != 0 && (style.decorationLine.color.map { ($0 >> 24) != 0 } ?? false)
+        guard (style.color != nil || hasVisibleDeco), rect.width > 0, rect.height > 0 else { return }
         let spec = NvTypographySpec(textStyle: style, fontVariations: settings.variations, fontFeatures: settings.features)
         ctx.withCGContext { cg in
-            NvTypographyEngine.shared.draw(text: text, spec: spec, color: textColor, in: rect, into: cg)
+            NvTypographyEngine.shared.draw(text: text, spec: spec, color: style.color, in: rect, into: cg)
         }
     }
 }
