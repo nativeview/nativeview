@@ -62,6 +62,7 @@ pub(crate) trait WebTableEntry: Send + Sync + 'static {
     #[cfg(target_arch = "wasm32")]
     fn after_live_commit(&self, store: &NodeStore, live: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>);
     fn owns_tabindex(&self, store: &NodeStore, node: NodeId) -> bool;
+    fn uses_stylesheet_compositor(&self, store: &NodeStore, node: NodeId) -> bool;
     #[cfg(target_arch = "wasm32")]
     fn native_event_bridges(&self) -> &'static [crate::native_events::NativeEventBridge];
     #[cfg(target_arch = "wasm32")]
@@ -118,6 +119,7 @@ impl<S: WebTableSystem> WebTableEntry for S {
     #[cfg(target_arch = "wasm32")]
     #[inline] fn after_live_commit(&self, store: &NodeStore, live: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>) { <S as WebTableSystem>::after_live_commit(self, store, live) }
     #[inline] fn owns_tabindex(&self, store: &NodeStore, node: NodeId) -> bool { <S as WebTableSystem>::owns_tabindex(self, store, node) }
+    #[inline] fn uses_stylesheet_compositor(&self, store: &NodeStore, node: NodeId) -> bool { <S as WebTableSystem>::uses_stylesheet_compositor(self, store, node) }
     #[cfg(target_arch = "wasm32")]
     #[inline] fn native_event_bridges(&self) -> &'static [crate::native_events::NativeEventBridge] { <S as WebTableSystem>::native_event_bridges(self) }
     #[cfg(target_arch = "wasm32")]

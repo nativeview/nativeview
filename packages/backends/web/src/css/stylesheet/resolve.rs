@@ -168,7 +168,8 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     }
 
     let composed_hpad = node_needs_composed_hpad(store, id);
-    let include_compositor = node_uses_stylesheet_compositor(store, id);
+    let include_compositor = node_uses_stylesheet_compositor(store, id)
+        || systems.uses_stylesheet_compositor_with_active(store, id, active);
     out.compositor_in_stylesheet = include_compositor;
     let patch_node = crate::patch_css::PatchNodeCtx::of(store, id, composed_hpad, naming, systems);
     let mut decls = String::new();

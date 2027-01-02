@@ -1,52 +1,58 @@
 //! Plays the plans of [`super`] on live elements.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use js_sys::{Array, Function, Object, Reflect};
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::Key64;
-use nativeview_backend_web::table_system::reduce_animations::prefers_reduce_animations;
-use nativeview_motion::{Motion, MotionPreference, ScrollAnimations};
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::Transform;
+use nativeview_backend_web::table_system::reduce_animations::{ReduceAnimationsWatch, prefers_reduce_animations};
+use nativeview_motion::{Motion, MotionPreference, ScrollAnimations, ScrollAnimationsView};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::transform::Transform2D;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Animation, Element};
 
-use super::{NamedPlan, frame_at, plan};
+use super::register::Register;
+use super::{Frame, NamedPart, NamedPlan, frame_at, plan};
 use crate::waapi_dom::{element_animate, element_hold, set};
 
 thread_local! {
     static SURFACES: RefCell<HashMap<u64, Surface>> = RefCell::default();
 }
 
-/// The named containers of a surface, and the nodes that follow one.
 #[derive(Default)]
 struct Surface {
-    names: Vec<(Key64, NodeId)>,
-    followers: HashMap<NodeId, Option<Following>>,
+    register: Register,
+    followers: HashMap<NodeId, Follower>,
+    /// Plays everything anew when the reader turns reduced motion on or off.
+    watch: Option<ReduceAnimationsWatch>,
+    /// Total number of `plan()` builds on this surface (guarded by tests).
+    plan_builds: u64,
 }
 
-struct Following {
-    plan: NamedPlan,
+/// A node with everything that its animations come from.
+struct Follower {
+    words: Vec<u32>,
+    authored: Transform2D,
     element: Element,
+    container_node: NodeId,
     container: Element,
-    playing: Playing,
+    playing: Option<(NamedPlan, Playing)>,
 }
 
 enum Playing {
-    Timeline(Animation),
+    Timelines(Vec<Animation>),
     /// For a browser without scroll timelines: a listener holds the values of each offset.
-    Listener(Closure<dyn FnMut()>, std::rc::Rc<RefCell<Option<Animation>>>),
+    Listener(Element, Closure<dyn FnMut()>, Rc<RefCell<Option<Animation>>>),
 }
 
-impl Drop for Following {
+impl Drop for Playing {
     fn drop(&mut self) {
-        match &self.playing {
-            Playing::Timeline(animation) => animation.cancel(),
-            Playing::Listener(listener, held) => {
-                let _ = self.container.remove_event_listener_with_callback("scroll", listener.as_ref().unchecked_ref());
+        match self {
+            Self::Timelines(animations) => animations.iter().for_each(Animation::cancel),
+            Self::Listener(container, listener, held) => {
+                let _ = container.remove_event_listener_with_callback("scroll", listener.as_ref().unchecked_ref());
                 if let Some(animation) = held.borrow_mut().take() {
                     animation.cancel();
                 }
@@ -55,35 +61,82 @@ impl Drop for Following {
     }
 }
 
-/// Notes what the `nv.motion` row of `node` says about named containers.
-pub(crate) fn commit_node(surface: u64, store: &NodeStore, node: NodeId) {
-    let row = store.try_row::<Motion>(node);
-    let name = row.as_ref().map_or(Key64::default(), |row| Key64(row.scroll_name()));
-    let follows = row.as_ref().and_then(|row| store.resource::<ScrollAnimations>(row.scroll_animations()))
-        .is_some_and(|specs| super::named_tracks(specs).next().is_some());
-    SURFACES.with_borrow_mut(|surfaces| {
-        if name == Key64::default() && !follows && !surfaces.contains_key(&surface) {
+impl Follower {
+    fn play(&mut self, pref: MotionPreference, plan_builds: &mut u64) {
+        *plan_builds += 1;
+        let next = ScrollAnimationsView::from_words(&self.words).and_then(|specs| plan(specs, self.authored, pref));
+        let Some(next) = next else {
+            self.playing = None;
+            return;
+        };
+        if self.playing.as_ref().is_some_and(|(plan, _)| *plan == next) {
             return;
         }
-        let Surface { names, followers } = surfaces.entry(surface).or_default();
-        if names.iter().find(|known| known.1 == node).map_or(Key64::default(), |known| known.0) != name {
-            names.retain(|known| known.1 != node);
-            if name != Key64::default() {
-                names.push((name, node));
-            }
+        let playing = play_timelines(&next, &self.element, &self.container).or_else(|| self.play_listener(pref));
+        // The new one plays before the old one ends, so that no frame has neither.
+        self.playing = playing.map(|playing| (next, playing));
+    }
+
+    fn refresh_listener(&self) {
+        if let Some((_, Playing::Listener(_, listener, _))) = &self.playing {
+            let callback = listener.as_ref().unchecked_ref::<Function>();
+            let _ = callback.call0(&JsValue::NULL);
         }
-        if follows {
-            followers.entry(node).or_insert(None);
-        } else {
+    }
+
+    fn play_listener(&self, pref: MotionPreference) -> Option<Playing> {
+        let held = Rc::new(RefCell::new(None::<Animation>));
+        let (words, authored) = (self.words.clone(), self.authored);
+        let (target, source, shown) = (self.element.clone(), self.container.clone(), Rc::clone(&held));
+        let listener = Closure::<dyn FnMut()>::new(move || {
+            let Some(specs) = ScrollAnimationsView::from_words(&words) else { return };
+            let offset = [source.scroll_left().abs() as f32, source.scroll_top() as f32];
+            let next = element_hold(&target, &keyframe(&frame_at(specs, authored, offset, pref)));
+            if let Some(before) = std::mem::replace(&mut *shown.borrow_mut(), next) {
+                before.cancel();
+            }
+        });
+        let callback = listener.as_ref().unchecked_ref::<Function>();
+        self.container.add_event_listener_with_callback("scroll", callback).ok()?;
+        let _ = callback.call0(&JsValue::NULL);
+        Some(Playing::Listener(self.container.clone(), listener, held))
+    }
+}
+
+/// Notes what the `nv.motion` row of `node` says about named containers.
+pub(crate) fn commit_node(surface: u64, store: &NodeStore, node: NodeId) {
+    SURFACES.with_borrow_mut(|surfaces| {
+        if !surfaces.contains_key(&surface) && !super::is_named(store, node) {
+            return;
+        }
+        let Surface { register, followers, .. } = surfaces.entry(surface).or_default();
+        register.commit_node(store, node);
+        if !register.is_following(node) {
             followers.remove(&node);
+        }
+    });
+}
+
+pub(crate) fn commit(surface: u64, changes: &ChangeSet) {
+    SURFACES.with_borrow_mut(|surfaces| {
+        if let Some(surface) = surfaces.get_mut(&surface) {
+            surface.register.commit(changes);
+        }
+    });
+}
+
+pub(crate) fn retagged(surface: u64, node: NodeId) {
+    SURFACES.with_borrow_mut(|surfaces| {
+        if let Some(surface) = surfaces.get_mut(&surface) {
+            surface.register.retagged(node);
         }
     });
 }
 
 pub(crate) fn remove_node(surface: u64, node: NodeId) {
     SURFACES.with_borrow_mut(|surfaces| {
-        if let Some(Surface { names, followers }) = surfaces.get_mut(&surface) {
-            names.retain(|known| known.1 != node);
+        if let Some(Surface { register, followers, .. }) = surfaces.get_mut(&surface) {
+            register.remove_node(node);
             followers.remove(&node);
         }
     });
@@ -93,56 +146,98 @@ pub(crate) fn reset(surface: u64) {
     SURFACES.with_borrow_mut(|surfaces| surfaces.remove(&surface));
 }
 
+pub(crate) fn plan_builds(surface: u64) -> u64 {
+    SURFACES.with_borrow(|surfaces| surfaces.get(&surface).map_or(0, |s| s.plan_builds))
+}
+
 /// Plays what has changed, once all elements are in their places.
 pub(crate) fn after_live_commit(surface: u64, store: &NodeStore, live: &HashMap<NodeId, Element>) {
     SURFACES.with_borrow_mut(|surfaces| {
-        let Some(Surface { names, followers }) = surfaces.get_mut(&surface) else { return };
-        if followers.is_empty() {
+        let Some(Surface { register, followers, watch, plan_builds }) = surfaces.get_mut(&surface) else { return };
+        let layout_changed = register.take_layout_changed_containers();
+        if !layout_changed.is_empty() {
+            for follower in followers.values() {
+                if layout_changed.contains(&follower.container_node) {
+                    follower.refresh_listener();
+                }
+            }
+        }
+        if !register.has_dirty() {
             return;
         }
+        let stale = register.take_dirty();
+        if watch.is_none() {
+            *watch = ReduceAnimationsWatch::new(move || preference_changed(surface));
+        }
         let pref = MotionPreference::from_reduced_motion(prefers_reduce_animations());
-        for (&node, following) in followers.iter_mut() {
-            let next = (|| {
-                let row = store.try_row::<Motion>(node)?;
-                let specs = store.resource::<ScrollAnimations>(row.scroll_animations())?;
-                let authored = store.try_row::<Transform>(node).map_or(Transform2D::IDENTITY, Transform2D::from_ref);
-                let plan = plan(specs, authored, pref)?;
-                let container = names.iter().rev().find(|known| known.0 == plan.name).and_then(|known| live.get(&known.1))?;
-                Some((specs, authored, plan, live.get(&node)?, container))
-            })();
-            let Some((specs, authored, plan, element, container)) = next else {
-                *following = None;
+        for node in stale {
+            let row = store.try_row::<Motion>(node);
+            let specs = row.and_then(|row| store.resource::<ScrollAnimations>(row.scroll_animations()));
+            let Some((specs, name)) = specs.and_then(|specs| Some((specs, super::name(specs)?))) else { continue };
+            let Some(container_node) = register.container(name) else {
+                // A commit that gives the name to a container looks at this node again.
+                followers.remove(&node);
                 continue;
             };
-            if following.as_ref().is_some_and(|now| now.plan == plan && now.element == *element && now.container == *container) {
+            let (Some(element), Some(container)) = (live.get(&node), live.get(&container_node)) else {
+                followers.remove(&node);
+                register.mark_pending(node);
                 continue;
-            }
-            // The new one plays before the old one ends, so that no frame has neither.
-            let playing = play_timeline(&plan, element, container).map(Playing::Timeline).or_else(|| {
-                let words = specs.words().to_vec();
-                play_listener(words, authored, pref, plan.horizontal, element, container)
-            });
-            *following = playing.map(|playing| Following { plan, element: element.clone(), container: container.clone(), playing });
+            };
+            let mut next = Follower {
+                words: specs.words().to_vec(),
+                authored: crate::authored_transform(store, node).unwrap_or(Transform2D::IDENTITY),
+                element: element.clone(),
+                container_node,
+                container: container.clone(),
+                playing: None,
+            };
+            let before = followers.remove(&node);
+            let (same, other) = match before {
+                Some(before) if before.element == next.element && before.container == next.container => (before.playing, None),
+                before => (None, before),
+            };
+            next.playing = same;
+            next.play(pref, plan_builds);
+            drop(other);
+            followers.insert(node, next);
         }
     });
 }
 
-fn keyframe(frame: &[(&'static str, String)]) -> Object {
+fn preference_changed(surface: u64) {
+    let pref = MotionPreference::from_reduced_motion(prefers_reduce_animations());
+    SURFACES.with_borrow_mut(|surfaces| {
+        if let Some(Surface { followers, plan_builds, .. }) = surfaces.get_mut(&surface) {
+            followers.values_mut().for_each(|follower| follower.play(pref, plan_builds));
+        }
+    });
+}
+
+fn keyframe(frame: &Frame) -> Object {
     let object = Object::new();
     for (name, value) in frame {
+        // Keyframes name properties as JavaScript does, and custom ones as CSS does.
+        let name = if *name == "border-radius" { "borderRadius" } else { name };
         set(&object, name, &JsValue::from_str(value));
     }
     object
 }
 
 /// `None` in a browser without `ScrollTimeline`.
-fn play_timeline(plan: &NamedPlan, element: &Element, container: &Element) -> Option<Animation> {
+fn play_timelines(plan: &NamedPlan, element: &Element, container: &Element) -> Option<Playing> {
     let constructor: Function = Reflect::get(&js_sys::global(), &JsValue::from_str("ScrollTimeline")).ok()?.dyn_into().ok()?;
+    let animations = plan.parts.iter().map(|part| play_part(part, &constructor, element, container));
+    Some(Playing::Timelines(animations.collect::<Option<_>>()?))
+}
+
+fn play_part(part: &NamedPart, constructor: &Function, element: &Element, container: &Element) -> Option<Animation> {
     let source = Object::new();
     set(&source, "source", container.as_ref());
-    set(&source, "axis", &JsValue::from_str(if plan.horizontal { "inline" } else { "block" }));
-    let timeline = Reflect::construct(&constructor, &Array::of1(&source)).ok()?;
-    let frames: Array = plan.frames.iter().map(|(offset, frame)| {
+    // Logical `inline` / `block` matches `ScrollTimelineSource::Named::progress` in both LTR and RTL.
+    set(&source, "axis", &JsValue::from_str(if part.horizontal { "inline" } else { "block" }));
+    let timeline = Reflect::construct(constructor, &Array::of1(&source)).ok()?;
+    let frames: Array = part.frames.iter().map(|(offset, frame)| {
         let object = keyframe(frame);
         set(&object, "offset", &JsValue::from_f64(f64::from(*offset)));
         object
@@ -150,27 +245,8 @@ fn play_timeline(plan: &NamedPlan, element: &Element, container: &Element) -> Op
     let options = Object::new();
     set(&options, "timeline", &timeline);
     set(&options, "fill", &JsValue::from_str("both"));
-    for (key, offset) in [("rangeStart", plan.range.0), ("rangeEnd", plan.range.1)] {
+    for (key, offset) in [("rangeStart", part.range.0), ("rangeEnd", part.range.1)] {
         set(&options, key, &JsValue::from_str(&format!("{offset}px")));
     }
     element_animate(element, &frames, &options)
-}
-
-fn play_listener(
-    words: Vec<u32>, authored: Transform2D, pref: MotionPreference, horizontal: bool, element: &Element, container: &Element,
-) -> Option<Playing> {
-    let held = std::rc::Rc::new(RefCell::new(None::<Animation>));
-    let (target, source, shown) = (element.clone(), container.clone(), std::rc::Rc::clone(&held));
-    let listener = Closure::<dyn FnMut()>::new(move || {
-        let Some(specs) = nativeview_motion::ScrollAnimationsView::from_words(&words) else { return };
-        let offset = if horizontal { source.scroll_left().abs() } else { source.scroll_top() } as f32;
-        let next = element_hold(&target, &keyframe(&frame_at(specs, authored, offset, pref)));
-        if let Some(before) = std::mem::replace(&mut *shown.borrow_mut(), next) {
-            before.cancel();
-        }
-    });
-    let callback = listener.as_ref().unchecked_ref::<Function>();
-    container.add_event_listener_with_callback("scroll", callback).ok()?;
-    let _ = callback.call0(&JsValue::NULL);
-    Some(Playing::Listener(listener, held))
 }

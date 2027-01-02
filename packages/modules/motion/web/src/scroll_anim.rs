@@ -15,6 +15,7 @@ use nativeview_motion::{
 };
 use nativeview_tables::transform::Transform2D;
 
+use crate::named_scroll::shared_transform_channels;
 use crate::{write_easing_css, REDUCED_MOTION_COND};
 
 const REDUCED_MOTION_SCROLL_ALL_NONE: &str = "animation:none!important;";
@@ -50,6 +51,9 @@ const PROP_ROT: (&str, &str) = (
 pub struct CompiledScrollAnimationRule {
     pub(super) instant: Vec<bool>,
     pub(super) timelines: String,
+    /// Unconditional composed `transform:` class `(class_name, decls)` when a named scroll track
+    /// shares transform channels with another axis or a CSS scroll/view track.
+    pub(super) composed_transform: Option<(String, String)>,
     /// Deduplicated typed `@property` `(dedup_key, full_at_rule_css)` entries for animated
     /// transform channels.
     pub properties: Vec<(&'static str, &'static str)>,
@@ -64,6 +68,30 @@ pub struct CompiledScrollAnimationRule {
     pub decls: String,
     /// Optional `@media (prefers-reduced-motion:reduce)` rule disabling instant-snap tracks.
     pub reduced_motion_rule: Option<CompiledConditionalRule>,
+}
+
+impl CompiledScrollAnimationRule {
+    pub(crate) fn emit(&self, out: &mut nativeview_backend_web::ResolvedNodeStyle) {
+        for &(prop_key, prop_css) in &self.properties {
+            out.push_at_rule(prop_key, prop_css);
+        }
+        for (name, body) in &self.keyframes {
+            out.push_keyframes(name.clone(), body.clone());
+        }
+        if let Some((ref tf_class, ref tf_decls)) = self.composed_transform {
+            out.push_at_rule_class_rule(tf_class.clone(), "@media all", tf_decls.clone());
+        }
+        if !self.supports_condition.is_empty() {
+            out.push_supports_class_rule(
+                self.class_name.clone(),
+                self.supports_condition,
+                self.decls.clone(),
+            );
+        }
+        if let Some(ref rm) = self.reduced_motion_rule {
+            out.push_media_rule(rm.clone());
+        }
+    }
 }
 
 #[inline]
@@ -126,9 +154,20 @@ pub fn timeline_eq(a: ScrollTimelineSource, b: ScrollTimelineSource) -> bool {
     }
 }
 
-/// Tracks that name a container are played by `named_scroll`.
-fn css_tracks(specs: ScrollAnimationsView<'_>) -> impl Iterator<Item = ScrollAnimationSpecView<'_>> {
-    specs.iter().filter(|spec| !matches!(spec.timeline(), ScrollTimelineSource::Named { .. }))
+/// Tracks played by CSS (`scroll()` / `view()`), skipping any overridden by a later active
+/// `Named` track for the same property.
+pub(crate) fn css_tracks(specs: ScrollAnimationsView<'_>) -> impl Iterator<Item = ScrollAnimationSpecView<'_>> {
+    specs.iter().enumerate().filter_map(move |(index, spec)| {
+        if matches!(spec.timeline(), ScrollTimelineSource::Named { .. }) {
+            return None;
+        }
+        let shadowed = specs.iter().skip(index + 1).any(|later| {
+            later.property() == spec.property()
+                && matches!(later.timeline(), ScrollTimelineSource::Named { .. })
+                && (!later.reduced_motion_instant() || spec.reduced_motion_instant())
+        });
+        (!shadowed).then_some(spec)
+    })
 }
 
 fn write_timeline_css(tl: ScrollTimelineSource, out: &mut String) {
@@ -217,42 +256,29 @@ fn write_range_css(tl: ScrollTimelineSource, out: &mut String) {
     }
 }
 
+/// The CSS property that a track animates, with `value`. Each transform channel has a custom property of its own.
+pub(crate) fn channel_css(prop: ScrollDrivenProperty, value: f32) -> (&'static str, String) {
+    let value = canon_length(value);
+    let (name, value, unit) = match prop {
+        ScrollDrivenProperty::Opacity => ("opacity", value.clamp(0.0, 1.0), ""),
+        ScrollDrivenProperty::BorderRadius => ("border-radius", value.max(0.0), "px"),
+        ScrollDrivenProperty::TranslateX => (PROP_TX.0, value, "px"),
+        ScrollDrivenProperty::TranslateY => (PROP_TY.0, value, "px"),
+        ScrollDrivenProperty::ScaleX => (PROP_SX.0, value, ""),
+        ScrollDrivenProperty::ScaleY => (PROP_SY.0, value, ""),
+        ScrollDrivenProperty::RotateDeg => (PROP_ROT.0, value, "deg"),
+    };
+    let mut css = String::new();
+    write_f32(&mut css, value);
+    css.push_str(unit);
+    (name, css)
+}
+
 fn write_channel_prop_value(prop: ScrollDrivenProperty, value: f32, out: &mut String) {
-    let v = canon_length(value);
-    match prop {
-        ScrollDrivenProperty::Opacity => {
-            out.push_str("opacity:");
-            write_f32(out, v.clamp(0.0, 1.0));
-        }
-        ScrollDrivenProperty::BorderRadius => {
-            out.push_str("border-radius:");
-            write_f32(out, v.max(0.0));
-            out.push_str("px");
-        }
-        ScrollDrivenProperty::TranslateX => {
-            out.push_str("--nv-stx:");
-            write_f32(out, v);
-            out.push_str("px");
-        }
-        ScrollDrivenProperty::TranslateY => {
-            out.push_str("--nv-sty:");
-            write_f32(out, v);
-            out.push_str("px");
-        }
-        ScrollDrivenProperty::ScaleX => {
-            out.push_str("--nv-ssx:");
-            write_f32(out, v);
-        }
-        ScrollDrivenProperty::ScaleY => {
-            out.push_str("--nv-ssy:");
-            write_f32(out, v);
-        }
-        ScrollDrivenProperty::RotateDeg => {
-            out.push_str("--nv-srot:");
-            write_f32(out, v);
-            out.push_str("deg");
-        }
-    }
+    let (name, value) = channel_css(prop, value);
+    out.push_str(name);
+    out.push(':');
+    out.push_str(&value);
 }
 
 fn build_channel_keyframes_body(spec: ScrollAnimationSpecView<'_>) -> String {
@@ -315,7 +341,12 @@ impl AnimatedTransformFlags {
         }
     }
 
-    fn write_composed_transform(&self, authored: Option<Transform2D>, out: &mut String) {
+    fn write_composed_transform(
+        &self,
+        authored: Option<Transform2D>,
+        externally_seeded: &[ScrollDrivenProperty],
+        out: &mut String,
+    ) {
         if !self.any() {
             return;
         }
@@ -329,27 +360,28 @@ impl AnimatedTransformFlags {
 
         // Seed authored baselines onto animated channels so `prefers-reduced-motion:reduce`
         // (`animation-name:none`) reverts cleanly to the authored channel instead of `0px`/`1`/`0deg`.
-        if self.tx && atx.abs() > EPS {
+        let seeds = |on: bool, property| on && !externally_seeded.contains(&property);
+        if seeds(self.tx, ScrollDrivenProperty::TranslateX) && atx.abs() > EPS {
             out.push_str("--nv-stx:");
             write_f32(out, atx);
             out.push_str("px;");
         }
-        if self.ty && aty.abs() > EPS {
+        if seeds(self.ty, ScrollDrivenProperty::TranslateY) && aty.abs() > EPS {
             out.push_str("--nv-sty:");
             write_f32(out, aty);
             out.push_str("px;");
         }
-        if self.sx && (asx - 1.0).abs() > EPS {
+        if seeds(self.sx, ScrollDrivenProperty::ScaleX) && (asx - 1.0).abs() > EPS {
             out.push_str("--nv-ssx:");
             write_f32(out, asx);
             out.push(';');
         }
-        if self.sy && (asy - 1.0).abs() > EPS {
+        if seeds(self.sy, ScrollDrivenProperty::ScaleY) && (asy - 1.0).abs() > EPS {
             out.push_str("--nv-ssy:");
             write_f32(out, asy);
             out.push(';');
         }
-        if self.rot && arot.abs() > EPS {
+        if seeds(self.rot, ScrollDrivenProperty::RotateDeg) && arot.abs() > EPS {
             out.push_str("--nv-srot:");
             write_f32(out, arot);
             out.push_str("deg;");
@@ -371,19 +403,11 @@ impl AnimatedTransformFlags {
     }
 }
 
-/// Returns `true` when any track in `specs` animates a 2D transform channel.
+/// Returns `true` when the rule of `specs` composes the transform of the node.
 #[inline]
 pub(crate) fn has_transform_track(specs: ScrollAnimationsView<'_>) -> bool {
-    css_tracks(specs).any(|s| {
-        matches!(
-            s.property(),
-            ScrollDrivenProperty::TranslateX
-                | ScrollDrivenProperty::TranslateY
-                | ScrollDrivenProperty::ScaleX
-                | ScrollDrivenProperty::ScaleY
-                | ScrollDrivenProperty::RotateDeg
-        )
-    })
+    css_tracks(specs).any(|spec| spec.property().is_transform())
+        || !shared_transform_channels(specs).is_empty()
 }
 
 /// Compiles `specs` with optional authored `Transform2D` channels into CSS Scroll-Driven
@@ -401,9 +425,19 @@ pub(super) fn compile_with_timed_slots(
     specs: ScrollAnimationsView<'_>, authored_transform: Option<Transform2D>,
     naming: CssClassNaming, timed: usize,
 ) -> Option<CompiledScrollAnimationRule> {
-    css_tracks(specs).next()?;
+    // Shared named transform channels get their values from `named_scroll` (including `at_rest`),
+    // so they are not seeded here and their composed `transform:` rule applies unconditionally
+    // (even in browsers without CSS `animation-timeline:`).
+    let named = shared_transform_channels(specs);
+    let plays = css_tracks(specs).next().is_some();
+    if !plays && named.is_empty() {
+        return None;
+    }
 
     let mut tf_flags = AnimatedTransformFlags::default();
+    for &property in &named {
+        tf_flags.record(property);
+    }
     let mut uses_scroll = false;
     let mut uses_view = false;
     let mut keyframes = Vec::with_capacity(specs.len());
@@ -429,17 +463,40 @@ pub(super) fn compile_with_timed_slots(
         rm_flags.push(spec.reduced_motion_instant());
     }
 
+    let mut properties = Vec::new();
+    tf_flags.collect_properties(&mut properties);
+
+    let mut decls = String::new();
+    let composed_transform = if !named.is_empty() {
+        let mut tf_decls = String::new();
+        tf_flags.write_composed_transform(authored_transform, &named, &mut tf_decls);
+        let tf_class = format_plugin_class(naming, "nv-stf-", &[tf_decls.as_bytes()]);
+        Some((tf_class, tf_decls))
+    } else {
+        tf_flags.write_composed_transform(authored_transform, &[], &mut decls);
+        None
+    };
+
+    if !plays {
+        return Some(CompiledScrollAnimationRule {
+            instant: Vec::new(),
+            timelines: String::new(),
+            composed_transform,
+            properties,
+            keyframes: Vec::new(),
+            supports_condition: "",
+            class_name: String::new(),
+            decls: String::new(),
+            reduced_motion_rule: None,
+        });
+    }
+
     let supports_condition = match (uses_scroll, uses_view) {
         (true, true) => SUPPORTS_BOTH,
         (false, true) => SUPPORTS_VIEW,
         _ => SUPPORTS_SCROLL,
     };
 
-    let mut properties = Vec::new();
-    tf_flags.collect_properties(&mut properties);
-
-    let mut decls = String::new();
-    tf_flags.write_composed_transform(authored_transform, &mut decls);
     if timed == 0 {
         decls.push_str("animation-name:");
         decls.push_str(&kf_names.join(","));
@@ -504,6 +561,7 @@ pub(super) fn compile_with_timed_slots(
     Some(CompiledScrollAnimationRule {
         instant: rm_flags,
         timelines: decls[timeline_start..].to_owned(),
+        composed_transform,
         properties,
         keyframes,
         supports_condition,

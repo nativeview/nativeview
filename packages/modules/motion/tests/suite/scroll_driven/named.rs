@@ -8,7 +8,7 @@ use nativeview_motion::{
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, Transaction};
-use nativeview_tables::tables::{FlexDirection, Layout, Scroll, ScrollAxes, Transform};
+use nativeview_tables::tables::{Display, FlexDirection, Layout, Scroll, ScrollAxes, Transform};
 use nv_runtime::SurfaceRuntime;
 
 use crate::common::{CAbiRuntime, make_counting_runtime, read_prop, submit_delta};
@@ -146,6 +146,24 @@ fn a_name_can_come_later_move_on_and_go() {
     page.assert_shift(-130.0, "the first one has it alone again");
     page.change(|tx| tx.remove(text));
     page.assert_shift(0.0, "the container is gone");
+}
+
+#[test]
+fn without_a_container_that_is_shown_the_offset_is_0() {
+    let source = ScrollTimelineSource::named(TEXT, -100.0..100.0);
+    let track = ScrollAnimationSpec::from_to(ScrollDrivenProperty::TranslateY, source, 0.0, 80.0);
+    let mut page = Page::new(|tx, _, follower| write_scroll_animations(tx, follower, &[track]));
+    let text = page.texts[0];
+    page.assert_shift(40.0, "nobody has the name");
+    page.change(|tx| write_scroll_name(tx, text, Some(TEXT)));
+    page.scroll(text, 50.0);
+    page.assert_shift(60.0, "the text was scrolled");
+    page.change(|tx| {
+        tx.edit::<Layout>(text).display(Display::None);
+    });
+    page.assert_shift(40.0, "the text is hidden");
+    page.change(|tx| tx.remove(text));
+    page.assert_shift(40.0, "the text is gone");
 }
 
 #[test]

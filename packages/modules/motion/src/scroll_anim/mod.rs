@@ -51,6 +51,12 @@ impl ScrollDrivenProperty {
     pub const fn is_compositor_only(self) -> bool {
         !matches!(self, Self::BorderRadius)
     }
+
+    /// Returns `true` when this property is a channel of `nv.transform`.
+    #[inline]
+    pub const fn is_transform(self) -> bool {
+        !matches!(self, Self::Opacity | Self::BorderRadius)
+    }
 }
 
 /// Declarative timeline source binding a [`ScrollAnimationSpec`] to either the nearest ancestor
@@ -80,7 +86,7 @@ pub enum ScrollTimelineSource {
         end_inset: f32,
     },
     /// The offset of the container that [`write_scroll_name`] gave `name`, wherever both stand on the surface. All tracks of
-    /// a node that name a container name the same one.
+    /// a node that name a container name the same one. Without such a container, and while it is not shown, the offset is 0.
     Named {
         /// The name of the container.
         name: Key64,
@@ -126,9 +132,21 @@ impl ScrollTimelineSource {
     }
 
     /// The vertical offset of the container `name`, from `range.start` to `range.end` logical px.
+    /// Call [`Self::horizontal`] for the horizontal axis.
     #[inline]
     pub const fn named(name: Key64, range: core::ops::Range<f32>) -> Self {
         Self::Named { name, horizontal: false, start: range.start, end: range.end }
+    }
+
+    /// The same timeline along the horizontal axis.
+    #[must_use]
+    pub const fn horizontal(mut self) -> Self {
+        match &mut self {
+            Self::NearestScroll { horizontal, .. } | Self::View { horizontal, .. } | Self::Named { horizontal, .. } => {
+                *horizontal = true;
+            }
+        }
+        self
     }
 
     /// `View` visibility timeline over `range` with zero scrollport insets.

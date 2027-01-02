@@ -112,6 +112,23 @@ pub struct ScrollDrivenValues {
 }
 
 impl ScrollDrivenValues {
+    /// Overrides the channel of `property` with what `value` allows. A non-finite value changes nothing.
+    #[inline]
+    pub const fn set(&mut self, property: ScrollDrivenProperty, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        match property {
+            ScrollDrivenProperty::Opacity => self.opacity = Some(value.clamp(0.0, 1.0)),
+            ScrollDrivenProperty::TranslateX => self.translate_x = Some(value),
+            ScrollDrivenProperty::TranslateY => self.translate_y = Some(value),
+            ScrollDrivenProperty::ScaleX => self.scale_x = Some(value),
+            ScrollDrivenProperty::ScaleY => self.scale_y = Some(value),
+            ScrollDrivenProperty::RotateDeg => self.rotate_deg = Some(value),
+            ScrollDrivenProperty::BorderRadius => self.border_radius = Some(value.max(0.0)),
+        }
+    }
+
     /// Returns `true` when at least one visual or transform channel is overridden.
     #[inline]
     pub const fn has_any(&self) -> bool {
@@ -193,27 +210,16 @@ pub fn evaluate_scroll_animation_channels_for_axes(
             continue;
         }
         let timeline = spec.timeline();
+        let zero = ScrollContainerGeometry::default();
         let Some(container) = (match timeline {
-            super::ScrollTimelineSource::Named { .. } => named,
+            super::ScrollTimelineSource::Named { .. } => Some(named.unwrap_or(&zero)),
             timeline if timeline.is_horizontal() => horizontal,
             _ => vertical,
         }) else {
             continue;
         };
         let progress = timeline.progress(container, subject);
-        let value = spec.evaluate_at(progress);
-        if !value.is_finite() {
-            continue;
-        }
-        match spec.property() {
-            ScrollDrivenProperty::Opacity => out.opacity = Some(value.clamp(0.0, 1.0)),
-            ScrollDrivenProperty::TranslateX => out.translate_x = Some(value),
-            ScrollDrivenProperty::TranslateY => out.translate_y = Some(value),
-            ScrollDrivenProperty::ScaleX => out.scale_x = Some(value),
-            ScrollDrivenProperty::ScaleY => out.scale_y = Some(value),
-            ScrollDrivenProperty::RotateDeg => out.rotate_deg = Some(value),
-            ScrollDrivenProperty::BorderRadius => out.border_radius = Some(value.max(0.0)),
-        }
+        out.set(spec.property(), spec.evaluate_at(progress));
     }
     out
 }

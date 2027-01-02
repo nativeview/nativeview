@@ -300,6 +300,7 @@ impl WebBackend {
             }
             if fx == effect::COMPOSITE
                 && !crate::css::layout_ext::node_uses_stylesheet_compositor(store, id)
+                && !self.renderer.registry().uses_stylesheet_compositor(store, id)
             {
                 if let Some(el) = self.live_elements.get(&id).cloned() {
                     apply_compositor_properties_live(store, id, &el);

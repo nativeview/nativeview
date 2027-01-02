@@ -101,7 +101,6 @@ use nativeview_tables::transform::Transform2D;
 
 pub mod backdrop;
 mod keyframes;
-#[cfg(any(target_arch = "wasm32", test))]
 mod named_scroll;
 pub mod presence;
 pub mod projection;
@@ -356,6 +355,12 @@ impl MotionWebSystem {
         self.projection.set_adaptive_duration(spec);
     }
 
+    /// Surface ID and named-scroll plan-build count (for browser count-guard tests).
+    #[cfg(target_arch = "wasm32")] #[doc(hidden)]
+    pub fn named_scroll_surface_id(&self) -> u64 { self.projection.id() }
+    #[cfg(target_arch = "wasm32")] #[doc(hidden)]
+    pub fn named_scroll_plan_builds(surface: u64) -> u64 { named_scroll::dom::plan_builds(surface) }
+
     /// Scrubs or releases a shared-element flight between commits: the running projection
     /// animations are replaced from the engine's state (read back through `currentTime`).
     /// Returns `false` when the element has no flight yet; the next commit (within
@@ -381,9 +386,14 @@ impl WebTableSystem for MotionWebSystem {
     fn capabilities(&self) -> WebTableCaps {
         WebTableCaps::STYLE
             .union(WebTableCaps::STYLE_BY_ROW)
+            .union(WebTableCaps::STYLESHEET_COMPOSITOR)
             .union(WebTableCaps::PATCH_CSS)
             .union(WebTableCaps::REMOVE_NODE)
             .union(WebTableCaps::FRAME_HOOKS)
+    }
+
+    fn uses_stylesheet_compositor(&self, store: &NodeStore, node: NodeId) -> bool {
+        store.try_row::<Motion>(node).is_some_and(|row| !row.scroll_animations().is_none())
     }
 
     fn write_patch_css(
@@ -483,6 +493,7 @@ impl WebTableSystem for MotionWebSystem {
     ) {
         self.presence.before_live_commit(store, changes, live);
         projection::before_live_commit(&self.projection, store, changes, live);
+        named_scroll::dom::commit(self.projection.id(), changes);
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -528,6 +539,11 @@ impl WebTableSystem for MotionWebSystem {
             named_scroll::dom::reset(self.projection.id());
         }
         self.projection.reset();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_retagged_element(&self, _store: &NodeStore, node: NodeId, _tag: &str, _el: &web_sys::Element) {
+        named_scroll::dom::retagged(self.projection.id(), node);
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -588,20 +604,11 @@ impl WebTableSystem for MotionWebSystem {
         let animations = store.resource::<Animations>(row.animations());
         let scroll = self.compile_cached_scroll(store, Some(node), naming, animations.map_or(0, |a| a.len()));
         if let Some(rule) = &scroll {
-            for &(prop_key, prop_css) in &rule.properties {
-                out.push_at_rule(prop_key, prop_css);
-            }
-            for (name, body) in &rule.keyframes {
-                out.push_keyframes(name.clone(), body.clone());
-            }
-            out.push_supports_class_rule(
-                rule.class_name.clone(),
-                rule.supports_condition,
-                rule.decls.clone(),
-            );
-            if let Some(ref rm) = rule.reduced_motion_rule {
-                out.push_media_rule(rm.clone());
-            }
+            rule.emit(out);
+        }
+        if let Some(specs) = store.resource::<ScrollAnimations>(row.scroll_animations()) {
+            let authored = authored_transform(store, node).unwrap_or(Transform2D::IDENTITY);
+            named_scroll::resolve_at_rest(specs, authored, naming, out);
         }
         let instant = scroll.as_ref().map_or(&[][..], |r| r.instant.as_slice());
         if let Some(anims) = animations

@@ -230,6 +230,12 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Systems overriding this MUST include [`WebTableCaps::OWN_TABINDEX`] in [`Self::capabilities`].
     fn owns_tabindex(&self, _store: &NodeStore, _node: NodeId) -> bool { false }
 
+    /// Returns `true` when this plugin emits stylesheet rules for compositor properties (`transform`
+    /// / `opacity`) on `node`, so base compositor properties stay in `@layer nv-s` instead of inline
+    /// `style="..."` and bypass the inline `COMPOSITE` fast lane.
+    /// Systems overriding this MUST include [`WebTableCaps::STYLESHEET_COMPOSITOR`] in [`Self::capabilities`].
+    fn uses_stylesheet_compositor(&self, _store: &NodeStore, _node: NodeId) -> bool { false }
+
     /// Optional pure predicate reporting whether a node carrying this plugin's table paints a
     /// CSS `backdrop-filter` surface (so ancestor opacity fades route onto the surface instead
     /// of establishing a Backdrop Root on the ancestor).
@@ -271,6 +277,7 @@ pub struct WebTableRegistry {
     root_listeners: u128,
     own_tabindex: u128,
     frame_hooks: u128,
+    stylesheet_compositor: u128,
     /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
     revision: u64,
 }
@@ -303,6 +310,7 @@ impl WebTableRegistry {
             root_listeners: 0,
             own_tabindex: 0,
             frame_hooks: 0,
+            stylesheet_compositor: 0,
             revision: 0,
         }
     }
@@ -347,6 +355,8 @@ impl WebTableRegistry {
         self.own_tabindex = (self.own_tabindex & !bit) | if caps.contains(WebTableCaps::OWN_TABINDEX) { bit } else { 0 };
         self.frame_hooks = (self.frame_hooks & !bit) | if caps.contains(WebTableCaps::FRAME_HOOKS) { bit } else { 0 };
         self.style_by_row = (self.style_by_row & !bit) | if caps.contains(WebTableCaps::STYLE_BY_ROW) { bit } else { 0 };
+        self.stylesheet_compositor = (self.stylesheet_compositor & !bit)
+            | if caps.contains(WebTableCaps::STYLESHEET_COMPOSITOR) { bit } else { 0 };
         // A sheet may be handed two distinct registries at the same local revision.
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -355,7 +365,7 @@ impl WebTableRegistry {
     }
 
     pub(crate) fn style_rows(&self, active: u128, layered: bool) -> Option<u128> {
-        let rows = active & (self.structural_css | self.style_providers);
+        let rows = active & (self.structural_css | self.style_providers | self.stylesheet_compositor);
         let hooks = rows | (active & self.class_tokens) | if layered { self.patch_css } else { 0 };
         (hooks & !self.style_by_row == 0).then_some(rows)
     }
@@ -413,6 +423,21 @@ impl WebTableRegistry {
     pub fn owns_tabindex(&self, store: &NodeStore, node: NodeId) -> bool {
         let mask = if self.own_tabindex == 0 { 0 } else { store.node_tables(node).raw() & self.own_tabindex };
         mask != 0 && self.slots.any_in_mask(mask, |sys| sys.owns_tabindex(store, node))
+    }
+
+    /// Returns `true` when any active plugin on `node` overrides compositor properties in the
+    /// stylesheet (`@layer nv-s`), reusing a precomputed `active = active_mask(store, node)`.
+    #[inline]
+    pub fn uses_stylesheet_compositor_with_active(&self, store: &NodeStore, node: NodeId, active: u128) -> bool {
+        let mask = active & self.stylesheet_compositor;
+        mask != 0 && self.slots.any_in_mask(mask, |sys| sys.uses_stylesheet_compositor(store, node))
+    }
+
+    /// Same as [`Self::uses_stylesheet_compositor_with_active`], computing `active` from `store`.
+    #[inline]
+    pub fn uses_stylesheet_compositor(&self, store: &NodeStore, node: NodeId) -> bool {
+        self.stylesheet_compositor != 0
+            && self.uses_stylesheet_compositor_with_active(store, node, store.node_tables(node).raw())
     }
 
     /// Returns `true` when `node` carries any registered [`WebTableCaps::VALUE_CONTROL`] table.

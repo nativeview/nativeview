@@ -372,7 +372,7 @@ impl DeclarativeMotionTickHook {
                 specs,
                 v_geom.as_ref(),
                 h_geom.as_ref(),
-                geometry(scrollers.named).as_ref(),
+                Some(&geometry(scrollers.named).unwrap_or_default()),
                 subject,
                 pref,
             )

@@ -102,6 +102,11 @@ impl WebTableCaps {
     /// resources. Class tokens are keyed by their actual text. All hooks must be pure.
     /// Leave unset for node IDs, mutable plugin state or other dependencies.
     pub const STYLE_BY_ROW: Self = Self(1 << 17);
+    /// Plugin emits stylesheet rules for compositor properties (`transform` / `opacity`) on
+    /// matching nodes ([`WebTableSystem::uses_stylesheet_compositor`]), so base compositor
+    /// properties stay in `@layer nv-s` instead of inline `style="..."` and bypass the inline
+    /// `COMPOSITE` fast lane.
+    pub const STYLESHEET_COMPOSITOR: Self = Self(1 << 18);
     /// General rendering hooks. Controls, listeners, decorations and frame hooks are opt-in.
     pub const ALL: Self = Self(0x01FF).union(Self::CLASS_TOKENS);
 

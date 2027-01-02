@@ -80,8 +80,15 @@ impl ResolvedNodeStyle {
     /// `@layer nv-s`. The doubled class outranks the node's same-layer structural rules regardless
     /// of rule order, while higher layers (`nv-m`, `nv-cq`, state layers) still override it.
     pub fn push_supports_class_rule(&mut self, class: String, condition: &str, decls: String) {
+        self.push_at_rule_class_rule(class, &format!("@supports {condition}"), decls);
+    }
+
+    /// Applies `class` and registers `<at_rule>{.<class>.<class>{<decls>}}` inside `@layer nv-s`.
+    /// The doubled class outranks what the node has of its own there, regardless of rule order.
+    /// Higher layers and animations still override it.
+    pub fn push_at_rule_class_rule(&mut self, class: String, at_rule: &str, decls: String) {
         self.push_class(&class);
-        let wrapped = format!("@supports {condition}{{.{class}.{class}{{{decls}}}}}");
+        let wrapped = format!("{at_rule}{{.{class}.{class}{{{decls}}}}}");
         self.class_rules.push((class, wrapped));
     }
 
@@ -90,9 +97,7 @@ impl ResolvedNodeStyle {
     /// so the node's CSS `transition` animates from them on mount. The doubled class outranks the
     /// node's same-layer authored rules regardless of rule order.
     pub fn push_starting_style_class_rule(&mut self, class: String, decls: String) {
-        self.push_class(&class);
-        let wrapped = format!("@starting-style{{.{class}.{class}{{{decls}}}}}");
-        self.class_rules.push((class, wrapped));
+        self.push_at_rule_class_rule(class, "@starting-style", decls);
     }
 
     /// Applies a base-layer class (`@layer nv-base`), always overridden by `@layer nv-s`.
