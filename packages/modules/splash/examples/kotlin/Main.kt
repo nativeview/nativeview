@@ -40,12 +40,12 @@ fun main() {
         val splash = SplashClient()
         splash.preventAutoHide()
         if (splash.metrics().visible) {
-            splash.hide(SplashExit(kind = SplashExitKind.Fade, durationMs = 240, scaleX1000 = 1000))
+            splash.hide(SplashExit(kind = SplashExitKind.Fade, durationMs = 300, scaleX1000 = 1000))
         }
         val state = splash.state()
         // #endregion quickstart
 
-        check(provider.lastExit == SplashExit(SplashExitKind.Fade, 240, 1000)) { "unexpected exit ${provider.lastExit}" }
+        check(provider.lastExit == SplashExit(SplashExitKind.Fade, 300, 1000)) { "unexpected exit ${provider.lastExit}" }
         check(provider.prevented) { "expected preventAutoHide" }
         check(state == SplashState.Hidden) { "expected Hidden, got $state" }
         println("Kotlin SplashClient example passed: $state")

@@ -372,7 +372,7 @@ extension NvCanvasSelection on NvCanvasController {
       final text = box.selection.selectedText(box.nodes);
       if (text.isNotEmpty) { unawaited(Clipboard.setData(ClipboardData(text: text))); return true; }
     }
-    if (key == 'Escape' && box.selection.isActive) {
+    if (key == closeKeyEscape && box.selection.isActive) {
       box.selection.clear(); box.rebuildActiveSpans(); _canvasNotifiers[this]?.call(); return true;
     }
     if (shift && box.selection.hasAnchor && box.selection.extendShiftKey(box.nodes, key)) {

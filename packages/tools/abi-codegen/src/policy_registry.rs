@@ -19,6 +19,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_app_scene::policy::APP_SCENE_POLICY,
     &nativeview_app_scene::policy::APP_SCENE_SURFACE_POLICY,
     &nativeview_webview::policy::WEBVIEW_POLICY,
+    &nativeview_webview::policy::WEBVIEW_EMBED_POLICY,
     &nativeview_video::policy::VIDEO_POLICY,
     &nativeview_camera::policy::CAMERA_POLICY,
     &nativeview_camera::policy::CAMERA_BARCODE_POLICY,

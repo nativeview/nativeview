@@ -6,10 +6,10 @@
 //! files excluded) must mention each symbol of [`nativeview_codegen::policy_read_symbols`] (`NV_NAME`
 //! for C, `Nv<Family>Policy.member` elsewhere) at least once. A consumer that keeps its own value
 //! instead, or applies no such policy at all, fails immediately at zero tolerance. The check is
-//! lexical: a qualified mention in code counts, whether or not the value reaches the logic, and a
-//! Java `import static` of the member plus a bare use does not (consumers qualify the read).
+//! lexical: a qualified mention in code counts, whether or not the value reaches the logic. In Java, so does a bare
+//! use in a file that has an `import static` of the member or of all members, and no constant of its own by that name.
 
-use nativeview_abi::policy::Policy;
+use nativeview_abi::policy::{Policy, PolicyLang};
 use regex::Regex;
 
 use super::host_policy::scan_stripped_sources;
@@ -34,6 +34,16 @@ fn symbol_regex(container: Option<&str>, member: &str) -> Regex {
     })
 }
 
+/// Whether the Java file `text` uses `member` of `container` through an `import static`.
+fn reads_through_static_import(text: &str, container: &str, member: &str) -> bool {
+    let (container, member) = (regex::escape(container), regex::escape(member));
+    let is_match = |pattern: String| Regex::new(&pattern).is_ok_and(|re| re.is_match(text));
+    let import = format!(r"import\s+static\s+[\w.]*\b{container}\s*\.\s*(\*|{member})\s*;");
+    let uses = text.lines().filter(|line| !line.trim_start().starts_with("import ")).collect::<Vec<_>>().join("\n");
+    let has = |pattern: String| Regex::new(&pattern).is_ok_and(|re| re.is_match(&uses));
+    is_match(import) && has(format!(r"\b{member}\b")) && !has(format!(r"\b(int|long|float|double|String|final)\s+{member}\s*="))
+}
+
 /// Zero-tolerance check: every registered consumer must read every generated symbol.
 pub fn check_policy_reads(policies: &[&Policy], sources: &[(String, String)]) -> Vec<Violation> {
     let mut v = Vec::new();
@@ -50,7 +60,11 @@ pub fn check_policy_reads(policies: &[&Policy], sources: &[(String, String)]) ->
             }
             for symbol in nativeview_codegen::policy_read_symbols(policy, consumer.lang) {
                 let re = symbol_regex(symbol.container.as_deref(), &symbol.member);
-                let read = files.iter().any(|(_, text)| re.is_match(text));
+                let read = files.iter().any(|(_, text)| {
+                    re.is_match(text)
+                        || consumer.lang == PolicyLang::Java
+                            && symbol.container.as_deref().is_some_and(|c| reads_through_static_import(text, c, &symbol.member))
+                });
                 if !read {
                     let spelled = symbol.container.as_ref().map_or_else(|| symbol.member.clone(), |c| format!("{c}.{}", symbol.member));
                     v.push(Violation::new(
@@ -64,4 +78,24 @@ pub fn check_policy_reads(policies: &[&Policy], sources: &[(String, String)]) ->
         }
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reads_through_static_import as reads;
+
+    #[test]
+    fn a_static_import_counts_with_a_use_and_without_a_value_of_its_own() {
+        let all = "import static a.b.NvMenuPolicy.*;\n";
+        let one = "import static a.b.NvMenuPolicy.MENU_MAX_PX;\n";
+        for import in [all, one] {
+            assert!(reads(&format!("{import}int w = MENU_MAX_PX;"), "NvMenuPolicy", "MENU_MAX_PX"));
+            assert!(!reads(import, "NvMenuPolicy", "MENU_MAX_PX"), "an import is no use");
+            assert!(!reads(&format!("{import}static final int MENU_MAX_PX = 320;\nint w = MENU_MAX_PX;"), "NvMenuPolicy", "MENU_MAX_PX"));
+            assert!(!reads(&format!("{import}int w = MENU_MAX_PX_2;"), "NvMenuPolicy", "MENU_MAX_PX"));
+        }
+        assert!(!reads(&format!("{one}int w = MENU_MIN_PX;"), "NvMenuPolicy", "MENU_MIN_PX"), "another member");
+        assert!(!reads("import static a.b.NvOtherPolicy.*;\nint w = MENU_MAX_PX;", "NvMenuPolicy", "MENU_MAX_PX"));
+        assert!(!reads("int w = MENU_MAX_PX;", "NvMenuPolicy", "MENU_MAX_PX"));
+    }
 }

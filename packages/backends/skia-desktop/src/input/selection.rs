@@ -531,7 +531,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 return true;
             }
         }
-        if key == "Escape" && self.canvas_selection.is_active() {
+        if key == nativeview_abi::CLOSE_KEY_ESCAPE && self.canvas_selection.is_active() {
             let cleared = self.canvas_selection.clear();
             if cleared { self.sync_scene_selection_highlights(); }
             return cleared;

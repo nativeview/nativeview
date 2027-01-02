@@ -29,6 +29,7 @@ nativeview_webview::export_web_view_web_host!(
     "/js/host.js",
     files = [
         "/js/nv_webview_policy.generated.js",
+        "/js/nv_webview_embed_policy.generated.js",
         "/js/policy.js",
         "/js/frame.js"
     ]

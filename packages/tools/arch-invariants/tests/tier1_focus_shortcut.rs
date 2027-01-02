@@ -498,14 +498,21 @@ fn focus_and_blur_delivery_is_target_only_across_web_and_native_hosts() {
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!((parent_focus.get(), parent_blur.get()), (1, 1));
 
-    // 2. Web root-delegated `focusin` / `focusout` target resolution on the exact same NodeStore:
+    // 2. Web root-delegated `focusin` / `focusout` on the same NodeStore. An ancestor may observe the focus within its
+    //    subtree, so the web reports the focused node itself, and never the ancestor that listens. Delivered to the
+    //    surface, that reaches the handlers of this node alone.
     let mut web_state = WebEventState::new();
     web_state.sync(surface.store(), surface.last_changes(), |_, _, _| {});
     for ev in [InteractionEvent::Focus, InteractionEvent::Blur] {
         assert_eq!(
             resolve_focus_dispatch(&web_state, [plain_id, parent_id].into_iter(), ev),
+            Some(plain_id),
+            "Web {ev:?} on plain child must name the child and not the ancestor that listens"
+        );
+        assert_eq!(
+            resolve_focus_dispatch(&web_state, [plain_id].into_iter(), ev),
             None,
-            "Web {ev:?} on plain child must not retarget ancestor listener"
+            "Web {ev:?} that nobody listens to must not be sent"
         );
         assert_eq!(
             resolve_focus_dispatch(&web_state, [listening_id, parent_id].into_iter(), ev),
@@ -517,6 +524,16 @@ fn focus_and_blur_delivery_is_target_only_across_web_and_native_hosts() {
             Some(parent_id),
             "Web {ev:?} directly on parent must target parent"
         );
+    }
+    let before = [&parent_focus, &parent_blur, &child_focus, &child_blur].map(|count| count.get());
+    for (chain, heard) in [([plain_id, parent_id], [0, 0, 0, 0]), ([listening_id, parent_id], [0, 0, 1, 1])] {
+        let target = |ev| resolve_focus_dispatch(&web_state, chain.into_iter(), ev).expect("a listener in the chain");
+        batch.clear();
+        batch.push_focus(SurfaceId::ROOT, target(InteractionEvent::Focus), TimestampUs(7));
+        batch.push_blur(SurfaceId::ROOT, target(InteractionEvent::Blur), TimestampUs(8));
+        surface.dispatch_events(batch.as_validated());
+        let now = [&parent_focus, &parent_blur, &child_focus, &child_blur].map(|count| count.get());
+        assert_eq!(now, std::array::from_fn(|i| before[i] + heard[i]), "delivered from the web for {chain:?}");
     }
 
     // 3. Structural guard: Web `attach_focusin`/`attach_focusout` must resolve target-only via

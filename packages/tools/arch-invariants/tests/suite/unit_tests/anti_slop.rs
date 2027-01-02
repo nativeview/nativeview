@@ -250,6 +250,8 @@ fn rendering_a_composing_component_composes_but_bypasses_do_not_vouch_for_each_o
 fn native_leaves_are_verified_not_exempt() {
     let leaf = "use nativeview_toggle::Toggle;\nuse nativeview_view::LeafNode;\npub fn NativeSwitch() { LeafNode::new(Toggle::KEY); }";
     assert_bypasses(&[("inputs/native/switch.rs", leaf)], &[]);
+    let shared = "use nativeview_toggle::ToggleValue;\nuse crate::parts::build_native_toggle_leaf;\npub fn NativeSwitch() { build_native_toggle_leaf(ToggleValue::default()); }";
+    assert_bypasses(&[("inputs/native/switch.rs", shared)], &[]);
     let expected = [("inputs/native/switch.rs", "switch")];
     for source in [
         "pub fn NativeSwitch() {}".to_string(),

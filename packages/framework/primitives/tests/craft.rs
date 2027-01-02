@@ -50,7 +50,7 @@ fn middle_truncate_handles_uax29_graphemes_mid_utf8_sub_ellipsis_width_and_rtl()
     assert_eq!(grapheme_count("🇩🇪"), 1);
     assert_eq!(grapheme_count("e\u{0301}"), 1);
 
-    let path = "/Users/ada/workspace/native-view-engine/packages/framework/ui/src/lib.rs";
+    let path = "/Users/Shared/workspace/native-view-engine/packages/framework/ui/src/lib.rs";
     let cfg = MiddleTruncateConfig::new(26, 8);
     let out = format_middle_truncated(path, cfg);
     assert!(out.starts_with("/Users/"));
@@ -475,7 +475,7 @@ fn blur_swap_mid_flight_retarget_morph_reduced_motion_and_policy_expiry() {
 
 #[test]
 fn all_craft_hot_paths_are_strictly_zero_alloc() {
-    let path = "/Users/ada/projects/native-view-engine/packages/framework/primitives/src/craft/truncate.rs";
+    let path = "/Users/Shared/projects/native-view-engine/packages/framework/primitives/src/craft/truncate.rs";
     let trunc_cfg = MiddleTruncateConfig::new(28, 10);
     let mut trunc_buf = String::with_capacity(128);
     let mut err_buf = String::with_capacity(128);

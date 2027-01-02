@@ -609,10 +609,10 @@ pkg_scripts_dir = \"pkg-scripts\"
 
 #[test]
 fn xcodebuild_child_env_prepends_system_bin_before_homebrew_rsync() {
-    let env = xcodebuild_child_env(Some(":/opt/homebrew/bin::/usr/local/bin:/usr/bin:/bin:/Users/dev/.cargo/bin:"));
+    let env = xcodebuild_child_env(Some(":/opt/homebrew/bin::/usr/local/bin:/usr/bin:/bin:/opt/dev/.cargo/bin:"));
     let parts: Vec<&str> = env.get("PATH").expect("PATH must be set").split(':').collect();
     assert_eq!(parts[..4], ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
-    assert_eq!(parts[4..], ["/opt/homebrew/bin", "/usr/local/bin", "/Users/dev/.cargo/bin"]);
+    assert_eq!(parts[4..], ["/opt/homebrew/bin", "/usr/local/bin", "/opt/dev/.cargo/bin"]);
     assert_eq!(xcodebuild_child_env(None).get("PATH").map(String::as_str), Some("/usr/bin:/bin:/usr/sbin:/sbin"));
     assert_eq!(xcodebuild_child_env(Some("")).get("PATH").map(String::as_str), Some("/usr/bin:/bin:/usr/sbin:/sbin"));
 

@@ -318,9 +318,12 @@ fn delegates_to_pressable(chunk: &str) -> bool {
     })
 }
 
+/// The leaf of `NativeSwitch` and `NativeCheckbox`.
+const NATIVE_TOGGLE_FILE: &str = "packages/framework/ui/src/parts/native_toggle.rs";
+
 /// Scans every focusable `#[component]` of a tooltip-aware file: a component rendering a
 /// `tab_index` must consume the tooltip context itself, unless it delegates to the shared
-/// `Pressable` (which does).
+/// `Pressable` or to the leaf of the native toggles ([`NATIVE_TOGGLE_FILE`]), which do.
 pub fn scan_tooltip_components(rel: &str, src: &str, out: &mut Vec<Violation>) -> usize {
     let mut focusable = 0;
     for chunk in component_chunks(src) {
@@ -328,6 +331,9 @@ pub fn scan_tooltip_components(rel: &str, src: &str, out: &mut Vec<Violation>) -
             continue;
         }
         focusable += 1;
+        if contains_code(chunk, "build_native_toggle_leaf(") {
+            continue;
+        }
         let before = out.len();
         scan_tooltip_consumer(rel, chunk, true, out);
         let name = chunk
@@ -354,6 +360,8 @@ pub fn check_tooltip_focusable_describedby(idx: &RepoIndex) -> Vec<Violation> {
         assert!(focusable > 0, "{rel} lists no focusable component; tooltip consumer list is stale");
     }
     assert_eq!(seen, TOOLTIP_CONSUMERS.len(), "tooltip consumer file list is stale");
+    let native_toggle = idx.read_text(NATIVE_TOGGLE_FILE).expect(NATIVE_TOGGLE_FILE);
+    scan_tooltip_consumer(NATIVE_TOGGLE_FILE, &native_toggle, true, &mut out);
     out
 }
 

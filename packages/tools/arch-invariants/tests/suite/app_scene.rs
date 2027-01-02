@@ -413,7 +413,7 @@ fn flyout_hibernation_vacates_gpu_presenter_and_isolates_wake_paths() {
 
     check.require_tokens(
         "packages/backends/skia-desktop/src/host/multi_window.rs",
-        &["pub(crate) hibernated: bool", "if self.occluded || self.hibernated"],
+        &["pub(crate) hibernated: bool", "fn can_present(&self) -> bool {\n        !self.hibernated"],
         "SurfaceWindow must track hibernated state and suppress presents while hibernated",
     );
     check.require_tokens(

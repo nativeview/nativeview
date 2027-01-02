@@ -37,6 +37,17 @@ nativeview_abi::nv_policy! {
     pub const WEBVIEW_MAX_MESSAGE_BYTES: usize = 256 * 1024;
     /// Maximum accepted ASCII byte length for `WebViewConfig::data_partition`.
     pub const WEBVIEW_MAX_DATA_PARTITION_BYTES: usize = 128;
+}
+
+nativeview_abi::nv_policy! {
+    /// Caps for what an `<iframe>` tells of the height of its page. Only the web has such frames: the other hosts read
+    /// the size from the OS web view.
+    pub policy WEBVIEW_EMBED_POLICY = "webview-embed" in PolicyHome::Module("webview"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::JavaScript,
+            path: "packages/modules/webview/web/js/",
+        },
+    ];
     /// Maximum accepted measured iframe content height in CSS pixels (32,768 px).
     pub const WEBVIEW_MAX_CONTENT_HEIGHT_PX: usize = 32_768;
     /// Maximum accepted UTF-8 byte length of a `nv:webview:height` postMessage JSON envelope.

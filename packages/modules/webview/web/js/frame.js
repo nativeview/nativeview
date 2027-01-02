@@ -1,6 +1,6 @@
 // @ts-check
 /** Thin iframe content adoption, session policy overlay, and coalesced content-height tracker. */
-import { NvWebviewPolicy } from './nv_webview_policy.generated.js';
+import { NvWebviewEmbedPolicy } from './nv_webview_embed_policy.generated.js';
 import {
   DEFAULT_REFERRER_POLICY, DEFAULT_SANDBOX_ATTR, WEBVIEW_CONTENT_HEIGHT_ATTR,
   WEBVIEW_CONTENT_HEIGHT_EVENT, WEBVIEW_MEASURE_HEIGHT_ATTR, WEBVIEW_REFERRER_POLICY_ATTR,
@@ -64,7 +64,7 @@ function sameOriginHeight(el) {
     const d = el.contentDocument;
     if (!d) return null;
     const raw = Math.max(Number(d.documentElement?.scrollHeight) || 0, Number(d.body?.scrollHeight) || 0);
-    return raw > 0 && Number.isFinite(raw) ? sanitizeContentHeightPx(Math.min(raw, NvWebviewPolicy.webviewMaxContentHeightPx)) : null;
+    return raw > 0 && Number.isFinite(raw) ? sanitizeContentHeightPx(Math.min(raw, NvWebviewEmbedPolicy.webviewMaxContentHeightPx)) : null;
   } catch { return null; }
 }
 

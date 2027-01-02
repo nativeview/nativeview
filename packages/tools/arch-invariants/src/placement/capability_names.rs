@@ -58,7 +58,7 @@ pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[
     shares_word("packages/backends/skia/src/scroll_physics.rs", "text_input", 1, "dismisses active edit-host focus on drag-scroll; core focus glue with zero module dep"),
     shares_word("packages/backends/skia/src/table_system/paint_ctx.rs", "canvas", 2, "the SkCanvas handle SkiaTableSystem leaves paint into; the paint seam itself"),
     shares_word("packages/backends/skia-desktop/src/scroll/input.rs", "scroll_physics", 1, "forwards DesktopSession::set_scroll_physics to SkiaBackend's core ScrollPhysicsEngine seam"),
-    shares_word("packages/backends/skia-desktop/src/scroll/tick.rs", "gestures", 2, "schedules and ticks core LaidOutScene gesture timers on the desktop frame loop"),
+    shares_word("packages/backends/skia-desktop/src/scroll/tick/mod.rs", "gestures", 2, "schedules and ticks core LaidOutScene gesture timers on the desktop frame loop"),
     shares_word("packages/backends/svg/src/lib.rs", "svg", 6, "public vector export backend API (SvgBackend, export_svg*), not the nv.svg module"),
     shares_word("packages/backends/svg/src/paint/mod.rs", "svg", 2, "public vector replay sink API (SvgReplaySink, SvgDocumentBuffers), not the nv.svg module"),
     shares_word("packages/backends/svg/src/table_system/mod.rs", "svg", 1, "public plugin extension trait SvgTableSystem for vector export, not the nv.svg module"),

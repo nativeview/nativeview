@@ -158,14 +158,15 @@ impl Unit<'_> {
         self.scope.iter().flat_map(|uses| &uses.paths).any(|path| accept(path))
     }
 
-    /// Every component is a `Native*` one and the code emits the OS control module's leaf.
+    /// Every component is a `Native*` one and the code emits the OS control module's leaf, itself or with the shared
+    /// `parts::build_native_toggle_leaf`.
     fn is_native_leaf(&self) -> bool {
         let module = NATIVE_MODULES.iter().find(|(widget, _)| *widget == self.widget).map_or(self.widget, |(_, module)| module);
         let module_crate = format!("nativeview_{module}");
         !self.components.is_empty()
             && self.components.iter().all(|c| c.starts_with("Native"))
             && self.uses(|path| path.len() > 1 && path[0] == module_crate)
-            && self.uses(|path| path.contains(&"LeafNode"))
+            && self.uses(|path| path.contains(&"LeafNode") || path.contains(&"build_native_toggle_leaf"))
     }
 
     /// Renders one of `composing`'s components, imported from this crate.

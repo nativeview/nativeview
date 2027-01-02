@@ -1,5 +1,6 @@
 // @ts-check
 /** Thin JS policy guards backed by generated `NvWebviewPolicy` constants. */
+import { NvWebviewEmbedPolicy } from './nv_webview_embed_policy.generated.js';
 import { NvWebviewPolicy } from './nv_webview_policy.generated.js';
 
 export const WEBVIEW_BIND_EVENT = 'nvwebview';
@@ -85,7 +86,7 @@ export const validateReferrerPolicy = (raw) => (typeof raw === 'string' && REFER
 export function sanitizeContentHeightPx(raw) {
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return null;
   const px = Math.ceil(raw);
-  return px >= 1 && px <= NvWebviewPolicy.webviewMaxContentHeightPx ? px : null;
+  return px >= 1 && px <= NvWebviewEmbedPolicy.webviewMaxContentHeightPx ? px : null;
 }
 
 /** @param {unknown} data @param {(s: string) => number} [utf8ByteLen] @returns {number | null} */
@@ -94,7 +95,7 @@ export function parseContentHeightMessage(data, utf8ByteLen) {
   let obj = data;
   if (typeof data === 'string') {
     const len = utf8ByteLen ? utf8ByteLen(data) : new TextEncoder().encode(data).length;
-    if (!len || len > NvWebviewPolicy.webviewMaxContentHeightMsgBytes) return null;
+    if (!len || len > NvWebviewEmbedPolicy.webviewMaxContentHeightMsgBytes) return null;
     try { obj = JSON.parse(data); } catch { return null; }
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;

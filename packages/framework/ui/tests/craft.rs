@@ -105,7 +105,7 @@ fn drain_caps(surface: &mut ReactiveSurface) -> Vec<PointerCaptureRequest> {
 
 #[test]
 fn middle_truncate_caps_to_viewport_dynamic_type_and_copies_full_on_focused_target() {
-    let full = "/Users/ada/workspace/native-view-engine/packages/framework/ui/src/components/craft/truncate.rs";
+    let full = "/Users/Shared/workspace/native-view-engine/packages/framework/ui/src/components/craft/truncate.rs";
     let copied: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let copied_cb = Rc::clone(&copied);
 

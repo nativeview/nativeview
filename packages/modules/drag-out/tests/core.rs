@@ -154,7 +154,7 @@ fn contract_rejects_invalid_payloads_uris_filenames_and_previews() {
         Err(NvModStatus::InvalidArg)
     );
     assert_eq!(validate_drag_item(&DragOutItem::file("/tmp/report.pdf")), Ok(()));
-    assert_eq!(validate_drag_item(&DragOutItem::file(r"C:\Users\demo\a.txt")), Ok(()));
+    assert_eq!(validate_drag_item(&DragOutItem::file(r"C:\Files\demo\a.txt")), Ok(()));
     assert_eq!(validate_file_path("file:///tmp/report.pdf"), Ok(()));
     assert_eq!(
         normalize_file_path("file:///tmp/foo%20bar.pdf").as_deref(),
@@ -165,8 +165,8 @@ fn contract_rejects_invalid_payloads_uris_filenames_and_previews() {
         Ok("/tmp/report.pdf")
     );
     assert_eq!(
-        normalize_file_path("file:///C:/Users/demo/a.txt").as_deref(),
-        Ok("C:/Users/demo/a.txt")
+        normalize_file_path("file:///C:/Files/demo/a.txt").as_deref(),
+        Ok("C:/Files/demo/a.txt")
     );
     assert_eq!(
         validate_file_path("file:///tmp/../etc/passwd"),

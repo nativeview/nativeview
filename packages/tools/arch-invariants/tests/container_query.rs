@@ -169,7 +169,8 @@ fn scene_consumers_read_style_only_through_the_cascade() {
     /// fold, or is a known bypass tracked in `docs/BACKLOG.md`.
     const BASE_STYLE_ROW_READS: &[(&str, usize)] = &[
         // Seeds every bypass-free fold inside `StyleCascade` (split into `style_cascade/`).
-        ("packages/core/layout/src/scene/style_cascade/mod.rs", 11),
+        ("packages/core/layout/src/scene/style_cascade/mod.rs", 9),
+        ("packages/core/layout/src/scene/style_cascade/content_box.rs", 2),
         ("packages/core/layout/src/scene/style_cascade/borders.rs", 2),
         ("packages/core/layout/src/scene/style_cascade/effective_box.rs", 1),
         // `SemanticStyleOracle::visibility` default static fallback (moved in `432366520d`).

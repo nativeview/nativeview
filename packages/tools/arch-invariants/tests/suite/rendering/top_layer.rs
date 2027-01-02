@@ -41,8 +41,8 @@ fn effective_display_and_top_layer_have_one_definition() {
             let resolves = line.contains("if let Some(")
                 && (line.contains("get_prop(Layout::DISPLAY)")
                     || line.contains("get_prop(NvLayout::DISPLAY)"));
-            if resolves && path != "packages/core/layout/src/scene/style_cascade/mod.rs" {
-                display_resolvers.push(format!("{path}:{}", i + 1));
+            if resolves {
+                display_resolvers.push((path.clone(), i + 1));
             }
         }
         if text.contains("fn topmost_open_modal") {
@@ -50,8 +50,8 @@ fn effective_display_and_top_layer_have_one_definition() {
         }
     }
     assert!(
-        display_resolvers.is_empty(),
-        "[INV:top-layer-single-definition] effective display resolved outside the shared cascade: {display_resolvers:?}"
+        matches!(&*display_resolvers, [(path, _)] if path == "packages/core/layout/src/scene/style_cascade/effective_box.rs"),
+        "[INV:top-layer-single-definition] effective display resolved outside the shared cascade, or twice: {display_resolvers:?}"
     );
     assert_eq!(
         modal_definitions,

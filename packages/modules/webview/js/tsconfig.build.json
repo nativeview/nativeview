@@ -19,6 +19,7 @@
     "../web/js/host.js",
     "../web/js/frame.js",
     "../web/js/policy.js",
-    "../web/js/nv_webview_policy.generated.js"
+    "../web/js/nv_webview_policy.generated.js",
+    "../web/js/nv_webview_embed_policy.generated.js"
   ]
 }

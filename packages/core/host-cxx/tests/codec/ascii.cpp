@@ -73,15 +73,15 @@ void test_locale_independence() {
 
 void test_join_path_with_sep() {
   // POSIX (`sep == '/'`): literal trailing `\` preserved, roots preserved, no double `/`.
-  CHECK(join_path_with_sep("/home/user", "app", '/') == "/home/user/app");
-  CHECK(join_path_with_sep("/home/user///", "app", '/') == "/home/user/app");
-  CHECK(join_path_with_sep("/home/user/", "/app", '/') == "/home/user/app");
-  CHECK(join_path_with_sep("/home/user\\", "app", '/') == "/home/user\\/app");
+  CHECK(join_path_with_sep("/srv/files", "app", '/') == "/srv/files/app");
+  CHECK(join_path_with_sep("/srv/files///", "app", '/') == "/srv/files/app");
+  CHECK(join_path_with_sep("/srv/files/", "/app", '/') == "/srv/files/app");
+  CHECK(join_path_with_sep("/srv/files\\", "app", '/') == "/srv/files\\/app");
   CHECK(join_path_with_sep("/", "app", '/') == "/app");
   CHECK(join_path_with_sep("/", "/app", '/') == "/app");
   CHECK(join_path_with_sep("///", "///app", '/') == "/app");
-  CHECK(join_path_with_sep("/home/user", "", '/') == "/home/user");
-  CHECK(join_path_with_sep("/home/user", "///", '/') == "/home/user");
+  CHECK(join_path_with_sep("/srv/files", "", '/') == "/srv/files");
+  CHECK(join_path_with_sep("/srv/files", "///", '/') == "/srv/files");
   CHECK(join_path_with_sep("", "app", '/') == "app");
   CHECK(join_path_with_sep("", "/app", '/') == "/app");
   CHECK(join_path_with_sep("", "", '/') == "");
