@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Words in a Paragraph Tell Their Size and Their Place on the Web
+
+- **`on_layout`, `on_resize` and `use_node_rect`** (`nativeview-backend-web`) of a text that runs in the lines of another one: they gave a width and a height of 0, and nothing when the words moved to another line. Now they give the box around all lines of the words. They tell of a new place when the paragraph gets narrower or wider, and when the text before the words changes, also if the paragraph keeps its size. As for every box, scrolling and transforms do not count.
+
 ## A View Can Be Shown in Another Place of the App
 
 - **`PortalTarget` and `Portal`** (`nativeview-view`): a part of an app offers a place under a `PortalKey`, and whatever is declared with the same key anywhere on the surface appears there. The view keeps the contexts, the theme and the lifetime of where it is declared. Focus, reading order and events follow the place where it is shown. The page from the server already has it there.

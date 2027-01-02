@@ -7,8 +7,10 @@
 //! (zero DOM attribute/dataset reads), extracts border-box `(width, height)` from
 //! `entry.border_box_size()` with `entry.content_rect()` fallback, and reads
 //! `getBoundingClientRect()` **only** for `LayoutEvent::Layout` subscribers (`LayoutEvent::Resize`
-//! and `LayoutEvent::Visibility` perform zero `getBoundingClientRect` calls).
+//! and `LayoutEvent::Visibility` perform zero `getBoundingClientRect` calls). Text in the lines of a
+//! paragraph is the exception: no observer knows its size (`inline`).
 
+mod inline;
 mod origins;
 mod visibility;
 
@@ -28,6 +30,7 @@ use crate::events::layout_tracker::{
 use crate::events::{EventSinks, WebEventState};
 use crate::wasm::held_scroll::ScrollMetrics;
 
+use inline::InlineNodes;
 use origins::ContentOrigins;
 pub(crate) use visibility::ShownWhen;
 use visibility::VisibilityDomObserver;
@@ -58,6 +61,7 @@ impl ResizeBatchScratch {
 struct SharedObserverState {
     map: LayoutObservationMap<web_sys::Element>,
     element_to_id: Option<js_sys::WeakMap>,
+    inline: InlineNodes,
     scratch: ResizeBatchScratch,
 }
 
@@ -138,7 +142,7 @@ impl LayoutObserver {
         let Ok(mut shared) = self.shared.try_borrow_mut() else {
             return;
         };
-        let SharedObserverState { map, element_to_id, .. } = &mut *shared;
+        let SharedObserverState { map, element_to_id, inline, .. } = &mut *shared;
         let mut ops = DomResizeOps {
             mount_root: self.mount_root.as_ref(),
             sinks: self.sinks.as_ref(),
@@ -146,8 +150,10 @@ impl LayoutObserver {
             flush_scheduled: &self.flush_scheduled,
             active: &mut self.active,
             element_to_id,
+            inline,
         };
         map.sync(&mut ops, store, changes, state, retagged, live_elements);
+        inline.read_again(self.mount_root.as_ref(), changes);
     }
 
     /// Re-evaluates style-driven visibility transitions when viewport/media/interaction changed
@@ -171,7 +177,7 @@ impl LayoutObserver {
         cancel_pending_flush(&self.flush_scheduled);
         self.visibility.clear();
         if let Ok(mut shared) = self.shared.try_borrow_mut() {
-            let SharedObserverState { map, element_to_id, .. } = &mut *shared;
+            let SharedObserverState { map, element_to_id, inline, .. } = &mut *shared;
             let mut ops = DomResizeOps {
                 mount_root: self.mount_root.as_ref(),
                 sinks: self.sinks.as_ref(),
@@ -179,6 +185,7 @@ impl LayoutObserver {
                 flush_scheduled: &self.flush_scheduled,
                 active: &mut self.active,
                 element_to_id,
+                inline,
             };
             map.clear(&mut ops);
         } else {
@@ -202,6 +209,7 @@ struct DomResizeOps<'a> {
     flush_scheduled: &'a Rc<Cell<bool>>,
     active: &'a mut Option<ActiveResizeObserver>,
     element_to_id: &'a mut Option<js_sys::WeakMap>,
+    inline: &'a mut InlineNodes,
 }
 
 impl LayoutObserverOps for DomResizeOps<'_> {
@@ -242,6 +250,7 @@ impl LayoutObserverOps for DomResizeOps<'_> {
         cancel_pending_flush(self.flush_scheduled);
         *self.active = None;
         *self.element_to_id = None;
+        *self.inline = InlineNodes::default();
     }
 
     fn observe(&mut self, id: NodeId, el: &web_sys::Element) {
@@ -298,9 +307,6 @@ fn handle_resize_entries(
     entries: &js_sys::Array,
 ) {
     let len = entries.length();
-    if len == 0 {
-        return;
-    }
 
     // Reuse persistent scratch buffers across resize batches (zero warm allocations).
     let mut scratch = {
@@ -311,7 +317,7 @@ fn handle_resize_entries(
         }
         let mut s = std::mem::take(&mut guard.scratch);
         s.clear();
-        let SharedObserverState { map, element_to_id, .. } = &mut *guard;
+        let SharedObserverState { map, element_to_id, inline, .. } = &mut *guard;
         let Some(id_map) = element_to_id.as_ref() else {
             guard.scratch = s;
             return;
@@ -343,6 +349,9 @@ fn handle_resize_entries(
                 continue;
             }
             let (raw_w, raw_h) = extract_entry_size(&entry);
+            if inline.takes(id, &target, (raw_w, raw_h)) {
+                continue;
+            }
             if let Some((w, h)) = map.record_measurement(id, raw_w, raw_h) {
                 s.resized.insert(id, (w, h, want_layout, want_resize));
                 if (want_layout || want_resize) && state.listens::<Scroll>(id, ScrollEvent::Scroll) {
@@ -350,13 +359,19 @@ fn handle_resize_entries(
                 }
             }
         }
-        if s.resized.is_empty() {
+        if !inline.is_empty() && inline.read(map, &ContentOrigins::new(mount_root), &mut s) {
+            schedule_flush(mount_root, sinks, shared, flush_scheduled);
+        }
+        if s.resized.is_empty() && s.measured.is_empty() {
             guard.scratch = s;
             return;
         }
         // Whatever changed its size may have moved the others: a node keeps its size when the one
         // above it grows, so the browser reports nothing for it.
-        s.positioned.extend(map.positioned().map(|(id, el, size)| (id, el.clone(), size)));
+        if !s.resized.is_empty() {
+            let boxes = map.positioned().filter(|&(id, ..)| !inline.contains(id));
+            s.positioned.extend(boxes.map(|(id, el, size)| (id, el.clone(), size)));
+        }
         s
     };
 
@@ -394,24 +409,49 @@ fn handle_resize_entries(
         sinks.queue_scroll(node, metrics);
     }
 
+    let told = !(scratch.batch.is_empty() && scratch.resized.is_empty());
     scratch.clear();
     if let Ok(mut guard) = shared.try_borrow_mut() {
         guard.scratch = scratch;
     }
-
-    // Defer the host flush out of Blink's `ResizeObserver` delivery pass into a single coalesced
-    // macrotask (`setTimeout(0)`). Synchronous DOM writes inside a `ResizeObserver` callback mutate
-    // sibling observed cells at the same tree depth (e.g. the rows of a table) and trigger browser
-    // `ResizeObserver loop completed with undelivered notifications` warnings; queueing the events
-    // immediately ensures any intervening user/scroll event drains them together, and the coalesced
-    // macrotask flushes before the next animation frame without losing anchor lock or frame latency.
-    if !flush_scheduled.replace(true) {
-        let owner_key = Rc::as_ptr(flush_scheduled) as usize;
-        let flush_flag = Rc::clone(flush_scheduled);
-        let on_event = Rc::clone(&sinks.on_event);
-        crate::microtask::enqueue_macrotask(owner_key, move || {
-            flush_flag.set(false);
-            crate::events::notify_event(&on_event);
-        });
+    if told {
+        schedule_flush(mount_root, sinks, shared, flush_scheduled);
     }
+}
+
+/// Defers the host flush out of Blink's `ResizeObserver` delivery pass into a single coalesced
+/// macrotask (`setTimeout(0)`). Synchronous DOM writes inside a `ResizeObserver` callback mutate
+/// sibling observed cells at the same tree depth (e.g. the rows of a table) and trigger browser
+/// `ResizeObserver loop completed with undelivered notifications` warnings; queueing the events
+/// immediately ensures any intervening user/scroll event drains them together, and the coalesced
+/// macrotask flushes before the next animation frame without losing anchor lock or frame latency.
+fn schedule_flush(
+    mount_root: &web_sys::Element,
+    sinks: &EventSinks,
+    shared: &Rc<RefCell<SharedObserverState>>,
+    flush_scheduled: &Rc<Cell<bool>>,
+) {
+    if flush_scheduled.replace(true) {
+        return;
+    }
+    let owner_key = Rc::as_ptr(flush_scheduled) as usize;
+    let (root, sinks, flush_scheduled) = (mount_root.clone(), sinks.clone(), Rc::clone(flush_scheduled));
+    // Weak: the state owns an observer that this makes.
+    let shared = Rc::downgrade(shared);
+    crate::microtask::enqueue_macrotask(owner_key, move || {
+        flush_scheduled.set(false);
+        let on_event = Rc::clone(&sinks.on_event);
+        if let Some(state) = shared.upgrade()
+            && let Ok(mut state) = state.try_borrow_mut()
+        {
+            state.inline.watch_blocks(&root.clone(), || {
+                Closure::new(move |_: js_sys::Array| {
+                    if let Some(shared) = shared.upgrade() {
+                        handle_resize_entries(&root, &sinks, &shared, &flush_scheduled, &js_sys::Array::new());
+                    }
+                })
+            });
+        }
+        crate::events::notify_event(&on_event);
+    });
 }
