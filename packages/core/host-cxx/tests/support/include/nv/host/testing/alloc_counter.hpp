@@ -29,7 +29,14 @@
 #endif
 
 #if NV_HOST_TEST_HAS_ASAN
+#if defined(__has_include) && __has_include(<sanitizer/allocator_interface.h>)
 #include <sanitizer/allocator_interface.h>
+#else
+// GCC's libsanitizer exports the hook symbol in libasan without installing allocator_interface.h.
+extern "C" int __sanitizer_install_malloc_and_free_hooks(
+    void (*malloc_hook)(const volatile void*, size_t),
+    void (*free_hook)(const volatile void*));
+#endif
 #endif
 
 namespace nv::host::testing {
