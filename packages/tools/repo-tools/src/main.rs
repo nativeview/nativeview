@@ -95,6 +95,17 @@ enum Wasm {
     /// Pack a `wasm-bindgen --target web` bundle via `nativeview-web-pack` (oxc flatten/minify,
     /// wasm-opt, xxh64 content hashing, `.br`/`.gz`/`.dcb`, step cache, and manifests).
     Pack(Box<WasmPackCliArgs>),
+    /// Explicitly collect expired owned bundle generations inside `<dir>/nv-bundles/`.
+    Collect {
+        /// Published bundle root directory containing `manifest.json` and `nv-bundles/`.
+        dir: PathBuf,
+        /// Number of prior generations to retain alongside the live manifest generation.
+        #[arg(long, default_value_t = 2)]
+        keep_previous: usize,
+        /// Minimum age in seconds before an old generation may be removed.
+        #[arg(long, default_value_t = 1800)]
+        min_age_secs: u64,
+    },
 }
 
 #[cfg(feature = "web-pack")]
@@ -444,6 +455,10 @@ fn run(cmd: Cmd) -> Res<()> {
                 asset_dirs,
                 publish_to,
             })
+        }
+        #[cfg(feature = "web-pack")]
+        Cmd::Wasm(Wasm::Collect { dir, keep_previous, min_age_secs }) => {
+            dev::wasm_pack::collect(&dir, keep_previous, min_age_secs)
         }
         Cmd::Wasip2E2e { component } => dev::wasip2_e2e::run(&component),
         Cmd::SpecCrates { all_sdk } => {

@@ -68,7 +68,7 @@ export async function runKitchenSinkAndStudioViewSuites({ cdp, baseUrl }) {
   );
   if (!assetCheck?.ok || !assetCheck.body?.includes("<svg")) {
     throw new Error(
-      `Expected staged Kitchen Sink asset at ${assetCheck?.url || "pkg/kitchen-sink/<hash>/assets/icons/house.svg"} (got status=${assetCheck?.status})`
+      `Expected staged Kitchen Sink asset at ${assetCheck?.url || "pkg/kitchen-sink/nv-bundles/<hash>/assets/icons/house.svg"} (got status=${assetCheck?.status})`
     );
   }
 

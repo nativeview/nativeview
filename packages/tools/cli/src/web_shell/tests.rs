@@ -50,21 +50,21 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_preserves_existing_
 
     let staged1 = StagedWebShellBundle::from_stage_dir(stage1.clone()).unwrap();
     let published1 = publish_staged_bundle(staged1, &out_dir).unwrap();
-    assert_eq!(published1, out_dir.join(&h1));
-    assert!(!stage1.exists(), "staging dir moved into out_dir/<hash>");
+    assert_eq!(published1, out_dir.join("nv-bundles").join(&h1));
+    assert!(!stage1.exists(), "staging dir moved into out_dir/nv-bundles/<hash>");
     assert!(published1.join("nativeview_web_shell.js").is_file());
     assert!(published1.join("nativeview_web_shell_bg.wasm").is_file());
     let manifest1: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out_dir.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(
         manifest1["js"].as_str(),
-        Some(format!("{h1}/nativeview_web_shell.js").as_str())
+        Some(format!("nv-bundles/{h1}/nativeview_web_shell.js").as_str())
     );
 
     // Re-publishing an identical hash is idempotent and removes the duplicate stage dir.
     let staged_dup = StagedWebShellBundle::from_stage_dir(stage2.clone()).unwrap();
     let published_dup = publish_staged_bundle(staged_dup, &out_dir).unwrap();
-    assert_eq!(published_dup, out_dir.join(&h1));
+    assert_eq!(published_dup, out_dir.join("nv-bundles").join(&h1));
     assert!(!stage2.exists(), "duplicate stage dir cleaned up");
 
     // Publishing a new hash atomically updates manifest.json while keeping prior generations and foreign entries.
@@ -78,10 +78,10 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_preserves_existing_
     assert_ne!(h1, h3);
 
     let published3 = publish_staged_bundle(staged3, &out_dir).unwrap();
-    assert_eq!(published3, out_dir.join(&h3));
+    assert_eq!(published3, out_dir.join("nv-bundles").join(&h3));
     assert!(published3.join("nativeview_web_shell.js").is_file());
     assert!(
-        out_dir.join(&h1).join("nativeview_web_shell.js").is_file(),
+        out_dir.join("nv-bundles").join(&h1).join("nativeview_web_shell.js").is_file(),
         "prior generation must stay intact after manifest.json update"
     );
     assert_eq!(fs::read_to_string(out_dir.join("index.html")).unwrap(), "<html>keep</html>");
@@ -94,7 +94,7 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_preserves_existing_
         serde_json::from_str(&fs::read_to_string(out_dir.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(
         manifest3["wasm"].as_str(),
-        Some(format!("{h3}/nativeview_web_shell_bg.wasm").as_str())
+        Some(format!("nv-bundles/{h3}/nativeview_web_shell_bg.wasm").as_str())
     );
 
     let _ = fs::remove_dir_all(&root);
@@ -134,7 +134,7 @@ fn real_build_web_shell_dev_bundle_stages_and_publishes_into_temp_out_dir() {
 
     let published =
         publish_staged_bundle(staged, &out_dir).expect("publish_staged_bundle must succeed");
-    assert_eq!(published, out_dir.join(&expected_hash));
+    assert_eq!(published, out_dir.join("nv-bundles").join(&expected_hash));
     assert!(
         published.join("nativeview_web_shell.js").is_file(),
         "expected JS glue in {}",
@@ -153,11 +153,11 @@ fn real_build_web_shell_dev_bundle_stages_and_publishes_into_temp_out_dir() {
         serde_json::from_str(&manifest_raw).expect("parse manifest.json");
     assert_eq!(
         manifest["js"].as_str(),
-        Some(format!("{expected_hash}/nativeview_web_shell.js").as_str())
+        Some(format!("nv-bundles/{expected_hash}/nativeview_web_shell.js").as_str())
     );
     assert_eq!(
         manifest["wasm"].as_str(),
-        Some(format!("{expected_hash}/nativeview_web_shell_bg.wasm").as_str())
+        Some(format!("nv-bundles/{expected_hash}/nativeview_web_shell_bg.wasm").as_str())
     );
     assert!(
         stale_dir.join("old.js").is_file(),

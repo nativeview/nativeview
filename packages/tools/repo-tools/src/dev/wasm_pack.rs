@@ -3,12 +3,14 @@
 //! per-file hashing, pure-Rust `.br`/`.gz`/`.dcb` compression, step caching, and manifests).
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use nativeview_web_pack::dictionary::DEFAULT_DICTIONARY_HISTORY_LIMIT;
 use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
 use nativeview_web_pack::publish::{
-    ShellBundleEntries, StageDirGuard, StagedWebBundle, copy_regular_tree, publish_staged_bundle,
+    BUNDLES_DIR, CollectPolicy, ShellBundleEntries, StageDirGuard, StagedWebBundle,
+    collect_old_bundles, copy_regular_tree, publish_staged_bundle,
 };
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
 use serde_json::json;
@@ -34,8 +36,28 @@ pub struct WasmPackArgs {
     /// Optional bundle-local static asset directories copied into `<out>/assets/` before publish.
     pub asset_dirs: Vec<PathBuf>,
     /// When set, packs and stages assets into a fresh temp directory and atomically publishes
-    /// `<publish_to>/<hash>/` + `<publish_to>/manifest.json` via `nativeview_web_pack::publish`.
+    /// `<publish_to>/nv-bundles/<hash>/` + `<publish_to>/manifest.json` via `nativeview_web_pack::publish`.
     pub publish_to: Option<PathBuf>,
+}
+
+/// Explicitly reclaims expired owned bundle generations inside `<dir>/nv-bundles/` under the
+/// exclusive publish lock.
+pub fn collect(dir: &Path, keep_previous: usize, min_age_secs: u64) -> Res<()> {
+    let report = collect_old_bundles(
+        dir,
+        CollectPolicy {
+            keep_previous,
+            min_age: Duration::from_secs(min_age_secs),
+        },
+    )
+    .or_else(fail)?;
+    println!(
+        "==> collected {} old bundle generation(s) in {}/{BUNDLES_DIR} (freed {} bytes)",
+        report.removed_dirs,
+        dir.display(),
+        report.freed_bytes
+    );
+    Ok(())
 }
 
 /// Runs `nativeview-web-pack` for repository web bundles (e.g. `hosts/web-shell/build.sh`).
@@ -280,12 +302,12 @@ export default async function init(u) {
         let js_rel = m["js"].as_str().expect("js");
         let wasm_rel = m["wasm"].as_str().expect("wasm");
         let assets_rel = m["assets"].as_str().expect("assets");
-        assert!(js_rel.starts_with(&format!("{hash}/dist/")));
-        assert!(wasm_rel.starts_with(&format!("{hash}/dist/")));
-        assert_eq!(assets_rel, format!("{hash}/assets"));
+        assert!(js_rel.starts_with(&format!("{BUNDLES_DIR}/{hash}/dist/")));
+        assert!(wasm_rel.starts_with(&format!("{BUNDLES_DIR}/{hash}/dist/")));
+        assert_eq!(assets_rel, format!("{BUNDLES_DIR}/{hash}/assets"));
         assert!(publish_dir.join(js_rel).is_file());
         assert!(publish_dir.join(wasm_rel).is_file());
-        assert!(publish_dir.join(hash).join("assets.manifest.json").is_file());
+        assert!(publish_dir.join(BUNDLES_DIR).join(hash).join("assets.manifest.json").is_file());
         assert_eq!(
             fs::read_to_string(publish_dir.join(assets_rel).join("icons/house.svg")).unwrap(),
             "<svg>home</svg>"
