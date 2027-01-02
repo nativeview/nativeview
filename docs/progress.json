@@ -1444,6 +1444,18 @@
         "summary": "Standalone nv.image table (7 words), nv.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache on AsyncResourceState + ResourceWorkerPool with pure-Rust PNG/data-URI decoders and the process-wide image_decoders() / AssetSourceChain::global() seams, split nv_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nativeview-image-skia, nativeview-image-web), verified Apple UIKit/AppKit + SwiftUI leaves (NvAppleImagePlugin, NvImagePaintComponent, NvImageCache in standard-swift), Android Views (NvImageAndroidComponent + NvBitmapCache + JNI), Jetpack Compose (NvImageComposeComponent), Flutter (NvImageTablePainter + NvSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nv::image_{gtk,qt,windows}, live Direct2D/MSVC /W4 /WX verified on Windows)."
       },
       {
+        "id": "ink",
+        "category": "media",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {},
+        "disposition": "keep-and-harden",
+        "summary": "Pure-Rust freehand ink data model, zero-lag tip smoothing, pressure/velocity variable-width outlines with round ends and tap dots, incremental O(1) zero-alloc extend, coalesced pointer ingestion, palm rejection, undo/redo, trim/scale-to-box, time replay, SvgPathCmd/CanvasPainter/SVG export, and versioned NVIK binary codec.",
+        "gaps": [
+          "SignaturePad UI component and multi-platform coalesced pointer forwarding still pending."
+        ]
+      },
+      {
         "id": "inspector",
         "category": "devtools",
         "level": "L3",

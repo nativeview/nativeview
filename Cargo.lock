@@ -7506,6 +7506,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-ink"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-canvas",
+ "nativeview-codec",
+ "nativeview-physics",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-inspector"
 version = "0.2.0"
 dependencies = [

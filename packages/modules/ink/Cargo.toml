@@ -1,0 +1,39 @@
+[package]
+name = "nativeview-ink"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Plain-data freehand ink strokes, zero-lag tip smoothing, pressure/speed variable-width outlines, undo/redo, time replay, SVG export, and versioned binary codec."
+keywords = ["nativeview", "ink", "signature", "stylus", "drawing"]
+categories = ["graphics", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["canvas"]
+canvas = ["dep:nativeview-canvas"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-canvas = { workspace = true, optional = true }
+nativeview-codec = { workspace = true }
+nativeview-physics = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "ink"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,32 @@
+---
+title: "Get started"
+type: how-to
+description: "Add nativeview-ink, route pointer events with coalesced samples, and paint outlines on canvas or SVG."
+order: 1
+---
+
+# Get started
+
+Add `nativeview-ink` to your crate dependencies. The default `canvas` feature enables painting onto a canvas painter; disable default features if you only need vector paths, SVG text, or binary storage.
+
+## Route pointer events
+
+Pass validated pointer events directly into `InkSession::handle_event`. It consumes every coalesced sample in chronological order, ignores secondary fingers while a stroke is active, suppresses resting palms next to a stylus, and skips out-of-order or non-finite samples.
+
+<LangOnly lang="rust">
+
+```rust file=../examples/signature.rs region=events
+```
+
+</LangOnly>
+
+## Render outlines
+
+Call `to_path_commands` on an outline to obtain closed vector contours for filled rendering. Call `InkDocument::paint_canvas` to draw directly onto a canvas painter.
+
+<LangOnly lang="rust">
+
+```rust file=../examples/signature.rs region=canvas
+```
+
+</LangOnly>

@@ -1,0 +1,33 @@
+---
+title: "Ink"
+type: how-to
+description: "Capture freehand ink strokes with coalesced pointer samples, variable-width outlines, undo/redo, time replay, SVG export, and versioned binary persistence."
+badge: "Rust-only"
+order: 0
+---
+
+# Ink
+
+Capture freehand strokes from mouse, touch, and stylus input as plain data. Interior points smooth jitter while the active tip stays at the exact input coordinate, stroke width follows pressure or movement speed, and outlines export as vector paths, SVG text, or compact versioned binary payloads.
+
+## Capture strokes and export
+
+Create an `InkSession` for your drawing area. Feed pointer samples through `begin` and `extend`. Commit with `end` to build an `InkDocument` you can trim, scale, replay, or save.
+
+<LangOnly lang="rust">
+
+```rust file=../examples/signature.rs region=capture
+```
+
+</LangOnly>
+
+## Undo, replay, and save
+
+Every committed stroke and clear call can be reversed with `undo` and `redo`. Use `replay_at` to reconstruct ink at any elapsed timestamp. Save and restore documents with `encode` and `decode`.
+
+<LangOnly lang="rust">
+
+```rust file=../examples/signature.rs region=replay_and_codec
+```
+
+</LangOnly>

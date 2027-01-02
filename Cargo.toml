@@ -203,6 +203,7 @@ members = [
     "packages/modules/image/svg",
     "packages/modules/image/tui",
     "packages/modules/image/web",
+    "packages/modules/ink",
     "packages/modules/inspector",
     "packages/modules/inspector/skia",
     "packages/modules/inspector/web",
