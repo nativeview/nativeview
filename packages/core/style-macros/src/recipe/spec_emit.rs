@@ -1,10 +1,5 @@
-//! Per-slot variant-specialized `StyleSpec` emitter for standalone `recipe!` definitions.
-//!
-//! When a slot's affecting variant axes have at most [`MAX_SPECIALIZED_COMBOS`] combinations,
-//! each `(slot, variant_combo)` lowers via [`compile_tw_layers`] into a single
-//! `StyleSpec::Static` or `xxh64`-keyed `StyleSpec::themed(id, fn)` — eliminating intermediate
-//! `StyleSpec::Dynamic` `Arc` closures and giving every variant combination its own deterministic,
-//! collision-free `ThemeStyleCache` key with zero heap allocations on `resolve_specs`.
+//! Specialize slot selection at compile time. Each literal carries the set of combinations
+//! that use it, so the lowerer can share its setters without reordering writes.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,13 +7,13 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Ident, LitStr};
 
-use nativeview_style_lower::compile_tw_layers;
+use nativeview_style_lower::compile_tw_variants;
 
 use super::emit::{emit_single_slot_spec_stmts, emit_slot_fallback_stmts, AxisMeta};
 use super::parse::{RecipeDef, RecipeMode, VariantCondition, VariantKey};
 
 /// Upper bound on Cartesian variant combinations per slot before falling back to layer merging.
-const MAX_SPECIALIZED_COMBOS: usize = 64;
+const MAX_SPECIALIZED_COMBOS: usize = u64::BITS as usize;
 
 #[derive(Clone)]
 enum AxisBranch {
@@ -269,11 +264,6 @@ fn try_emit_specialized_slot(
         return Ok(None);
     }
 
-    if affecting.is_empty() {
-        let lits = collect_active_lits_for_combo(def, slot, &[], &[], axis_map);
-        return Ok(Some(compile_tw_layers(&lits, def.records)?));
-    }
-
     let mut combos: Vec<Vec<&AxisBranch>> = vec![Vec::with_capacity(affecting.len())];
     for dom in &domains {
         let mut next = Vec::with_capacity(combos.len() * dom.len());
@@ -287,10 +277,13 @@ fn try_emit_specialized_slot(
         combos = next;
     }
 
+    let layers = slot_layers(def, slot, &affecting, &combos, axis_map);
+    let (builders, specs) = compile_tw_variants(&layers, total, def.records)?;
+    if affecting.is_empty() {
+        return Ok(Some(quote! { { #builders #(#specs)* } }));
+    }
     let mut arms = Vec::with_capacity(combos.len());
-    for combo in &combos {
-        let lits = collect_active_lits_for_combo(def, slot, &affecting, combo, axis_map);
-        let spec_ts = compile_tw_layers(&lits, def.records)?;
+    for (combo, spec_ts) in combos.iter().zip(specs) {
         let pats: Vec<TokenStream> = affecting
             .iter()
             .zip(combo.iter())
@@ -312,11 +305,12 @@ fn try_emit_specialized_slot(
         quote! { (#(props.#fields,)*) }
     };
 
-    Ok(Some(quote! {
+    Ok(Some(quote! {{
+        #builders
         match #scrutinee {
             #(#arms,)*
         }
-    }))
+    }}))
 }
 
 fn collect_affecting_axes(
@@ -406,55 +400,47 @@ fn axis_domain(def: &RecipeDef, axis: &AxisMeta, axis_idx: usize) -> Vec<AxisBra
     branches
 }
 
-fn collect_active_lits_for_combo<'a>(
+fn slot_layers<'a>(
     def: &'a RecipeDef,
     slot: &Ident,
     affecting: &[usize],
-    combo: &[&AxisBranch],
+    combos: &[Vec<&AxisBranch>],
     axis_map: &BTreeMap<String, usize>,
-) -> Vec<&'a LitStr> {
-    let mut active = Vec::new();
-
-    // 1. Base classes
-    for sc in &def.base {
-        if sc.slot == *slot {
-            active.push(&sc.class_lit);
+) -> Vec<(&'a LitStr, u64)> {
+    let mask = |matches: &dyn Fn(&[&AxisBranch]) -> bool| {
+        combos.iter().enumerate().fold(0, |bits, (i, combo)| {
+            bits | (u64::from(matches(combo)) << i)
+        })
+    };
+    let mut layers = Vec::new();
+    let mut add = |styles: &'a [super::parse::SlotClass], bits| {
+        for sc in styles {
+            if sc.slot == *slot && bits != 0 {
+                layers.push((&sc.class_lit, bits));
+            }
         }
-    }
-
-    // 2. Variant arm classes
+    };
+    add(&def.base, mask(&|_| true));
     for (pos, &axis_idx) in affecting.iter().enumerate() {
-        let br = combo[pos];
         for arm in &def.variants[axis_idx].arms {
-            if br.matches_key(&arm.key) {
-                for sc in &arm.styles {
-                    if sc.slot == *slot {
-                        active.push(&sc.class_lit);
-                    }
-                }
-            }
+            add(&arm.styles, mask(&|combo| combo[pos].matches_key(&arm.key)));
         }
     }
-
-    // 3. Compound variants
+    let conditions = |when: &[VariantCondition]| {
+        mask(&|combo| when_matches(when, affecting, combo, axis_map))
+    };
     for cv in &def.compound_variants {
-        if when_matches(&cv.when, affecting, combo, axis_map) {
-            for sc in &cv.styles {
-                if sc.slot == *slot {
-                    active.push(&sc.class_lit);
-                }
+        add(&cv.styles, conditions(&cv.when));
+    }
+    for cs in &def.compound_slots {
+        if cs.slots.iter().any(|s| s == slot) {
+            let bits = conditions(&cs.when);
+            if bits != 0 {
+                layers.push((&cs.class_lit, bits));
             }
         }
     }
-
-    // 4. Compound slots
-    for cs in &def.compound_slots {
-        if cs.slots.iter().any(|s| s == slot) && when_matches(&cs.when, affecting, combo, axis_map) {
-            active.push(&cs.class_lit);
-        }
-    }
-
-    active
+    layers
 }
 
 fn when_matches(
@@ -475,4 +461,41 @@ fn when_matches(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recipe::emit::build_axis_meta;
+
+    #[test]
+    fn one_builder_for_all_64_combinations_including_compounds() {
+        let mut def: RecipeDef = syn::parse_quote! {
+            struct Field {
+                slots: { root },
+                base: { root: "text-sm hover:bg-primary" },
+                variants: {
+                    a: bool { true => { root: "opacity-50" } },
+                    b: bool { true => { root: "p-1" } },
+                    c: bool { true => { root: "p-2" } },
+                    d: bool { true => { root: "p-3" } },
+                    e: bool { true => { root: "p-4" } },
+                    f: bool { true => { root: "p-5" } },
+                },
+                compound_variants: [
+                    { when: { a: true, f: true }, styles: { root: "text-lg" } },
+                ],
+            }
+        };
+        let axes: Vec<_> = def.variants.iter().map(|v| build_axis_meta(&def, v).unwrap()).collect();
+        let indices = axes.iter().enumerate().map(|(i, a)| (a.name.to_string(), i)).collect();
+        let root = syn::parse_quote!(root);
+        for records in [false, true] {
+            def.records = records;
+            let code = try_emit_specialized_slot(&def, &root, &axes, &indices)
+                .unwrap().unwrap().to_string();
+            assert_eq!(code.matches("TypedStyle :: new").count(), 1);
+            assert_eq!(code.matches("write_at").count(), if records { 8 } else { 0 });
+        }
+    }
 }

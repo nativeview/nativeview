@@ -46,7 +46,7 @@ pub(crate) fn can_const_pack_classes(
 
 /// Emits a zero-`OnceLock`, zero-`Arc` `StyleSpec::ConstPacked(&__NV_PACKED)` block from one or
 /// more ordered class layers (e.g. a single `tw!` string or a `recipe!` variant arm).
-pub(super) fn emit_const_packed_spec(layers: &[Layer], records: bool) -> syn::Result<TokenStream> {
+pub(super) fn emit_const_packed_spec(layers: &[&Layer], records: bool) -> syn::Result<TokenStream> {
     let Some(mut packed) = const_packed_style(layers)? else {
         return Ok(quote! { ::nativeview_style::StyleSpec::Empty });
     };
@@ -73,7 +73,7 @@ pub(super) fn emit_const_packed_spec(layers: &[Layer], records: bool) -> syn::Re
 }
 
 /// The `ConstPackedStyle` that `layers` make together, or `None` when no class of them can apply.
-fn const_packed_style(layers: &[Layer]) -> syn::Result<Option<TokenStream>> {
+fn const_packed_style(layers: &[&Layer]) -> syn::Result<Option<TokenStream>> {
     let ms = quote! { ::nativeview_style::__macro_support };
     let mut builder = quote! { #ms::ConstStyleBuilder::new() };
     let mut emitted_any = false;
