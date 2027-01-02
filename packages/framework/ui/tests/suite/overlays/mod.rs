@@ -10,11 +10,7 @@ mod close_request;
 mod drawer_and_rounded_screen;
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 mod command_palette;
-#[cfg(all(feature = "overlays", not(target_arch = "wasm32")))]
-mod focus_ring_outline;
-#[cfg(feature = "overlays")]
-mod focus_on_a_whole;
-mod focus_trap_roving;
+mod focus;
 #[cfg(feature = "overlays")]
 mod key_parity;
 #[cfg(feature = "overlays")]

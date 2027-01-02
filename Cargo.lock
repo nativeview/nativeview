@@ -4983,6 +4983,7 @@ dependencies = [
  "nativeview-canvas",
  "nativeview-canvas-skia",
  "nativeview-codegen",
+ "nativeview-compositor",
  "nativeview-edit",
  "nativeview-engine",
  "nativeview-hash",
@@ -4997,6 +4998,8 @@ dependencies = [
  "nativeview-rpc",
  "nativeview-runtime",
  "nativeview-server",
+ "nativeview-shader",
+ "nativeview-shader-skia",
  "nativeview-shortcuts",
  "nativeview-store",
  "nativeview-style",
@@ -5011,6 +5014,7 @@ dependencies = [
  "nativeview-workspace-hack",
  "serde",
  "serde_json",
+ "skia-safe",
  "taffy",
  "toml",
 ]
@@ -8822,7 +8826,6 @@ dependencies = [
 name = "nativeview-shader-skia"
 version = "0.2.0"
 dependencies = [
- "criterion",
  "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-engine",

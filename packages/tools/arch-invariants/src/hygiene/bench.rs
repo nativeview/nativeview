@@ -164,6 +164,7 @@ pub struct BenchAllocReport {
 /// so the publishable crate stays free of `nativeview-test-support` in its `[[bench]]` targets.
 const CENTRALIZED_CRATE_BENCHES: &[(&str, &str)] = &[
     ("packages/framework/http-wasip2", "packages/tools/bench/benches/http_wasip2.rs"),
+    ("packages/modules/shader/skia", "packages/tools/bench/benches/skia/shader.rs"),
     ("packages/tools/cli", "packages/tools/bench/benches/live_edits.rs"),
 ];
 

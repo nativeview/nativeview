@@ -10,13 +10,10 @@ fn main() {}
 nativeview_test_support::install_counting_allocator!();
 
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "bench/param_overrides.rs"]
 mod param_overrides;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "bench/projection.rs"]
 mod projection;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "bench/values.rs"]
 mod values;
 
 #[cfg(not(target_arch = "wasm32"))]

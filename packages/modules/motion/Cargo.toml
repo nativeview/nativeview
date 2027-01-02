@@ -64,10 +64,6 @@ nativeview-backend-skia = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
-name = "bench"
-harness = false
-
-[[bench]]
 name = "compositor_driver"
 harness = false
 required-features = ["compositor"]

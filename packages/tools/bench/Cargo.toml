@@ -27,6 +27,11 @@ nativeview-style = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 
 [dev-dependencies]
+nativeview-compositor = { workspace = true }
+nativeview-motion = { workspace = true, features = ["style", "view", "gestures", "compositor"] }
+nativeview-shader = { workspace = true }
+nativeview-shader-skia = { workspace = true }
+skia-safe = { workspace = true }
 nativeview-edit = { workspace = true }
 nativeview-codegen = { workspace = true }
 nativeview-host-services = { workspace = true }
@@ -92,8 +97,18 @@ path = "benches/skia/plugins.rs"
 harness = false
 
 [[bench]]
+name = "skia_shader"
+path = "benches/skia/shader.rs"
+harness = false
+
+[[bench]]
 name = "skia_gpu"
 path = "benches/skia/gpu.rs"
+harness = false
+
+[[bench]]
+name = "motion"
+path = "benches/motion/main.rs"
 harness = false
 
 [[bench]]

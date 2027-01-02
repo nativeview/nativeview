@@ -4,6 +4,8 @@
 //! Zed's host-bridged APIs (`LspSettings::for_worktree`, `worktree.which`,
 //! and `zed::current_platform`).
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
 use zed_extension_api::settings::LspSettings;
 use zed_extension_api::{self as zed, Command, LanguageServerId, Os, Result, Worktree};
 
