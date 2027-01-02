@@ -105,7 +105,7 @@ class GtkConformanceProbe final : public Suite::Probe {
          v = gtk_internal::view_at_or_above(gtk_widget_get_parent(v->widget))) {
       if (v->click == nullptr) continue;
       graphene_point_t in = GRAPHENE_POINT_INIT(x, y), local{};
-      (void)gtk_widget_compute_point(host_.host_widget(), v->widget, &in, &local);
+      if (!gtk_widget_compute_point(host_.host_widget(), v->widget, &in, &local)) continue;
       (void)host_.simulate_press(v->id, local.x, local.y);
       break;
     }

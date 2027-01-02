@@ -82,18 +82,21 @@ extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativ
   auto* fn = resolve_sym<int32_t (*)(const uint8_t*, size_t, uint64_t, uint64_t, uint8_t, uint8_t)>("nv_updater_report_platform_progress"); if (!fn) return -2;
   const char* u = id ? env->GetStringUTFChars(id, nullptr) : nullptr; const size_t n = id ? static_cast<size_t>(env->GetStringUTFLength(id)) : 0u;
   const int32_t rc = fn(reinterpret_cast<const uint8_t*>(u), n, static_cast<uint64_t>(dl), static_cast<uint64_t>(tot), has_tot ? 1u : 0u, is_delta ? 1u : 0u);
-  if (u) env->ReleaseStringUTFChars(id, u); return rc;
+  if (u) env->ReleaseStringUTFChars(id, u);
+  return rc;
 }
 extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeSetEmbeddedConfigJson(JNIEnv* env, jobject, jbyteArray b) {
   auto* fn = resolve_sym<int32_t (*)(const uint8_t*, size_t)>("nv_updater_set_embedded_config_json"); if (!fn) return -2;
   if (!b) return fn(nullptr, 0u);
   const jsize n = env->GetArrayLength(b); jbyte* p = n > 0 ? env->GetByteArrayElements(b, nullptr) : nullptr;
   const int32_t rc = fn(reinterpret_cast<const uint8_t*>(p), n > 0 ? static_cast<size_t>(n) : 0u);
-  if (p) env->ReleaseByteArrayElements(b, p, JNI_ABORT); return rc;
+  if (p) env->ReleaseByteArrayElements(b, p, JNI_ABORT);
+  return rc;
 }
 extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_updater_UpdaterNativeBridge_nativeSetDefaultDataDir(JNIEnv* env, jobject, jstring path) {
   auto* fn = resolve_sym<int32_t (*)(const uint8_t*, size_t)>("nv_updater_set_default_data_dir"); if (!fn) return -2;
   const char* u = path ? env->GetStringUTFChars(path, nullptr) : nullptr; const size_t n = path ? static_cast<size_t>(env->GetStringUTFLength(path)) : 0u;
   const int32_t rc = fn(reinterpret_cast<const uint8_t*>(u), n);
-  if (u) env->ReleaseStringUTFChars(path, u); return rc;
+  if (u) env->ReleaseStringUTFChars(path, u);
+  return rc;
 }

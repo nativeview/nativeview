@@ -45,7 +45,12 @@ QAccessible::Role qt_role(std::optional<uint8_t> role) noexcept {
     case NV_ARIA_ROLE_SCROLL_AREA:
     case NV_ARIA_ROLE_TAB_PANEL: return QAccessible::Pane;
     case NV_ARIA_ROLE_CHECKBOX: return QAccessible::CheckBox;
-    case NV_ARIA_ROLE_SWITCH: return QAccessible::Switch;
+    case NV_ARIA_ROLE_SWITCH:
+#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
+      return QAccessible::Switch;
+#else
+      return QAccessible::CheckBox;
+#endif
     case NV_ARIA_ROLE_RADIO: return QAccessible::RadioButton;
     case NV_ARIA_ROLE_SLIDER: return QAccessible::Slider;
     case NV_ARIA_ROLE_TAB: return QAccessible::PageTab;
