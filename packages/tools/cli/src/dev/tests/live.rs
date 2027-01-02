@@ -251,6 +251,26 @@ fn a_file_that_was_saved_during_a_build_is_built_again() {
         1
     );
     assert!(!app.live.has_failed());
+
+    // A same-length edit within the same coarse filesystem timestamp tick is still detected.
+    let same_len = moved.replace("p-4", "p-8");
+    assert_eq!(same_len.len(), moved.len());
+    app.write("page.rs", &moved);
+    let mtime = std::fs::metadata(app.path("page.rs")).unwrap().modified().unwrap();
+    let snapshot = Live::snapshot(&[app.dir.join("app/src")], &[], &[], &[]);
+    app.write("page.rs", &same_len);
+    std::fs::File::options()
+        .write(true)
+        .open(app.path("page.rs"))
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    app.live.adopt_snapshot(snapshot);
+    let why = app.save("page.rs", &same_len).unwrap_err();
+    assert!(
+        why.ends_with("page.rs was saved while the app was built"),
+        "{why}"
+    );
 }
 
 #[test]

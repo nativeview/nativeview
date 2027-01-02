@@ -14,11 +14,11 @@ fn hot_reload_helpers_cover_platform_paths_and_filters() {
         "unexpected path: {s}"
     );
     if cfg!(target_os = "macos") {
-        assert_eq!(s, "target/debug/libnativeview_example_kitchen_sink.dylib");
+        assert_eq!(dylib, Path::new("target/debug/libnativeview_example_kitchen_sink.dylib"));
     } else if cfg!(target_os = "windows") {
-        assert_eq!(s, "target/debug/nativeview_example_kitchen_sink.dll");
+        assert_eq!(dylib, Path::new("target/debug/nativeview_example_kitchen_sink.dll"));
     } else {
-        assert_eq!(s, "target/debug/libnativeview_example_kitchen_sink.so");
+        assert_eq!(dylib, Path::new("target/debug/libnativeview_example_kitchen_sink.so"));
     }
 
     let custom_dylib =
@@ -689,10 +689,13 @@ fn native_and_web_build_bases_stay_independent_and_unsure_sets_ambiguous() {
         RemappedPlace::Moved(2, 13)
     );
 
-    // Unsure file (modified right at/after snapshot timestamp) sets ambiguous = true even when
+    // Unsure file (saved since the snapshot) sets ambiguous = true even when
     // the file text matches the snapshot (because the running build's compiled text is unknown).
-    let mut snap_unsure = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
-    snap_unsure.taken = Some(std::time::SystemTime::UNIX_EPOCH);
+    let snap_unsure = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
+    // Saved twice, and the second time as it was: the compiler may have read what was there between.
+    let page = std::fs::File::options().append(true).open(src.join("page.rs")).unwrap();
+    page.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+    drop(page);
     live.adopt_native_snapshot(3, snap_unsure);
     let snap_same = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
     let (nat_b4, nat_raw4) = live.compute_place_remap(&snap_same);

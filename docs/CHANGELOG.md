@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nv dev` Catches Saves Made Right After a Build Begins
+
+- **CLI** (`nativeview-cli`): `nv dev` previously compared the system clock against coarser filesystem modification times to tell whether a source file changed during a build, which missed saves on Windows and other coarse-mtime filesystems. It now compares each file's `(mtime, length)` stamp and content hash against the snapshot taken when the build began.
+
 ## `nv add` Accepts Windows Drive Paths and `file:///` URLs
 
 - **CLI** (`nativeview-cli`): `nv add C:\…\item.json`, `nv add items/item.json`, and `file:///C:/…/item.json` are now recognized as local registry item files instead of failing to match a component name.

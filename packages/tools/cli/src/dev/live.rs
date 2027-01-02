@@ -26,8 +26,9 @@ pub(crate) struct WatchSnapshot {
     rs_files: HashMap<PathBuf, String>,
     /// Hash of the content of all files. `None`: it is gone.
     seen: HashMap<PathBuf, Option<u64>>,
-    /// When reading them started.
-    pub(crate) taken: Option<SystemTime>,
+    /// When the `.rs` files were last saved, and their length. The system's clock can be ahead of the
+    /// times it gives to files, so these are only compared with each other.
+    stamps: HashMap<PathBuf, Option<(SystemTime, u64)>>,
 }
 
 fn is_ignored_dir_name(name: &str) -> bool {
@@ -161,14 +162,14 @@ impl Live {
         excluded_dirs: &[PathBuf],
         changed: &[PathBuf],
     ) -> WatchSnapshot {
-        let mut snap = WatchSnapshot {
-            taken: Some(SystemTime::now()),
-            ..WatchSnapshot::default()
-        };
+        let mut snap = WatchSnapshot::default();
         for root in roots {
             visit_rs_files(root, excluded_dirs, &mut |path| {
+                // Before reading: what is saved in between counts as saved since.
+                let stamp = stamp_of(&path);
                 if let Ok(src) = std::fs::read_to_string(&path) {
                     let key = canonicalize_preserving_missing(&path);
+                    snap.stamps.insert(key.clone(), stamp);
                     snap.seen
                         .insert(key.clone(), Some(xxh64(src.as_bytes(), 0)));
                     snap.rs_files.insert(key, src);
@@ -607,19 +608,21 @@ fn encode_remap_files(mut files: Vec<FilePlaceRemap>) -> Vec<u8> {
     PlaceRemap { files }.encode_to_vec().unwrap_or_default()
 }
 
+fn stamp_of(path: &Path) -> Option<(SystemTime, u64)> {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.modified().ok()?, file.len()))
+}
+
+/// The files that were saved since `snap`. Nobody knows which text of them the compiler read.
 fn unsure_paths(snap: &WatchSnapshot) -> HashSet<PathBuf> {
-    let saved_since = |path: &Path| {
-        let saved = std::fs::metadata(path)
-            .and_then(|file| file.modified())
-            .ok();
-        saved
-            .zip(snap.taken)
-            .is_some_and(|(saved, taken)| saved >= taken)
-    };
-    snap.rs_files
-        .keys()
-        .filter(|path| saved_since(path))
-        .cloned()
+    snap.stamps
+        .iter()
+        .filter(|(path, stamp)| {
+            stamp_of(path) != **stamp
+                || std::fs::read(path).ok().map(|bytes| xxh64(&bytes, 0))
+                    != snap.seen.get(*path).copied().flatten()
+        })
+        .map(|(path, _)| path.clone())
         .collect()
 }
 
