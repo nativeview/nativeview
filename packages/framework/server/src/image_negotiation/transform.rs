@@ -6,7 +6,8 @@
 //! non-immutable default `Cache-Control`, strong `ETag` + `If-None-Match` (`304 Not Modified`),
 //! and `Vary: Accept`.
 
-use nativeview_codec::hex_nibble;
+use core::ops::ControlFlow;
+use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use http::header::{CACHE_CONTROL, ETAG, RETRY_AFTER, VARY};
 use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
+use nativeview_codec::percent::{PercentDecodeOptions, visit_strict_bytes};
 use nativeview_rpc::format_etag_xxh64;
 
 use crate::manifest::header_if_none_match_matches;
@@ -415,31 +417,34 @@ pub fn validate_relative_image_path(raw: &str) -> Option<String> {
         return None;
     }
 
-    let bytes = trimmed.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'%' {
-            let hi = hex_nibble(*bytes.get(i + 1)?)?;
-            let lo = hex_nibble(*bytes.get(i + 2)?)?;
-            let ch = (hi << 4) | lo;
-            // Reject encoded separators, control chars, NUL, colon, and percent-encoded dots.
-            if ch < 0x20 || ch == 0x7F || matches!(ch, b'/' | b'\\' | b':' | b'%') {
-                return None;
+    let clean: Cow<'_, str> = if !trimmed.contains('%') {
+        if trimmed
+            .bytes()
+            .any(|b| b < 0x20 || b == 0x7F || matches!(b, b'\\' | b':'))
+        {
+            return None;
+        }
+        Cow::Borrowed(trimmed)
+    } else {
+        let mut decoded = Vec::with_capacity(trimmed.len());
+        let flow = visit_strict_bytes(trimmed, PercentDecodeOptions::NO_NUL, |_, ch, escaped| {
+            // Reject encoded separators, control chars, NUL, colon, and percent-encoded `%`.
+            if ch < 0x20
+                || ch == 0x7F
+                || matches!(ch, b'\\' | b':')
+                || (escaped && matches!(ch, b'/' | b'%'))
+            {
+                return ControlFlow::Break(());
             }
             decoded.push(ch);
-            i += 3;
-        } else {
-            if b < 0x20 || b == 0x7F || matches!(b, b'\\' | b':') {
-                return None;
-            }
-            decoded.push(b);
-            i += 1;
+            ControlFlow::Continue(())
+        })
+        .ok()?;
+        if flow.is_break() {
+            return None;
         }
-    }
-
-    let clean = String::from_utf8(decoded).ok()?;
+        Cow::Owned(String::from_utf8(decoded).ok()?)
+    };
     if clean.is_empty() || clean.len() > 1024 || clean.starts_with('/') {
         return None;
     }
@@ -448,7 +453,7 @@ pub fn validate_relative_image_path(raw: &str) -> Option<String> {
             return None;
         }
     }
-    Some(clean)
+    Some(clean.into_owned())
 }
 
 /// Symlink-safe contained filesystem loader for [`ImageTransformService::handle_request`].
@@ -566,5 +571,31 @@ impl HttpRouter {
                 service.handle_request(rel, req.uri().query(), req.headers(), |p| loader(p))
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::validate_relative_image_path;
+
+    #[test]
+    fn validate_relative_image_path_decodes_utf8_and_rejects_encoded_separators() {
+        assert_eq!(validate_relative_image_path("images/hero.png").as_deref(), Some("images/hero.png"));
+        assert_eq!(validate_relative_image_path("images/caf%C3%A9%201.png").as_deref(), Some("images/caf\u{e9} 1.png"));
+        assert_eq!(validate_relative_image_path("images/a+b.png").as_deref(), Some("images/a+b.png"));
+        for bad in [
+            "images/a%2Fb.png",
+            "images/a%5Cb.png",
+            "images/a%3Ab.png",
+            "images/a%25b.png",
+            "images/a%00b.png",
+            "images/a%0Ab.png",
+            "images/a%2",
+            "images/a%ZZ.png",
+            "images/a%FF.png",
+            "images/%2e%2e/secret.png",
+        ] {
+            assert_eq!(validate_relative_image_path(bad), None, "{bad:?}");
+        }
     }
 }

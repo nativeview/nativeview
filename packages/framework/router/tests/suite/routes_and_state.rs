@@ -119,7 +119,10 @@ fn query_params_zero_alloc_fast_paths_and_strict_decoding() {
         std::borrow::Cow::Borrowed("plain_value")
     ));
     assert_eq!(percent_decode("caf%C3%A9%20100%25").unwrap(), "café 100%");
+    assert_eq!(percent_decode("a+b").unwrap(), "a+b");
+    assert_eq!(percent_decode("a%00b").unwrap(), "a\0b");
     assert_eq!(percent_decode("bad%2"), Err(PercentDecodeError::TruncatedEscape(3)));
+    assert_eq!(percent_decode("bad%G2"), Err(PercentDecodeError::InvalidHex(4)));
     assert_eq!(percent_decode("bad%2G"), Err(PercentDecodeError::InvalidHex(5)));
     assert_eq!(percent_decode("%FF%FE"), Err(PercentDecodeError::InvalidUtf8));
 

@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use nativeview_codec::hex_nibble;
+use nativeview_codec::percent::{decode_utf8, PercentDecodeError};
 use nativeview_guest_wasm::NormalizedTargetUrl;
 use nativeview_wire_core::{parse_wire_uri, NvWireUri};
 
@@ -186,38 +186,17 @@ pub fn format_open_route_deep_link(route: &str) -> String {
     out
 }
 
+fn map_percent_err(err: PercentDecodeError) -> UriError {
+    UriError::InvalidPercentEncoding(err.to_string())
+}
+
 /// Strict RFC 3986 percent-decoding into a validated UTF-8 `String`.
 ///
 /// Rejects truncated `%` escapes, non-hex digits, and invalid UTF-8 byte sequences.
 pub fn percent_decode_utf8(input: &str) -> Result<String, UriError> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' => {
-                if i + 2 >= bytes.len() {
-                    return Err(UriError::InvalidPercentEncoding(
-                        "truncated `%` escape sequence".into(),
-                    ));
-                }
-                let hi = hex_nibble(bytes[i + 1]).ok_or_else(|| {
-                    UriError::InvalidPercentEncoding("non-hex high nibble in `%XX`".into())
-                })?;
-                let lo = hex_nibble(bytes[i + 2]).ok_or_else(|| {
-                    UriError::InvalidPercentEncoding("non-hex low nibble in `%XX`".into())
-                })?;
-                out.push((hi << 4) | lo);
-                i += 3;
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out)
-        .map_err(|_| UriError::InvalidPercentEncoding("decoded bytes are not valid UTF-8".into()))
+    decode_utf8(input)
+        .map(std::borrow::Cow::into_owned)
+        .map_err(map_percent_err)
 }
 
 fn percent_encode_component(input: &str, out: &mut String) {
@@ -266,7 +245,7 @@ fn parse_nv_open(trimmed: &str, allow_local_dev: bool) -> Result<CompanionUri, U
     }
 
     if let Some(encoded) = raw_url_param.filter(|s| !s.is_empty()) {
-        let decoded = percent_decode_utf8(encoded)?;
+        let decoded = decode_utf8(encoded).map_err(map_percent_err)?;
         if decoded.len() > MAX_COMPANION_URI_BYTES {
             return Err(UriError::EmptyOrTooLong);
         }
@@ -276,7 +255,7 @@ fn parse_nv_open(trimmed: &str, allow_local_dev: bool) -> Result<CompanionUri, U
     }
 
     if let Some(encoded_route) = raw_route_param {
-        let decoded = percent_decode_utf8(encoded_route)?;
+        let decoded = decode_utf8(encoded_route).map_err(map_percent_err)?;
         let route = validate_open_route(&decoded)?;
         return Ok(CompanionUri::OpenRoute { route });
     }

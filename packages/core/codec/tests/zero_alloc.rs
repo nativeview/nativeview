@@ -421,3 +421,71 @@ fn crc32_and_warm_base64_encode_allocate_zero_bytes() {
         "crc32_ieee, crc32_ieee_update, crc32_png_chunk, and warm base64::encode_into must allocate 0 bytes (got {allocs})"
     );
 }
+
+#[test]
+fn percent_decode_fast_paths_and_stack_buffer_allocate_zero_bytes() {
+    use core::ops::ControlFlow;
+    use std::borrow::Cow;
+    use nativeview_codec::percent::{
+        decode_bytes_lossy, decode_form_utf8, decode_form_utf8_lossy, decode_utf8,
+        decode_utf8_into, decode_utf8_lossy, decode_utf8_no_nul, visit_strict_bytes,
+        PercentDecodeError, PercentDecodeOptions,
+    };
+
+    let mut scratch = [0u8; 64];
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            assert!(matches!(
+                decode_utf8(std::hint::black_box("plain+value/123")),
+                Ok(Cow::Borrowed("plain+value/123"))
+            ));
+            assert!(matches!(
+                decode_utf8_no_nul(std::hint::black_box("icons/logo.png")),
+                Ok(Cow::Borrowed("icons/logo.png"))
+            ));
+            assert_eq!(
+                decode_utf8_no_nul(std::hint::black_box("bad\0path")),
+                Err(PercentDecodeError::NulByte(3))
+            );
+            assert!(matches!(
+                decode_form_utf8(std::hint::black_box("plain_key")),
+                Ok(Cow::Borrowed("plain_key"))
+            ));
+            assert!(matches!(
+                decode_utf8_lossy(std::hint::black_box("100%ZZ")),
+                Cow::Borrowed("100%ZZ")
+            ));
+            assert!(matches!(
+                decode_form_utf8_lossy(std::hint::black_box("100%ZZ")),
+                Cow::Borrowed("100%ZZ")
+            ));
+            assert!(matches!(
+                decode_bytes_lossy(std::hint::black_box("plain/seg")),
+                Cow::Borrowed(b"plain/seg")
+            ));
+            assert_eq!(
+                decode_utf8_into(
+                    std::hint::black_box("caf%C3%A9%20100%25"),
+                    PercentDecodeOptions::NO_NUL,
+                    &mut scratch,
+                ),
+                Ok(Some("caf\u{e9} 100%"))
+            );
+            let mut count = 0usize;
+            let res = visit_strict_bytes(
+                std::hint::black_box("a%20b%2Fc"),
+                PercentDecodeOptions::NO_NUL,
+                |_, _, _| {
+                    count += 1;
+                    ControlFlow::<()>::Continue(())
+                },
+            );
+            assert_eq!(res, Ok(ControlFlow::Continue(())));
+            assert_eq!(count, 5);
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "percent decode borrow paths, decode_utf8_into, and visit_strict_bytes must perform 0 heap allocs (got {allocs})"
+    );
+}

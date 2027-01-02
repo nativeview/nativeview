@@ -3,7 +3,7 @@
 //! Enforces strict payload bounds, portable filename hygiene, safe URI allowlisting, MIME syntax
 //! checks, and RGBA preview dimension overflow guards across Rust and every native/Web host.
 
-use nativeview_abi::hex_nibble;
+use nativeview_abi::codec::percent::{PercentDecodeOptions, decode_utf8_into};
 use nativeview_abi::NvModStatus;
 
 use crate::spec::{
@@ -126,30 +126,13 @@ fn is_windows_drive_path(path: &str) -> bool {
 }
 
 fn percent_decode_into<'a>(input: &str, scratch: &'a mut [u8]) -> Result<&'a str, NvModStatus> {
-    let bytes = input.as_bytes();
-    let mut n = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return Err(NvModStatus::InvalidArg);
-            }
-            let hi = hex_nibble(bytes[i + 1]).ok_or(NvModStatus::InvalidArg)?;
-            let lo = hex_nibble(bytes[i + 2]).ok_or(NvModStatus::InvalidArg)?;
-            i += 3;
-            (hi << 4) | lo
-        } else {
-            let b = bytes[i];
-            i += 1;
-            b
-        };
-        if b == 0 || is_ascii_control(b) || n >= scratch.len() {
-            return Err(NvModStatus::InvalidArg);
-        }
-        scratch[n] = b;
-        n += 1;
+    let decoded = decode_utf8_into(input, PercentDecodeOptions::NO_NUL, scratch)
+        .map_err(|_| NvModStatus::InvalidArg)?
+        .ok_or(NvModStatus::InvalidArg)?;
+    if decoded.bytes().any(is_ascii_control) {
+        return Err(NvModStatus::InvalidArg);
     }
-    std::str::from_utf8(&scratch[..n]).map_err(|_| NvModStatus::InvalidArg)
+    Ok(decoded)
 }
 
 fn file_url_to_local<'a>(
@@ -171,7 +154,13 @@ fn file_url_to_local<'a>(
     } else {
         return Err(NvModStatus::InvalidArg);
     };
-    let decoded = percent_decode_into(path_part, scratch)?;
+    let decoded = if path_part.contains('%') {
+        percent_decode_into(path_part, scratch)?
+    } else if path_part.bytes().any(is_ascii_control) {
+        return Err(NvModStatus::InvalidArg);
+    } else {
+        path_part
+    };
     if decoded.len() >= 3 && decoded.as_bytes()[0] == b'/' && is_windows_drive_path(&decoded[1..]) {
         Ok(&decoded[1..])
     } else {

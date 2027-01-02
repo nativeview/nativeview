@@ -75,6 +75,9 @@ r.finish().unwrap();
 - [`json`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json) — Strict, bounded RFC 8259 JSON pull scanner ([`json::JsonScanner`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3AJsonScanner)) and string
   escaper ([`json::push_string`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3Apush_string)) for the small JSON text formats the engine reads and writes
   (Connect error bodies, manifests).
+- [`percent`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=percent) — Single RFC 3986 percent-encoding and `application/x-www-form-urlencoded`
+  decoder with typed [`percent::PercentDecodeError`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=percent%3A%3APercentDecodeError) and zero-allocation borrowing when the
+  input requires no decoding.
 
 ## License
 

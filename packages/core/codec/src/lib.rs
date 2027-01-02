@@ -59,6 +59,9 @@
 //! - [`json`] — Strict, bounded RFC 8259 JSON pull scanner ([`json::JsonScanner`]) and string
 //!   escaper ([`json::push_string`]) for the small JSON text formats the engine reads and writes
 //!   (Connect error bodies, manifests).
+//! - [`percent`] — Single RFC 3986 percent-encoding and `application/x-www-form-urlencoded`
+//!   decoder with typed [`percent::PercentDecodeError`] and zero-allocation borrowing when the
+//!   input requires no decoding.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -74,6 +77,7 @@ pub mod font_display;
 pub mod html_entity;
 pub mod json;
 pub mod media_type;
+pub mod percent;
 pub mod raster;
 mod reader;
 pub mod route_delivery;

@@ -46,36 +46,9 @@ mod host {
 
     use crate::{AccessMode, GrantState};
 
-    fn percent_decode(input: &str) -> Result<String, NvModStatus> {
-        let bytes = input.as_bytes();
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'%' {
-                if i + 2 >= bytes.len() {
-                    return Err(NvModStatus::InvalidArg);
-                }
-                let (Some(hi), Some(lo)) = (
-                    char::from(bytes[i + 1]).to_digit(16),
-                    char::from(bytes[i + 2]).to_digit(16),
-                ) else {
-                    return Err(NvModStatus::InvalidArg);
-                };
-                let decoded = ((hi << 4) | lo) as u8;
-                if decoded == 0 {
-                    return Err(NvModStatus::InvalidArg);
-                }
-                out.push(decoded);
-                i += 3;
-                continue;
-            }
-            if bytes[i] == 0 {
-                return Err(NvModStatus::InvalidArg);
-            }
-            out.push(bytes[i]);
-            i += 1;
-        }
-        String::from_utf8(out).map_err(|_| NvModStatus::InvalidArg)
+    fn percent_decode(input: &str) -> Result<std::borrow::Cow<'_, str>, NvModStatus> {
+        nativeview_abi::codec::percent::decode_utf8_no_nul(input)
+            .map_err(|_| NvModStatus::InvalidArg)
     }
 
     fn split_uri_scheme(s: &str) -> Option<(&str, &str)> {
@@ -136,19 +109,21 @@ mod host {
             }
             let decoded = percent_decode(path_part)?;
             #[cfg(windows)]
-            let decoded = if decoded.len() >= 3
+            let path_str = if decoded.len() >= 3
                 && decoded.as_bytes()[0] == b'/'
                 && decoded.as_bytes()[1].is_ascii_alphabetic()
                 && decoded.as_bytes()[2] == b':'
             {
-                decoded[1..].to_owned()
+                &decoded[1..]
             } else {
-                decoded
+                decoded.as_ref()
             };
-            if decoded.is_empty() {
+            #[cfg(not(windows))]
+            let path_str = decoded.as_ref();
+            if path_str.is_empty() {
                 return Err(NvModStatus::InvalidArg);
             }
-            return Ok(PathBuf::from(decoded));
+            return Ok(PathBuf::from(path_str));
         }
         Ok(PathBuf::from(uri))
     }

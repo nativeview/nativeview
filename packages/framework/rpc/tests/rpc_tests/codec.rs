@@ -241,9 +241,10 @@ fn form_urlencoded_and_form_decode_handle_edge_cases_and_limits() {
     assert!(decoded.urgent);
     assert_eq!(decoded.note, None);
 
-    // Edge cases: trailing `%`, invalid `%zz`, `a=b=c`, `=v`, invalid UTF-8 `%FF`.
+    // Edge cases: trailing `%`, invalid `%zz`, `a=b=c`, `=v`, invalid UTF-8 `%FF`, `+` vs `%2B`,
+    // `%+1` (invalid hex `%` stays literal and `+` becomes space), and `%00`.
     let edge = decode_form_urlencoded_limited(
-        "a=b=c&=val&trail=x%&bad=%zz&utf8=%ff",
+        "a=b=c&=val&trail=x%&bad=%zz&utf8=%ff&plus=a%2Bb+c&pctplus=%+1&nul=a%00b&plain=ok",
         DEFAULT_MAX_FORM_FIELDS,
     )
     .unwrap();
@@ -252,6 +253,10 @@ fn form_urlencoded_and_form_decode_handle_edge_cases_and_limits() {
     assert_eq!(edge[2], ("trail".into(), "x%".into()));
     assert_eq!(edge[3], ("bad".into(), "%zz".into()));
     assert_eq!(edge[4], ("utf8".into(), "\u{FFFD}".into()));
+    assert_eq!(edge[5], ("plus".into(), "a+b c".into()));
+    assert_eq!(edge[6], ("pctplus".into(), "% 1".into()));
+    assert_eq!(edge[7], ("nul".into(), "a\0b".into()));
+    assert_eq!(edge[8], ("plain".into(), "ok".into()));
 
     // Bounded pair cap rejects floods.
     let flood = "a=1&".repeat(20);

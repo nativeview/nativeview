@@ -3,6 +3,7 @@
 //! Native ports (`path.h`, `NvAssetPath.java`, Dart `NvAssetPath`) mirror these rules
 //! exactly; `packages/modules/assets/tests/fixtures/*.tsv` holds the shared parity vectors.
 
+use nativeview_abi::codec::percent::{decode_utf8_no_nul, PercentDecodeError};
 use nativeview_abi::strip_prefix_ignore_ascii_case;
 
 use super::AssetError;
@@ -108,37 +109,29 @@ pub fn file_uri_for_path(path: &str, windows: bool) -> String {
     uri
 }
 
+fn map_percent_err(input: &str, err: PercentDecodeError) -> AssetError {
+    match err {
+        PercentDecodeError::TruncatedEscape(_) | PercentDecodeError::InvalidHex(_) => {
+            AssetError::InvalidUri(format!("malformed percent escape in '{input}'"))
+        }
+        PercentDecodeError::NulByte(_) => AssetError::PathTraversal,
+        PercentDecodeError::InvalidUtf8 => AssetError::InvalidEncoding,
+    }
+}
+
 /// Percent-decodes a URI path (`%XX`), rejecting malformed escapes ([`AssetError::InvalidUri`]),
 /// NUL bytes ([`AssetError::PathTraversal`]), and non-UTF-8 results
 /// ([`AssetError::InvalidEncoding`]) instead of substituting replacement characters.
 pub fn percent_decode_path(input: &str) -> Result<String, AssetError> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let byte = if bytes[i] == b'%' {
-            let hex = input
-                .get(i + 1..i + 3)
-                .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
-                .ok_or_else(|| AssetError::InvalidUri(format!("malformed percent escape in '{input}'")))?;
-            i += 3;
-            u8::from_str_radix(hex, 16).map_err(|_| AssetError::InvalidEncoding)?
-        } else {
-            i += 1;
-            bytes[i - 1]
-        };
-        if byte == 0 {
-            return Err(AssetError::PathTraversal);
-        }
-        out.push(byte);
-    }
-    String::from_utf8(out).map_err(|_| AssetError::InvalidEncoding)
+    decode_utf8_no_nul(input)
+        .map(std::borrow::Cow::into_owned)
+        .map_err(|err| map_percent_err(input, err))
 }
 
 /// Percent-decodes then validates a relative asset path (`asset://` / `nv-path://` payloads), so
 /// `%2e%2e` and `%2f` escapes cannot bypass [`validate_relative_asset_path`].
 pub fn decode_relative_asset_path(rel: &str) -> Result<String, AssetError> {
-    let decoded = percent_decode_path(rel)?;
+    let decoded = decode_utf8_no_nul(rel).map_err(|err| map_percent_err(rel, err))?;
     validate_relative_asset_path(&decoded)?;
-    Ok(decoded)
+    Ok(decoded.into_owned())
 }

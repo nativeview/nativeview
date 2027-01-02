@@ -1,6 +1,7 @@
 //! Portable RFC 2483 / RFC 3986 `text/uri-list` codec shared by Linux Wayland and X11 clipboards.
 //! Compiled and unit-tested on every OS.
 
+use nativeview_abi::codec::percent::{decode_utf8_no_nul, PercentDecodeError};
 use nativeview_host_services::ServiceError;
 
 use crate::contract::{MAX_FILE_LIST_COUNT, MAX_IMAGE_PNG_BYTES};
@@ -89,18 +90,6 @@ fn push_pct(out: &mut Vec<u8>, b: u8) {
     out.push(HEX[(b & 0x0F) as usize]);
 }
 
-#[inline]
-const fn decode_hex_nibble(b: u8) -> Option<u8> {
-    if b.is_ascii_hexdigit() {
-        Some(match b {
-            b'0'..=b'9' => b - b'0',
-            _ => (b | 0x20) - b'a' + 10,
-        })
-    } else {
-        None
-    }
-}
-
 fn strip_file_uri_prefix(uri: &str) -> Option<&str> {
     let rest = uri
         .get(..7)
@@ -122,43 +111,22 @@ fn strip_file_uri_prefix(uri: &str) -> Option<&str> {
 }
 
 fn percent_decode_utf8(input: &str) -> Result<String, ServiceError> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'%' {
-            if i + 2 >= bytes.len() {
-                return Err(ServiceError::Codec(
-                    "truncated percent-escape in file URI".to_owned(),
-                ));
+    decode_utf8_no_nul(input)
+        .map(std::borrow::Cow::into_owned)
+        .map_err(|err| match err {
+            PercentDecodeError::TruncatedEscape(_) => {
+                ServiceError::Codec("truncated percent-escape in file URI".to_owned())
             }
-            let (Some(hi), Some(lo)) =
-                (decode_hex_nibble(bytes[i + 1]), decode_hex_nibble(bytes[i + 2]))
-            else {
-                return Err(ServiceError::Codec(
-                    "invalid hex digit in file URI percent-escape".to_owned(),
-                ));
-            };
-            let decoded = (hi << 4) | lo;
-            if decoded == 0 {
-                return Err(ServiceError::Codec(
-                    "decoded file URI path contains NUL byte".to_owned(),
-                ));
+            PercentDecodeError::InvalidHex(_) => {
+                ServiceError::Codec("invalid hex digit in file URI percent-escape".to_owned())
             }
-            out.push(decoded);
-            i += 3;
-        } else if b == 0 {
-            return Err(ServiceError::Codec(
-                "file URI contains embedded NUL byte".to_owned(),
-            ));
-        } else {
-            out.push(b);
-            i += 1;
-        }
-    }
-    String::from_utf8(out)
-        .map_err(|_| ServiceError::Codec("decoded file URI path is not valid UTF-8".to_owned()))
+            PercentDecodeError::NulByte(_) => {
+                ServiceError::Codec("decoded file URI path contains NUL byte".to_owned())
+            }
+            PercentDecodeError::InvalidUtf8 => {
+                ServiceError::Codec("decoded file URI path is not valid UTF-8".to_owned())
+            }
+        })
 }
 
 #[cfg(test)]
@@ -197,17 +165,21 @@ mod tests {
 
     #[test]
     fn uri_list_rejects_malformed_escapes_and_nul() {
-        assert!(matches!(
-            decode_uri_list(b"file:///tmp/bad%2\r\n"),
-            Err(ServiceError::Codec(_))
-        ));
-        assert!(matches!(
-            decode_uri_list(b"file:///tmp/bad%ZZ.txt\r\n"),
-            Err(ServiceError::Codec(_))
-        ));
-        assert!(matches!(
-            decode_uri_list(b"file:///tmp/bad%00.txt\r\n"),
-            Err(ServiceError::Codec(_))
-        ));
+        for bad in [
+            b"file:///tmp/bad%2\r\n".as_slice(),
+            b"file:///tmp/bad%ZZ.txt\r\n".as_slice(),
+            b"file:///tmp/bad%00.txt\r\n".as_slice(),
+            b"file:///tmp/bad\0.txt\r\n".as_slice(),
+            b"file:///tmp/bad%FF.txt\r\n".as_slice(),
+        ] {
+            assert!(
+                matches!(decode_uri_list(bad), Err(ServiceError::Codec(_))),
+                "expected Codec error for {bad:?}"
+            );
+        }
+        assert_eq!(
+            decode_uri_list(b"file:///tmp/a+b.txt\r\n").unwrap(),
+            vec!["/tmp/a+b.txt".to_owned()]
+        );
     }
 }

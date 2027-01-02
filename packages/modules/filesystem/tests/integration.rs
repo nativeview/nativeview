@@ -410,11 +410,13 @@ fn filesystem_v2_review_regressions_uri_dirs_grants_and_overrides() {
             Err(NvModStatus::InvalidArg)
         );
     }
-    // Reject NUL, malformed %ZZ, truncated %2, and unsupported schemes.
+    // Reject NUL, malformed %ZZ, truncated %2, invalid UTF-8 %FF, and unsupported schemes.
     for bad in [
         "file:///tmp/a%00b",
+        "file:///tmp/a\0b",
         "file:///tmp/a%ZZb",
         "file:///tmp/a%2",
+        "file:///tmp/a%FFb",
         "file://localhost",
     ] {
         assert_eq!(
@@ -423,6 +425,18 @@ fn filesystem_v2_review_regressions_uri_dirs_grants_and_overrides() {
             "expected InvalidArg for {bad}"
         );
     }
+    // Literal `+` in file:// URIs is preserved (not decoded as space); `%2B` decodes to `+`.
+    let plus_path = root.join("a+b.txt");
+    let plus_str = plus_path.to_string_lossy().into_owned();
+    await_async(|cb| native.write_file(&plus_str, b"plus", cb)).unwrap();
+    assert_eq!(
+        await_async(|cb| native.read_file(&format!("file://{plus_str}"), cb)).unwrap(),
+        b"plus"
+    );
+    assert_eq!(
+        await_async(|cb| native.read_file(&format!("file://{}", plus_str.replace('+', "%2B")), cb)).unwrap(),
+        b"plus"
+    );
     assert_eq!(
         await_async(|cb| native.read_file("https://example.com/file.txt", cb)),
         Err(NvModStatus::Unsupported)

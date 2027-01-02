@@ -253,51 +253,25 @@ pub fn saturating_u32(v: usize) -> u32 {
 /// Percent-decodes `%XX` hex escapes, or `None` for a malformed escape or invalid UTF-8.
 #[must_use]
 pub fn percent_decode_strict(raw: &str) -> Option<String> {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            out.push(parse_hex_byte(*bytes.get(i + 1)?, *bytes.get(i + 2)?)?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
+    nativeview_codec::percent::decode_utf8(raw)
+        .ok()
+        .map(std::borrow::Cow::into_owned)
 }
 
 /// Decodes one name or value of `application/x-www-form-urlencoded` (a query string or a form body):
 /// `+` is a space, the rest as in [`percent_decode_strict`].
 #[must_use]
 pub fn form_decode_strict(raw: &str) -> Option<String> {
-    percent_decode_strict(&raw.replace('+', " "))
+    nativeview_codec::percent::decode_form_utf8(raw)
+        .ok()
+        .map(std::borrow::Cow::into_owned)
 }
 
 /// Percent-decodes `%XX` hex escapes into UTF-8 (preserving malformed escapes verbatim and
 /// replacing invalid UTF-8 sequences lossily).
 #[must_use]
 pub fn percent_decode_lossy(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (
-                nativeview_codec::hex_nibble(bytes[i + 1]),
-                nativeview_codec::hex_nibble(bytes[i + 2]),
-            )
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    nativeview_codec::percent::decode_utf8_lossy(raw).into_owned()
 }
 
 const SCALE: f64 = 1000.0;

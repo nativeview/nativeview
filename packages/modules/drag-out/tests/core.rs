@@ -177,6 +177,14 @@ fn contract_rejects_invalid_payloads_uris_filenames_and_previews() {
         Err(NvModStatus::InvalidArg)
     );
     assert_eq!(validate_file_path("file:///tmp/a%00b"), Err(NvModStatus::InvalidArg));
+    assert_eq!(validate_file_path("file:///tmp/a%2"), Err(NvModStatus::InvalidArg));
+    assert_eq!(validate_file_path("file:///tmp/a%ZZb"), Err(NvModStatus::InvalidArg));
+    assert_eq!(validate_file_path("file:///tmp/a%0Ab"), Err(NvModStatus::InvalidArg));
+    assert_eq!(validate_file_path("file:///tmp/a%FFb"), Err(NvModStatus::InvalidArg));
+    assert_eq!(
+        normalize_file_path("file:///tmp/a+b%2Bc.pdf").as_deref(),
+        Ok("/tmp/a+b+c.pdf")
+    );
     let mut file_url_req = DragOutRequest::new(vec![DragOutItem::file("file:///tmp/report.pdf")], 0.0, 0.0);
     assert_eq!(normalize_drag_out_request(&mut file_url_req), Ok(()));
     assert_eq!(file_url_req.items[0].text.as_deref(), Some("/tmp/report.pdf"));
@@ -223,6 +231,8 @@ fn capabilities_and_cancel_drag_are_allocation_free() {
             assert!(!std::hint::black_box(client.cancel_drag()).expect("cancel"));
             assert!(std::hint::black_box(validate_drag_out_request(&valid_req)).is_ok());
             assert!(std::hint::black_box(validate_drag_uri("https://nativeview.org")).is_ok());
+            assert!(std::hint::black_box(validate_file_path("file:///tmp/report.pdf")).is_ok());
+            assert!(std::hint::black_box(validate_file_path("file:///tmp/foo%20bar.pdf")).is_ok());
             assert!(std::hint::black_box(validate_filename("photo.png")).is_ok());
             assert!(std::hint::black_box(validate_mime_type("image/png")).is_ok());
         }

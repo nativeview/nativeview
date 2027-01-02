@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use nativeview_codec::hex_nibble;
 use nativeview_http::{parse_url, SsrfPolicy};
 
 use crate::error::SanitizeError;
@@ -505,26 +504,10 @@ pub(crate) fn validate_asset_rel<'a>(
     Ok(rel)
 }
 
-/// Strictly percent-decodes UTF-8 bytes, rejecting malformed `%` sequences or invalid UTF-8.
-pub(crate) fn percent_decode_strict(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hi = hex_nibble(bytes[i + 1])?;
-            let lo = hex_nibble(bytes[i + 2])?;
-            out.push((hi << 4) | lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
+/// Strictly percent-decodes UTF-8 bytes, borrowing when no `%` is present and rejecting malformed
+/// `%` sequences or invalid UTF-8.
+pub(crate) fn percent_decode_strict(input: &str) -> Option<Cow<'_, str>> {
+    nativeview_codec::percent::decode_utf8(input).ok()
 }
 
 /// Returns `true` if `host` is a loopback hostname (`localhost`, `*.localhost`) or loopback IP.

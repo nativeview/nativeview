@@ -32,7 +32,7 @@ pub fn key(uri: &str) -> Option<Cow<'_, str>> {
     let mut root = 0;
     for raw in path.split(|c| c == '/' || (windows && c == '\\')) {
         let mut part = segment(raw)?;
-        match part.as_str() {
+        match part.as_ref() {
             "" | "." => continue,
             ".." => {
                 if parts.len() > root {
@@ -46,7 +46,7 @@ pub fn key(uri: &str) -> Option<Cow<'_, str>> {
             if !host.is_empty() {
                 root = 1;
             } else if matches!(part.as_bytes(), [drive, b':'] if drive.is_ascii_alphabetic()) {
-                part.make_ascii_uppercase();
+                part.to_mut().make_ascii_uppercase();
                 root = 1;
             }
         }
@@ -61,30 +61,47 @@ pub fn key(uri: &str) -> Option<Cow<'_, str>> {
         if i > 0 {
             key.push('/');
         }
-        key.push_str(part);
+        key.push_str(part.as_ref());
     }
     key.push_str(suffix);
     Some(Cow::Owned(key))
 }
 
-fn segment(raw: &str) -> Option<String> {
-    let mut bytes = raw.bytes();
-    let mut output = Vec::with_capacity(raw.len());
-    while let Some(mut byte) = bytes.next() {
-        if byte == b'%' {
-            let hi = char::from(bytes.next()?).to_digit(16)?;
-            let lo = char::from(bytes.next()?).to_digit(16)?;
-            byte = u8::try_from(hi * 16 + lo).ok()?;
-        }
-        // Keep escaped separators separate from structural ones, including literal percent.
-        match byte {
-            0 => return None,
-            b'/' => output.extend(b"%2F"),
-            b'?' => output.extend(b"%3F"),
-            b'#' => output.extend(b"%23"),
-            b'%' => output.extend(b"%25"),
-            _ => output.push(byte),
+fn segment(raw: &str) -> Option<Cow<'_, str>> {
+    let decoded = nativeview_abi::codec::percent::decode_utf8_no_nul(raw).ok()?;
+    if !decoded.contains(['/', '?', '#', '%']) {
+        return Some(decoded);
+    }
+    // Keep escaped separators separate from structural ones, including literal percent.
+    let mut output = String::with_capacity(decoded.len() + 4);
+    for ch in decoded.chars() {
+        match ch {
+            '/' => output.push_str("%2F"),
+            '?' => output.push_str("%3F"),
+            '#' => output.push_str("%23"),
+            '%' => output.push_str("%25"),
+            _ => output.push(ch),
         }
     }
-    String::from_utf8(output).ok()
+    Some(Cow::Owned(output))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key;
+
+    #[test]
+    fn file_uri_keys_normalize_escapes_and_reject_malformed_or_nul() {
+        assert_eq!(key("file:///tmp/a%20b/caf%C3%A9.rs").as_deref(), Some("file:///tmp/a b/caf\u{e9}.rs"));
+        assert_eq!(key("file:///tmp/a%2Fb%3Fc%23d%25e.rs").as_deref(), Some("file:///tmp/a%2Fb%3Fc%23d%25e.rs"));
+        assert_eq!(key("file:///tmp/a+b.rs").as_deref(), Some("file:///tmp/a+b.rs"));
+        for bad in [
+            "file:///tmp/bad%2",
+            "file:///tmp/bad%ZZ.rs",
+            "file:///tmp/bad%00.rs",
+            "file:///tmp/bad%FF.rs",
+        ] {
+            assert_eq!(key(bad), None, "{bad:?}");
+        }
+    }
 }

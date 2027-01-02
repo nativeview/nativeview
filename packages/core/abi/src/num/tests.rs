@@ -365,6 +365,8 @@ fn form_values_decode_plus_as_space_and_keep_an_escaped_plus() {
         ("a%2Bb+c", Some("a+b c")),
         ("++", Some("  ")),
         ("%C3%BC", Some("\u{fc}")),
+        ("a%00b", Some("a\0b")),
+        ("a\0b", Some("a\0b")),
         ("100%", None),
         ("%4", None),
         ("%+1", None),
@@ -372,5 +374,37 @@ fn form_values_decode_plus_as_space_and_keep_an_escaped_plus() {
         ("%FF", None),
     ] {
         assert_eq!(form_decode_strict(raw).as_deref(), decoded, "{raw}");
+    }
+}
+
+#[test]
+fn percent_decode_strict_and_lossy_preserve_exact_semantics() {
+    use super::{percent_decode_lossy, percent_decode_strict};
+    for (raw, want) in [
+        ("", Some("")),
+        ("plain+value", Some("plain+value")),
+        ("caf%C3%A9%20100%25", Some("caf\u{e9} 100%")),
+        ("a%00b", Some("a\0b")),
+        ("a\0b", Some("a\0b")),
+        ("100%", None),
+        ("%2", None),
+        ("%G0", None),
+        ("%0G", None),
+        ("%+1", None),
+        ("%FF", None),
+    ] {
+        assert_eq!(percent_decode_strict(raw).as_deref(), want, "strict {raw:?}");
+    }
+    for (raw, want) in [
+        ("", ""),
+        ("plain+value", "plain+value"),
+        ("caf%C3%A9%20100%25", "caf\u{e9} 100%"),
+        ("a%00b", "a\0b"),
+        ("100%", "100%"),
+        ("bad%2", "bad%2"),
+        ("bad%ZZ!", "bad%ZZ!"),
+        ("x%FFy", "x\u{FFFD}y"),
+    ] {
+        assert_eq!(percent_decode_lossy(raw), want, "lossy {raw:?}");
     }
 }

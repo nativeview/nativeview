@@ -53,10 +53,15 @@ fn relative_paths_and_percent_decoding_are_strict() {
     assert_eq!(strip_uri_scheme("\u{b} FILE:///a ", "file://"), Some("/a"));
     assert_eq!(strip_uri_scheme("\u{a0}file:///a", "file://"), None);
 
+    assert_eq!(percent_decode_path("plain+name/a.png").as_deref(), Ok("plain+name/a.png"));
     assert_eq!(percent_decode_path("a%20b%2Fc").as_deref(), Ok("a b/c"));
     assert_eq!(percent_decode_path("caf%C3%A9").as_deref(), Ok("café"));
     assert_eq!(percent_decode_path("bad%FF"), Err(AssetError::InvalidEncoding));
     assert_eq!(percent_decode_path("nul%00"), Err(AssetError::PathTraversal));
+    assert_eq!(percent_decode_path("nul\0raw"), Err(AssetError::PathTraversal));
+    assert_eq!(percent_decode_path("%00%zz"), Err(AssetError::PathTraversal));
+    assert_eq!(percent_decode_path("%FF%00"), Err(AssetError::PathTraversal));
+    assert!(matches!(percent_decode_path("%zz%00"), Err(AssetError::InvalidUri(_))));
     for malformed in ["%", "%2", "%zz", "%+F"] {
         assert!(matches!(percent_decode_path(malformed), Err(AssetError::InvalidUri(_))), "{malformed}");
     }

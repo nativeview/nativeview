@@ -105,6 +105,15 @@ fn rejects_userinfo_and_non_https_and_malformed_uris() {
         percent_decode_utf8("%FF%FE"),
         Err(UriError::InvalidPercentEncoding(_))
     ));
+    assert_eq!(percent_decode_utf8("plain+text").as_deref(), Ok("plain+text"));
+    assert_eq!(percent_decode_utf8("caf%C3%A9%20100%25").as_deref(), Ok("caf\u{e9} 100%"));
+    assert_eq!(percent_decode_utf8("a%00b").as_deref(), Ok("a\0b"));
+    for bad in ["%", "x%2", "%G0", "%0G"] {
+        assert!(
+            matches!(percent_decode_utf8(bad), Err(UriError::InvalidPercentEncoding(_))),
+            "expected InvalidPercentEncoding for {bad:?}"
+        );
+    }
 
     // Rejects nv://pair missing ports or containing userinfo.
     assert!(matches!(
