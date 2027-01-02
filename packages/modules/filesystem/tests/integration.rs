@@ -15,6 +15,7 @@ use nativeview_filesystem::{
     NV_MOD_FILESYSTEM_SERVICE_ID,
 };
 use nativeview_host_services::ServiceSlotsBuilder;
+use nativeview_test_support::{file_uri, file_uri_with_authority};
 
 struct DirectWireLoopback(Arc<MemoryFilesystem>);
 
@@ -314,7 +315,7 @@ fn filesystem_v2_capabilities_file_io_and_grants_roundtrip() {
             .as_nanos()
     ));
     let path_str = file_path.to_string_lossy().into_owned();
-    let file_uri = format!("file://{path_str}");
+    let file_uri = file_uri(&file_path);
 
     assert_eq!(
         await_async(|cb| native.read_file(&path_str, cb)),
@@ -393,9 +394,9 @@ fn filesystem_v2_review_regressions_uri_dirs_grants_and_overrides() {
     await_async(|cb| native.write_file(&file_str, b"rfc8089", cb)).unwrap();
 
     // Case-insensitive scheme + localhost authority + percent encoding.
-    let encoded_path = file_str.replace(' ', "%20");
+    let localhost_uri = file_uri_with_authority("FILE", "LOCALHOST", &file_path);
     assert_eq!(
-        await_async(|cb| native.read_file(&format!("FILE://LOCALHOST{encoded_path}"), cb)).unwrap(),
+        await_async(|cb| native.read_file(&localhost_uri, cb)).unwrap(),
         b"rfc8089"
     );
     // Reject non-local authority and localhost-prefix boundary attacks on POSIX.
@@ -428,13 +429,14 @@ fn filesystem_v2_review_regressions_uri_dirs_grants_and_overrides() {
     // Literal `+` in file:// URIs is preserved (not decoded as space); `%2B` decodes to `+`.
     let plus_path = root.join("a+b.txt");
     let plus_str = plus_path.to_string_lossy().into_owned();
+    let plus_uri = file_uri(&plus_path);
     await_async(|cb| native.write_file(&plus_str, b"plus", cb)).unwrap();
     assert_eq!(
-        await_async(|cb| native.read_file(&format!("file://{plus_str}"), cb)).unwrap(),
+        await_async(|cb| native.read_file(&plus_uri, cb)).unwrap(),
         b"plus"
     );
     assert_eq!(
-        await_async(|cb| native.read_file(&format!("file://{}", plus_str.replace('+', "%2B")), cb)).unwrap(),
+        await_async(|cb| native.read_file(&plus_uri.replace('+', "%2B"), cb)).unwrap(),
         b"plus"
     );
     assert_eq!(
