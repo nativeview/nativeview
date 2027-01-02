@@ -1,0 +1,16 @@
+# Shared cross-platform text-decoration line test cases (input -> expected visual boxes / ordering).
+# Every platform test suite (core/text, Skia, SVG, Apple AppKit/UIKit/watchOS, Android Views/Compose,
+# Flutter, GTK4, Qt 6, and host-cxx) reads this table directly so regressions or platform drift show up
+# identically everywhere.
+#
+# Columns (tab-separated, RGBA hex is RRGGBBAA):
+# id	before	decorated	after	lines	style	thickness	offset	fg	bg	deco_color	expected_intervals	expect
+bidi_single_rtl	ABC 	א	בג DEF	underline	solid	3	3	000000ff	00000000	ff0000ff	1	single_rtl_right_of_neighbors
+bidi_split_prefix		ABC א	בג DEF	underline	solid	3	3	000000ff	00000000	ff0000ff	2	two_disjoint_intervals_gap_clean
+bg_z_order		MMMM		underline+line-through	solid	4	-6	ffffffff	0000ffff	ff0000ff	1	bg_behind_underline_behind_glyphs_behind_strike
+double_zero_hairline		nnnn		underline	double	0	4	000000ff	00000000	ff0000ff	1	two_bars_with_gap_at_1x
+offset_keeps_strike_solid		word		underline+line-through	solid	auto	3	000000ff	00000000	current	1	strike_identical_to_auto_offset
+offset_keeps_strike_double		word		underline+line-through	double	auto	3	000000ff	00000000	current	1	strike_identical_to_auto_offset
+negative_offset_behind_glyphs		MMMM		underline	solid	4	-9	000000ff	00000000	ff0000ff	1	underline_behind_glyphs
+strike_above_glyphs		MMMM		line-through	solid	4	auto	000000ff	00000000	ff0000ff	1	strike_above_glyphs
+offset_moves_underline		nnnn		underline	solid	4	8	000000ff	00000000	ff0000ff	1	shifted_5px_below_offset_3

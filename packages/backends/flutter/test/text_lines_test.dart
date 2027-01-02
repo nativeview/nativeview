@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
@@ -6,18 +7,20 @@ import 'package:nativeview_flutter/src/scene_text_keys.dart';
 import 'package:nativeview_flutter/src/scene_text_lines.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
-const _red = 0xFF0000FF, _black = 0xFF000000, _white = 0xFFFFFFFF;
+const _red = 0xFF0000FF, _blue = 0xFFFF0000, _black = 0xFF000000, _white = 0xFFFFFFFF;
 
 NvRunKey _run(String text,
         {int lines = NvTextDecoration.underline,
         int style = NvTextDecorationStyle.solid,
         int? color = _red,
         int textColor = _black,
+        int background = 0,
         double? thickness,
         double? offset,
         bool hidden = false}) =>
     NvRunKey(text,
         color: textColor,
+        background: background,
         size: 20,
         decoration: lines,
         decorationStyle: style,
@@ -172,6 +175,94 @@ void main() {
       expect(right, hasLength(1), reason: 'the line stands under the text at the right edge');
       final (hidden, _) = await _paint([_run('M M', thickness: 2, offset: 1, hidden: true)]);
       expect(hidden, isEmpty);
+    });
+  });
+
+  testWidgets('shared fixture cases: inline bg z-order, underline-offset keeps line-through native, double hairline, BiDi',
+      (tester) async {
+    final raw = File('../../core/text/fixtures/text_lines_cases.tsv').readAsStringSync();
+    final rows = [
+      for (final line in raw.split('\n'))
+        if (line.isNotEmpty && !line.startsWith('#')) line.split('\t')
+    ];
+    expect(rows.length, greaterThanOrEqualTo(9));
+
+    await tester.runAsync(() async {
+      for (final c in rows) {
+        final id = c[0];
+        if (id == 'offset_keeps_strike_double' || id == 'offset_keeps_strike_solid') {
+          final style = c[5] == 'double' ? NvTextDecorationStyle.double : NvTextDecorationStyle.solid;
+          const both = NvTextDecoration.underline | NvTextDecoration.lineThrough;
+          final withOffset = _run('word', lines: both, style: style, color: _red, offset: 3);
+          final spanStyle = (withOffset.toSpan() as TextSpan).style!;
+          expect(spanStyle.decoration, TextDecoration.lineThrough,
+              reason: '$id: underline offset must leave line-through on Flutter native TextDecoration');
+          // Compare the strike-through rows between offset=auto and offset=3 (above baseline).
+          final (autoPx, baselines, w, h) =
+              await _renderPixels([_run('M M', lines: both, style: style, color: _red, textColor: 0)]);
+          final (offPx, _, _, _) =
+              await _renderPixels([_run('M M', lines: both, style: style, color: _red, textColor: 0, offset: 3)]);
+          final baselineY = baselines[0].floor();
+          List<int> strikeRows(List<int> px) => [
+                for (var y = 0; y < baselineY; y++)
+                  if ([for (var x = 0; x < w; x++) (y * w + x) * 4]
+                          .where((at) => px[at] > 180 && px[at + 1] < 80 && px[at + 3] > 180)
+                          .length >
+                      6)
+                    y
+              ];
+          expect(strikeRows(offPx), strikeRows(autoPx),
+              reason: '$id: underline offset must not shift or restyle line-through');
+        } else if (id == 'bg_z_order') {
+          final (pixels, _, w, h) = await _renderPixels([
+            _run('M M',
+                lines: NvTextDecoration.underline,
+                textColor: _white,
+                background: _blue,
+                color: _red,
+                thickness: 4,
+                offset: -6),
+          ]);
+          final redRows = [
+            for (var y = 0; y < h; y++)
+              if ([for (var x = 0; x < w; x++) (y * w + x) * 4]
+                      .where((at) => pixels[at] > 180 && pixels[at + 1] < 80 && pixels[at + 2] < 80 && pixels[at + 3] > 180)
+                      .length >
+                  6)
+                y
+          ];
+          expect(redRows, hasLength(4), reason: 'bg_z_order: red underline must be visible in glyph gap');
+          final mid = redRows[redRows.length ~/ 2];
+          var whitePx = 0, bluePx = 0;
+          for (var x = 0; x < w; x++) {
+            final at = (mid * w + x) * 4;
+            if (pixels[at] > 180 && pixels[at + 1] > 180 && pixels[at + 2] > 180 && pixels[at + 3] > 180) whitePx++;
+          }
+          for (var i = 0; i < w * h * 4; i += 4) {
+            if (pixels[i + 2] > 180 && pixels[i] < 80 && pixels[i + 1] < 80 && pixels[i + 3] > 180) bluePx++;
+          }
+          expect(bluePx, greaterThan(20), reason: 'bg_z_order: blue run background must paint behind underline');
+          expect(whitePx, greaterThan(8), reason: 'bg_z_order: white glyphs must paint over red underline');
+        } else if (id == 'double_zero_hairline') {
+          final (two, _) = await _paint([_run('M M', style: NvTextDecorationStyle.double, thickness: 0, offset: 4)]);
+          expect(two, hasLength(2), reason: 'double_zero_hairline at 1x must be two 1px bands');
+          expect(two[1].$1 - two[0].$2, greaterThanOrEqualTo(1), reason: 'double_zero_hairline must leave a gap');
+        } else if (id == 'bidi_single_rtl' || id == 'bidi_split_prefix') {
+          final before = c[1], decorated = c[2], after = c[3];
+          final runs = [
+            if (before.isNotEmpty) _run(before, lines: 0, color: null),
+            _run(decorated, thickness: 3, offset: 3),
+            if (after.isNotEmpty) _run(after, lines: 0, color: null),
+          ];
+          final painter = nvParagraphPainter(runs, align: TextAlign.start, textDirection: TextDirection.ltr, maxLines: null)
+            ..layout(minWidth: 260, maxWidth: 260);
+          final boxes = painter
+              .getBoxesForSelection(TextSelection(baseOffset: before.length, extentOffset: before.length + decorated.length))
+              .where((b) => b.right > b.left)
+              .toList();
+          expect(boxes, hasLength(int.parse(c[11])), reason: '$id: expected ${c[11]} visual boxes, got $boxes');
+        }
+      }
     });
   });
 }

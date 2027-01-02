@@ -10,28 +10,42 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'scene_style.dart';
 import 'scene_text_keys.dart';
 
-/// Draws the [NvRunKey.ownLines] of [runs] for [painter], which is laid out and painted at
-/// [origin]: those [behind] its glyphs before it paints, a strike-through after. A line over the
-/// background of its run lies over the glyphs too, because [painter] paints both. Like
-/// [nvParagraphPainter], only the runs of [layer] (`null` = the unshifted ones).
+/// Draws the [NvRunKey.customLines] of [runs] for [painter], which is laid out and painted at
+/// [origin]: when [behind] is true, paints run backgrounds owned by custom-lined runs first, then
+/// underlines and overlines behind the glyphs; when [behind] is false, paints line-through above
+/// the glyphs. Like [nvParagraphPainter], only the runs of [layer] (`null` = the unshifted ones).
 void nvPaintRunLines(Canvas canvas, TextPainter painter, List<NvRunKey> runs, Offset origin,
     {required double devicePixelRatio, required bool behind, int? layer}) {
+  if (behind) {
+    var bgStart = 0;
+    for (var i = 0; i < runs.length; i++) {
+      final run = runs[i];
+      final bgEnd = bgStart + run.text.length;
+      final shown = layer == null ? run.baselineShift == 0 : i == layer;
+      if (shown && !run.hidden && run.ownsBackground) {
+        final bgPaint = Paint()..color = nvColor(run.background);
+        for (final box in painter.getBoxesForSelection(TextSelection(baseOffset: bgStart, extentOffset: bgEnd))) {
+          if (box.right > box.left) canvas.drawRect(box.toRect().shift(origin), bgPaint);
+        }
+      }
+      bgStart = bgEnd;
+    }
+  }
   List<ui.LineMetrics>? metrics;
   var start = 0;
   for (var i = 0; i < runs.length; i++) {
     final run = runs[i];
     final end = start + run.text.length;
     final shown = layer == null ? run.baselineShift == 0 : i == layer;
-    if (shown && !run.hidden && run.ownLines) {
+    final mask = behind ? (run.customLines & ~NvTextDecoration.lineThrough) : (run.customLines & NvTextDecoration.lineThrough);
+    if (shown && !run.hidden && mask != 0) {
       metrics ??= painter.computeLineMetrics();
       for (final box in painter.getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: end))) {
         if (box.right <= box.left) continue;
         final middle = (box.top + box.bottom) / 2;
         final line = metrics.firstWhere((m) => middle <= m.baseline + m.descent, orElse: () => metrics!.last);
         for (final kind in const [NvTextDecoration.underline, NvTextDecoration.overline, NvTextDecoration.lineThrough]) {
-          if (run.decoration & kind == 0) continue;
-          final under = kind != NvTextDecoration.lineThrough && (run.background >>> 24) == 0;
-          if (under != behind) continue;
+          if (mask & kind == 0) continue;
           _paintLine(canvas, run, kind, origin.dx + box.left, origin.dx + box.right, origin.dy + line.baseline,
               line.ascent, devicePixelRatio > 0 ? 1 / devicePixelRatio : 1);
         }

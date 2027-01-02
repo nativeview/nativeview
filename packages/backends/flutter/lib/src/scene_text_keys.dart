@@ -149,11 +149,23 @@ final class NvRunKey {
   /// Distance from the baseline down to the upper edge of the underline (`null` = that of the font).
   final double? underlineOffset;
 
+  /// Bits of [decoration] that `nvPaintRunLines` draws itself: a thickness of its own claims all
+  /// lines, while an underline offset claims only [NvTextDecoration.underline] so overline and
+  /// line-through keep using Flutter's native decoration path untouched.
+  int get customLines {
+    if (decoration == 0) return 0;
+    if (decorationThickness != null) return decoration;
+    if (underlineOffset != null) return decoration & NvTextDecoration.underline;
+    return 0;
+  }
+
   /// [TextStyle] takes a multiple of the font's thickness and no offset, so `nvPaintRunLines` draws
   /// lines that have a length of their own.
-  bool get ownLines =>
-      decoration != 0 &&
-      (decorationThickness != null || (underlineOffset != null && (decoration & NvTextDecoration.underline) != 0));
+  bool get ownLines => customLines != 0;
+
+  /// True when `nvPaintRunLines` must paint this run's inline background before its behind-glyph
+  /// lines so CSS z-order (background -> underline/overline -> glyphs -> line-through) holds.
+  bool get ownsBackground => (background >>> 24) != 0 && (customLines & ~NvTextDecoration.lineThrough) != 0;
   final bool hidden;
   final NvFontSettingList variations;
   final NvFontSettingList features;
@@ -177,12 +189,13 @@ final class NvRunKey {
       _ => null,
     };
     final shows = visible && !hidden;
+    final nativeDeco = shows ? (decoration & ~customLines) : 0;
     final (fontFamily, fontFamilyFallback) = nvFlutterFontFamilies(family);
     return TextSpan(
       text: text,
       style: TextStyle(
         color: shows ? nvColor(color) : const Color(0x00000000),
-        backgroundColor: shows && (background >>> 24) != 0 ? nvColor(background) : null,
+        backgroundColor: shows && (background >>> 24) != 0 && !ownsBackground ? nvColor(background) : null,
         fontSize: size,
         fontWeight: nvFontWeight(weight),
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
@@ -192,19 +205,19 @@ final class NvRunKey {
         fontFeatures: features.isEmpty ? null : [for (final (t, v) in features) FontFeature(nvTagString(t), v.toInt())],
         letterSpacing: letterSpacing != 0.0 ? letterSpacing : null,
         height: lhPts != null && size > 0 ? lhPts / size : null,
-        decoration: (!shows || ownLines)
+        decoration: nativeDeco == 0
             ? TextDecoration.none
             : TextDecoration.combine([
-                if (decoration & NvTextDecoration.underline != 0) TextDecoration.underline,
-                if (decoration & NvTextDecoration.overline != 0) TextDecoration.overline,
-                if (decoration & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
+                if (nativeDeco & NvTextDecoration.underline != 0) TextDecoration.underline,
+                if (nativeDeco & NvTextDecoration.overline != 0) TextDecoration.overline,
+                if (nativeDeco & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
               ]),
         decorationColor: !shows
             ? const Color(0x00000000)
             : decorationColor == null
                 ? null
                 : nvColor(decorationColor!),
-        decorationStyle: (!shows || ownLines || decoration == 0) ? null : nvTextDecorationStyle(decorationStyle),
+        decorationStyle: nativeDeco == 0 ? null : nvTextDecorationStyle(decorationStyle),
       ),
     );
   }
