@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxBorders
+import io.github.nativeview.host.DecorationStroke
 import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.OptionList
@@ -106,6 +107,14 @@ data class NvTextStyle(
     val decorationStyle: Int = NvTables.Values.TextDecorationStyle.SOLID,
 )
 
+/**
+ * What a run says about its lines: a packed [color] (`null` = that of the text), and a [thickness]
+ * and an [underlineOffset] in logical points (`NaN` = the host's own).
+ */
+data class NvTextLine(val color: Int? = null, val thickness: Float = Float.NaN, val underlineOffset: Float = Float.NaN) {
+    companion object { val Auto = NvTextLine() }
+}
+
 /** One styled run of a compiled multi-run paragraph. */
 data class NvTextRun(
     val text: String,
@@ -126,12 +135,20 @@ data class NvTextRun(
     /** Core-resolved superscript / subscript baseline shift in dp (positive raises). */
     val baselineShift: Float = 0f,
     val decorationStyle: Int = NvTables.Values.TextDecorationStyle.SOLID,
+    val decorationLine: NvTextLine = NvTextLine.Auto,
     /** True when this run reserves space for an inline embedded widget box (`Display::InlineBlock`). */
     val placeholder: Boolean = false,
     val placeholderWidth: Float = 0f,
     val placeholderHeight: Float = 0f,
     val placeholderAlign: Int = 0,
-)
+) {
+    /** The lines drawn by [nvStyledTextDecorations] instead of by Compose. */
+    internal val customLines: Int get() {
+        val own = decorationLine.color != null || !decorationLine.thickness.isNaN() ||
+            (!decorationLine.underlineOffset.isNaN() && (decoration and NvTables.Values.TextDecoration.UNDERLINE) != 0)
+        return DecorationStroke.custom(decoration, decorationStyle, own)
+    }
+}
 
 /** Published ABI v9 top-layer overlay descriptor in viewport dp coordinates. */
 data class NvOverlay(

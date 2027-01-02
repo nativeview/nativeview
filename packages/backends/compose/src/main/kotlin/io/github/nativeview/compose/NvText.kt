@@ -299,10 +299,10 @@ internal fun List<NvTextRun>.toAnnotatedString(
             append(run.text)
             val end = length
             if (end <= start) continue
-            val solidDeco = run.decorationStyle == NvTables.Values.TextDecorationStyle.SOLID
+            val system = if (run.hidden) 0 else run.decoration and run.customLines.inv()
             val decos = ArrayList<TextDecoration>(2)
-            if (solidDeco && (run.decoration and NvTables.Values.TextDecoration.UNDERLINE) != 0) decos.add(TextDecoration.Underline)
-            if (solidDeco && (run.decoration and NvTables.Values.TextDecoration.LINE_THROUGH) != 0) decos.add(TextDecoration.LineThrough)
+            if ((system and NvTables.Values.TextDecoration.UNDERLINE) != 0) decos.add(TextDecoration.Underline)
+            if ((system and NvTables.Values.TextDecoration.LINE_THROUGH) != 0) decos.add(TextDecoration.LineThrough)
             val weight = FontWeight(run.fontWeight.coerceIn(1, 1000))
             val style = if (run.italic) FontStyle.Italic else FontStyle.Normal
             val runVarSettings = composeFontVariationSettings(run.fontVariations)

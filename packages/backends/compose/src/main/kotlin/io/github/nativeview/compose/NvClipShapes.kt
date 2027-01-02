@@ -26,13 +26,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.Key
@@ -48,14 +44,12 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextLayoutResult
 import io.github.nativeview.android.internal.NvBoxContour
 import io.github.nativeview.android.internal.NvBoxOutline
 import io.github.nativeview.android.internal.NvMaskPainter
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.generated.NvRuntimeAbi
-import io.github.nativeview.host.generated.NvTables
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.merge
@@ -327,143 +321,5 @@ internal fun Modifier.nvFadingEdges(node: NvNode, across: ScrollState, down: Scr
             xShader?.let { sh -> paint.shader = sh; canvas.drawRect(0f, 0f, size.width, size.height, paint) }
         }
         paint.shader = null
-    }
-}
-
-internal class NvDecoStrokeCache {
-    val wavePath: Path = Path()
-    private val dotted = HashMap<Int, PathEffect>(4)
-    private val dashed = HashMap<Int, PathEffect>(4)
-
-    fun dotted(thick: Float): PathEffect {
-        val key = thick.toRawBits()
-        dotted[key]?.let { return it }
-        if (dotted.size >= 16) dotted.clear()
-        return PathEffect.dashPathEffect(floatArrayOf(thick, thick * 1.6f), 0f).also { dotted[key] = it }
-    }
-
-    fun dashed(thick: Float): PathEffect {
-        val key = thick.toRawBits()
-        dashed[key]?.let { return it }
-        if (dashed.size >= 16) dashed.clear()
-        return PathEffect.dashPathEffect(floatArrayOf(thick * 4f, thick * 2f), 0f).also { dashed[key] = it }
-    }
-}
-
-private fun DrawScope.strokeStyledRule(
-    x0: Float, x1: Float, y: Float, style: Int, color: Color, thick: Float, cache: NvDecoStrokeCache,
-) {
-    if (x1 <= x0) return
-    when (style) {
-        NvTables.Values.TextDecorationStyle.DOUBLE -> {
-            val off = maxOf(1.5f, thick * 1.4f) * 0.5f
-            drawLine(color, Offset(x0, y - off), Offset(x1, y - off), strokeWidth = thick)
-            drawLine(color, Offset(x0, y + off), Offset(x1, y + off), strokeWidth = thick)
-        }
-        NvTables.Values.TextDecorationStyle.DOTTED -> drawLine(
-            color, Offset(x0, y), Offset(x1, y), strokeWidth = thick, pathEffect = cache.dotted(thick),
-        )
-        NvTables.Values.TextDecorationStyle.DASHED -> drawLine(
-            color, Offset(x0, y), Offset(x1, y), strokeWidth = thick, pathEffect = cache.dashed(thick),
-        )
-        NvTables.Values.TextDecorationStyle.WAVY -> {
-            val path = cache.wavePath
-            path.reset()
-            val amp = maxOf(1.5f, thick * 1.25f)
-            val half = maxOf(3f, thick * 2.5f)
-            path.moveTo(x0, y)
-            var x = x0
-            var sign = 1f
-            while (x < x1) {
-                val next = minOf(x + half, x1)
-                path.quadraticTo((x + next) * 0.5f, y + sign * amp, next, y)
-                x = next
-                sign = -sign
-            }
-            drawPath(path, color = color, style = Stroke(width = thick))
-        }
-        else -> drawLine(color, Offset(x0, y), Offset(x1, y), strokeWidth = thick)
-    }
-}
-
-private fun DrawScope.drawLineDeco(
-    layout: TextLayoutResult, line: Int, x0: Float, x1: Float, deco: Int, style: Int, color: Color, thick: Float,
-    cache: NvDecoStrokeCache,
-) {
-    val top = layout.getLineTop(line)
-    val bot = layout.getLineBottom(line)
-    val base = layout.getLineBaseline(line)
-    val solid = style == NvTables.Values.TextDecorationStyle.SOLID
-    if (!solid && (deco and NvTables.Values.TextDecoration.UNDERLINE) != 0) {
-        strokeStyledRule(x0, x1, minOf(bot - thick, base + thick * 1.6f), style, color, thick, cache)
-    }
-    if ((deco and NvTables.Values.TextDecoration.OVERLINE) != 0) {
-        strokeStyledRule(x0, x1, top + thick * 0.8f, style, color, thick, cache)
-    }
-    if (!solid && (deco and NvTables.Values.TextDecoration.LINE_THROUGH) != 0) {
-        strokeStyledRule(x0, x1, (top + base) * 0.55f, style, color, thick, cache)
-    }
-}
-
-private fun needsStyledDeco(deco: Int, style: Int): Boolean =
-    deco != 0 && (style != NvTables.Values.TextDecorationStyle.SOLID || (deco and NvTables.Values.TextDecoration.OVERLINE) != 0)
-
-internal fun Modifier.nvStyledTextDecorations(
-    node: NvNode,
-    layoutState: TextLayoutResult?,
-    scalePx: Float,
-    cache: NvDecoStrokeCache,
-): Modifier {
-    val hasCustom = if (node.runs.isNotEmpty()) {
-        node.runs.any { needsStyledDeco(it.decoration, it.decorationStyle) }
-    } else {
-        needsStyledDeco(node.textStyle.decoration, node.textStyle.decorationStyle)
-    }
-    if (!hasCustom) return this
-    return drawWithContent {
-        drawContent()
-        val layout = layoutState ?: return@drawWithContent
-        if (node.runs.isEmpty()) {
-            val thick = maxOf(1f, (node.textStyle.fontSize * scalePx) / 14f)
-            val col = argb(node.textStyle.color)
-            for (line in 0 until layout.lineCount) {
-                drawLineDeco(
-                    layout, line, layout.getLineLeft(line), layout.getLineRight(line),
-                    node.textStyle.decoration, node.textStyle.decorationStyle, col, thick, cache,
-                )
-            }
-            return@drawWithContent
-        }
-        val textLen = layout.layoutInput.text.length
-        if (textLen <= 0) return@drawWithContent
-        var off = 0
-        for (run in node.runs) {
-            val len = run.text.length
-            val end = off + len
-            if (len > 0 && !run.hidden && needsStyledDeco(run.decoration, run.decorationStyle)) {
-                val s = off.coerceIn(0, textLen)
-                val e = end.coerceIn(s, textLen)
-                if (e > s) {
-                    val firstLine = layout.getLineForOffset(s)
-                    val lastLine = layout.getLineForOffset(e - 1)
-                    val col = argb(run.color)
-                    val runSize = if (run.fontSize.isFinite() && run.fontSize > 0f) run.fontSize else node.textStyle.fontSize
-                    val runThick = maxOf(1f, (runSize * scalePx) / 14f)
-                    for (line in firstLine..lastLine) {
-                        // Letter boxes, not cursor positions: at the end of a line of the other
-                        // direction a cursor stands on the paragraph's side, not on the letter's.
-                        val start = maxOf(s, layout.getLineStart(line))
-                        val last = minOf(e, layout.getLineEnd(line, visibleEnd = true)) - 1
-                        if (last < start) continue // A blank line.
-                        val from = layout.getBoundingBox(start)
-                        val to = layout.getBoundingBox(last)
-                        val x0 = minOf(from.left, to.left)
-                        val x1 = maxOf(from.right, to.right)
-                        drawLineDeco(layout, line, x0, x1, run.decoration, run.decorationStyle, col, runThick, cache)
-                    }
-                }
-            }
-            off = end
-        }
     }
 }

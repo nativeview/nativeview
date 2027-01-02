@@ -46,6 +46,11 @@ public final class PackedSceneBuilder {
         public final int fontVariations;
         public final int fontFeatures;
         public final float baselineShift;
+        private int decorationStyle;
+        private int decorationSet;
+        private int decorationColor;
+        private float decorationThickness;
+        private float underlineOffset;
 
         public RunSpec(
                 String text,
@@ -111,6 +116,34 @@ public final class PackedSceneBuilder {
             return new RunSpec(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight, fontFamily,
                     fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, fontFamilyRes, fontVariations,
                     fontFeatures, shift);
+        }
+
+        /**
+         * The lines of this run: {@code TextDecoration} bits and a {@code TextDecorationStyle}, with
+         * a packed color ({@code null} = the text's), a thickness and an offset in points
+         * ({@code NaN} = the host's own). Call it after every other {@code with…}.
+         */
+        public RunSpec withDecoration(int lines, int style, Integer lineColor, float thickness, float offset) {
+            final RunSpec r = new RunSpec(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight,
+                    fontFamily, fontWeight, lineHeightUnit, fontStyle, lines, runFlags, fontFamilyRes, fontVariations,
+                    fontFeatures, baselineShift);
+            r.decorationStyle = style;
+            if (lineColor != null) { r.decorationSet |= NvRuntimeAbi.TEXT_DECORATION_SET_COLOR; r.decorationColor = lineColor; }
+            if (!Float.isNaN(thickness)) { r.decorationSet |= NvRuntimeAbi.TEXT_DECORATION_SET_THICKNESS; r.decorationThickness = thickness; }
+            if (!Float.isNaN(offset)) { r.decorationSet |= NvRuntimeAbi.TEXT_DECORATION_SET_OFFSET; r.underlineOffset = offset; }
+            return r;
+        }
+
+        public RunSpec withFlags(int flags) {
+            final RunSpec r = new RunSpec(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight,
+                    fontFamily, fontWeight, lineHeightUnit, fontStyle, textDecoration, flags, fontFamilyRes,
+                    fontVariations, fontFeatures, baselineShift);
+            r.decorationStyle = decorationStyle;
+            r.decorationSet = decorationSet;
+            r.decorationColor = decorationColor;
+            r.decorationThickness = decorationThickness;
+            r.underlineOffset = underlineOffset;
+            return r;
         }
 
         public static RunSpec simple(String text, int nodeIndex, int color, float fontSize, int fontWeight) {
@@ -598,6 +631,11 @@ public final class PackedSceneBuilder {
             runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_LINE_HEIGHT_UNIT, (byte) spec.lineHeightUnit);
             runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_STYLE, (byte) spec.fontStyle);
             runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION, (byte) spec.textDecoration);
+            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_STYLE, (byte) spec.decorationStyle);
+            runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_SET, (byte) spec.decorationSet);
+            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_COLOR, spec.decorationColor);
+            runsBuf.putFloat(at + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_THICKNESS, spec.decorationThickness);
+            runsBuf.putFloat(at + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_UNDERLINE_OFFSET, spec.underlineOffset);
             runsBuf.put(at + NvRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS, (byte) spec.runFlags);
             runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_VARIATIONS, spec.fontVariations);
             runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FEATURES, spec.fontFeatures);

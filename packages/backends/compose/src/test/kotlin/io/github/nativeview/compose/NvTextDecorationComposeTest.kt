@@ -6,7 +6,12 @@ import android.graphics.Color
 import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
@@ -16,6 +21,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.generated.NvTables.Values.TextDecoration
 import io.github.nativeview.host.generated.NvTables.Values.TextDecorationStyle
 import org.junit.Assert.assertEquals
@@ -99,5 +105,174 @@ class NvTextDecorationComposeTest {
         assertEquals("three lines", 3, layout.lineCount)
         assertEquals("nothing under the blank line", 0, inked(1))
         assertTrue("lines under both words", inked(0) > 0 && inked(2) > 0)
+    }
+
+    private data class RowSpec(
+        val style: Int,
+        val lines: Int,
+        val own: NvTextLine,
+        val scale: Float = 1f,
+        val textColor: Int = 0xFF000000.toInt(),
+        val hidden: Boolean = false,
+    )
+
+    private fun measureRows(specs: List<RowSpec>): List<Pair<Int, Map<Int, Int>>> {
+        var current by mutableStateOf(specs.first())
+        lateinit var layout: TextLayoutResult
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            val spec = current
+            val run = NvTextRun("nnn", spec.textColor, 0, 16f, 400, false, 0f, spec.lines, spec.hidden, decorationStyle = spec.style, decorationLine = spec.own)
+            val node = NvNode(
+                1, NvNodeKind.TEXT, 0f, 0f, 200f, 90f, NvBox(), NvSemantics(), pressable = false, children = emptyList(),
+                text = "nnn", runs = listOf(run),
+            )
+            layout = rememberTextMeasurer().measure("nnn", TextStyle(fontSize = (16f * spec.scale).sp), constraints = Constraints.fixedWidth(200))
+            Box(Modifier.size(200.dp, 90.dp).nvStyledTextDecorations(node, layout, spec.scale, NvDecoStrokeCache()))
+        }
+        return specs.map { spec ->
+            compose.runOnIdle { current = spec }
+            compose.waitForIdle()
+            val bitmap = Bitmap.createBitmap(200, 90, Bitmap.Config.ARGB_8888)
+            compose.runOnIdle { view.draw(Canvas(bitmap)) }
+            val baseline = Math.round(layout.getLineBaseline(0))
+            baseline to (0 until 90).associate { y -> y - baseline to bitmap.getPixel(2, y) }.filterValues { Color.alpha(it) > 200 }
+        }
+    }
+
+    /** Color, thickness and offset are in points, so they grow with the density and the text scale. */
+    @Test
+    fun aLineHasItsOwnColorThicknessAndOffset() {
+        val (_, rows) = measureRows(
+            listOf(RowSpec(TextDecorationStyle.SOLID, TextDecoration.UNDERLINE, NvTextLine(0xFFFF0000.toInt(), 2f, 3f), scale = 2f)),
+        ).single()
+        assertEquals(listOf(6, 7, 8, 9), rows.keys.toList())
+        assertTrue(rows.values.all { it == Color.BLUE })
+    }
+
+    /** Zero thickness draws a 1px hairline; hidden runs and transparent decoration colors draw nothing; transparent text keeps colored line. */
+    @Test
+    fun hairlineTransparentAndHiddenBehavior() {
+        val results = measureRows(
+            listOf(
+                RowSpec(TextDecorationStyle.SOLID, TextDecoration.UNDERLINE, NvTextLine(0xFFFF0000.toInt(), 0f, 3f), scale = 2f),
+                RowSpec(TextDecorationStyle.SOLID, TextDecoration.UNDERLINE, NvTextLine(0xFFFF0000.toInt(), 2f, 3f), textColor = 0),
+                RowSpec(TextDecorationStyle.SOLID, TextDecoration.UNDERLINE, NvTextLine(0, 2f, 3f)),
+                RowSpec(TextDecorationStyle.SOLID, TextDecoration.UNDERLINE, NvTextLine(0xFFFF0000.toInt(), 2f, 3f), hidden = true),
+            ),
+        )
+        assertEquals(1, results[0].second.size)
+        assertEquals(listOf(3, 4), results[1].second.keys.toList())
+        assertTrue(results[2].second.isEmpty())
+        assertTrue(results[3].second.isEmpty())
+    }
+
+    /** Negative offset lies behind the glyphs while line-through lies above them. */
+    @Test
+    fun negativeOffsetBehindGlyphsAndLineThroughAbove() {
+        var lineKind by mutableStateOf(TextDecoration.UNDERLINE)
+        lateinit var layout: TextLayoutResult
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            val run = NvTextRun("MMMM", 0xFFFFFFFF.toInt(), 0, 20f, 400, false, 0f, lineKind, false,
+                decorationStyle = TextDecorationStyle.SOLID, decorationLine = NvTextLine(0xFFFF0000.toInt(), 4f, -8f))
+            val node = NvNode(
+                1, NvNodeKind.TEXT, 0f, 0f, 200f, 90f, NvBox(), NvSemantics(), pressable = false, children = emptyList(),
+                text = "MMMM", runs = listOf(run),
+            )
+            val style = TextStyle(fontSize = 20.sp, color = androidx.compose.ui.graphics.Color.White)
+            layout = rememberTextMeasurer().measure("MMMM", style, constraints = Constraints.fixedWidth(200))
+            BasicText("MMMM", Modifier.size(200.dp, 90.dp).nvStyledTextDecorations(node, layout, 1f, NvDecoStrokeCache()), style = style)
+        }
+        for ((line, expectCovered) in listOf(TextDecoration.UNDERLINE to true, TextDecoration.LINE_THROUGH to false)) {
+            compose.runOnIdle { lineKind = line }
+            compose.waitForIdle()
+            val bitmap = Bitmap.createBitmap(200, 90, Bitmap.Config.ARGB_8888)
+            compose.runOnIdle { view.draw(Canvas(bitmap)) }
+            val blueRows = (0 until 90).filter { y ->
+                (0 until 200).count { x ->
+                    val p = bitmap.getPixel(x, y)
+                    Color.blue(p) > 200 && Color.red(p) < 60 && Color.alpha(p) > 200
+                } > 8
+            }
+            assertEquals("line $line shows 4 rows", 4, blueRows.size)
+            val mid = blueRows[blueRows.size / 2]
+            val whitePx = (0 until 200).count { x ->
+                val p = bitmap.getPixel(x, mid)
+                Color.red(p) > 200 && Color.green(p) > 200 && Color.blue(p) > 200 && Color.alpha(p) > 200
+            }
+            assertEquals("line $line whitePx=$whitePx", expectCovered, whitePx > 4)
+        }
+    }
+
+    /** Without a color of its own a line has the color of its text. */
+    @Test
+    fun aLineWithoutAColorFollowsTheText() {
+        val (_, rows) = measureRows(
+            listOf(RowSpec(TextDecorationStyle.SOLID, TextDecoration.UNDERLINE, NvTextLine(null, 3f, 4f))),
+        ).single()
+        assertEquals(listOf(4, 5, 6), rows.keys.toList())
+        assertTrue(rows.values.all { it == Color.BLACK })
+    }
+
+    /** The first of two lines stands at the offset, one point before the second; double line-through ignores offset. */
+    @Test
+    fun aDoubleLineStartsAtTheOffsetAndDoubleLineThroughIgnoresOffset() {
+        val results = measureRows(
+            listOf(
+                RowSpec(TextDecorationStyle.DOUBLE, TextDecoration.UNDERLINE, NvTextLine(null, 2f, 4f)),
+                RowSpec(TextDecorationStyle.DOUBLE, TextDecoration.LINE_THROUGH, NvTextLine(0xFFFF0000.toInt())),
+                RowSpec(TextDecorationStyle.DOUBLE, TextDecoration.LINE_THROUGH, NvTextLine(0xFFFF0000.toInt(), underlineOffset = 5f)),
+            ),
+        )
+        assertEquals(listOf(4, 5, 7, 8), results[0].second.keys.toList())
+        assertEquals(results[1].second, results[2].second)
+    }
+
+    /** End-to-end NvLeafText: nested link keeps its own underline color inside underlined text, and dynamic updates recolor/clear lines. */
+    @Test
+    fun nestedLinkAndDynamicRuleUpdateThroughNvLeafText() {
+        var linkLine by mutableStateOf(NvTextLine(Rgba.pack(255, 0, 0, 255), 2f, 3f))
+        var linkLines by mutableStateOf(TextDecoration.UNDERLINE)
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            val outerRun = NvTextRun("read ", Rgba.pack(0, 0, 0, 255), 0, 16f, 400, false, 0f, TextDecoration.UNDERLINE, false,
+                decorationStyle = TextDecorationStyle.SOLID, decorationLine = NvTextLine(Rgba.pack(0, 255, 0, 255), 2f, 3f))
+            val innerRun = NvTextRun("link", Rgba.pack(0, 0, 0, 255), 0, 16f, 400, false, 0f, linkLines, false,
+                decorationStyle = TextDecorationStyle.SOLID, decorationLine = linkLine)
+            val node = NvNode(
+                1, NvNodeKind.TEXT, 0f, 0f, 200f, 50f, NvBox(), NvSemantics(), pressable = false, children = emptyList(),
+                text = "read link", runs = listOf(outerRun, innerRun),
+            )
+            NvLeafText(node, Modifier.size(200.dp, 50.dp), visible = true, density = LocalDensity.current, fontScale = 1f)
+        }
+        fun drawAndCount(pred: (Int) -> Boolean): Int {
+            compose.waitForIdle()
+            val bmp = Bitmap.createBitmap(200, 50, Bitmap.Config.ARGB_8888)
+            compose.runOnIdle { view.draw(Canvas(bmp)) }
+            var n = 0
+            for (y in 0 until 50) for (x in 0 until 200) if (pred(bmp.getPixel(x, y))) n++
+            return n
+        }
+        val isGreen = { p: Int -> Color.green(p) > 200 && Color.red(p) < 40 && Color.blue(p) < 40 && Color.alpha(p) > 200 }
+        val isRed = { p: Int -> Color.red(p) > 200 && Color.green(p) < 40 && Color.blue(p) < 40 && Color.alpha(p) > 200 }
+        val isBlue = { p: Int -> Color.blue(p) > 200 && Color.red(p) < 40 && Color.green(p) < 40 && Color.alpha(p) > 200 }
+
+        assertTrue("outer green underline present", drawAndCount(isGreen) > 10)
+        assertTrue("nested red underline present", drawAndCount(isRed) > 10)
+        assertEquals("no blue yet", 0, drawAndCount(isBlue))
+
+        // Hover / rule update: link underline changes from red to blue
+        compose.runOnIdle { linkLine = NvTextLine(Rgba.pack(0, 0, 255, 255), 2f, 3f) }
+        assertEquals("red cleared on update", 0, drawAndCount(isRed))
+        assertTrue("blue appears on update", drawAndCount(isBlue) > 10)
+
+        // Rule update: remove link underline completely
+        compose.runOnIdle { linkLines = 0 }
+        assertEquals("blue cleared when decoration removed", 0, drawAndCount(isBlue))
+        assertTrue("outer green underline still present", drawAndCount(isGreen) > 10)
     }
 }

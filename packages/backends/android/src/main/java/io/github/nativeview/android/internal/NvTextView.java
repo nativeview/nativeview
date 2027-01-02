@@ -3,9 +3,7 @@ package io.github.nativeview.android.internal;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.DashPathEffect;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.os.Build;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
@@ -24,6 +22,7 @@ import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
+import io.github.nativeview.host.DecorationStroke;
 import io.github.nativeview.host.FontSettings;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.ParagraphRuns;
@@ -77,10 +76,7 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
     private int resolvedBaseDir = NvRuntimeAbi.BASE_DIR_LTR;
     private int resolvedTextDecoration;
     private int resolvedTextDecorationStyle = NvTables.Values.TextDecorationStyle.SOLID;
-    private Paint decoPaint;
-    private Path decoPath;
-    private DashPathEffect decoDotEffect, decoDashEffect;
-    private float decoEffectThick = -1f;
+    private NvTextLines textLines;
     private boolean plainTextMode = true;
 
     public NvTextView(Context context) {
@@ -358,125 +354,33 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
             directDrawCount++;
             return;
         }
+        drawLines(canvas, true);
         super.onDraw(canvas);
-        drawStyledDecorations(canvas);
+        drawLines(canvas, false);
     }
 
-    private void drawStyledDecorations(Canvas canvas) {
+    /** Underlines and overlines lie behind the glyphs, a strike-through over them. */
+    private void drawLines(Canvas canvas, boolean behind) {
         final Layout layout = getLayout();
         if (layout == null || layout.getLineCount() == 0) return;
         final CharSequence cs = getText();
-        final boolean hasStyledPlain = plainTextMode && resolvedTextDecoration != 0
-                && (resolvedTextDecorationStyle != NvTables.Values.TextDecorationStyle.SOLID
-                    || (resolvedTextDecoration & NvTables.Values.TextDecoration.OVERLINE) != 0);
-        if (hasStyledPlain) {
-            final float thick = Math.max(1f, getTextSize() / 14f);
-            for (int line = 0; line < layout.getLineCount(); line++) {
-                final float x0 = layout.getLineLeft(line) + getTotalPaddingLeft();
-                final float x1 = layout.getLineRight(line) + getTotalPaddingLeft();
-                if (x1 <= x0) continue;
-                drawLineDecoration(canvas, layout, line, x0, x1, resolvedTextDecoration, resolvedTextDecorationStyle,
-                        getCurrentTextColor(), thick);
-            }
+        if (plainTextMode) {
+            final int custom = DecorationStroke.custom(resolvedTextDecoration, resolvedTextDecorationStyle, false);
+            if (custom == 0) return;
+            lines().draw(canvas, this, layout, 0, cs.length(), new NvTextLines.Span(custom, resolvedTextDecorationStyle,
+                    getCurrentTextColor(), Float.NaN, Float.NaN, 1f, getTextSize(), 0, false), behind);
             return;
         }
         if (!(cs instanceof Spanned)) return;
         final Spanned sp = (Spanned) cs;
-        final StyledDecorationSpan[] spans = sp.getSpans(0, sp.length(), StyledDecorationSpan.class);
-        if (spans == null || spans.length == 0) return;
-        final float thick = Math.max(1f, getTextSize() / 14f);
-        for (StyledDecorationSpan span : spans) {
-            final int s = sp.getSpanStart(span), e = sp.getSpanEnd(span);
-            if (s < 0 || e <= s) continue;
-            final int firstLine = layout.getLineForOffset(s), lastLine = layout.getLineForOffset(e - 1);
-            for (int line = firstLine; line <= lastLine; line++) {
-                final float x0 = (line == firstLine ? layout.getPrimaryHorizontal(s) : layout.getLineLeft(line))
-                        + getTotalPaddingLeft();
-                final float x1 = (line == lastLine ? layout.getPrimaryHorizontal(e) : layout.getLineRight(line))
-                        + getTotalPaddingLeft();
-                final float lo = Math.min(x0, x1), hi = Math.max(x0, x1);
-                if (hi <= lo) continue;
-                drawLineDecoration(canvas, layout, line, lo, hi, span.decoration, span.style, span.colorArgb, thick);
-            }
+        for (NvTextLines.Span span : sp.getSpans(0, sp.length(), NvTextLines.Span.class)) {
+            lines().draw(canvas, this, layout, sp.getSpanStart(span), sp.getSpanEnd(span), span, behind);
         }
     }
 
-    private void drawLineDecoration(
-            Canvas canvas, Layout layout, int line, float x0, float x1, int deco, int style, int argb, float thick) {
-        if (decoPaint == null) {
-            decoPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            decoPaint.setStyle(Paint.Style.STROKE);
-        }
-        decoPaint.setColor(argb);
-        decoPaint.setStrokeWidth(thick);
-        final float base = layout.getLineBaseline(line) + getTotalPaddingTop();
-        final float top = layout.getLineTop(line) + getTotalPaddingTop();
-        final float bot = layout.getLineBottom(line) + getTotalPaddingTop();
-        final boolean solid = style == NvTables.Values.TextDecorationStyle.SOLID;
-        if (!solid && (deco & NvTables.Values.TextDecoration.UNDERLINE) != 0) {
-            strokeDecoratedRule(canvas, x0, x1, Math.min(bot - thick, base + thick * 1.6f), style, thick);
-        }
-        if ((deco & NvTables.Values.TextDecoration.OVERLINE) != 0) {
-            strokeDecoratedRule(canvas, x0, x1, top + thick * 0.8f, style, thick);
-        }
-        if (!solid && (deco & NvTables.Values.TextDecoration.LINE_THROUGH) != 0) {
-            strokeDecoratedRule(canvas, x0, x1, (top + base) * 0.55f, style, thick);
-        }
-    }
-
-    private void strokeDecoratedRule(Canvas canvas, float x0, float x1, float y, int style, float thick) {
-        decoPaint.setPathEffect(null);
-        switch (style) {
-            case NvTables.Values.TextDecorationStyle.DOUBLE: {
-                final float off = Math.max(1.5f, thick * 1.4f) * 0.5f;
-                canvas.drawLine(x0, y - off, x1, y - off, decoPaint);
-                canvas.drawLine(x0, y + off, x1, y + off, decoPaint);
-                break;
-            }
-            case NvTables.Values.TextDecorationStyle.DOTTED:
-                if (decoEffectThick != thick || decoDotEffect == null) {
-                    decoDotEffect = new DashPathEffect(new float[]{thick, thick * 1.6f}, 0f);
-                    decoDashEffect = new DashPathEffect(new float[]{thick * 4f, thick * 2f}, 0f);
-                    decoEffectThick = thick;
-                }
-                decoPaint.setPathEffect(decoDotEffect);
-                canvas.drawLine(x0, y, x1, y, decoPaint);
-                break;
-            case NvTables.Values.TextDecorationStyle.DASHED:
-                if (decoEffectThick != thick || decoDashEffect == null) {
-                    decoDotEffect = new DashPathEffect(new float[]{thick, thick * 1.6f}, 0f);
-                    decoDashEffect = new DashPathEffect(new float[]{thick * 4f, thick * 2f}, 0f);
-                    decoEffectThick = thick;
-                }
-                decoPaint.setPathEffect(decoDashEffect);
-                canvas.drawLine(x0, y, x1, y, decoPaint);
-                break;
-            case NvTables.Values.TextDecorationStyle.WAVY: {
-                if (decoPath == null) decoPath = new Path();
-                decoPath.rewind();
-                final float amp = Math.max(1.5f, thick * 1.25f), half = Math.max(3f, thick * 2.5f);
-                decoPath.moveTo(x0, y);
-                float x = x0, sign = 1f;
-                while (x < x1) {
-                    final float next = Math.min(x + half, x1);
-                    decoPath.quadTo((x + next) * 0.5f, y + sign * amp, next, y);
-                    x = next;
-                    sign = -sign;
-                }
-                canvas.drawPath(decoPath, decoPaint);
-                break;
-            }
-            default:
-                canvas.drawLine(x0, y, x1, y, decoPaint);
-                break;
-        }
-    }
-
-    static final class StyledDecorationSpan {
-        final int decoration, style, colorArgb;
-        StyledDecorationSpan(int decoration, int style, int colorArgb) {
-            this.decoration = decoration; this.style = style; this.colorArgb = colorArgb;
-        }
+    private NvTextLines lines() {
+        if (textLines == null) textLines = new NvTextLines();
+        return textLines;
     }
 
     /** Multi-run paragraph {@link SpannableStringBuilder} with per-run colors, backgrounds, fonts, variations, placeholders, and decorations. */
@@ -503,18 +407,23 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
             sb.setSpan(new ForegroundColorSpan(fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             final int bg = ps.runBackground(idx);
             if (!hidden && (bg >>> 24) != 0) sb.setSpan(new BackgroundColorSpan(Rgba.toArgb(bg)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            sb.setSpan(new RunMetricSpan(ps.runFontSize(idx), ps.runFontWeight(idx),
+            final RunMetricSpan metrics = new RunMetricSpan(ps.runFontSize(idx), ps.runFontWeight(idx),
                     ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL,
                     FontSettings.resolveTextRes(surface, ps.runFontFamily(idx)),
                     FontSettings.resolveAndroidSettings(surface, ps.runFontVariations(idx), false),
                     FontSettings.resolveAndroidSettings(surface, ps.runFontFeatures(idx), true),
-                    ps.runLetterSpacing(idx), ps.runBaselineShift(idx), density, fontScale),
-                    start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            final int deco = ps.runTextDecoration(idx), decoStyle = ps.runTextDecorationStyle(idx);
-            final boolean solidDeco = decoStyle == NvTables.Values.TextDecorationStyle.SOLID;
-            if (solidDeco && (deco & NvTables.Values.TextDecoration.UNDERLINE) != 0) sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (solidDeco && (deco & NvTables.Values.TextDecoration.LINE_THROUGH) != 0) sb.setSpan(new StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (deco != 0 && (!solidDeco || (deco & NvTables.Values.TextDecoration.OVERLINE) != 0)) sb.setSpan(new StyledDecorationSpan(deco, decoStyle, fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    ps.runLetterSpacing(idx), ps.runBaselineShift(idx), density, fontScale);
+            sb.setSpan(metrics, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            final int deco = hidden ? 0 : ps.runTextDecoration(idx), decoStyle = ps.runTextDecorationStyle(idx);
+            final int custom = DecorationStroke.custom(deco, decoStyle, DecorationStroke.hasOwn(deco, ps.runDecorationSet(idx)));
+            final int system = deco & ~custom;
+            if ((system & NvTables.Values.TextDecoration.UNDERLINE) != 0) sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if ((system & NvTables.Values.TextDecoration.LINE_THROUGH) != 0) sb.setSpan(new StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (custom != 0) {
+                sb.setSpan(new NvTextLines.Span(custom, decoStyle, Rgba.toArgb(ps.runDecorationColor(idx)), ps.runDecorationThickness(idx),
+                        ps.runUnderlineOffset(idx), density * fontScale, metrics.sizePx, metrics.baselineShiftPx, (bg >>> 24) != 0),
+                        start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
         }
         return sb;
     }

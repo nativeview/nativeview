@@ -2,6 +2,7 @@ package io.github.nativeview.compose
 
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.FontSettings
+import io.github.nativeview.host.ParagraphSlabs
 import io.github.nativeview.host.SceneAccName
 import io.github.nativeview.host.SceneListSemantics
 import io.github.nativeview.host.SceneReader
@@ -140,6 +141,14 @@ internal fun captureBoxShape(resources: NvResourceLookup, resId: Int): NvBoxShap
         ?.takeIf { it.kind == BoxShapeNative.RESOURCE_KIND }
         ?.let { BoxShapeNative.copyActiveBytes(it.bytes) }
         ?.let(::NvBoxShape)
+
+/** What run [idx] says about the color, thickness and offset of its lines. */
+internal fun ParagraphSlabs.runLine(idx: Int): NvTextLine {
+    val set = runDecorationSet(idx)
+    if (set == 0) return NvTextLine.Auto
+    val colored = set and NvRuntimeAbi.TEXT_DECORATION_SET_COLOR != 0
+    return NvTextLine(if (colored) runDecorationColor(idx) else null, runDecorationThickness(idx), runUnderlineOffset(idx))
+}
 
 /** Reusable zero-alloc deduplicating int scratch buffer for incremental list re-indexing. */
 internal class IntSetScratch {

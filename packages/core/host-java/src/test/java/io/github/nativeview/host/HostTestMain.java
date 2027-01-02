@@ -33,6 +33,7 @@ public final class HostTestMain {
         ScrollSnapTest.run(c);
         FocusPressTest.run(c);
         SceneStackingTest.run(c);
+        DecorationStrokeTest.run(c);
         WindowEventsTest.run(c);
         ServiceRegistryTest.run(c);
         ForegroundTest.run(c);

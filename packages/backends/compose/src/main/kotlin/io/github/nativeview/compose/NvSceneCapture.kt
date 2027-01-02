@@ -447,7 +447,7 @@ object NvSceneCapture {
                                 fontVariations = decodeFontSettings(runFvResId, false, resources), fontVariationsResId = runFvResId,
                                 fontFeatures = decodeFontSettings(runFfResId, true, resources), fontFeaturesResId = runFfResId,
                                 baselineShift = if (isPh) 0f else SceneSemantics.finite(ps.runBaselineShift(idx), 0f),
-                                decorationStyle = ps.runTextDecorationStyle(idx), placeholder = isPh,
+                                decorationStyle = ps.runTextDecorationStyle(idx), decorationLine = ps.runLine(idx), placeholder = isPh,
                                 placeholderWidth = if (isPh) SceneSemantics.finite(fs, 0f) else 0f,
                                 placeholderHeight = if (isPh) SceneSemantics.finite(ps.runLineHeight(idx), 0f) else 0f,
                                 placeholderAlign = if (isPh) ps.runLineHeightUnit(idx) else 0,
