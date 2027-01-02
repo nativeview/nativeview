@@ -105,10 +105,14 @@ fn test_affected_selects_tui_backend_shell_and_module_leaves() {
 fn the_suite_table_only_names_known_suites() {
     let ids = suite_ids();
     let docs = std::fs::read_to_string(repo_root().join("docs/iteration-speed.md")).expect("docs/iteration-speed.md");
-    let named: BTreeSet<&str> = regex::Regex::new(r"--only ([a-z0-9][a-z0-9,-]*)")
+    // `heavy --only` names a device or a build directory, and `--only` of a C++ test binary a function.
+    let named: BTreeSet<&str> = regex::Regex::new(r"(heavy )?--only ([a-z0-9][a-z0-9_,-]*)")
         .expect("regex")
         .captures_iter(&docs)
-        .flat_map(|c| c.get(1).expect("ids").as_str().split(','))
+        .filter(|c| c.get(1).is_none())
+        .map(|c| c.get(2).expect("ids").as_str())
+        .filter(|ids| !ids.contains('_'))
+        .flat_map(|ids| ids.split(','))
         .collect();
     assert!(named.len() >= 10, "{named:?}");
     for id in named {

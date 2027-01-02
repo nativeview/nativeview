@@ -23,7 +23,7 @@
 //! - packages whose tests read a changed file that way (`tests/`, `benches/`, `examples/`, or
 //!   after `#[cfg(test)]` in a source file: also test data such as `workspace = "../.."`);
 //! - packages that read paths they compute at runtime (`.join("..")`, `workspace_root`,
-//!   `repo_root`, `CARGO_MANIFEST_DIR` walked up with `.parent()` / `.ancestors()`): any change
+//!   `repo_root`, `CARGO_MANIFEST_DIR` walked up with `.parent()` / `.ancestors()` / `".."`): any change
 //!   selects them (not their dependents: the reads are in their own tests).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,7 +48,7 @@ static RELATIVE_LITERAL: LazyLock<Regex> = LazyLock::new(|| {
         .expect("relative literal regex")
 });
 static COMPUTED_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\.join\(\s*"\.\."\s*\)|"\.\."|workspace_root|repo_root|REPO_ROOT"#).expect("computed path regex")
+    Regex::new(r#"\.join\(\s*"\.\."\s*\)|workspace_root|repo_root|REPO_ROOT"#).expect("computed path regex")
 });
 /// A literal path ends at the first character a path never holds in these sources (escapes,
 /// format holes, anchors, globs).
@@ -141,7 +141,7 @@ impl Workspace {
             }
         }
         if COMPUTED_PATH.is_match(text)
-            || (text.contains("CARGO_MANIFEST_DIR") && (text.contains(".parent()") || text.contains(".ancestors()")))
+            || (text.contains("CARGO_MANIFEST_DIR") && [".parent()", ".ancestors()", "\"..\""].iter().any(|up| text.contains(up)))
         {
             self.reads_anything.insert(name.into());
         }

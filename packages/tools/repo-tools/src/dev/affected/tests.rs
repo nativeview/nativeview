@@ -287,6 +287,20 @@ fn test_reads_select_the_reader_alone() {
 }
 
 #[test]
+fn a_name_refused_for_its_dots_is_not_a_path_up() {
+    let reads_anything = |src| ws(&[("crates/gen/tests/t.rs", src)]).reads_anything.contains("gen");
+    for src in [r#"let bad = name.contains("..");"#, r#"url.split('/').any(|seg| seg == "..")"#] {
+        assert!(!reads_anything(src), "{src}");
+    }
+    for src in [
+        r#"let root = dir.join("..");"#,
+        r#"let root = Path::new(env!("CARGO_MANIFEST_DIR")).components().chain(up("..")).collect();"#,
+    ] {
+        assert!(reads_anything(src), "{src}");
+    }
+}
+
+#[test]
 fn computed_repo_paths_select_the_reader_on_any_change() {
     let walk = [("crates/gen/tests/walk.rs", r#"let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();"#)];
     assert_eq!(run(&["crates/core/src/x.rs"], &walk), some(&["app", "core", "gen", "ui"]));
