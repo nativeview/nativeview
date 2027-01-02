@@ -570,10 +570,19 @@ public struct EventBatchBuilder: Sendable {
         try checkRoom()
         var nameCopy = name
         var nlen: UInt32 = 0
-        let (off, len) = try nameCopy.withUTF8 { (nameUtf8) throws(EventValidationError) -> (UInt32, UInt32) in
-            guard let nl = UInt32(exactly: nameUtf8.count) else { throw .bytesLengthOverflow }
-            nlen = nl
-            return try appendArenaPair(UnsafeRawBufferPointer(nameUtf8), data)
+        let result: Result<(UInt32, UInt32), EventValidationError> = nameCopy.withUTF8 { nameUtf8 in
+            do throws(EventValidationError) {
+                guard let nl = UInt32(exactly: nameUtf8.count) else { throw .bytesLengthOverflow }
+                nlen = nl
+                return .success(try appendArenaPair(UnsafeRawBufferPointer(nameUtf8), data))
+            } catch {
+                return .failure(error)
+            }
+        }
+        let (off, len): (UInt32, UInt32)
+        switch result {
+        case .success(let pair): (off, len) = pair
+        case .failure(let error): throw error
         }
         appendRecord(EventRecord(
             timestamp: timestamp, table: Key64(nvTableCustom), surface: surface, node: node,
