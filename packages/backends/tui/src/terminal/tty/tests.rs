@@ -300,8 +300,11 @@ mod unix_tests {
 
     #[test]
     fn drain_queries_ignores_unsolicited_color_scheme_and_drains_all_multi_queries() {
-        // The wait ends with the last answer. A limit that a busy machine reaches would end it before.
+        // Feed follow-up chunks on the next read callback rather than sleeping on a helper thread,
+        // so scheduling jitter on a busy runner can never trip `QUERY_EXPIRY` (150ms) before the
+        // second write lands in the pipe.
         const LIMIT: Duration = Duration::from_secs(30);
+
         // 1. Unsolicited DEC mode 2031 ColorScheme notification must NOT decrement in_flight_queries.
         let (in_rx, in_tx) = create_wake_pipe().expect("in pipe");
         let (wake_rx, _wake_tx) = create_wake_pipe().expect("wake pipe");
@@ -309,16 +312,17 @@ mod unix_tests {
         tracker.note_query();
         let mut decoder = VtInputDecoder::new();
         let writer_fd = in_tx.as_raw_fd();
-        let writer = thread::spawn(move || {
-            write_all_fd(writer_fd, b"\x1b[?997;1n");
-            thread::sleep(Duration::from_millis(15));
-            write_all_fd(writer_fd, b"\x1b[6;20;10t");
-            in_tx
-        });
+        let mut stage = 0usize;
         drain_queries_with(&mut tracker, &mut decoder, LIMIT, |buf, ms| {
+            match stage {
+                0 => write_all_fd(writer_fd, b"\x1b[?997;1n"),
+                1 => write_all_fd(writer_fd, b"\x1b[6;20;10t"),
+                _ => {}
+            }
+            stage += 1;
             read_fd_with_wake(in_rx.as_fd(), wake_rx.as_fd(), buf, ms)
         });
-        let _keep_tx = writer.join().expect("writer");
+        assert_eq!(stage, 2, "must poll a second time after unsolicited ColorScheme");
         // Verify the real CSI 16t reply was actually consumed (not left unread in the pipe).
         let mut leftover = [0u8; 64];
         assert_eq!(
@@ -335,16 +339,17 @@ mod unix_tests {
         tracker2.note_queries(3);
         let mut decoder2 = VtInputDecoder::new();
         let writer_fd2 = in_tx2.as_raw_fd();
-        let writer2 = thread::spawn(move || {
-            write_all_fd(writer_fd2, b"\x1b[?2026;2$y");
-            thread::sleep(Duration::from_millis(10));
-            write_all_fd(writer_fd2, b"\x1b[6;20;10t\x1b[?65;4c");
-            in_tx2
-        });
+        let mut stage2 = 0usize;
         drain_queries_with(&mut tracker2, &mut decoder2, LIMIT, |buf, ms| {
+            match stage2 {
+                0 => write_all_fd(writer_fd2, b"\x1b[?2026;2$y"),
+                1 => write_all_fd(writer_fd2, b"\x1b[6;20;10t\x1b[?65;4c"),
+                _ => {}
+            }
+            stage2 += 1;
             read_fd_with_wake(in_rx2.as_fd(), wake_rx2.as_fd(), buf, ms)
         });
-        let _keep_tx2 = writer2.join().expect("writer 2");
+        assert_eq!(stage2, 2, "must keep draining until all 3 replies arrive");
         assert_eq!(
             read_fd_with_wake(in_rx2.as_fd(), wake_rx2.as_fd(), &mut leftover, 0).expect("poll"),
             TtyRead::Timeout,
