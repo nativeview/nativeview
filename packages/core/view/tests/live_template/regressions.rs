@@ -32,6 +32,16 @@ fn ContextBanner(children: AnyView) -> impl View {
     }
 }
 
+/// As the root of a dialog: a prop that is a literal, and a context for the parts.
+#[component]
+fn TitledBanner(title: TextProp, children: AnyView) -> impl View {
+    provide_context(BannerTag("from-titled"));
+    view! {
+        Text(move || title.get().into_owned());
+        {children}
+    }
+}
+
 #[component]
 fn BannerReader() -> impl View {
     let label = try_use_context::<BannerTag>().map_or("missing", |b| b.0);
@@ -128,6 +138,18 @@ fn c1_new_component_children_inherit_component_context_and_reject_opus_f8() {
         h.edits.clear();
         assert_eq!(visible_texts(&h.surface), ["from-comp-ctx"]);
     }
+}
+
+#[test]
+fn children_see_what_a_component_with_a_literal_prop_provides() {
+    let h = Harness::new(file!(), SRC, || {
+        view! {
+            TitledBanner(title: "Title") {
+                BannerReader()
+            }
+        }
+    });
+    assert_eq!(visible_texts(&h.surface), ["Title", "from-titled"]);
 }
 
 #[test]

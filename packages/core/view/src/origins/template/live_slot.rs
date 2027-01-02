@@ -9,8 +9,8 @@ use std::sync::{LazyLock, PoisonError, RwLock};
 
 use nativeview_abi::hot_patch::is_same_file;
 use nativeview_reactive::{
-    ChildPlace, ScopeActivity, ScopeId, current_scope_id, in_scope, on_cleanup_in_scope,
-    parent_scope_of, set_scope_activity, try_use_context,
+    ChildPlace, ScopeActivity, ScopeId, current_scope_id, on_cleanup_in_scope, parent_scope_of,
+    provides_context, set_scope_activity,
 };
 use nativeview_style_live::Code;
 
@@ -18,7 +18,6 @@ use crate::control::mounted::MountedView;
 use crate::context::{ChildTarget, MountCx};
 use crate::origins::{ComponentOrigin, Place};
 use crate::region::RegionId;
-use crate::theme::ThemeScope;
 use crate::view::{AnyView, View, ViewFn};
 
 /// Validates a live [`Code`] override for prop `prop_idx` of a mounted component.
@@ -194,22 +193,19 @@ fn live_template_slot_owner() -> Option<ScopeId> {
 ///
 /// Automatically falls back to mounting directly in `current_scope_id()` (marking `non_hoisted`)
 /// whenever the component wraps `children` inside a nested scope (such as `ScopedTheme`,
-/// `UiProvider`, `ThemeProvider`, `Show`, or `For`) so context inheritance is never broken.
+/// `UiProvider`, `ThemeProvider`, `Show`, or `For`), or provides a context itself, as the root of a
+/// dialog does for its parts: `children` then find every context.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct LiveViewSlot {
     inner: Rc<RefCell<LiveViewSlotInner>>,
 }
 
-#[inline]
-fn theme_scope_changed(parent_scope: ScopeId, mount_scope: ScopeId) -> bool {
-    let parent_theme = in_scope(parent_scope, try_use_context::<ThemeScope>);
-    let mount_theme = in_scope(mount_scope, try_use_context::<ThemeScope>);
-    match (parent_theme, mount_theme) {
-        (None, None) => false,
-        (Some(a), Some(b)) => a.theme_signal() != b.theme_signal(),
-        _ => true,
-    }
+/// Whether a view in `scope` sees a context that a view in `ancestor` does not.
+fn sees_more_context(scope: ScopeId, ancestor: ScopeId) -> bool {
+    std::iter::successors(Some(scope), |&s| parent_scope_of(s))
+        .take_while(|&s| s != ancestor)
+        .any(provides_context)
 }
 
 struct LiveViewSlotInner {
@@ -255,7 +251,7 @@ impl LiveViewSlot {
 
     /// Produces an [`AnyView`] that mounts the original view ONCE on first mount into a dedicated
     /// `RegionId` + `ChildPlace` under `parent_scope` when `current_scope_id() == comp_scope` and
-    /// no ambient theme context changed, or directly inside `current_scope_id()` otherwise.
+    /// the component provides no context, or directly inside `current_scope_id()` otherwise.
     #[doc(hidden)]
     pub fn as_view(&self) -> AnyView {
         let inner = Rc::clone(&self.inner);
@@ -294,7 +290,7 @@ impl LiveViewSlot {
                     || (comp_scope.is_some()
                         && live_template_slot_owner() == comp_scope
                         && parent_scope_of(mount_scope) == comp_scope);
-                if !is_direct || theme_scope_changed(parent_scope, mount_scope) {
+                if !is_direct || sees_more_context(mount_scope, parent_scope) {
                     inner.borrow_mut().non_hoisted = true;
                     view.mount(cx, target);
                     return;

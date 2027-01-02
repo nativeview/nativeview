@@ -559,6 +559,15 @@ pub fn parent_scope_of(scope: ScopeId) -> Option<ScopeId> {
     with_runtime(|rt| { let c = rt.core.borrow(); c.scopes.is_alive(scope).then(|| c.scopes.records[scope.index as usize].parent).flatten() })
 }
 
+/// Whether `scope` itself provides a context. What its ancestors provide does not count.
+#[inline]
+pub fn provides_context(scope: ScopeId) -> bool {
+    with_runtime(|rt| {
+        let core = rt.core.borrow();
+        core.scopes.is_alive(scope) && !core.scopes.records[scope.index as usize].contexts.is_empty()
+    })
+}
+
 /// Returns `true` if `scope` (or any ancestor up to the nearest `ErrorContext` boundary) is faulted.
 #[inline]
 pub fn is_scope_faulted(scope: ScopeId) -> bool {
