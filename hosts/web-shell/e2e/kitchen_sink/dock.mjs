@@ -401,7 +401,6 @@ export async function runDockSuite(ctx) {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }],
   });
   const surface = () => js(`getComputedStyle(document.querySelector('[data-testid="ks-dock"]')).backgroundColor`);
-  const dark = await surface();
   const theme = async (mode) => {
     await clickElement(cdp, findByTestId("ks-workbench-toggle"), "Open the workbench");
     await waitForCondition(cdp, "themes", () => Boolean(document.querySelector('[data-testid="ks-theme-mode-light"]')));
@@ -409,6 +408,8 @@ export async function runDockSuite(ctx) {
     await clickElement(cdp, findByTestId("ks-workbench-toggle"), "Close the workbench");
     await frames();
   };
+  await theme("dark");
+  const dark = await surface();
   await theme("light");
   check("the dock follows the theme", (await surface()) !== dark, dark);
   await toMiddle();
