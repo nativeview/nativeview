@@ -127,8 +127,8 @@ fn load_registry_item_with_origin(
         return fetch_remote_item(trimmed, &BTreeMap::new()).map(|it| (it, false));
     }
 
-    // 2. Direct local `.json` file path
-    if trimmed.ends_with(".json") && (trimmed.starts_with('.') || trimmed.starts_with('/')) {
+    // 2. Direct local `.json` file path. No component is named like a file.
+    if trimmed.ends_with(".json") && !trimmed.starts_with('@') {
         let p = resolve_local_path(trimmed, project_root);
         return parse_item_file(&p).map(|it| (it, false));
     }
@@ -221,7 +221,19 @@ fn load_from_registry_target(
 }
 
 fn resolve_local_path(raw: &str, project_root: &Path) -> PathBuf {
-    let stripped = raw.strip_prefix("file://").unwrap_or(raw);
+    let stripped = match raw.strip_prefix("file://") {
+        // `file:///C:/item.json`
+        Some(path)
+            if cfg!(windows)
+                && path.starts_with('/')
+                && path.as_bytes().get(1).is_some_and(u8::is_ascii_alphabetic)
+                && path.as_bytes().get(2) == Some(&b':') =>
+        {
+            &path[1..]
+        }
+        Some(path) => path,
+        None => raw,
+    };
     let p = PathBuf::from(stripped);
     if p.is_absolute() {
         p

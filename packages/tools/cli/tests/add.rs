@@ -1,11 +1,12 @@
 //! End-to-end integration tests for `nv add` (copy-in component recipe generator).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
 use nativeview_cli::add::recipes::{find_recipe, BUILTIN_RECIPES};
-use nativeview_cli::add::registry::expand_env_vars;
+use nativeview_cli::add::registry::{expand_env_vars, load_registry_item};
 use nativeview_cli::add::{run_add, run_add_in, update_mod_rs, AddArgs};
 use nativeview_cli::manifest::NvManifest;
 use nativeview_style_syntax::parse_classes;
@@ -635,4 +636,27 @@ fn validate_utility_literals_in_template(label: &str, src: &str) {
             }
         }
     }
+}
+
+/// On Windows, an absolute path begins with a drive and not with `/`.
+#[test]
+fn nv_add_reads_an_item_from_every_kind_of_path() {
+    let tmp = TempDir::new().unwrap();
+    let item = tmp.path().join("items/card.json");
+    fs::create_dir_all(item.parent().unwrap()).unwrap();
+    fs::write(
+        &item,
+        r#"{ "schema_version": 1, "name": "card", "kind": "component", "description": "A card", "files": [{ "path": "card.rs", "content": "" }] }"#,
+    )
+    .unwrap();
+    let absolute = item.to_str().unwrap();
+    let url = format!("file://{}{}", if cfg!(windows) { "/" } else { "" }, absolute.replace('\\', "/"));
+    for spec in [absolute, &url, "./items/card.json", "items/card.json"] {
+        let found = load_registry_item(spec, &BTreeMap::new(), tmp.path());
+        assert_eq!(found.map(|item| item.name).as_deref(), Ok("card"), "{spec}");
+    }
+    let missing = load_registry_item("items/no.json", &BTreeMap::new(), tmp.path()).unwrap_err();
+    assert!(missing.contains("failed to read registry item"), "{missing}");
+    let missing = load_registry_item("@acme/card.json", &BTreeMap::new(), tmp.path()).unwrap_err();
+    assert!(missing.contains("unknown registry namespace"), "{missing}");
 }

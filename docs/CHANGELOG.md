@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nv add` Accepts Windows Drive Paths and `file:///` URLs
+
+- **CLI** (`nativeview-cli`): `nv add C:\…\item.json`, `nv add items/item.json`, and `file:///C:/…/item.json` are now recognized as local registry item files instead of failing to match a component name.
+
 ## Client Certificates from PKCS#12 Archives Work on Windows
 
 - **WinHTTP** (`nativeview-http`, feature `native`): a PKCS#12 client certificate was always rejected with `InvalidArg` because its private key lives on the certificate context as an ephemeral CNG handle (`CERT_NCRYPT_KEY_HANDLE_PROP_ID`) rather than in a persisted container. Importing an archive now reads that handle directly before copying the key for Schannel.
