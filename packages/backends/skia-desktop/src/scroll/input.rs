@@ -1,7 +1,7 @@
 //! Wheel, trackpad, `Shift+Wheel`, nested chaining, and `overscroll-behavior` input routing for
 //! [`DesktopSession`] and [`DesktopWindowHost`].
 
-use nativeview_abi::{NodeId, TimestampUs};
+use nativeview_abi::{NodeId, NvPointerSample, TimestampUs, NV_POINTER_MAX_COALESCED};
 use nativeview_layout::{normalize_shift_wheel, ScrollInputKind, ScrollPhysicsEngine, ScrollTouchPhase};
 use winit::event::{MouseScrollDelta, TouchPhase};
 use winit::keyboard::ModifiersState;
@@ -34,6 +34,7 @@ pub(crate) struct CoalescedWheel {
 #[derive(Debug, Default)]
 pub(crate) struct PendingWindowInput {
     pending_cursor: Option<(f32, f32, ModifiersState, TimestampUs)>,
+    pending_cursor_coalesced: Vec<NvPointerSample>,
     pending_wheels: Vec<CoalescedWheel>,
 }
 
@@ -46,7 +47,23 @@ impl PendingWindowInput {
         modifiers: ModifiersState,
         ts: TimestampUs,
     ) {
-        self.pending_cursor = Some((x, y, modifiers, ts));
+        let mut next_ts = ts;
+        if let Some((px, py, _, pts)) = self.pending_cursor {
+            next_ts = TimestampUs(ts.0.max(pts.0));
+            if px.is_finite() && py.is_finite() {
+                if self.pending_cursor_coalesced.len() >= NV_POINTER_MAX_COALESCED as usize {
+                    self.pending_cursor_coalesced.remove(0);
+                }
+                self.pending_cursor_coalesced.push(NvPointerSample {
+                    timestamp: pts,
+                    x: px,
+                    y: py,
+                    pressure: 0.0,
+                    _pad: 0,
+                });
+            }
+        }
+        self.pending_cursor = Some((x, y, modifiers, next_ts));
     }
 
     #[cfg(test)]
@@ -91,8 +108,26 @@ impl PendingWindowInput {
     }
 
     #[inline]
-    pub(crate) fn take_cursor(&mut self) -> Option<(f32, f32, ModifiersState, TimestampUs)> {
+    pub(crate) fn take_cursor_into(
+        &mut self,
+        coalesced_scratch: &mut Vec<NvPointerSample>,
+    ) -> Option<(f32, f32, ModifiersState, TimestampUs)> {
+        coalesced_scratch.clear();
+        std::mem::swap(&mut self.pending_cursor_coalesced, coalesced_scratch);
         self.pending_cursor.take()
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn take_cursor(&mut self) -> Option<(f32, f32, ModifiersState, TimestampUs)> {
+        self.pending_cursor_coalesced.clear();
+        self.pending_cursor.take()
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn pending_cursor_coalesced(&self) -> &[NvPointerSample] {
+        &self.pending_cursor_coalesced
     }
 
     #[inline]
@@ -392,10 +427,17 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     pub(crate) fn flush_pending_input(&mut self, window_id: WindowId, allow_redraw: bool) {
         let mut reschedule = false;
         let mut wheel_scratch = std::mem::take(&mut self.wheel_scratch);
+        let mut cursor_coalesced = std::mem::take(&mut self.cursor_coalesced_scratch);
         {
             if let Some(sw) = self.windows.get_mut(&window_id) {
-                if let Some((cx, cy, mods, ts)) = sw.pending_input.take_cursor() {
-                    match sw.session.handle_pointer_move_logical_with_mods_at(cx, cy, mods, ts) {
+                if let Some((cx, cy, mods, ts)) = sw.pending_input.take_cursor_into(&mut cursor_coalesced) {
+                    match sw.session.handle_pointer_move_logical_with_mods_coalesced_at(
+                        cx,
+                        cy,
+                        mods,
+                        ts,
+                        &cursor_coalesced,
+                    ) {
                         Ok(true) => {
                             let (_, exhausted) = Self::pump_window_async(sw, false);
                             reschedule |= exhausted;
@@ -441,6 +483,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
         }
+        cursor_coalesced.clear();
+        self.cursor_coalesced_scratch = cursor_coalesced;
         self.wheel_scratch = wheel_scratch;
         if reschedule {
             self.host_services.request_frame_wake();

@@ -476,9 +476,106 @@ fn pending_cursor_preserves_arrival_timestamp_across_render_stall() {
     let t2 = nativeview_abi::TimestampUs(1_008_000);
     pending.queue_cursor_move_at(10.0, 20.0, ModifiersState::empty(), t1);
     pending.queue_cursor_move_at(45.0, 60.0, ModifiersState::SHIFT, t2);
+    assert_eq!(pending.pending_cursor_coalesced().len(), 1);
+    assert_eq!(pending.pending_cursor_coalesced()[0].x, 10.0);
+    assert_eq!(pending.pending_cursor_coalesced()[0].y, 20.0);
+    assert_eq!(pending.pending_cursor_coalesced()[0].timestamp, t1);
     assert_eq!(
         pending.take_cursor(),
         Some((45.0, 60.0, ModifiersState::SHIFT, t2))
     );
     assert!(pending.take_cursor().is_none());
+    assert!(pending.pending_cursor_coalesced().is_empty());
+}
+
+#[test]
+fn pending_cursor_coalescing_caps_at_abi_limit_and_delivers_samples_to_app() {
+    use nativeview_abi::{InteractionEvent, NvPointerSample, TimestampUs, NV_POINTER_MAX_COALESCED};
+    use nativeview_tables::tables::Interaction;
+
+    let mut pending = PendingWindowInput::default();
+    // Queue more than NV_POINTER_MAX_COALESCED + 1 moves with a non-monotonic clock hiccup.
+    for i in 0..(NV_POINTER_MAX_COALESCED + 5) {
+        let ts = if i == 3 { TimestampUs(100) } else { TimestampUs(1_000 + u64::from(i) * 100) };
+        pending.queue_cursor_move_at(i as f32, i as f32 * 2.0, ModifiersState::empty(), ts);
+    }
+    let mut coalesced = Vec::new();
+    let (lx, ly, _, lts) = pending
+        .take_cursor_into(&mut coalesced)
+        .expect("latest cursor");
+    assert_eq!(coalesced.len(), NV_POINTER_MAX_COALESCED as usize);
+    assert_eq!(lx, (NV_POINTER_MAX_COALESCED + 4) as f32);
+    assert_eq!(ly, ((NV_POINTER_MAX_COALESCED + 4) * 2) as f32);
+    assert!(coalesced.windows(2).all(|w| w[0].timestamp <= w[1].timestamp));
+    assert!(coalesced.last().unwrap().timestamp <= lts);
+
+    // End-to-end delivery through DesktopSession -> core pointer stage -> app PointerMove.
+    struct CoalescedApp {
+        store: NodeStore,
+        encoder: WireEncoder,
+        changes: ChangeSet,
+        initialized: bool,
+        frame_buf: Vec<u8>,
+        delivered: Vec<Vec<NvPointerSample>>,
+    }
+    impl DesktopApp for CoalescedApp {
+        fn generation(&self) -> u64 { 1 }
+        fn render(&mut self, _frame_id: FrameId) -> &[u8] {
+            let mut tx = self.store.tx();
+            if !self.initialized {
+                let _ = tx.create_at(NodeId::ROOT);
+                tx.edit::<Layout>(NodeId::ROOT)
+                    .width(Length::points(240.0))
+                    .height(Length::points(240.0));
+                tx.edit::<Interaction>(NodeId::ROOT)
+                    .listeners(EventSet::one(InteractionEvent::PointerMove));
+                self.initialized = true;
+            }
+            tx.commit_into(&mut self.changes);
+            self.frame_buf.clear();
+            self.encoder.encode(&self.store, &self.changes, &mut self.frame_buf);
+            &self.frame_buf
+        }
+        fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+            for ev in events.iter() {
+                if ev.interaction() == Some(InteractionEvent::PointerMove)
+                    && let Some(ext) = ev.pointer_ext()
+                {
+                    let samples = (0..ext.coalesced_count as usize)
+                        .filter_map(|i| ev.coalesced_sample(i))
+                        .collect();
+                    self.delivered.push(samples);
+                }
+            }
+            false
+        }
+        fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool { false }
+        fn reload(&mut self, _: &Path, _: SurfaceId, _: u64, _: u64, _: &[u8]) -> Result<u64, DesktopHostError> { Ok(1) }
+    }
+
+    register_core_tables();
+    let app = CoalescedApp {
+        store: NodeStore::new(),
+        encoder: WireEncoder::default(),
+        changes: ChangeSet::default(),
+        initialized: false,
+        frame_buf: Vec::new(),
+        delivered: Vec::new(),
+    };
+    let vp = Viewport { width: 240.0, height: 240.0, scale_factor: 1.0 };
+    let mut session = DesktopSession::new(app, SurfaceId::ROOT, vp, ColorRgba::BLACK, false);
+    session.render_and_rasterize().unwrap();
+
+    pending.queue_cursor_move_at(10.0, 12.0, ModifiersState::empty(), TimestampUs(10_000));
+    pending.queue_cursor_move_at(20.0, 24.0, ModifiersState::empty(), TimestampUs(12_000));
+    pending.queue_cursor_move_at(35.0, 42.0, ModifiersState::empty(), TimestampUs(15_000));
+    let (fx, fy, mods, fts) = pending.take_cursor_into(&mut coalesced).expect("cursor");
+    assert_eq!(coalesced.len(), 2);
+    let _ = session
+        .handle_pointer_move_logical_with_mods_coalesced_at(fx, fy, mods, fts, &coalesced)
+        .unwrap();
+    assert_eq!(session.app.delivered.len(), 1);
+    assert_eq!(session.app.delivered[0].len(), 2);
+    assert_eq!((session.app.delivered[0][0].x, session.app.delivered[0][0].y), (10.0, 12.0));
+    assert_eq!((session.app.delivered[0][1].x, session.app.delivered[0][1].y), (20.0, 24.0));
 }

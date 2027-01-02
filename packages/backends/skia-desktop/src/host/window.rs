@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{NvHostEventBatchBuilder, SurfaceId};
+use nativeview_abi::{NvHostEventBatchBuilder, NvPointerSample, SurfaceId};
 use nativeview_engine::{Frame0Cache, NvAppModule, TickDemand, Viewport};
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowDescriptor, WindowFlags};
 use nv_runtime::PairReplicaClient;
@@ -55,6 +55,7 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) macos_fast_launch: Option<MacosFastLaunch>,
     pub(crate) macos_observers: Option<MacOsSystemObservers>,
     pub(crate) wheel_scratch: Vec<CoalescedWheel>,
+    pub(crate) cursor_coalesced_scratch: Vec<NvPointerSample>,
     pub(crate) proxy: Option<EventLoopProxy<HostWakeEvent>>,
     pub(crate) plugin_wake_sink: Option<Arc<dyn Fn() + Send + Sync>>,
     pub(crate) vsync_pacer_factory: Option<VsyncPacerFactory>,
@@ -233,6 +234,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             macos_fast_launch: None,
             macos_observers: None,
             wheel_scratch: Vec::new(),
+            cursor_coalesced_scratch: Vec::new(),
             proxy: None,
             plugin_wake_sink: None,
             vsync_pacer_factory: None,

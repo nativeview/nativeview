@@ -1,11 +1,39 @@
 //! Pure winit pointer encoding helpers (cursor icons, button codes / masks, modifier flags)
 //! shared by [`crate::pointer`].
 
-use nativeview_abi::EventFlags;
+use nativeview_abi::{
+    EventFlags, InteractionEvent, NvPointerExt, NvPointerSample, NV_POINTER_MAX_COALESCED,
+};
 use nativeview_backend_skia::CursorKind;
 use winit::event::MouseButton;
 use winit::keyboard::ModifiersState;
 use winit::window::CursorIcon;
+
+/// winit's touch phases, as the core pointer stage sees them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TouchPhase {
+    /// Touch contact began on the surface.
+    Started,
+    /// Touch contact moved across the surface.
+    Moved,
+    /// Touch contact lifted normally.
+    Ended,
+    /// Touch contact was cancelled by the OS or gesture takeover.
+    Cancelled,
+}
+
+#[inline]
+pub(crate) fn mouse_move_coalesced_ext(
+    kind: InteractionEvent,
+    coalesced: &[NvPointerSample],
+) -> (Option<NvPointerExt>, &[NvPointerSample]) {
+    if kind != InteractionEvent::PointerMove || coalesced.is_empty() {
+        return (None, &[]);
+    }
+    let max = NV_POINTER_MAX_COALESCED as usize;
+    let capped = if coalesced.len() > max { &coalesced[coalesced.len() - max..] } else { coalesced };
+    (Some(NvPointerExt { coalesced_count: capped.len() as u32, ..NvPointerExt::default() }), capped)
+}
 
 /// Translates an NV [`CursorKind`] into the corresponding native desktop `winit::window::CursorIcon`.
 #[inline]

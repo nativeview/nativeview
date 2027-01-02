@@ -3,8 +3,9 @@
 //! and OS window blur cancellation for [`DesktopSession`].
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, EventValidationError, InteractionEvent, NodeId, NvPointerExt, RawPointerInput, TimestampUs,
-    NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH,
+    EventBatchBuf, EventFlags, EventValidationError, InteractionEvent, NodeId, NvPointerExt,
+    NvPointerSample, RawPointerInput, TimestampUs, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE,
+    NV_POINTER_TYPE_TOUCH,
 };
 use nativeview_backend_skia::{FocusModality, InteractionState, RetainedEditHost};
 use nativeview_engine::tracker::PointerType;
@@ -32,22 +33,10 @@ mod touch_tests;
 #[cfg(test)]
 mod trackpad_tests;
 
-use crate::pointer_helpers::{pointer_btn_mask, pointer_flags};
+pub use crate::pointer_helpers::TouchPhase;
+use crate::pointer_helpers::{mouse_move_coalesced_ext, pointer_btn_mask, pointer_flags};
 use crate::session::{now_us, DesktopSession};
 use crate::{DesktopApp, DesktopHostError};
-
-/// winit's touch phases, as the core pointer stage sees them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TouchPhase {
-    /// Touch contact began on the surface.
-    Started,
-    /// Touch contact moved across the surface.
-    Moved,
-    /// Touch contact lifted normally.
-    Ended,
-    /// Touch contact was cancelled by the OS or gesture takeover.
-    Cancelled,
-}
 
 impl<A: DesktopApp> DesktopSession<A> {
     /// Resolves one raw pointer sample through the core pointer stage
@@ -59,8 +48,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         events: &mut EventBatchBuf,
         input: RawPointerInput,
         ext: Option<NvPointerExt>,
+        coalesced: &[NvPointerSample],
     ) -> PointerResolution {
-        self.resolve_raw_sample(events, |raw| raw.try_push_pointer_raw_ext(input, ext, &[]))
+        self.resolve_raw_sample(events, |raw| raw.try_push_pointer_raw_ext(input, ext, coalesced))
     }
 
     /// Resolves the one raw sample `push` appends (a pointer or scrub through the core pointer
@@ -103,31 +93,29 @@ impl<A: DesktopApp> DesktopSession<A> {
         r
     }
 
-    /// Resolves one mouse sample (pointer id 1) at explicit arrival `timestamp`.
+    /// Resolves one mouse sample (pointer id 1) at `timestamp` with optional coalesced samples.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn resolve_mouse_coalesced_at(
+        &mut self, events: &mut EventBatchBuf, kind: InteractionEvent, x: f32, y: f32,
+        button: u8, modifiers: ModifiersState, timestamp: TimestampUs, coalesced: &[NvPointerSample],
+    ) -> PointerResolution {
+        let input = RawPointerInput {
+            surface: self.surface_id, timestamp, event: kind, x, y, pointer_id: 1,
+            buttons: self.pointer_buttons, pointer_type: NV_POINTER_TYPE_MOUSE,
+            flags: pointer_flags(modifiers, button, EventFlags::EMPTY),
+        };
+        let (ext, samples) = mouse_move_coalesced_ext(kind, coalesced);
+        self.resolve_raw_pointer(events, input, ext, samples)
+    }
+
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn resolve_mouse_at(
-        &mut self,
-        events: &mut EventBatchBuf,
-        kind: InteractionEvent,
-        x: f32,
-        y: f32,
-        button: u8,
-        modifiers: ModifiersState,
-        timestamp: TimestampUs,
+        &mut self, events: &mut EventBatchBuf, kind: InteractionEvent, x: f32, y: f32,
+        button: u8, modifiers: ModifiersState, timestamp: TimestampUs,
     ) -> PointerResolution {
-        let input = RawPointerInput {
-            surface: self.surface_id,
-            timestamp,
-            event: kind,
-            x,
-            y,
-            pointer_id: 1,
-            buttons: self.pointer_buttons,
-            pointer_type: NV_POINTER_TYPE_MOUSE,
-            flags: pointer_flags(modifiers, button, EventFlags::EMPTY),
-        };
-        self.resolve_raw_pointer(events, input, None)
+        self.resolve_mouse_coalesced_at(events, kind, x, y, button, modifiers, timestamp, &[])
     }
 
     /// Resolves one mouse sample (pointer id 1) through the core pointer stage.
@@ -341,11 +329,15 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Updates hover / drag state at logical `(x, y)` with explicit arrival timestamp `ts`.
     pub fn handle_pointer_move_logical_with_mods_at(
-        &mut self,
-        x: f32,
-        y: f32,
-        modifiers: ModifiersState,
-        ts: TimestampUs,
+        &mut self, x: f32, y: f32, modifiers: ModifiersState, ts: TimestampUs,
+    ) -> Result<bool, DesktopHostError> {
+        self.handle_pointer_move_logical_with_mods_coalesced_at(x, y, modifiers, ts, &[])
+    }
+
+    /// Updates hover / drag state at logical `(x, y)` with arrival timestamp `ts` and coalesced
+    /// intermediate cursor samples queued since the previous flush.
+    pub fn handle_pointer_move_logical_with_mods_coalesced_at(
+        &mut self, x: f32, y: f32, modifiers: ModifiersState, ts: TimestampUs, coalesced: &[NvPointerSample],
     ) -> Result<bool, DesktopHostError> {
         self.cursor_logical = (x, y);
         self.modifiers = modifiers;
@@ -375,7 +367,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
-        let r = self.resolve_mouse_at(&mut events, InteractionEvent::PointerMove, x, y, 0, modifiers, ts);
+        let r = self.resolve_mouse_coalesced_at(&mut events, InteractionEvent::PointerMove, x, y, 0, modifiers, ts, coalesced);
         let mut visual_changed = r.changed || r.scrolled;
         if !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
             if self.canvas_selection.is_dragging() && (self.pointer_buttons & 1) != 0 {
@@ -440,7 +432,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             pointer_type: NV_POINTER_TYPE_MOUSE,
             flags: pointer_flags(self.modifiers, 0, EventFlags::EMPTY),
         };
-        let r = self.resolve_raw_pointer(&mut events, input, None);
+        let r = self.resolve_raw_pointer(&mut events, input, None, &[]);
         Ok(self.finalize_input_turn(&mut events, r.changed)? || drag_cancelled)
     }
 
@@ -583,7 +575,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             visual_changed = self.apply_press_focus(&mut events, hit, clicks, x, y, ts);
             self.replica.backend().clear_focused_pointer_drag();
         }
-        let r = self.resolve_raw_pointer(&mut events, input, ext);
+        let r = self.resolve_raw_pointer(&mut events, input, ext, &[]);
         self.focus_press.after(&sample, r.outcome);
         // A core scroll drag (the gesture arena took the contact over) moved containers: their
         // `Scroll` events are already in `events`; repaint.
