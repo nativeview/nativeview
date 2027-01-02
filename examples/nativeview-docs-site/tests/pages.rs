@@ -1606,7 +1606,8 @@ fn playground_media_header_skia_decode_failure_triggers_live_fallback_without_sy
             if store
                 .try_row::<DebugId>(id)
                 .is_some_and(|d| d.slot() == "media-header-artwork-border")
-                && store.try_row::<Visual>(id).is_some_and(|v| v.border_width() >= 1.0)
+                // Its width stays, so that nothing moves: the color shows it.
+                && store.try_row::<Visual>(id).is_some_and(|v| ColorRgba::from(v.border_color()).a > 0)
             {
                 return true;
             }
