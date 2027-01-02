@@ -11,7 +11,7 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use toml_edit::{DocumentMut, Item, TableLike};
 
-use super::recipe_embed::embed_local_recipe;
+use super::recipe_embed::{embed_local_recipe, use_primary_recipe};
 use super::rewrite::{
     apply_edits, expand_whole_line_span, insert_after_inner_docs, rewrite_ident_path, LineIndex,
 };
@@ -160,8 +160,12 @@ pub fn render_ui_component_file(comp: &ComponentSource, file: &SourceFile) -> St
     // 6. Embed the editable `recipe! { pub struct <R> for ... }` override on the primary file and
     //    rewire local resolution so user edits to the local recipe ALWAYS apply (C1).
     let is_primary = comp.files.first().is_some_and(|f| f.rel_path == file.rel_path);
-    if is_primary && let Some(recipe_name) = comp.recipe_name {
-        src = embed_local_recipe(&src, recipe_name, DEFAULT_UI_CRATE);
+    if let Some(recipe_name) = comp.recipe_name {
+        src = if is_primary {
+            embed_local_recipe(&src, recipe_name, DEFAULT_UI_CRATE)
+        } else {
+            use_primary_recipe(&src, recipe_name, DEFAULT_UI_CRATE)
+        };
     }
 
     // 7. Prepend a concise origin banner after any inner `//!` doc comments.
