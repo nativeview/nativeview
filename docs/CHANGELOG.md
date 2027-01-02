@@ -12,6 +12,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 ## Recipe Variants Share Their Base Style
 
 - `recipe!` now emits one shared builder for slot combinations that use the same kind of resolver. Each variant selects its own changes in declaration order. The docs Companion guest shrank by 331,514 bytes after WebAssembly optimization and 4,084 bytes after Brotli compression. All 378,432 slot results across 43 UI recipes, four skins and four palettes matched the previous output.
+- **Breaking change (`nativeview-style-lower`)**: removed the public `compile_tw_layers` helper in favour of `compile_tw_variants(literals: &[(&syn::LitStr, u64)], count: usize, records: bool)`. Pass each utility literal with the bitmask of slot combinations that select it (`1` with `count = 1` for a single layer, or use `compile_tw_lit` for one literal).
 
 ## Rich Text Works Under a Strict `style-src` Content Security Policy
 
