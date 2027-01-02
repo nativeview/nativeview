@@ -8,19 +8,100 @@ use nativeview_backend_web::html::push_text_escaped;
 use nativeview_text_input::{TextInputSpan, clamp_span_to_text};
 
 /// Font stack of monospace spans.
-const MONOSPACE: &str = "ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace";
+pub(super) const MONOSPACE: &str = "ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace";
 
 /// Attribute of the line break that keeps an empty last line visible. It is not part of the text.
 pub(crate) const FILLER: &str = "data-nv-filler";
 
-/// A stretch of text in one style; `css` is empty where nothing differs from the field.
+/// Visual properties of one styled run; defaults inherit from the field.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RunStyle {
+    pub(crate) color: Option<ColorRgba>,
+    pub(crate) background: Option<ColorRgba>,
+    pub(crate) font_weight: u16,
+    pub(crate) italic: bool,
+    pub(crate) monospace: bool,
+    pub(crate) underline: bool,
+    pub(crate) strikethrough: bool,
+}
+
+impl RunStyle {
+    pub(crate) const EMPTY: Self = Self {
+        color: None,
+        background: None,
+        font_weight: 0,
+        italic: false,
+        monospace: false,
+        underline: false,
+        strikethrough: false,
+    };
+
+    pub(crate) fn from_span(span: TextInputSpan) -> Self {
+        Self {
+            color: span.color(),
+            background: span.background(),
+            font_weight: span.font_weight,
+            italic: span.flags.italic(),
+            monospace: span.flags.monospace(),
+            underline: span.flags.underline(),
+            strikethrough: span.flags.strikethrough(),
+        }
+    }
+
+    pub(crate) const fn is_empty(self) -> bool {
+        self.color.is_none()
+            && self.background.is_none()
+            && self.font_weight == 0
+            && !self.italic
+            && !self.monospace
+            && !self.underline
+            && !self.strikethrough
+    }
+
+    pub(super) const fn text_decoration(self) -> Option<&'static str> {
+        match (self.underline, self.strikethrough) {
+            (true, true) => Some("underline line-through"),
+            (true, false) => Some("underline"),
+            (false, true) => Some("line-through"),
+            (false, false) => None,
+        }
+    }
+
+    fn write_css(self, out: &mut String) {
+        if let Some(color) = self.color {
+            out.push_str("color:");
+            write_color(color, out);
+            out.push(';');
+        }
+        if let Some(background) = self.background {
+            out.push_str("background-color:");
+            write_color(background, out);
+            out.push_str(";border-radius:3px;");
+        }
+        if self.font_weight > 0 {
+            let _ = write!(out, "font-weight:{};", self.font_weight);
+        }
+        if self.italic {
+            out.push_str("font-style:italic;");
+        }
+        if self.monospace {
+            let _ = write!(out, "font-family:{MONOSPACE};");
+        }
+        if let Some(dec) = self.text_decoration() {
+            let _ = write!(out, "text-decoration:{dec};");
+        }
+    }
+}
+
+/// A stretch of text in one style; `style` is [`RunStyle::EMPTY`] where nothing differs from the
+/// field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Run {
     pub(crate) text: Range<usize>,
-    pub(crate) css: String,
+    pub(crate) style: RunStyle,
 }
 
-fn write_color(c: ColorRgba, out: &mut String) {
+pub(super) fn write_color(c: ColorRgba, out: &mut String) {
     let alpha = f32::from(c.a) / 255.0;
     let _ = match c.a {
         255 => write!(out, "rgb({},{},{})", c.r, c.g, c.b),
@@ -28,44 +109,14 @@ fn write_color(c: ColorRgba, out: &mut String) {
     };
 }
 
-fn span_css(span: TextInputSpan) -> String {
-    let mut out = String::new();
-    if let Some(color) = span.color() {
-        out.push_str("color:");
-        write_color(color, &mut out);
-        out.push(';');
-    }
-    if let Some(background) = span.background() {
-        out.push_str("background-color:");
-        write_color(background, &mut out);
-        out.push_str(";border-radius:3px;");
-    }
-    if span.font_weight > 0 {
-        let _ = write!(out, "font-weight:{};", span.font_weight);
-    }
-    if span.flags.italic() {
-        out.push_str("font-style:italic;");
-    }
-    if span.flags.monospace() {
-        let _ = write!(out, "font-family:{MONOSPACE};");
-    }
-    out.push_str(match (span.flags.underline(), span.flags.strikethrough()) {
-        (true, true) => "text-decoration:underline line-through;",
-        (true, false) => "text-decoration:underline;",
-        (false, true) => "text-decoration:line-through;",
-        (false, false) => "",
-    });
-    out
-}
-
 /// Cuts `text` into runs. Spans that overlap an earlier one or reach past the text are cut to what
 /// is left; neighbors of one style are one run.
 pub(crate) fn runs(text: &str, spans: &[TextInputSpan]) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::with_capacity(spans.len() * 2 + 1);
-    let mut push = |text: Range<usize>, css: String| match out.last_mut() {
+    let mut push = |text: Range<usize>, style: RunStyle| match out.last_mut() {
         _ if text.is_empty() => {}
-        Some(last) if last.css == css => last.text.end = text.end,
-        _ => out.push(Run { text, css }),
+        Some(last) if last.style == style => last.text.end = text.end,
+        _ => out.push(Run { text, style }),
     };
     let mut at = 0;
     for &span in spans {
@@ -76,11 +127,11 @@ pub(crate) fn runs(text: &str, spans: &[TextInputSpan]) -> Vec<Run> {
         if start >= end {
             continue;
         }
-        push(at..start, String::new());
-        push(start..end, span_css(span));
+        push(at..start, RunStyle::EMPTY);
+        push(start..end, RunStyle::from_span(span));
         at = end;
     }
-    push(at..text.len(), String::new());
+    push(at..text.len(), RunStyle::EMPTY);
     out
 }
 
@@ -91,10 +142,13 @@ pub(crate) fn needs_filler(text: &str) -> bool {
 
 /// The markup the browser shows for `text`: what [`super::dom`] keeps up to date once it is live.
 pub fn write_rich_html(text: &str, spans: &[TextInputSpan], out: &mut String) {
+    let mut css = String::new();
     for run in runs(text, spans) {
         out.push_str("<span");
-        if !run.css.is_empty() {
-            let _ = write!(out, " style=\"{}\"", run.css);
+        if !run.style.is_empty() {
+            css.clear();
+            run.style.write_css(&mut css);
+            let _ = write!(out, " style=\"{css}\"");
         }
         out.push('>');
         push_text_escaped(&text[run.text], out);
@@ -381,7 +435,7 @@ mod tests {
         assert_eq!(runs.last().map(|r| r.text.end), Some(text.len()));
         assert!(
             runs.windows(2)
-                .all(|r| r[0].text.end == r[1].text.start && r[0].css != r[1].css)
+                .all(|r| r[0].text.end == r[1].text.start && r[0].style != r[1].style)
         );
         assert!(runs.iter().all(|r| text.get(r.text.clone()).is_some()));
     }

@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Rich Text Works Under a Strict `style-src` Content Security Policy
+
+- **Web rich text** (`nativeview-text-input-web`): formatted runs now apply their color, background, weight, italic, monospace, and text-decoration styles through single CSSOM property calls instead of writing a `style` attribute, so pages with a strict `style-src` policy (without `'unsafe-inline'`) render formatted fields with zero CSP violations.
+
 ## `nv dev` Catches Saves Made Right After a Build Begins
 
 - **CLI** (`nativeview-cli`): `nv dev` previously compared the system clock against coarser filesystem modification times to tell whether a source file changed during a build, which missed saves on Windows and other coarse-mtime filesystems. It now compares each file's `(mtime, length)` stamp and content hash against the snapshot taken when the build began.

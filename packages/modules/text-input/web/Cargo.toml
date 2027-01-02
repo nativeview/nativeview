@@ -28,6 +28,7 @@ web-sys = { workspace = true, features = [
     "CharacterData",
     "ClipboardEvent",
     "CompositionEvent",
+    "CssStyleDeclaration",
     "DataTransfer",
     "Document",
     "DomRect",

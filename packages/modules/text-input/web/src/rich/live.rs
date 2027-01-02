@@ -3,9 +3,14 @@
 use nativeview_abi::NodeId;
 use nativeview_abi::hash::HashMap;
 use nativeview_store::NodeStore;
-use nativeview_text_input::{TextInput, TextInputRef, TextRegion, region_of};
+use nativeview_text_input::{
+    TextInput, TextInputRef, TextRegion, region_of, utf8_byte_to_utf16_offset,
+};
+use wasm_bindgen::JsCast;
+use web_sys::{Element, Node, Text};
 
 use super::events::lock;
+use super::runs::FILLER;
 use super::{Rules, spans_of};
 use crate::TextInputWebSystem;
 use crate::region::lets_write;
@@ -107,7 +112,6 @@ pub(super) fn measure_rich_client_rect(
     live_query: bool,
     (line_height_px, content_left): (f32, f32),
 ) -> Option<crate::rect::BoxRect> {
-    use wasm_bindgen::JsCast;
     let to_box = |br: web_sys::DomRect| {
         let (x, y, w, h) = (br.left() as f32, br.top() as f32, br.width() as f32, br.height() as f32);
         (x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() && (w > 0.0 || h > 0.0))
@@ -139,8 +143,8 @@ pub(super) fn measure_rich_client_rect(
     }
     let doc = el.owner_document()?;
     let dom_range = doc.create_range().ok()?;
-    let (s_node, s_off) = super::dom::place_in_dom(el, live_text, lo);
-    let (e_node, e_off) = super::dom::place_in_dom(el, live_text, hi);
+    let (s_node, s_off) = place_in_dom(el, live_text, lo);
+    let (e_node, e_off) = place_in_dom(el, live_text, hi);
     let _ = dom_range.set_start(&s_node, s_off);
     let _ = dom_range.set_end(&e_node, e_off);
     if let Some(b) = range_box(&dom_range) {
@@ -158,7 +162,7 @@ pub(super) fn measure_rich_client_rect(
         }
         if lo > 0 && live_text[..lo].ends_with('\n') {
             let prev = live_text[..lo - 1].floor_char_boundary(lo - 1);
-            let (p_node, p_off) = super::dom::place_in_dom(el, live_text, prev);
+            let (p_node, p_off) = place_in_dom(el, live_text, prev);
             let _ = dom_range.set_start(&p_node, p_off);
             let _ = dom_range.set_end(&p_node, p_off);
             if let Some(pb) = range_box(&dom_range) {
@@ -168,4 +172,74 @@ pub(super) fn measure_rich_client_rect(
         }
     }
     None
+}
+
+/// Walks live DOM nodes under `root` using the same `<br>` / block-boundary traversal as
+/// [`push_text`] to locate UTF-8 byte `offset` in `live_text`.
+pub(super) fn place_in_dom(root: &Element, live_text: &str, offset: usize) -> (Node, u32) {
+    let units = utf8_byte_to_utf16_offset(live_text, offset) as u32;
+    let root_node: Node = root.clone().into();
+    crate::rect::place_utf16_in_dom::<WebDomTree>(&root_node, units).unwrap_or((root_node, 0))
+}
+
+pub(super) fn is_filler(node: &Node) -> bool {
+    node.node_type() == Node::ELEMENT_NODE
+        && node.unchecked_ref::<Element>().has_attribute(FILLER)
+}
+
+fn as_text(node: &Node) -> Option<&Text> {
+    (node.node_type() == Node::TEXT_NODE).then(|| node.unchecked_ref::<Text>())
+}
+
+fn is_block(node: &Node) -> bool {
+    matches!(
+        node.node_name().as_str(),
+        "DIV" | "P" | "LI" | "BLOCKQUOTE" | "PRE" | "H1" | "H2" | "H3"
+    )
+}
+
+pub(super) struct WebDomTree;
+
+impl crate::rect::DomTextTree for WebDomTree {
+    type Node = Node;
+    fn same_node(a: &Node, b: &Node) -> bool { a == b }
+    fn text_data(node: &Node, out: &mut String) -> bool {
+        let Some(t) = as_text(node) else { return false };
+        out.push_str(&t.data());
+        true
+    }
+    fn text_utf16_len(node: &Node) -> Option<u32> {
+        as_text(node).map(|text| text.length())
+    }
+    fn text_ends_with_nl(node: &Node) -> bool {
+        let Some(t) = as_text(node) else { return false };
+        let len = t.length();
+        len > 0 && t.substring_data(len - 1, 1).ok().as_deref() == Some("\n")
+    }
+    fn is_br(node: &Node) -> bool { node.node_name() == "BR" }
+    fn is_filler_br(node: &Node) -> bool { is_filler(node) }
+    fn is_block(node: &Node) -> bool { is_block(node) }
+    fn parent_and_index(node: &Node) -> Option<(Node, u32)> {
+        let parent = node.parent_node()?;
+        let mut ix = 0u32;
+        let mut sib = parent.first_child();
+        while let Some(c) = sib {
+            if c == *node { return Some((parent, ix)); }
+            ix += 1;
+            sib = c.next_sibling();
+        }
+        None
+    }
+    fn for_each_child(node: &Node, f: &mut impl FnMut(Node) -> bool) -> bool {
+        let mut child = node.first_child();
+        while let Some(c) = child {
+            if !f(c.clone()) { return false; }
+            child = c.next_sibling();
+        }
+        true
+    }
+}
+
+pub(super) fn push_text(node: &Node, _root: bool, out: &mut String) {
+    crate::rect::extract_dom_text::<WebDomTree>(node, out);
 }

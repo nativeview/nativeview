@@ -450,3 +450,183 @@ fn the_empty_field_and_the_last_empty_line_can_be_typed_into() {
     assert_eq!(page.text(), "");
     assert!(page.field().has_attribute("data-nv-empty"));
 }
+
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function nv_rich_csp_frame() {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const doc = frame.contentDocument;
+  const nonce = "nv-rich-csp-test";
+  const meta = doc.createElement("meta");
+  meta.httpEquiv = "Content-Security-Policy";
+  meta.content = `style-src 'nonce-${nonce}'`;
+  doc.head.append(meta);
+  const base = doc.createElement("style");
+  base.setAttribute("data-nv-base", "");
+  base.setAttribute("nonce", nonce);
+  doc.head.append(base);
+  doc.__nvCspViolations = 0;
+  doc.addEventListener("securitypolicyviolation", () => {
+    doc.__nvCspViolations += 1;
+  });
+  const host = doc.createElement("div");
+  doc.body.append(host);
+  return host;
+}
+export function nv_rich_csp_probe_blocks_attr() {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  try {
+    const doc = frame.contentDocument;
+    const meta = doc.createElement("meta");
+    meta.httpEquiv = "Content-Security-Policy";
+    meta.content = "style-src 'nonce-nv-rich-csp-probe'";
+    doc.head.append(meta);
+    const probe = doc.createElement("span");
+    probe.textContent = "probe";
+    doc.body.append(probe);
+    probe.setAttribute("style", "font-weight: 700;");
+    return doc.defaultView.getComputedStyle(probe).fontWeight !== "700";
+  } finally {
+    frame.remove();
+  }
+}
+export function nv_rich_csp_violations(host) {
+  return host.ownerDocument.__nvCspViolations || 0;
+}
+export function nv_rich_computed_prop(el, prop) {
+  return el.ownerDocument.defaultView.getComputedStyle(el).getPropertyValue(prop);
+}
+export function nv_rich_csp_remove_frame(host) {
+  host.ownerDocument.defaultView.frameElement.remove();
+}
+"#)]
+extern "C" {
+    fn nv_rich_csp_frame() -> Element;
+    fn nv_rich_csp_probe_blocks_attr() -> bool;
+    fn nv_rich_csp_violations(host: &Element) -> u32;
+    fn nv_rich_computed_prop(el: &Element, prop: &str) -> String;
+    fn nv_rich_csp_remove_frame(host: &Element);
+}
+
+/// Under a strict `Content-Security-Policy: style-src 'nonce-...'` (no `'unsafe-inline'`),
+/// setting the `style` attribute is blocked, while single CSSOM properties paint every span style
+/// cleanly with zero violations.
+#[wasm_bindgen_test]
+async fn rich_spans_render_under_strict_style_src_csp() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{Layout, Typography, register_core_tables};
+    use nativeview_text_input::TextInput;
+    use nativeview_text_input_web::TextInputWebSystem;
+
+    register_core_tables();
+    assert!(
+        nv_rich_csp_probe_blocks_attr(),
+        "control probe: strict style-src must block setAttribute(\"style\", ...)"
+    );
+    let host = nv_rich_csp_frame();
+
+    let mut web = WebBackend::mount_into(host.clone());
+    web.register_table_system(TextInputWebSystem::new());
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let styled = TextInputSpans::from_spans([TextInputSpan::new(4, 7)
+        .with_color(ColorRgba::rgba(37, 99, 235, 255))
+        .with_background(ColorRgba::rgba(226, 232, 240, 128))
+        .with_font_weight(700)
+        .italic()
+        .underline()
+        .strikethrough()
+        .monospace()]);
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<Layout>(node).width(Length::points(260.0));
+    tx.edit::<Typography>(node).font_size(16.0);
+    tx.edit::<TextInput>(node)
+        .rich(true)
+        .multiline(true)
+        .value("one two three")
+        .spans(Some(&styled));
+    tx.commit_into(&mut changes);
+    web.commit(&store, &changes).expect("initial commit");
+
+    let field = host
+        .query_selector("[data-nv-rich]")
+        .expect("query")
+        .expect("rich field");
+    let spans = field.children();
+    assert_eq!(spans.length(), 3);
+    let mid = spans.item(1).expect("styled span");
+    assert_eq!(mid.text_content().as_deref(), Some("two"));
+    assert_eq!(nv_rich_computed_prop(&mid, "font-weight"), "700");
+    assert_eq!(nv_rich_computed_prop(&mid, "font-style"), "italic");
+    assert_eq!(nv_rich_computed_prop(&mid, "color"), "rgb(37, 99, 235)");
+    assert!(
+        nv_rich_computed_prop(&mid, "background-color").starts_with("rgba(226, 232, 240"),
+        "background: {}",
+        nv_rich_computed_prop(&mid, "background-color")
+    );
+    assert_eq!(nv_rich_computed_prop(&mid, "border-top-left-radius"), "3px");
+    assert!(
+        nv_rich_computed_prop(&mid, "font-family").contains("monospace"),
+        "font-family: {}",
+        nv_rich_computed_prop(&mid, "font-family")
+    );
+    let dec = nv_rich_computed_prop(&mid, "text-decoration-line");
+    assert!(dec.contains("underline") && dec.contains("line-through"), "dec: {dec}");
+
+    // Unchanged commit keeps the same element & styles without CSP violations.
+    let mut c2 = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<TextInput>(node).value("one two THREE");
+    tx.commit_into(&mut c2);
+    web.commit(&store, &c2).expect("second commit");
+    assert_eq!(field.children().item(1).as_ref(), Some(&mid));
+    assert_eq!(nv_rich_computed_prop(&mid, "font-weight"), "700");
+
+    // Switching to another span style updates via single properties, then clearing drops them.
+    let italic_only = TextInputSpans::from_spans([TextInputSpan::new(4, 7).italic()]);
+    let mut c3 = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<TextInput>(node).spans(Some(&italic_only));
+    tx.commit_into(&mut c3);
+    web.commit(&store, &c3).expect("third commit");
+    assert_eq!(nv_rich_computed_prop(&mid, "font-weight"), "400");
+    assert_eq!(nv_rich_computed_prop(&mid, "font-style"), "italic");
+    assert_eq!(nv_rich_computed_prop(&mid, "text-decoration-line"), "none");
+
+    // Foreign inline style tampering is detected and wiped cleanly on next repaint.
+    let _ = mid.unchecked_ref::<HtmlElement>().style().set_property("letter-spacing", "5px");
+    let mut c3b = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<TextInput>(node).value("one two FOUR");
+    tx.commit_into(&mut c3b);
+    web.commit(&store, &c3b).expect("tamper recovery commit");
+    assert!(!mid.get_attribute("style").unwrap_or_default().contains("letter-spacing"));
+    assert_eq!(nv_rich_computed_prop(&mid, "font-style"), "italic");
+
+    let mut c4 = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<TextInput>(node).spans(None);
+    tx.commit_into(&mut c4);
+    web.commit(&store, &c4).expect("clear spans");
+    assert_eq!(field.children().length(), 1);
+    assert!(!field.children().item(0).expect("plain").has_attribute("style"));
+
+    // Drain a macrotask so any asynchronous `securitypolicyviolation` event has time to fire.
+    let drain = js_sys::Promise::new(&mut |done, _| {
+        let window = web_sys::window().expect("window");
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&done, 25);
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(drain).await;
+    assert_eq!(
+        nv_rich_csp_violations(&host),
+        0,
+        "rich text CSSOM styling must trigger zero CSP style-src violations"
+    );
+    nv_rich_csp_remove_frame(&host);
+}
