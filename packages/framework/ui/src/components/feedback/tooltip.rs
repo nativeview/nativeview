@@ -19,10 +19,10 @@ use nativeview_reactive::{
 #[cfg(feature = "overlays")]
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 #[cfg(feature = "overlays")]
-use nativeview_tables::tables::{AriaRole, OverlayLayer};
+use nativeview_tables::tables::AriaRole;
 #[cfg(feature = "overlays")]
 use nativeview_view::{
-    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, PortalKey, Prop, Show, Text,
+    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, PortalKey, Prop, Text,
     View, component,
 };
 
@@ -33,9 +33,9 @@ pub use crate::components::feedback::tooltip_trigger::{
 #[cfg(feature = "overlays")]
 use crate::components::interactive::{InteractionProps, use_instance_id};
 #[cfg(feature = "overlays")]
-#[cfg(feature = "overlays")]
-use crate::parts::{HoverAnchor, PlacedContent, 
-    OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec, resolve_visit_surface, use_is_rtl, use_overlay_motion_with,
+use crate::parts::{
+    HoverAnchor, HoverContent, OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, resolve_visit_surface,
+    use_overlay_motion_with,
 };
 #[cfg(feature = "overlays")]
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
@@ -229,6 +229,7 @@ pub fn Tooltip(
         }),
         estimate: (Size::new(160.0, 32.0), 3.0),
     };
+    intent.set_origin(move || anchor.rect());
     let resolve_tip = move || {
         let props = TooltipRecipeProps {
             wrapper_trigger: ctx_wrapper_trigger.get(),
@@ -259,60 +260,36 @@ pub fn Tooltip(
     }
     let motion = use_overlay_motion_with(open_signal_copy, motion_opts);
 
-    let bubble_id_show = bubble_id.clone();
-    let trigger_id_show = trigger_id.clone();
-    let inner = move |label: Option<StyleSpec>| match content_view.clone() {
-        Some(render) => render.call(),
-        None => AnyView::new(
-            Text(move || content_copy.get().unwrap_or(std::borrow::Cow::Borrowed("")))
-                .data_slot("tooltip-label")
-                .class(move || label.clone().map_or_else(StyleSpec::default, |own| resolve_tip().label.merge(own))),
-        ),
+    let bubble = HoverContent {
+        anchor,
+        motion,
+        portal,
+        trigger_id: trigger_id.clone(),
+        id: bubble_id,
+        slot: "tooltip-bubble",
+        style: TypedStyle::new(),
+        z_index: Layer::Tooltip.z(),
+        is_open: open_signal_copy,
+        close_on_escape: CopyProp::from_static(true),
+        close_on_press_outside: false,
+        keep_mounted: false,
     };
-    let placed = PlacedContent { portal, intent, id: bubble_id.clone(), role: AriaRole::Tooltip, slot: "tooltip-placed" };
-    let inner_placed = inner.clone();
-    let bubble_view = Show::new(
-        Prop::Derived(Box::new(move || motion.is_mounted())),
-        placed.or_floating(move || inner_placed(None), move || {
-            let bubble_id_inner = bubble_id_show.clone();
-            let trigger_id_inner = trigger_id_show.clone();
-            let sb = slot_bubble.clone();
-            let inner_view = inner(Some(slot_label.clone()));
-
-            anchor.provide_placement();
-
-            let tip_mod = crate::parts::html_popover_mod(move || {
-                let is_mounted = motion.is_mounted();
-                let logical_open = is_open();
-                let (options, _) = anchor.compute();
-                (
-                    is_mounted,
-                    OverlaySpec::anchored(OverlayLayer::Hint, anchor.id(&trigger_id_inner), is_mounted, options)
-                        .with_close_on_escape(logical_open)
-                        .with_manual(!logical_open),
-                    anchor.data(),
-                )
-            });
-
-            intent
-                .bind_content(Node::new())
-                .debug_id(bubble_id_inner.clone())
-                .test_id(bubble_id_inner)
-                .data_slot("tooltip-bubble")
-                .aria(AriaProps::new().role(AriaRole::Tooltip))
-                .with(tip_mod)
-                .with(motion.modifier(move || anchor.side(), || use_is_rtl(None)))
-                .class(move || resolve_tip().bubble.merge(sb.clone()))
-                .style(move || {
-                    let (_, computed) = anchor.compute();
-                    crate::components::overlays::apply_anchored_viewport_bounds(
-                        TypedStyle::new().z_index(Layer::Tooltip.z()),
-                        computed,
-                    )
-                })
-                .child(inner_view)
-        }),
-    );
+    let bubble_view = bubble.view(move |node, is_placed| {
+        // In a place, only the slots of the app apply: the text looks like its surroundings.
+        let own = slot_bubble.clone();
+        let label = slot_label.clone();
+        let text = match &content_view {
+            Some(render) => render.call(),
+            None => AnyView::new(
+                Text(move || content_copy.get().unwrap_or(std::borrow::Cow::Borrowed("")))
+                    .data_slot("tooltip-label")
+                    .class(move || if is_placed.get() { label.clone() } else { resolve_tip().label.merge(label.clone()) }),
+            ),
+        };
+        node.aria(AriaProps::new().role(AriaRole::Tooltip))
+            .class(move || if is_placed.get() { own.clone() } else { resolve_tip().bubble.merge(own.clone()) })
+            .child(text)
+    });
 
     let wrapper_desc = OptTextProp::Derived(Box::new(move || {
         if ctx_wrapper_trigger.get() {

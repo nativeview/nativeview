@@ -162,6 +162,14 @@ pub struct OverlayMotionFrame {
     pub phase: OverlayMotionPhase,
 }
 
+impl OverlayMotionFrame {
+    /// The same moment without a movement or another size.
+    #[must_use]
+    pub const fn only_fade(self) -> Self {
+        Self { scale: 1.0, translate_x: 0.0, translate_y: 0.0, ..self }
+    }
+}
+
 /// Resolves logical `Placement` into physical `(Side, Alignment)` accounting for RTL mirroring.
 #[inline]
 pub const fn resolve_physical_placement(placement: Placement, rtl: bool) -> (Side, Alignment) {

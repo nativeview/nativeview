@@ -252,6 +252,19 @@ impl OverlayMotionHandle {
         table_effect(prop, OverlayMotionState::write_frame_tables)
     }
 
+    /// [`Self::modifier`] for content that does not always float: without a placement it fades where it stands.
+    pub fn modifier_or_fade(
+        self,
+        placement: impl Fn() -> Option<Placement> + 'static,
+        rtl: impl Fn() -> bool + 'static,
+    ) -> impl Modifier {
+        let prop = Prop::Derived(Box::new(move || match placement() {
+            Some(placement) => self.frame(placement, rtl()),
+            None => self.frame(Placement::Top, false).only_fade(),
+        }));
+        table_effect(prop, OverlayMotionState::write_frame_tables)
+    }
+
     /// Applies the current animated transform-origin, scale, offset, and opacity to `style`.
     #[inline]
     pub fn apply_style(self, style: TypedStyle, placement: Placement, rtl: bool) -> TypedStyle {
@@ -503,8 +516,8 @@ where
 /// so child arrows (`PopoverArrow`, `TooltipArrow`) align automatically without prop drilling.
 #[derive(Clone, Copy)]
 pub struct OverlayPlacementContext {
-    /// Current resolved placement of the enclosing overlay.
-    pub placement: CopyProp<Placement>,
+    /// Current resolved placement of the enclosing overlay, `None` while its content does not float. Arrows are not shown then.
+    pub placement: CopyProp<Option<Placement>>,
     /// Optional resolved arrow offset `(arrow_x, arrow_y)` in overlay-local pixels.
     pub arrow_offset: CopyProp<Option<(Option<f32>, Option<f32>)>>,
 }
@@ -512,7 +525,7 @@ pub struct OverlayPlacementContext {
 /// Installs [`OverlayPlacementContext`] for descendants of an anchored overlay.
 #[inline]
 pub fn provide_overlay_placement(
-    placement: CopyProp<Placement>,
+    placement: CopyProp<Option<Placement>>,
     arrow_offset: CopyProp<Option<(Option<f32>, Option<f32>)>>,
 ) {
     provide_context(OverlayPlacementContext {

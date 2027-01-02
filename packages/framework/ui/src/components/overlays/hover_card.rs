@@ -9,18 +9,17 @@ use nativeview_primitives::hover_intent::{
 };
 use nativeview_reactive::{Callback, CopyProp, Signal, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
+use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
-    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, PortalKey, Prop, Show, View,
+    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, PortalKey, Prop, View,
     component,
 };
 
 use crate::components::actions::is_activation_key;
 use crate::components::interactive::{InteractionProps, use_instance_id};
-use crate::components::overlays::apply_anchored_viewport_bounds;
-use crate::parts::{HoverAnchor, PlacedContent, 
-    OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec,
-    resolve_visit_surface, use_is_rtl, use_overlay_motion_with,
+use crate::parts::{
+    HoverAnchor, HoverContent, OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions,
+    resolve_visit_surface, use_overlay_motion_with,
 };
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
@@ -80,7 +79,9 @@ pub fn HoverCard(
     #[prop(default)] close_delay_ms: OptProp<u32>,
     #[prop(default = false)] open_on_click: Prop<bool>,
     #[prop(default = true)] close_on_escape: Prop<bool>,
-    #[prop(default = false)] keep_mounted: bool,
+    /// Keeps the content in the tree while it is closed. This has no effect together with `portal`.
+    #[prop(default = false)]
+    keep_mounted: bool,
     #[prop(default = false)] inline: bool,
     #[prop(default)] anchor_id: OptTextProp,
     #[prop(default)] placement: OptProp<Placement>,
@@ -174,6 +175,7 @@ pub fn HoverCard(
         }),
         estimate: (Size::new(280.0, 160.0), 2.5),
     };
+    intent.set_origin(move || anchor.rect());
     let resolve_hc = move || {
         let props = HoverCardRecipeProps {
             inline,
@@ -203,54 +205,28 @@ pub fn HoverCard(
     }
     let motion = use_overlay_motion_with(open_signal_copy, motion_opts);
 
-    let trigger_id_panel = trigger_id.clone();
-    let content_id_panel = content_id.clone();
-    let placed = PlacedContent { portal, intent, id: content_id.clone(), role: AriaRole::Dialog, slot: "hover-card-placed" };
-    let children_placed = children.clone();
-    let card_view = Show::new(
-        // What is shown in a place is only there while it is open: others share the place.
-        Prop::Derived(Box::new(move || (keep_mounted && portal.is_none()) || motion.is_mounted())),
-        placed.or_floating(move || children_placed.call(), move || {
-            let tid_inner = trigger_id_panel.clone();
-            let cid_inner = content_id_panel.clone();
-            let children = children.clone();
-
-            anchor.provide_placement();
-
-            let card_mod = crate::parts::html_popover_mod(move || {
-                let mounted_now = motion.is_mounted();
-                let logical_open = is_open();
-                let is_exiting = mounted_now && !logical_open;
-                let (options, _) = anchor.compute();
-                (
-                    mounted_now,
-                    OverlaySpec::anchored(OverlayLayer::Hint, anchor.id(&tid_inner), mounted_now, options)
-                        .with_close_on_escape(!is_exiting && close_esc_copy.get())
-                        .with_light_dismiss(!is_exiting)
-                        .with_manual(is_exiting),
-                    anchor.data(),
-                )
-            });
-
-            let sc = slot_content.clone();
-            intent
-                .bind_content(Node::new())
-                .debug_id(cid_inner.clone())
-                .test_id(cid_inner)
-                .data_slot("hover-card-content")
-                .with(card_mod)
-                .with(motion.modifier(move || anchor.side(), || use_is_rtl(None)))
-                .aria(AriaProps::new().role(AriaRole::Dialog))
-                .with(InteractionProps::new().focusable(true).tab_index(-1i16))
-                .class(move || resolve_hc().content.merge(sc.clone()))
-                .style(move || {
-                    let (_, computed) = anchor.compute();
-                    let style = TypedStyle::new().z_index(Layer::Popover.z()).focus_mark_none();
-                    apply_anchored_viewport_bounds(style, computed)
-                })
-                .child(children.call())
-        }),
-    );
+    let card = HoverContent {
+        anchor,
+        motion,
+        portal,
+        trigger_id: trigger_id.clone(),
+        id: content_id.clone(),
+        slot: "hover-card-content",
+        style: TypedStyle::new().focus_mark_none(),
+        z_index: Layer::Popover.z(),
+        is_open: open_signal_copy,
+        close_on_escape: close_esc_copy,
+        close_on_press_outside: true,
+        keep_mounted,
+    };
+    let card_view = card.view(move |node, is_placed| {
+        // In a place, only the slot of the app applies: the card looks like its surroundings.
+        let own = slot_content.clone();
+        node.aria(AriaProps::new().role(AriaRole::Dialog))
+            .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+            .class(move || if is_placed.get() { own.clone() } else { resolve_hc().content.merge(own.clone()) })
+            .child(children.call())
+    });
 
     Node::new()
         .test_id(base_id)

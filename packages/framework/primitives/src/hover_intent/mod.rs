@@ -24,7 +24,7 @@ pub use state::{
 };
 
 use nativeview_abi::InteractionEvent;
-use nativeview_engine::LayoutRect;
+use nativeview_engine::{LayoutRect, is_within_subtree};
 use nativeview_reactive::{
     Callback, LocalSignal, ReadSignal, Signal, StoredValue, Task, create_effect, on_cleanup,
     untrack,
@@ -34,6 +34,7 @@ use nativeview_view::{EventCx, Node, NodeRef, use_node_rect, use_node_ref, use_r
 
 use crate::hover_corridor::{PointerSample, layout_to_rect};
 use crate::pointer_near::is_hover_pointer;
+use crate::positioning::Rect;
 use crate::task_slot::cancel_task;
 
 /// Tooltip open delay (ms): long enough that sweeping across controls shows nothing.
@@ -54,6 +55,8 @@ pub struct HoverIntentController {
     member_id: u64,
     instant: Signal<bool>,
     morph_delta: LocalSignal<Option<(f32, f32)>>,
+    /// Where the element is that the content points at, in place of the trigger.
+    origin: StoredValue<Option<Callback<(), Option<Rect>>>>,
     pointer_down_focus: StoredValue<bool>,
     is_open_fn: Callback<(), bool>,
     set_open: Callback<bool>,
@@ -160,6 +163,7 @@ pub fn use_hover_intent_with_kind(
         member_id,
         instant,
         morph_delta,
+        origin: StoredValue::new(None),
         pointer_down_focus,
         is_open_fn,
         set_open,
@@ -180,8 +184,8 @@ pub fn use_hover_intent_with_kind(
 }
 
 fn compute_warm_morph_delta(
-    prev: Option<crate::positioning::Rect>,
-    cur: Option<crate::positioning::Rect>,
+    prev: Option<Rect>,
+    cur: Option<Rect>,
 ) -> Option<(f32, f32)> {
     let (p, c) = (prev?, cur?);
     let dx = (p.x + p.width * 0.5) - (c.x + c.width * 0.5);
@@ -195,61 +199,6 @@ fn compute_warm_morph_delta(
     } else {
         Some((dx, dy))
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn commit_open(
-    state: StoredValue<HoverIntent>,
-    group: StoredValue<HoverIntentGroup>,
-    member_id: u64,
-    instant: Signal<bool>,
-    morph_delta: LocalSignal<Option<(f32, f32)>>,
-    trigger_rect: ReadSignal<Option<LayoutRect>>,
-    is_open_fn: Callback<(), bool>,
-    set_open: Callback<bool>,
-    peer_close: Callback<()>,
-) {
-    let is_inst = state
-        .try_with(|st| st.open_kind.is_instant())
-        .unwrap_or(false);
-    let _ = instant.try_set(is_inst);
-    let cur_rect = untrack(|| trigger_rect.get()).map(layout_to_rect);
-    let group_handle = group.try_with(Clone::clone).ok();
-    let prev_rect = group_handle
-        .as_ref()
-        .and_then(|g| g.activate_with_rect(member_id, cur_rect, peer_close));
-    let delta = if is_inst {
-        compute_warm_morph_delta(prev_rect, cur_rect)
-    } else {
-        None
-    };
-    let _ = morph_delta.try_set(delta);
-    let _ = set_open.try_call(true);
-    // If a controlled `open` prop vetoed the open, roll back internal and group active state.
-    if is_open_fn.try_call(()) == Some(false) {
-        if let Some(ref g) = group_handle {
-            g.unregister(member_id);
-        }
-        let _ = instant.try_set(false);
-        let _ = morph_delta.try_set(None);
-        let _ = state.try_write(|st| st.sync_open(false));
-    }
-}
-
-fn commit_close(
-    group: StoredValue<HoverIntentGroup>,
-    member_id: u64,
-    set_open: Callback<bool>,
-    explicit_dismiss: bool,
-) {
-    if let Ok(g) = group.try_with(Clone::clone) {
-        if explicit_dismiss {
-            g.dismiss(member_id);
-        } else {
-            g.deactivate(member_id, nativeview_timer::now_ms());
-        }
-    }
-    let _ = set_open.try_call(false);
 }
 
 impl HoverIntentController {
@@ -307,12 +256,67 @@ impl HoverIntentController {
         self.content_ref
     }
 
-    fn rects(
-        &self,
-    ) -> (
-        Option<crate::positioning::Rect>,
-        Option<crate::positioning::Rect>,
-    ) {
+    /// Says where the element is that the content points at, for content that does not point at the trigger. From there it
+    /// glides to the next one of a warm group.
+    pub fn set_origin(&self, rect: impl Fn() -> Option<Rect> + 'static) {
+        self.origin.set(Some(Callback::new(move |()| rect())));
+    }
+
+    fn origin_rect(&self) -> Option<Rect> {
+        match self.origin.get() {
+            Some(origin) => origin.try_call(()).flatten(),
+            None => self.trigger_rect.get().map(layout_to_rect),
+        }
+    }
+
+    fn open_now(&self) {
+        let is_instant = self.state.try_with(|st| st.open_kind.is_instant());
+        let is_instant = is_instant.unwrap_or(false);
+        let _ = self.instant.try_set(is_instant);
+        let here = untrack(|| self.origin_rect());
+        let group = self.group.try_with(Clone::clone).ok();
+        let before = group
+            .as_ref()
+            .and_then(|g| g.activate_with_rect(self.member_id, here, self.peer_close));
+        let delta = is_instant.then(|| compute_warm_morph_delta(before, here));
+        let _ = self.morph_delta.try_set(delta.flatten());
+        let _ = self.set_open.try_call(true);
+        // If a controlled `open` prop vetoed the open, roll back internal and group active state.
+        if self.is_open_fn.try_call(()) == Some(false) {
+            if let Some(g) = group {
+                g.unregister(self.member_id);
+            }
+            let _ = self.instant.try_set(false);
+            let _ = self.morph_delta.try_set(None);
+            let _ = self.state.try_write(|st| st.sync_open(false));
+        }
+    }
+
+    fn close_now(&self, explicit_dismiss: bool) {
+        let _ = self.morph_delta.try_set(None);
+        if let Ok(g) = self.group.try_with(Clone::clone) {
+            if explicit_dismiss {
+                g.dismiss(self.member_id);
+            } else {
+                g.deactivate(self.member_id, nativeview_timer::now_ms());
+            }
+        }
+        let _ = self.set_open.try_call(false);
+    }
+
+    /// Closes content that is no overlay when a press begins outside of it and of its trigger, while `is_active`. An overlay
+    /// has `OverlayFlags::LIGHT_DISMISS` for that.
+    pub fn close_on_press_outside(self, is_active: impl Fn() -> bool + 'static) {
+        use_root_pointer(InteractionEvent::PointerDown, is_active, move |cx| {
+            let (store, pressed) = (cx.store(), cx.target());
+            let own = [self.trigger_ref, self.content_ref].map(|own| own.peek());
+            if !own.into_iter().flatten().any(|own| is_within_subtree(store, pressed, own)) {
+                self.dismiss();
+            }
+        });
+    }
+
+    fn rects(&self) -> (Option<Rect>, Option<Rect>) {
         untrack(|| {
             (
                 self.trigger_rect.get().map(layout_to_rect),
@@ -343,56 +347,17 @@ impl HoverIntentController {
     fn run_with_mode(&self, action: HoverIntentAction, explicit_dismiss: bool) {
         cancel_task(self.pending);
         let (delay_ms, opening) = match action {
-            HoverIntentAction::OpenNow => {
-                commit_open(
-                    self.state,
-                    self.group,
-                    self.member_id,
-                    self.instant,
-                    self.morph_delta,
-                    self.trigger_rect,
-                    self.is_open_fn,
-                    self.set_open,
-                    self.peer_close,
-                );
-                return;
-            }
-            HoverIntentAction::CloseNow => {
-                let _ = self.morph_delta.try_set(None);
-                commit_close(self.group, self.member_id, self.set_open, explicit_dismiss);
-                return;
-            }
+            HoverIntentAction::OpenNow => return self.open_now(),
+            HoverIntentAction::CloseNow => return self.close_now(explicit_dismiss),
             HoverIntentAction::CancelTimers => return,
             HoverIntentAction::ScheduleOpen(ms) => (ms, true),
             HoverIntentAction::ScheduleClose(ms) => (ms, false),
         };
-        let (
-            state,
-            pending,
-            group,
-            member_id,
-            instant,
-            morph_delta,
-            trigger_rect,
-            is_open_fn,
-            set_open,
-            peer_close,
-        ) = (
-            self.state,
-            self.pending,
-            self.group,
-            self.member_id,
-            self.instant,
-            self.morph_delta,
-            self.trigger_rect,
-            self.is_open_fn,
-            self.set_open,
-            self.peer_close,
-        );
+        let hi = *self;
         let task = nativeview_reactive::spawn(async move {
             nativeview_timer::sleep_ms(delay_ms).await;
-            let _ = pending.try_write(|slot| slot.take());
-            let fired = state.try_write(|st| {
+            let _ = hi.pending.try_write(|slot| slot.take());
+            let fired = hi.state.try_write(|st| {
                 if opening {
                     st.on_open_timer()
                 } else {
@@ -400,23 +365,8 @@ impl HoverIntentController {
                 }
             });
             match fired {
-                Ok(HoverIntentAction::OpenNow) => {
-                    commit_open(
-                        state,
-                        group,
-                        member_id,
-                        instant,
-                        morph_delta,
-                        trigger_rect,
-                        is_open_fn,
-                        set_open,
-                        peer_close,
-                    );
-                }
-                Ok(HoverIntentAction::CloseNow) => {
-                    let _ = morph_delta.try_set(None);
-                    commit_close(group, member_id, set_open, false);
-                }
+                Ok(HoverIntentAction::OpenNow) => hi.open_now(),
+                Ok(HoverIntentAction::CloseNow) => hi.close_now(false),
                 _ => {}
             }
         });

@@ -79,12 +79,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **`PortalTarget` and `Portal`** (`nativeview-view`): a part of an app offers a place under a `PortalKey`, and whatever is declared with the same key anywhere on the surface appears there. The view keeps the contexts, the theme and the lifetime of where it is declared. Focus, reading order and events follow the place where it is shown. The page from the server already has it there.
   - **Several contents** stand in the order of `Portal::order`. With `PortalShow::Newest` only the last one is shown, and the one before it returns with its state.
-  - **Without a place** the view waits with its state, and `Portal::otherwise` stands where it is declared. `PortalTarget::otherwise` is what the place shows while it has no content.
+  - **Without a place** the view waits with its state, or stands where it is declared with `Portal::or_here`. It is the same view in both places. `Portal::is_placed` tells where it is. `PortalTarget::otherwise` is what the place shows while it has no content.
   - **A view that moves** between places keeps its nodes and its state: use `PortalKey::unique` and a `PortalTarget` in each place. In a browser, the focus inside of it is lost by the move.
   - **A page that is kept alive while it is hidden**, in a `KeepAliveSwitch` or a router, neither shows its contents elsewhere nor keeps what moves with the page. With `RetentionPolicy::Keep`, a hidden page goes on running and still counts.
   - **`provide_portal_scope`** keeps the keys below it apart from the same keys elsewhere.
-- **`Tooltip` and `HoverCard`** (`nativeview-ui`): `portal=KEY` shows the content at such a place, for example in a status bar or an inspector, with the same hover, focus, delay and `Escape`. While there is no such place, it floats as usual.
-- **`anchor_id` on `Tooltip`**: it points at another element than its trigger, as `HoverCard` already could.
+- **`Tooltip` and `HoverCard`** (`nativeview-ui`): `portal=KEY` shows the content at such a place, for example in a status bar or an inspector, with the same hover, focus and delay. `Escape` and a press outside close it there too. In a place it looks like its surroundings, and only the `slots` of the app style it. While there is no such place, the same content floats as usual.
+- **`anchor_id` on `Tooltip`**: it points at another element than its trigger, as `HoverCard` already could. A tooltip that follows another one at once glides from the element that the last one pointed at.
 
 ## A Context Menu of Your Own for a Finger Only
 

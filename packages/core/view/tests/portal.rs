@@ -149,8 +149,8 @@ fn a_place_shows_something_else_while_it_has_no_content() {
 }
 
 #[test]
-fn without_a_place_a_content_waits_and_something_else_can_stand_where_it_is_declared() {
-    let mut page = Page::new(switches, |[there, _]| {
+fn without_a_place_a_content_waits_or_stands_where_it_is_declared() {
+    let mut page = Page::new(switches, |[there, is_placed]| {
         // The box around the place goes away together with it, and must not take the contents along.
         named("root")
             .child(when(there, || {
@@ -158,19 +158,28 @@ fn without_a_place_a_content_waits_and_something_else_can_stand_where_it_is_decl
             }))
             .child(named("a").child(Portal::new(PLACE, named("waits"))))
             .child(
-                named("b").child(Portal::new(PLACE, named("stays")).otherwise(|| named("instead"))),
+                named("b").child(
+                    Portal::new(PLACE, named("stays"))
+                        .or_here()
+                        .is_placed(is_placed),
+                ),
             )
     });
     let nodes = (page.id("waits"), page.id("stays"));
-    assert_eq!(page.inside("bar"), ["waits", "stays"]);
-    page.act(|[there, _]| there.set(false));
-    assert_eq!(
-        (page.inside("a"), page.inside("b")),
-        (vec![], vec!["instead".to_owned()])
-    );
-    page.act(|[there, _]| there.set(true));
-    assert_eq!(page.inside("bar"), ["waits", "stays"]);
-    assert!(page.inside("b").is_empty());
+    for _ in 0..2 {
+        assert_eq!(page.inside("bar"), ["waits", "stays"]);
+        assert!(page.inside("b").is_empty());
+        page.act(|[_, is_placed]| assert!(is_placed.peek()));
+        page.act(|[there, _]| there.set(false));
+        assert_eq!(
+            (page.inside("a"), page.inside("b")),
+            (vec![], vec!["stays".to_owned()])
+        );
+        page.act(|[there, is_placed]| {
+            assert!(!is_placed.peek());
+            there.set(true);
+        });
+    }
     assert_eq!(
         (page.id("waits"), page.id("stays")),
         nodes,
@@ -379,7 +388,7 @@ fn what_a_hidden_page_shows_in_itself_stays_in_it() {
 }
 
 #[test]
-fn a_hidden_page_can_end_and_something_else_stands_where_it_declares() {
+fn a_place_of_a_hidden_page_counts_for_nothing() {
     let mut page = Page::new(
         || (LocalSignal::new(0_u32), LocalSignal::new(true)),
         |(shown, is_there)| {
@@ -387,17 +396,19 @@ fn a_hidden_page_can_end_and_something_else_stands_where_it_declares() {
                 named(&format!("bar-{number}"))
                     .child(when(is_there, || AnyView::new(PortalTarget::new(PLACE))))
             });
-            let content = Portal::new(PLACE, named("content")).otherwise(|| named("here"));
+            let content = Portal::new(PLACE, named("content")).or_here();
+            let content = named("here").child(content);
             named("all").child(places).child(content)
         },
     );
     page.act(|(shown, _)| shown.set(1));
     assert_eq!(page.inside("bar-1"), ["content"]);
-    assert_eq!(page.id("here"), None);
+    assert!(page.inside("here").is_empty());
     // Only the hidden page still has its place: its condition is not looked at while it is suspended.
     page.act(|(_, is_there)| is_there.set(false));
-    assert!(
-        page.id("here").is_some(),
+    assert_eq!(
+        page.inside("here"),
+        ["content"],
         "no page that is seen has a place"
     );
     assert_eq!(page.inside("bar-0"), Vec::<String>::new());
@@ -405,7 +416,7 @@ fn a_hidden_page_can_end_and_something_else_stands_where_it_declares() {
     assert_eq!(page.inside("bar-0"), Vec::<String>::new(), "now it knows");
     page.act(|(_, is_there)| is_there.set(true));
     assert_eq!(page.inside("bar-0"), ["content"]);
-    assert_eq!(page.id("here"), None);
+    assert!(page.inside("here").is_empty());
 }
 
 #[test]
@@ -456,13 +467,69 @@ fn a_place_inside_of_a_content_leaves_it_where_it_was() {
 }
 
 #[test]
+fn a_place_inside_of_a_content_is_for_others_only() {
+    let content = || named("content").child(named("own").child(PortalTarget::new(PLACE)));
+    let mut page = Page::new(switches, move |[_, newer]| {
+        named("root")
+            .child(named("bar").child(PortalTarget::new(PLACE)))
+            .child(named("here").child(Portal::new(PLACE, content()).or_here()))
+            .child(when(newer, || {
+                AnyView::new(Portal::new(PLACE, named("newer")))
+            }))
+    });
+    assert_eq!(page.inside("bar"), ["content"], "its own place is the last one, but not for it");
+    assert_eq!(page.inside("own"), ["newer"]);
+    page.act(|[_, newer]| newer.set(false));
+    assert_eq!(page.inside("bar"), ["content"]);
+    assert!(page.inside("own").is_empty() && page.inside("here").is_empty());
+}
+
+#[test]
+fn what_stood_where_it_is_declared_gives_way_to_a_newer_one() {
+    let make = || [LocalSignal::new(false), LocalSignal::new(true)];
+    let mut page = Page::new(make, |[there, newer]| {
+        named("root")
+            .child(when(there, || {
+                AnyView::new(named("bar").child(PortalTarget::new(PLACE).show(PortalShow::Newest)))
+            }))
+            .child(named("here").child(Portal::new(PLACE, named("first")).or_here()))
+            .child(when(newer, || {
+                AnyView::new(Portal::new(PLACE, named("newer")))
+            }))
+    });
+    for _ in 0..2 {
+        assert_eq!(page.inside("here"), ["first"]);
+        page.act(|[there, _]| there.set(true));
+        assert_eq!(page.inside("bar"), ["newer"]);
+        assert!(page.inside("here").is_empty());
+        page.act(|[there, _]| there.set(false));
+    }
+}
+
+#[test]
+fn behind_a_newer_one_a_content_does_not_go_home() {
+    let mut page = Page::new(switches, |[_, newer]| {
+        named("root")
+            .child(named("bar").child(PortalTarget::new(PLACE).show(PortalShow::Newest)))
+            .child(named("here").child(Portal::new(PLACE, named("first")).or_here()))
+            .child(when(newer, || {
+                AnyView::new(Portal::new(PLACE, named("newer")).or_here())
+            }))
+    });
+    assert_eq!(page.inside("bar"), ["newer"]);
+    assert!(page.inside("here").is_empty());
+    page.act(|[_, newer]| newer.set(false));
+    assert_eq!(page.inside("bar"), ["first"]);
+}
+
+#[test]
 fn a_key_that_nobody_uses_any_more_leaves_nothing_behind() {
     let mut page = Page::new(
         || LocalSignal::new(false),
         |on| {
             Node::new().child(when(on, || {
                 let key = PortalKey::unique();
-                let portal = Portal::new(key, named("content")).otherwise(|| named("here"));
+                let portal = Portal::new(key, named("content")).or_here();
                 AnyView::new(named("both").child(PortalTarget::new(key)).child(portal))
             }))
         },

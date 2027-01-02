@@ -15,7 +15,7 @@ use nativeview_reactive::{
 };
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::PositionMode;
-use nativeview_tables::tables::{PointerEvents, Side};
+use nativeview_tables::tables::{Display, PointerEvents, Side};
 use nativeview_view::{
     AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, TextProp, View, component,
     use_node_rect, use_node_ref,
@@ -194,10 +194,14 @@ fn build_overlay_arrow(
     let resolved_side = move || {
         let pl = placement_copy
             .get()
-            .or_else(|| ctx.map(|c| c.placement.get()))
+            .or_else(|| ctx.and_then(|c| c.placement.get()))
             .unwrap_or(Placement::Bottom);
         let rtl = use_is_rtl(None);
         resolve_physical_placement(pl, rtl).0
+    };
+
+    let is_hidden = move || {
+        placement_copy.get().is_none() && ctx.is_some_and(|c| c.placement.get().is_none())
     };
 
     let side_data = crate::parts::html_data_attrs_mod(move || {
@@ -213,6 +217,9 @@ fn build_overlay_arrow(
         .with(with)
         .class(class)
         .style(move || {
+            if is_hidden() {
+                return TypedStyle::new().display(Display::None);
+            }
             let theme = use_theme();
             let side = resolved_side();
             let half = 4.0f32;

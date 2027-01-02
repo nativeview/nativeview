@@ -14,7 +14,6 @@ use nativeview_reactive::{
 };
 
 use crate::context::{ChildTarget, MountCx, with_mount_cx};
-use crate::control::Show;
 use crate::control::mounted::MountedView;
 use crate::region::{RegionChild, RegionId};
 use crate::view::{AnyView, View};
@@ -63,13 +62,25 @@ struct Target {
     show: PortalShow,
 }
 
+/// Where a content stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum At {
+    Nowhere,
+    /// Where it is declared.
+    Home,
+    /// At the target with this number.
+    Target(u32),
+}
+
 struct Content {
     number: u32,
     scope: ScopeId,
     order: i32,
     view: MountedView,
-    /// The number of the target that shows it.
-    shown_in: Option<u32>,
+    at: At,
+    /// The region where it is declared, for a content that stands there while it has no target.
+    home: Option<RegionId>,
+    is_placed: Option<LocalSignal<bool>>,
 }
 
 /// What belongs to one key, from the first target or content to the last one.
@@ -78,7 +89,6 @@ struct Place {
     scope: ScopeId,
     targets: Vec<Target>,
     contents: Vec<Content>,
-    is_there: LocalSignal<bool>,
     /// Asks the effect to arrange, once for everything that changes in a wave.
     changed: Trigger,
     last: u32,
@@ -90,23 +100,27 @@ impl Place {
         self.last
     }
 
-    /// The number of the target that `content` belongs in now, before [`PortalShow::Newest`] chooses. `around` has the contents
-    /// that are around each target.
+    /// Where `content` belongs now, before [`PortalShow::Newest`] chooses. `around` has the contents that are around each target.
     ///
     /// What a hidden page offers or declares does not count while its scope is suspended. What it shows within itself stays
     /// there, so that nothing moves when the page returns.
-    fn target_of(&self, content: &Content, around: &[Vec<ScopeId>]) -> Option<u32> {
+    fn place_of(&self, content: &Content, around: &[Vec<ScopeId>]) -> At {
+        let alone = if content.home.is_some() { At::Home } else { At::Nowhere };
         if is_scope_active(content.scope) {
             let mut targets = self.targets.iter().zip(around).rev();
             let fits = targets.find(|(target, around)| {
                 is_scope_active(target.scope) && !around.contains(&content.scope)
             });
-            return fits.map(|(target, _)| target.number);
+            return fits.map_or(alone, |(target, _)| At::Target(target.number));
         }
-        content.shown_in.filter(|&shown| {
+        let is_within = |shown: u32| {
             let mut targets = self.targets.iter();
             targets.any(|target| target.number == shown && !is_scope_active(target.scope))
-        })
+        };
+        match content.at {
+            At::Target(shown) if is_within(shown) => content.at,
+            _ => alone,
+        }
     }
 
     /// Puts every content where it belongs now. What already stands right is not touched.
@@ -118,17 +132,17 @@ impl Place {
             .iter()
             .map(|target| shown.around(target.scope))
             .collect();
-        let mut places: Vec<Option<u32>> = self
+        let mut places: Vec<At> = self
             .contents
             .iter()
-            .map(|content| self.target_of(content, &around))
+            .map(|content| self.place_of(content, &around))
             .collect();
         for target in self
             .targets
             .iter()
             .filter(|target| target.show == PortalShow::Newest)
         {
-            let here = Some(target.number);
+            let here = At::Target(target.number);
             let numbers = self.contents.iter().map(|content| content.number);
             let newest = numbers
                 .zip(&places)
@@ -137,19 +151,20 @@ impl Place {
                 .max();
             for (content, place) in self.contents.iter().zip(&mut places) {
                 if *place == here && Some(content.number) != newest {
-                    *place = None;
+                    *place = At::Nowhere;
                 }
             }
         }
         // From the end: whoever leaves is looked for among the others.
         for (content, place) in self.contents.iter_mut().zip(&places).rev() {
-            if content.shown_in != *place {
+            if content.at != *place {
                 shown.0.insert(content.scope, None);
-                match (content.shown_in.take(), place) {
-                    (None, _) => {}
-                    (Some(_), Some(_)) => content.view.leave(cx),
-                    (Some(_), None) => content.view.take_out(cx),
+                match (content.at, place) {
+                    (At::Nowhere, _) => {}
+                    (_, At::Nowhere) => content.view.take_out(cx),
+                    _ => content.view.leave(cx),
                 }
+                content.at = At::Nowhere;
             }
         }
         let mut order: Vec<RegionChild> = Vec::with_capacity(self.contents.len());
@@ -158,8 +173,8 @@ impl Place {
             let around = shown.around(target.scope);
             for (content, place) in self.contents.iter_mut().zip(&places) {
                 // Two contents that each have the place of the other one cannot both be shown.
-                if *place == Some(target.number) && !around.contains(&content.scope) {
-                    content.shown_in = *place;
+                if *place == At::Target(target.number) && !around.contains(&content.scope) {
+                    content.at = *place;
                     shown.0.insert(content.scope, Some(target.scope));
                     order.push(content.view.child());
                 }
@@ -168,16 +183,33 @@ impl Place {
             cx.regions
                 .set_switch_active(target.rest, u8::from(!order.is_empty()));
         }
+        for (content, place) in self.contents.iter_mut().zip(&places) {
+            let Some(home) = content.home else { continue };
+            let is_home = *place != At::Nowhere && !matches!(content.at, At::Target(_));
+            let child = [content.view.child()];
+            cx.regions
+                .replace_group_children(home, if is_home { &child } else { &[] });
+            if is_home {
+                content.at = At::Home;
+                shown
+                    .0
+                    .insert(content.scope, parent_scope_of(content.scope));
+            }
+        }
     }
 
-    fn is_there(&self) -> bool {
-        self.targets
-            .iter()
-            .any(|target| is_scope_active(target.scope))
+    /// What the signals of the contents have to say now.
+    fn placed(&self) -> Vec<(LocalSignal<bool>, bool)> {
+        let contents = self.contents.iter();
+        contents
+            .filter_map(|content| {
+                Some((content.is_placed?, matches!(content.at, At::Target(_))))
+            })
+            .collect()
     }
 }
 
-/// The scope of every content on the surface, and that of the target that shows it.
+/// The scope of every content on the surface, and that of the place where it stands.
 #[derive(Default)]
 struct Shown(HashMap<ScopeId, Option<ScopeId>>);
 
@@ -238,7 +270,6 @@ impl Places {
             scope,
             targets: Vec::new(),
             contents: Vec::new(),
-            is_there: LocalSignal::new_in_scope(scope, false),
             changed,
             last: 0,
         };
@@ -251,16 +282,18 @@ impl Places {
             let Some(places) = places.upgrade() else {
                 return;
             };
-            let is_there = untrack(|| {
+            let placed = untrack(|| {
                 with_mount_cx(payload, |cx| {
                     let mut places = places.borrow_mut();
                     let place = places.get_mut(&key)?;
                     place.arrange(cx, &mut shown.borrow_mut());
-                    Some((place.is_there, place.is_there()))
+                    Some(place.placed())
                 })
             });
-            if let Some((signal, is_there)) = is_there.flatten() {
-                signal.set_if_changed(is_there);
+            for (signal, is_placed) in placed.flatten().into_iter().flatten() {
+                if signal.is_alive() {
+                    signal.set_if_changed(is_placed);
+                }
             }
         });
         Some(number)
@@ -280,9 +313,8 @@ impl Places {
             dispose_scope(scope);
             return;
         }
-        let (signal, is_there, changed) = (place.is_there, place.is_there(), place.changed);
+        let changed = place.changed;
         drop(places);
-        signal.set_if_changed(is_there);
         changed.notify();
     }
 
@@ -377,9 +409,9 @@ impl View for PortalTarget {
                 place.targets.retain(|target| target.number != number);
                 // The nodes around this place go next, and would take along whatever the store still has in them.
                 for content in place.contents.iter_mut().rev() {
-                    if content.shown_in == Some(number) {
+                    if content.at == At::Target(number) {
                         places.shown.borrow_mut().0.insert(content.scope, None);
-                        content.shown_in = None;
+                        content.at = At::Nowhere;
                         content.view.take_out(cx);
                     }
                 }
@@ -392,12 +424,13 @@ impl View for PortalTarget {
 ///
 /// The view belongs to where it is declared: it has the contexts and the theme of that place, and ends with it. Focus, reading
 /// order and bubbling events follow the place where it is shown. While there is no such place, its nodes wait outside of the
-/// tree, and [`Self::otherwise`] stands where the portal is declared.
+/// tree, or stand where the portal is declared with [`Self::or_here`].
 pub struct Portal {
     key: PortalKey,
     view: AnyView,
     order: i32,
-    otherwise: Option<Box<dyn Fn() -> AnyView>>,
+    or_here: bool,
+    is_placed: Option<LocalSignal<bool>>,
 }
 
 impl Portal {
@@ -408,7 +441,8 @@ impl Portal {
             key,
             view: AnyView::passed_on(view),
             order: 0,
-            otherwise: None,
+            or_here: false,
+            is_placed: None,
         }
     }
 
@@ -419,10 +453,20 @@ impl Portal {
         self
     }
 
-    /// What stands here, where the portal is declared, while there is no place for it.
+    /// The view stands here, where the portal is declared, while there is no place for it. It is the same view, with its state.
+    ///
+    /// Behind a newer content of a place with [`PortalShow::Newest`] it waits out of sight.
     #[must_use]
-    pub fn otherwise<V: View + 'static>(mut self, view: impl Fn() -> V + 'static) -> Self {
-        self.otherwise = Some(Box::new(move || AnyView::passed_on(view())));
+    pub const fn or_here(mut self) -> Self {
+        self.or_here = true;
+        self
+    }
+
+    /// Keeps `signal` at whether the view stands at a [`PortalTarget`], for a view that looks different there, or for something
+    /// else that stands here in the meantime.
+    #[must_use]
+    pub const fn is_placed(mut self, signal: LocalSignal<bool>) -> Self {
+        self.is_placed = Some(signal);
         self
     }
 }
@@ -441,24 +485,31 @@ impl View for Portal {
         else {
             return;
         };
+        // First, because the view may have places of its own.
+        places
+            .shown
+            .borrow_mut()
+            .0
+            .insert(scope, self.or_here.then_some(parent));
         let view = MountedView::new(cx, scope, here, palette, self.view);
-        view.take_out(cx);
-        places.shown.borrow_mut().0.insert(scope, None);
+        let (home, at) = if self.or_here {
+            (Some(here), At::Home)
+        } else {
+            view.take_out(cx);
+            (None, At::Nowhere)
+        };
         places.change(key, |place| {
             place.contents.push(Content {
                 number,
                 scope,
                 order: self.order,
                 view,
-                shown_in: None,
+                at,
+                home,
+                is_placed: self.is_placed,
             });
         });
         places.follow_activity(key, scope);
-        let is_there = places.places.borrow().get(&key).map(|place| place.is_there);
-        if let Some((is_there, otherwise)) = is_there.zip(self.otherwise) {
-            Show::new(move || !is_there.get(), otherwise)
-                .mount(cx, &mut ChildTarget::region(here, palette));
-        }
         before_nodes_go(ending, move |cx| {
             places.shown.borrow_mut().0.remove(&scope);
             places.change(key, |place| {

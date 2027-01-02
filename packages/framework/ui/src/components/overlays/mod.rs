@@ -236,7 +236,7 @@ pub fn Popover(
             provide_overlay_placement(
                 CopyProp::from_derived(move || {
                     let (opts, computed) = compute_pos();
-                    computed.map_or(opts.placement, |p| p.placement)
+                    Some(computed.map_or(opts.placement, |p| p.placement))
                 }),
                 CopyProp::from_derived(move || {
                     let (_, computed) = compute_pos();

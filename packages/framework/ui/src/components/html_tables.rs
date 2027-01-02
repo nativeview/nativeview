@@ -530,15 +530,32 @@ pub fn html_form_control_name_mod(_name: OptTextProp) -> ModifierList {
 
 pub use nativeview_primitives::html_data_attrs_mod;
 
-/// `[popover]` overlay modifier: the popover mode derives from `overlay`'s flags
-/// ([`OverlaySpec::html_popover_mode`]), never from a separate prop.
+/// Whether a popover is open, its overlay, and its `data-*` pairs.
 #[cfg(feature = "overlays")]
-pub fn html_popover_mod(
-    spec: impl Fn() -> (bool, OverlaySpec, Vec<(String, String)>) + 'static,
-) -> ModifierList {
+pub type PopoverState = (bool, OverlaySpec, Vec<(String, String)>);
+
+/// `[popover]` overlay modifier: the popover mode derives from `overlay`'s flags
+/// ([`OverlaySpec::html_popover_mode`]), never from a separate prop. While `spec` gives `None`, the node is no overlay.
+#[cfg(feature = "overlays")]
+pub fn html_popover_mod<S: Into<Option<PopoverState>> + 'static>(spec: impl Fn() -> S + 'static) -> ModifierList {
     ModifierList::new().with(table_effect(
-        Prop::Derived(Box::new(spec)),
-        |tx, node, (open, overlay, data_pairs)| {
+        Prop::Derived(Box::new(move || spec().into())),
+        |tx, node, spec: &Option<PopoverState>| {
+            let Some((open, overlay, data_pairs)) = spec else {
+                if tx.store().has::<Overlay>(node) {
+                    tx.detach::<Overlay>(node);
+                }
+                #[cfg(feature = "web-html")]
+                {
+                    if tx.store().has::<HtmlSemantics>(node) {
+                        tx.detach::<HtmlSemantics>(node);
+                    }
+                    if tx.store().has::<HtmlDataAttrs>(node) {
+                        tx.detach::<HtmlDataAttrs>(node);
+                    }
+                }
+                return;
+            };
             #[cfg(feature = "web-html")]
             {
                 let mode = overlay.html_popover_mode();
