@@ -1,7 +1,7 @@
 //! Ergonomic `Copy` `nativeview-reactive` query hooks (`use_query`, `use_query_with`,
 //! `use_query_option`, `use_dependent_query`, `use_query_enabled`, `use_query_client`,
 //! `UseQuery::suspend`, `UseQuery::suspend_result`) with dependent queries (`enabled` /
-//! `Option<Args>`), `QueryClient::clear` synchronization, and RAII [`SuspendGuard`]s.
+//! `Option<Args>`), `QueryClient::clear` synchronization, and RAII `SuspendGuard`s.
 
 mod poll;
 mod prefetch;
@@ -170,7 +170,7 @@ where
         stale
     }
 
-    /// Reads a typed [`QuerySnapshot`] and tracks this query slot's detached [`Trigger`].
+    /// Reads a typed [`QuerySnapshot`] and tracks this query slot's detached [`Trigger`](nativeview_reactive::Trigger).
     pub fn snapshot(&self) -> QuerySnapshot<P::Output, P::Error> {
         let (bridge, bound, bind_err, rebind_trig) = self.state.with(|st| {
             (
@@ -275,7 +275,7 @@ where
     /// - Transitioning `false -> true` triggers an immediate fetch when bound to stale/unfetched
     ///   arguments.
     /// - Transitioning `true -> false` pauses automatic invalidation refetches, releases any
-    ///   active [`SuspendGuard`]s so `<QuerySuspense>` never stalls, and cancels any in-flight
+    ///   active `SuspendGuard`s so `<QuerySuspense>` never stalls, and cancels any in-flight
     ///   fetch task if no other enabled UI subscriber shares the slot.
     pub fn set_enabled(&self, enabled: bool) {
         set_enabled_inner(self.state, enabled);
@@ -299,7 +299,7 @@ where
     }
 
     /// Rebinds this hook in-place to new `(args, options)`, cleanly releasing the prior query
-    /// handle, detached [`Trigger`], boundary attribution, and any active [`SuspendGuard`].
+    /// handle, detached [`Trigger`](nativeview_reactive::Trigger), boundary attribution, and any active `SuspendGuard`.
     ///
     /// While `options.enabled` is `false`, rebinding switches slots cleanly with zero fetches.
     pub fn rebind(&self, args: P::Args, options: QueryOptions) {
@@ -317,7 +317,7 @@ where
     }
 
     /// Suspends the nearest [`crate::QuerySuspense`] (or `SuspenseBoundary`) using an RAII
-    /// [`SuspendGuard`] until data resolves, throwing settled errors into the nearest
+    /// `SuspendGuard` until data resolves, throwing settled errors into the nearest
     /// `ErrorBoundary` via [`nativeview_reactive::throw_error`].
     pub fn suspend(&self) -> Option<Shared<P::Output>>
     where
@@ -348,7 +348,7 @@ where
     /// Like [`Self::suspend`], but returns settled errors as `Some(Err(err))` instead of throwing
     /// into an enclosing `ErrorBoundary` so components can render inline error UI.
     ///
-    /// When disabled or unbound (`None` arguments), releases any active [`SuspendGuard`] and
+    /// When disabled or unbound (`None` arguments), releases any active `SuspendGuard` and
     /// returns `None` without spawning a fetch or stalling `<QuerySuspense>`.
     pub fn suspend_result(&self) -> Option<QueryOutcome<P::Output, P::Error>> {
         let (bridge, bound, bind_err, rebind_trig, opts, enabled) = self.state.with(|st| {

@@ -1,4 +1,4 @@
-//! Per-table [`TableState`], lock-free typed overlay recomputation jobs, table-level
+//! Per-table `TableState`, lock-free typed overlay recomputation jobs, table-level
 //! subscriptions, record status snapshots, and zero-alloc dirty batch types for
 //! [`super::EntityCache`] and [`super::EntityStore`].
 

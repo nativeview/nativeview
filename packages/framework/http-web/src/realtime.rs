@@ -1,4 +1,4 @@
-//! Browser [`WebSseRealtimeSource`] adapter (zero `web-sys`), portable SSE-to-Realtime mapping
+//! Browser `WebSseRealtimeSource` adapter (zero `web-sys`), portable SSE-to-Realtime mapping
 //! helpers, and unified [`attach_browser_data_lifecycle`] coordinating `QueryClient`,
 //! `EntityStore` offline gating, and `RealtimeBridge` pause/resume across visibility and
 //! connectivity transitions.

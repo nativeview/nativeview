@@ -8,7 +8,7 @@ use nativeview_reactive::StoredValue;
 
 use crate::bridge::{consume_bridge, QueryBridge};
 
-/// `Copy` reactive handle for inspecting and controlling the provider-scoped [`EntityStore`]
+/// `Copy` reactive handle for inspecting and controlling the provider-scoped [`EntityStore`](nativeview_query::EntityStore)
 /// outbox (sync status badges, offline toggle, retry/discard actions, undo/redo, and queueing).
 #[derive(Clone, Copy)]
 pub struct UseOutbox {

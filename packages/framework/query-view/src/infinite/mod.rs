@@ -1,6 +1,6 @@
 //! Reactive keyset/cursor infinite and windowed query hooks (`use_infinite_query`,
 //! `use_infinite_query_with`, `use_infinite_query_enabled`, `UseInfiniteQuery`) backed by
-//! [`nativeview_query::InfinitePageStore`] and integrated with [`QueryBridge`] slot triggers,
+//! [`nativeview_query::InfinitePageStore`] and integrated with [`QueryBridge`](crate::QueryBridge) slot triggers,
 //! dependent `enabled` gating, `QueryClient::clear` reset synchronization, retry backoff,
 //! invalidation/reconnect refresh, sequential multi-page refetch window rebuilds, and cleanup.
 
@@ -348,7 +348,7 @@ where
 }
 
 /// Subscribes the current reactive scope to a keyset/cursor infinite/windowed query integrated
-/// with [`QueryBridge`] slot triggers, dependent `enabled` gating, retry backoff,
+/// with [`QueryBridge`](crate::QueryBridge) slot triggers, dependent `enabled` gating, retry backoff,
 /// invalidation/reconnect refresh, and SSR.
 pub fn use_infinite_query_with<P, Item, C>(
     options: InfiniteQueryOptions<C>,

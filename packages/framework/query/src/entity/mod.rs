@@ -1,5 +1,5 @@
 //! Normalized relational and typed entity cache ([`EntityCache`]) and thread-safe [`EntityStore`]
-//! with per-table [`TableState`] storage, zero-allocation warm typed reads, non-mutating
+//! with per-table `TableState` storage, zero-allocation warm typed reads, non-mutating
 //! optimistic overlay patches, atomic `SnapshotStamp` watermarks, durable deletion watermarks
 //! surviving tombstone GC, record- and table-level subscriptions, and atomic `tmp:` -> server ID
 //! promotion.

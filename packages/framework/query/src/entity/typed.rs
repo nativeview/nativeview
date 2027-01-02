@@ -481,7 +481,7 @@ impl EntityCache {
     }
 
     /// Reads a typed [`EntityRecord`] as a [`Shared<R>`], caching the decoded value inside its
-    /// [`RecordCell`] so every subsequent warm read allocates zero heap memory.
+    /// `RecordCell` so every subsequent warm read allocates zero heap memory.
     pub fn get_record_shared<R: EntityRecord>(&mut self, id: &str) -> Option<Shared<R>> {
         let tbl = self.tables.get_mut(R::TABLE)?;
         let cell = tbl.records.get_mut(id)?;
