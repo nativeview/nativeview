@@ -204,7 +204,8 @@ int32_t store_copy(NCRYPT_KEY_HANDLE key, StoredKey& out) {
     std::vector<uint8_t> blob(len);
     if (NCryptExportKey(key, 0, NCRYPT_PKCS8_PRIVATE_KEY_BLOB, &parameters, blob.data(), len, &len, 0) ==
         ERROR_SUCCESS) {
-      status = out.store(blob.data(), len, &passphrase);
+      // The archive was fine: what goes wrong with our own copy is not the caller's mistake.
+      if (out.store(blob.data(), len, &passphrase) == NV_MOD_OK) status = NV_MOD_OK;
     }
   }
   SecureZeroMemory(random.data(), random.size());

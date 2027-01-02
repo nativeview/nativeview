@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Client Certificates from PKCS#12 Archives Work on Windows
+
+- **WinHTTP** (`nativeview-http`, feature `native`): a PKCS#12 client certificate was always rejected with `InvalidArg` because its private key lives on the certificate context as an ephemeral CNG handle (`CERT_NCRYPT_KEY_HANDLE_PROP_ID`) rather than in a persisted container. Importing an archive now reads that handle directly before copying the key for Schannel.
+
 ## Cells Drawn Ahead Always Go Once Nothing Scrolls
 
 - **Lists, grids and slivers** (`nativeview-virtual-list`): rows and cells that are drawn ahead of a fast scroll are removed 150 ms after the scroll. On a busy thread they could stay until somebody scrolled again, about 560 extra nodes in a table of 10,000 x 50.

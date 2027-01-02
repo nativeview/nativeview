@@ -202,16 +202,12 @@ int32_t Identity::import_archive(NvStrSlice archive, NvStrSlice secret) {
   if (!store_) return NV_MOD_INVALID_ARG;
   PCCERT_CONTEXT next = nullptr;
   while ((next = CertEnumCertificatesInStore(store_.get(), next)) != nullptr) {
-    HCRYPTPROV_OR_NCRYPT_KEY_HANDLE key = 0;
-    DWORD kind = 0;
-    BOOL owned = FALSE;
-    if (!CryptAcquireCertificatePrivateKey(next, CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG | CRYPT_ACQUIRE_SILENT_FLAG,
-                                           nullptr, &key, &kind, &owned)) {
-      continue;
-    }
+    // `CryptAcquireCertificatePrivateKey` only finds keys that are stored. This one belongs to its certificate.
+    NCRYPT_KEY_HANDLE key = 0;
+    DWORD len = sizeof(key);
+    if (!CertGetCertificateContextProperty(next, CERT_NCRYPT_KEY_HANDLE_PROP_ID, &key, &len)) continue;
     certificate_ = Certificate(CertDuplicateCertificateContext(next));
     const int32_t status = store_copy(key, key_);
-    if (owned) NCryptFreeObject(key);
     CertFreeCertificateContext(next);
     if (status != NV_MOD_OK) return status;
     // Forget the key in memory, which would be preferred to the stored one.
