@@ -367,7 +367,7 @@ impl InkSession {
                 let mut first_changed = usize::MAX;
                 let mut new_len = self.active.as_ref().map_or(0, |a| a.outline.len());
                 let mut accepted = 0usize;
-                let mut last_coalesced_ts: Option<u64> = None;
+                let mut last_coalesced: Option<InkPoint> = None;
 
                 for i in 0..coalesced_count {
                     if let Some(cs) = ev.coalesced_sample(i) {
@@ -381,21 +381,20 @@ impl InkSession {
                         let Some(sample) = InkPoint::try_new(cs.x, cs.y, cs.timestamp.0, p) else {
                             continue;
                         };
+                        last_coalesced = Some(sample);
                         if let ExtendOutcome::Applied(d) = self.extend(pid, pkind, sample) {
                             if d.changed() {
                                 first_changed = first_changed.min(d.first_changed);
                             }
                             new_len = d.new_len;
                             accepted += d.accepted_samples;
-                            last_coalesced_ts = Some(cs.timestamp.0);
                         }
                     }
                 }
-                // Avoid duplicating the main event when W3C `getCoalescedEvents()` already ended
-                // with a sample at the exact event timestamp and position.
-                let skip_main = last_coalesced_ts == Some(ts);
-                if !skip_main
-                    && let Some(main_pt) = InkPoint::try_new(ev.x(), ev.y(), ts, main_pressure)
+                // Deduplicate the main event only when W3C `getCoalescedEvents()` ended with an
+                // identical sample (matching position, timestamp, and pressure).
+                if let Some(main_pt) = InkPoint::try_new(ev.x(), ev.y(), ts, main_pressure)
+                    && last_coalesced != Some(main_pt)
                     && let ExtendOutcome::Applied(d) = self.extend(pid, pkind, main_pt)
                 {
                     if d.changed() {

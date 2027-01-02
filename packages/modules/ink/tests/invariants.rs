@@ -355,3 +355,166 @@ fn random_strokes_live_outline_matches_stored_outline_exactly() {
         );
     }
 }
+#[test]
+fn coalesced_main_sample_with_same_timestamp_keeps_distinct_position_or_pressure() {
+    use nativeview_abi::{
+        EventBatchBuf, InteractionEvent, NodeId, NvEvent, NvPointerExt, NvPointerSample,
+        PointerEventInput, SurfaceId, TimestampUs, NV_POINTER_TYPE_PEN,
+    };
+    use nativeview_ink::InkEventOutcome;
+
+    // Case 1: coalesced pen sample at x=10 and main sample at x=20 sharing ts=5000 must reach x=20.
+    let mut session = InkSession::new(200.0, 100.0);
+    let mut batch = EventBatchBuf::new();
+    let down = NvEvent::pointer(PointerEventInput {
+        pointer_id: 1,
+        buttons: 1,
+        pointer_type: NV_POINTER_TYPE_PEN,
+        primary: true,
+        ..PointerEventInput::at(
+            SurfaceId::ROOT,
+            NodeId::ROOT,
+            TimestampUs(1_000),
+            InteractionEvent::PointerDown,
+            5.0,
+            20.0,
+        )
+    });
+    batch
+        .try_push_pointer(down, Some(NvPointerExt { pressure: 0.4, ..Default::default() }), &[])
+        .expect("push down");
+
+    let mv_pos = NvEvent::pointer(PointerEventInput {
+        pointer_id: 1,
+        buttons: 1,
+        pointer_type: NV_POINTER_TYPE_PEN,
+        primary: true,
+        ..PointerEventInput::at(
+            SurfaceId::ROOT,
+            NodeId::ROOT,
+            TimestampUs(5_000),
+            InteractionEvent::PointerMove,
+            20.0,
+            20.0,
+        )
+    });
+    let samples_pos = [NvPointerSample {
+        timestamp: TimestampUs(5_000),
+        x: 10.0,
+        y: 20.0,
+        pressure: 0.4,
+        _pad: 0,
+    }];
+    batch
+        .try_push_pointer(
+            mv_pos,
+            Some(NvPointerExt { pressure: 0.4, ..Default::default() }),
+            &samples_pos,
+        )
+        .expect("push move pos");
+
+    // Case 2: exact W3C duplicate (same x, y, ts, pressure) is still deduplicated cleanly.
+    let mv_dup = NvEvent::pointer(PointerEventInput {
+        pointer_id: 1,
+        buttons: 1,
+        pointer_type: NV_POINTER_TYPE_PEN,
+        primary: true,
+        ..PointerEventInput::at(
+            SurfaceId::ROOT,
+            NodeId::ROOT,
+            TimestampUs(9_000),
+            InteractionEvent::PointerMove,
+            30.0,
+            20.0,
+        )
+    });
+    let samples_dup = [NvPointerSample {
+        timestamp: TimestampUs(9_000),
+        x: 30.0,
+        y: 20.0,
+        pressure: 0.6,
+        _pad: 0,
+    }];
+    batch
+        .try_push_pointer(
+            mv_dup,
+            Some(NvPointerExt { pressure: 0.6, ..Default::default() }),
+            &samples_dup,
+        )
+        .expect("push move dup");
+
+    let validated = batch.as_validated();
+    assert_eq!(session.handle_event(&validated.get(0).expect("down")), InkEventOutcome::Began);
+    match session.handle_event(&validated.get(1).expect("mv_pos")) {
+        InkEventOutcome::Extended(d) => assert_eq!(d.accepted_samples, 2),
+        other => panic!("expected Extended(2), got {other:?}"),
+    }
+    let tip = session.active_outline().expect("outline").spine().last().expect("tip");
+    assert!((tip.x - 20.0).abs() < 1e-4, "main sample at x=20 was lost; tip.x={}", tip.x);
+    assert_eq!(session.active_points().expect("pts").len(), 3);
+
+    match session.handle_event(&validated.get(2).expect("mv_dup")) {
+        InkEventOutcome::Extended(d) => assert_eq!(d.accepted_samples, 1),
+        other => panic!("expected Extended(1) for exact duplicate, got {other:?}"),
+    }
+    assert_eq!(session.active_points().expect("pts").len(), 4);
+
+    // Case 3: equal timestamp & position with higher pressure on a tap dot must widen the dot.
+    let mut dot_session = InkSession::new(200.0, 100.0);
+    let mut dot_batch = EventBatchBuf::new();
+    let dot_down = NvEvent::pointer(PointerEventInput {
+        pointer_id: 2,
+        buttons: 1,
+        pointer_type: NV_POINTER_TYPE_PEN,
+        primary: true,
+        ..PointerEventInput::at(
+            SurfaceId::ROOT,
+            NodeId::ROOT,
+            TimestampUs(1_000),
+            InteractionEvent::PointerDown,
+            50.0,
+            50.0,
+        )
+    });
+    dot_batch
+        .try_push_pointer(dot_down, Some(NvPointerExt { pressure: 0.2, ..Default::default() }), &[])
+        .expect("push dot down");
+    let dot_move = NvEvent::pointer(PointerEventInput {
+        pointer_id: 2,
+        buttons: 1,
+        pointer_type: NV_POINTER_TYPE_PEN,
+        primary: true,
+        ..PointerEventInput::at(
+            SurfaceId::ROOT,
+            NodeId::ROOT,
+            TimestampUs(2_000),
+            InteractionEvent::PointerMove,
+            50.0,
+            50.0,
+        )
+    });
+    let dot_samples = [NvPointerSample {
+        timestamp: TimestampUs(2_000),
+        x: 50.0,
+        y: 50.0,
+        pressure: 0.2,
+        _pad: 0,
+    }];
+    dot_batch
+        .try_push_pointer(
+            dot_move,
+            Some(NvPointerExt { pressure: 0.95, ..Default::default() }),
+            &dot_samples,
+        )
+        .expect("push dot move");
+
+    let dv = dot_batch.as_validated();
+    assert_eq!(dot_session.handle_event(&dv.get(0).expect("dot down")), InkEventOutcome::Began);
+    let r_before = dot_session.active_outline().expect("dot").spine()[0].radius;
+    let _ = dot_session.handle_event(&dv.get(1).expect("dot move"));
+    let r_after = dot_session.active_outline().expect("dot").spine()[0].radius;
+    assert!(
+        r_after > r_before * 1.5,
+        "main sample with higher pressure at same ts/pos was lost: before={r_before} after={r_after}"
+    );
+}
