@@ -114,6 +114,9 @@ final class NvRunKey {
     this.lineHeightUnit = 0,
     this.decoration = 0,
     this.decorationStyle = NvTextDecorationStyle.solid,
+    this.decorationColor,
+    this.decorationThickness,
+    this.underlineOffset,
     this.hidden = false,
     this.variations = const [],
     this.features = const [],
@@ -136,6 +139,21 @@ final class NvRunKey {
   final int lineHeightUnit;
   final int decoration;
   final int decorationStyle;
+
+  /// Packed color of the lines (`null` = [color]).
+  final int? decorationColor;
+
+  /// Thickness of the lines in logical points (`null` = that of the font).
+  final double? decorationThickness;
+
+  /// Distance from the baseline down to the upper edge of the underline (`null` = that of the font).
+  final double? underlineOffset;
+
+  /// [TextStyle] takes a multiple of the font's thickness and no offset, so `nvPaintRunLines` draws
+  /// lines that have a length of their own.
+  bool get ownLines =>
+      decoration != 0 &&
+      (decorationThickness != null || (underlineOffset != null && (decoration & NvTextDecoration.underline) != 0));
   final bool hidden;
   final NvFontSettingList variations;
   final NvFontSettingList features;
@@ -174,12 +192,19 @@ final class NvRunKey {
         fontFeatures: features.isEmpty ? null : [for (final (t, v) in features) FontFeature(nvTagString(t), v.toInt())],
         letterSpacing: letterSpacing != 0.0 ? letterSpacing : null,
         height: lhPts != null && size > 0 ? lhPts / size : null,
-        decoration: TextDecoration.combine([
-          if (decoration & NvTextDecoration.underline != 0) TextDecoration.underline,
-          if (decoration & NvTextDecoration.overline != 0) TextDecoration.overline,
-          if (decoration & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
-        ]),
-        decorationStyle: decoration != 0 ? nvTextDecorationStyle(decorationStyle) : null,
+        decoration: (!shows || ownLines)
+            ? TextDecoration.none
+            : TextDecoration.combine([
+                if (decoration & NvTextDecoration.underline != 0) TextDecoration.underline,
+                if (decoration & NvTextDecoration.overline != 0) TextDecoration.overline,
+                if (decoration & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
+              ]),
+        decorationColor: !shows
+            ? const Color(0x00000000)
+            : decorationColor == null
+                ? null
+                : nvColor(decorationColor!),
+        decorationStyle: (!shows || ownLines || decoration == 0) ? null : nvTextDecorationStyle(decorationStyle),
       ),
     );
   }
@@ -199,6 +224,9 @@ final class NvRunKey {
       other.lineHeightUnit == lineHeightUnit &&
       other.decoration == decoration &&
       other.decorationStyle == decorationStyle &&
+      other.decorationColor == decorationColor &&
+      other.decorationThickness == decorationThickness &&
+      other.underlineOffset == underlineOffset &&
       other.hidden == hidden &&
       other.baselineShift == baselineShift &&
       other.placeholder == placeholder &&
@@ -211,7 +239,8 @@ final class NvRunKey {
   @override
   int get hashCode => Object.hash(text, color, background, size, weight, italic, family, letterSpacing, lineHeight,
       lineHeightUnit, decoration, decorationStyle, hidden, baselineShift, placeholder, placeholderWidth,
-      placeholderHeight, placeholderAlign, Object.hashAll(variations), Object.hashAll(features));
+      placeholderHeight, placeholderAlign, decorationColor,
+      Object.hash(decorationThickness, underlineOffset, Object.hashAll(variations), Object.hashAll(features)));
 }
 
 bool _sameSettings(NvFontSettingList a, NvFontSettingList b) {
@@ -247,6 +276,9 @@ NvRunKey nvRunKey(String text, TextRun run, String family,
     lineHeightUnit: isPh ? 0 : run.lineHeightUnit,
     decoration: isPh ? 0 : run.textDecoration,
     decorationStyle: run.textDecorationStyle,
+    decorationColor: run.textDecorationColor,
+    decorationThickness: run.textDecorationThickness,
+    underlineOffset: run.textUnderlineOffset,
     hidden: (run.runFlags & textRunFlagHidden) != 0,
     variations: isPh ? const [] : variations,
     features: isPh ? const [] : features,

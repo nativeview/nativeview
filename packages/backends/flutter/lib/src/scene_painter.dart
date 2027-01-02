@@ -17,6 +17,7 @@ import 'scene_borders.dart';
 import 'scene_effects.dart';
 import 'scene_style.dart';
 import 'scene_text_keys.dart';
+import 'scene_text_lines.dart';
 import 'scene_tree.dart';
 import 'table_dispatch.dart';
 

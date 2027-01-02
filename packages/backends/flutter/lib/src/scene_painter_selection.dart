@@ -115,7 +115,12 @@ extension _NvScenePainterSelection on NvScenePainter {
       if (layer < 0 && spans.isNotEmpty) {
         handles = _paintHighlightRects(laid, rect, fullText, spans, dark: dark);
       }
-      laid.paint(_canvas, rect.topLeft.translate(0, dy));
+      final origin = rect.topLeft.translate(0, dy);
+      void lines({required bool behind}) => nvPaintRunLines(_canvas, laid, runKeys, origin,
+          devicePixelRatio: _ctx.devicePixelRatio, behind: behind, layer: key.layer);
+      lines(behind: true);
+      laid.paint(_canvas, origin);
+      lines(behind: false);
     }
     _paintSelectionHandles(rect, handles);
   }
